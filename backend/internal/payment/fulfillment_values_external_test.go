@@ -17,10 +17,10 @@ func TestExpectedNotificationProviderKeyForOrderUsesSnapshotProviderKey(t *testi
 	t.Parallel()
 
 	registry := payment.NewRegistry()
-	registry.Register(paymenttestkit.StaticProvider{
+	registry.Replace([]payment.Provider{paymenttestkit.StaticProvider{
 		Key:   payment.TypeAlipay,
 		Types: []payment.PaymentType{payment.TypeAlipay},
-	})
+	}})
 
 	order := &payment.Order{
 		PaymentType: payment.TypeAlipay,

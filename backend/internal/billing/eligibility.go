@@ -34,11 +34,10 @@ import (
 // therefore have distinct effects.
 
 const (
-	// Cache operation kinds distinguish absolute balance population from
-	// committed deductions and Key usage increments; workers select the
-	// corresponding task fields when consuming a queued value.
+	// Cache operation kinds distinguish absolute balance population from Key
+	// usage increments; workers select the corresponding task fields when
+	// consuming a queued value.
 	cacheWriteSetBalance           cacheWriteKind = iota // populate absolute user balance
-	cacheWriteDeductBalance                              // subtract committed user amount
 	cacheWriteUpdateRateLimitUsage                       // add committed Key spending
 
 	// Worker and queue bounds limit asynchronous cache work. Operation deadlines
@@ -378,14 +377,6 @@ func (s *Eligibility) cacheWriteWorker(ch <-chan cacheWriteTask) {
 		switch task.kind {
 		case cacheWriteSetBalance:
 			s.setBalanceCache(ctx, task.userID, task.balance)
-		case cacheWriteDeductBalance:
-			if s.cache != nil {
-				// Observe this post-charge cache failure and continue later tasks; retry
-				// and durable charge rollback are outside this worker's operation.
-				if err := s.cache.DeductUserBalance(ctx, task.userID, task.amount); err != nil {
-					s.observer.Printf("service.billing_cache", "Warning: deduct balance cache failed for user %d: %v", task.userID, err)
-				}
-			}
 		case cacheWriteUpdateRateLimitUsage:
 			if s.cache != nil {
 				// Observe the failed cached increment without stopping the queue, leaving
@@ -407,8 +398,6 @@ func cacheWriteKindName(kind cacheWriteKind) string {
 	switch kind {
 	case cacheWriteSetBalance:
 		return "set_balance"
-	case cacheWriteDeductBalance:
-		return "deduct_balance"
 	case cacheWriteUpdateRateLimitUsage:
 		return "update_rate_limit_usage"
 	default:
@@ -559,41 +548,6 @@ func (s *Eligibility) DeductBalanceCache(ctx context.Context, userID int64, amou
 		return nil
 	}
 	return s.cache.DeductUserBalance(ctx, userID, amount)
-}
-
-// QueueDeductBalance admits a copied deduction task when workers are available
-// and capacity remains. Nil service/cache is a no-op; closed or unstarted
-// pools observe a drop, while full capacity attempts the deduction
-// synchronously with an independent two-second timeout.
-//
-// The synchronous operation's error is observed and then discarded, keeping
-// cache work separate from durable billing. This path is outside Stop's worker
-// wait group, so callers quiesce both enqueueing and overflow writers before
-// shutdown. The method neither validates the amount nor retries failures.
-func (s *Eligibility) QueueDeductBalance(userID int64, amount float64) {
-	if s == nil || s.cache == nil {
-		return
-	}
-	task := cacheWriteTask{
-		kind:   cacheWriteDeductBalance,
-		userID: userID,
-		amount: amount,
-	}
-	switch s.tryEnqueueCacheWrite(task) {
-	case cacheWriteEnqueued:
-		return
-	case cacheWriteQueueClosed:
-		s.logCacheWriteDrop(task, "closed")
-		return
-	}
-	// Capacity overflow performs this committed deduction synchronously with an
-	// independent deadline; it is outside the worker wait group and failures
-	// remain optional observations.
-	ctx, cancel := context.WithTimeout(context.Background(), cacheWriteTimeout)
-	defer cancel()
-	if err := s.DeductBalanceCache(ctx, userID, amount); err != nil {
-		s.observer.Printf("service.billing_cache", "Warning: deduct balance cache fallback failed for user %d: %v", userID, err)
-	}
 }
 
 // InvalidateUserBalance removes the user's cached amount using the supplied

@@ -456,8 +456,8 @@ func (s configuredPrices) GetEffectiveBillingSettings(ctx context.Context, id in
 
 // GetEffectiveConfigModelPricing selects an effective card for the configured
 // group before consulting the base resolver. A matching group alone does not
-// select a blank or unmatched card: MatchPriceCard applies effective-price and
-// model-pattern rules, and returns a clone of a selected card.
+// select a blank or unmatched card: FindEffectivePricingForModel applies
+// effective-price and model-pattern rules, and this helper returns a clone.
 //
 // If no local card matches, a nonnil base receives the same group identifier
 // and model name through normalized lookup. A nil base then returns nil,
@@ -465,13 +465,14 @@ func (s configuredPrices) GetEffectiveBillingSettings(ctx context.Context, id in
 // or catalog handling.
 func (s configuredPrices) GetEffectiveConfigModelPricing(ctx context.Context, id int64, model string) *pricing.ModelPricingEntry {
 	if id == s.groupID {
-		if card := pricing.MatchPriceCard(s.cards, model); card != nil {
-			return card
+		if card := pricing.FindEffectivePricingForModel(s.cards, pricing.NormalizePriceModelName(model)); card != nil {
+			cp := card.Clone()
+			return &cp
 		}
 	}
-	// MatchPriceCard ignores unpriced local cards. Continue into the base
-	// resolver on a miss so such entries cannot suppress a
-	// matching configuration there.
+	// FindEffectivePricingForModel ignores unpriced local cards. Continue into the
+	// base resolver on a miss so such entries cannot suppress a matching
+	// configuration there.
 	if s.base != nil {
 		return s.base.LookupConfigPricingNormalized(ctx, id, model)
 	}

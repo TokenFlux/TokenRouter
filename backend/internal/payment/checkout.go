@@ -11,8 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shopspring/decimal"
-
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/locale"
 )
@@ -661,12 +659,6 @@ func SelectedInstanceSupportedTypes(sel *InstanceSelection) string {
 	return sel.SupportedTypes
 }
 
-// BuildPaymentSubject returns the checkout product title using the default
-// display locale.
-func (s *Checkout) BuildPaymentSubject(plan *SubscriptionPlan, limitAmount float64, cfg *PaymentConfig, sel *InstanceSelection) string {
-	return PaymentSubject(plan, limitAmount, cfg, sel, locale.Default())
-}
-
 // PaymentSubject builds the recorded product title from the supplied plan or
 // balance principal, selected currency and configured affixes. A plan product
 // name wins; an absent name uses a language-specific subscription label plus
@@ -867,43 +859,6 @@ func CalculateOrderSettlementAmounts(pricingAmount float64, pricingCurrency stri
 			WithMetadata(map[string]string{"currency": settlementCurrency})
 	}
 	return CalculateCreateOrderPayAmount(settlementBase, methodFee, settlementCurrency)
-}
-
-// CalculateCreateOrderPayAmountForOrderType converts the subscription
-// principal when applicable before calculating gateway fees and formatting.
-// Other order types use the supplied principal directly; callers provide
-// validated finite purchase/fee quantities and the selected currency.
-func CalculateCreateOrderPayAmountForOrderType(limitAmount float64, methodFee FeeConfig, currency, orderType string, usdToCnyRate float64) (FeeBreakdown, string, float64, error) {
-	paymentAmount := limitAmount
-	if orderType == OrderTypeSubscription {
-		paymentAmount = CalculateSubscriptionGatewayBaseAmount(limitAmount, usdToCnyRate, currency)
-	}
-	return CalculateCreateOrderPayAmount(paymentAmount, methodFee, currency)
-}
-
-// CalculateSubscriptionGatewayBaseAmount converts a finite subscription price
-// with a normalized positive rate only for exact CNY currency.
-// Nonpositive/invalid rate or other currency uses the supplied price directly
-// before fee calculation.
-//
-// Decimal multiplication rounds the converted base to the currency's accepted
-// fraction digits before returning its approximate float representation. That
-// base feeds fixed/percentage fee calculation, keeping the recorded plan price
-// distinct from gateway currency money. Callers supply finite amount; this
-// helper performs conversion and rate normalization rather than plan sale or
-// positive-price validation.
-func CalculateSubscriptionGatewayBaseAmount(amount, usdToCnyRate float64, currency string) float64 {
-	rate := NormalizeSubscriptionUSDToCNYRate(usdToCnyRate)
-	if rate <= 0 || currency != DefaultPaymentCurrency {
-		return amount
-	}
-	// Convert the recorded subscription price before fee calculation, rounding
-	// the decimal product at the target currency precision. The returned float is
-	// gateway base money, while the plan amount stays recorded separately.
-	return decimal.NewFromFloat(amount).
-		Mul(decimal.NewFromFloat(rate)).
-		Round(int32(CurrencyMaxFractionDigits(currency))).
-		InexactFloat64()
 }
 
 // ValidateCreateOrderAmountCurrency checks the float's decimal representation

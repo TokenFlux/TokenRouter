@@ -90,7 +90,7 @@ func TestCalculateCost_RateMultiplier_NegativeClampedToZero(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cost, err := svc.CalculateCost("claude-sonnet-4", tokens, tt.multiplier)
+			cost, err := svc.CalculateCostUnified(billing.CostInput{Model: "claude-sonnet-4", Tokens: tokens, RateMultiplier: tt.multiplier})
 			require.NoError(t, err)
 			require.Greater(t, cost.TotalCost, 0.0, "TotalCost should be non-zero")
 			// Allow float multiplication residue in these scaled component comparisons.
@@ -141,7 +141,7 @@ func TestCalculateCost_BasicComputation(t *testing.T) {
 		InputTokens:  1000,
 		OutputTokens: 500,
 	}
-	cost, err := svc.CalculateCost("claude-sonnet-4", tokens, 1.0)
+	cost, err := svc.CalculateCostUnified(billing.CostInput{Model: "claude-sonnet-4", Tokens: tokens, RateMultiplier: 1.0})
 	require.NoError(t, err)
 
 	// 1000 * 3e-6 = 0.003, 500 * 15e-6 = 0.0075
@@ -166,7 +166,7 @@ func TestCalculateCost_WithCacheTokens(t *testing.T) {
 		CacheCreationTokens: 2000,
 		CacheReadTokens:     3000,
 	}
-	cost, err := svc.CalculateCost("claude-sonnet-4", tokens, 1.0)
+	cost, err := svc.CalculateCostUnified(billing.CostInput{Model: "claude-sonnet-4", Tokens: tokens, RateMultiplier: 1.0})
 	require.NoError(t, err)
 
 	expectedCacheCreation := 2000 * 3.75e-6
@@ -187,10 +187,10 @@ func TestCalculateCost_RateMultiplier(t *testing.T) {
 
 	tokens := billingpricing.UsageTokens{InputTokens: 1000, OutputTokens: 500}
 
-	cost1x, err := svc.CalculateCost("claude-sonnet-4", tokens, 1.0)
+	cost1x, err := svc.CalculateCostUnified(billing.CostInput{Model: "claude-sonnet-4", Tokens: tokens, RateMultiplier: 1.0})
 	require.NoError(t, err)
 
-	cost2x, err := svc.CalculateCost("claude-sonnet-4", tokens, 2.0)
+	cost2x, err := svc.CalculateCostUnified(billing.CostInput{Model: "claude-sonnet-4", Tokens: tokens, RateMultiplier: 2.0})
 	require.NoError(t, err)
 
 	// Allow float multiplication residue in these scaled component comparisons.
@@ -367,7 +367,7 @@ func TestCalculateCost_OpenAIGPT54LongContextAppliesWholeSessionMultipliers(t *t
 		OutputTokens: 4000,
 	}
 
-	cost, err := svc.CalculateCost("gpt-5.4", tokens, 1.0)
+	cost, err := svc.CalculateCostUnified(billing.CostInput{Model: "gpt-5.4", Tokens: tokens, RateMultiplier: 1.0})
 	require.NoError(t, err)
 
 	expectedInput := float64(tokens.InputTokens) * 2.5e-6 * 2.0
@@ -387,12 +387,12 @@ func TestCalculateCost_OpenAIGPT54LongContextAppliesWholeSessionMultipliers(t *t
 func TestCalculateCost_OpenAIGPT54LongContextMarkerRequiresActualCostIncrease(t *testing.T) {
 	svc := newLadderCalculator(t)
 
-	cost, err := svc.CalculateCostWithServiceTier(
-		"gpt-5.4",
-		billingpricing.UsageTokens{InputTokens: 300000},
-		0,
-		"",
-	)
+	cost, err := svc.CalculateCostUnified(billing.CostInput{
+		Model:          "gpt-5.4",
+		Tokens:         billingpricing.UsageTokens{InputTokens: 300000},
+		RateMultiplier: 0,
+		ServiceTier:    "",
+	})
 
 	require.NoError(t, err)
 	require.Zero(t, cost.ActualCost)
@@ -416,12 +416,16 @@ func TestCalculateCost_OpenAILongContextBoundaryIncludesCacheTokens(t *testing.T
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cost, err := svc.CalculateCost("gpt-5.4", billingpricing.UsageTokens{
-				InputTokens:         100000,
-				CacheCreationTokens: 100000,
-				CacheReadTokens:     tt.cacheRead,
-				OutputTokens:        1000,
-			}, 1)
+			cost, err := svc.CalculateCostUnified(billing.CostInput{
+				Model: "gpt-5.4",
+				Tokens: billingpricing.UsageTokens{
+					InputTokens:         100000,
+					CacheCreationTokens: 100000,
+					CacheReadTokens:     tt.cacheRead,
+					OutputTokens:        1000,
+				},
+				RateMultiplier: 1,
+			})
 
 			require.NoError(t, err)
 			require.Equal(t, tt.wantApplied, cost.LongContextBillingApplied)
@@ -505,7 +509,7 @@ func TestCalculateCost_GPT56SolMarketplaceIntervalsMatchSettlement(t *testing.T)
 	}
 	for _, tier := range tiers {
 		t.Run(tier.name, func(t *testing.T) {
-			cost, err := svc.CalculateCostWithServiceTier("gpt-5.6-sol", tokens, groupRate, tier.serviceTier)
+			cost, err := svc.CalculateCostUnified(billing.CostInput{Model: "gpt-5.6-sol", Tokens: tokens, RateMultiplier: groupRate, ServiceTier: tier.serviceTier})
 			require.NoError(t, err)
 			require.True(t, cost.LongContextBillingApplied)
 			require.InDelta(t, float64(tokens.InputTokens)*tier.inputPrice, cost.InputCost*groupRate, 1e-10)
@@ -628,7 +632,7 @@ func TestCalculateCostUnified_ExplicitIntervalsDoNotReapplyLongContextMultiplier
 		float64(tokens.CacheReadTokens)*longCacheRead) * groupRate
 	require.InDelta(t, wantActualCost, cost.ActualCost, 1e-10)
 
-	display, ok := billingpricing.DisplayPricingFromResolved("gpt-5.6-sol", groupRate, resolved)
+	display, ok := billingpricing.DisplayPricingFromResolvedAt("gpt-5.6-sol", groupRate, resolved, time.Now())
 	require.True(t, ok)
 	require.Len(t, display.ContextIntervals, 2)
 	displayLong := display.ContextIntervals[1]
@@ -650,7 +654,7 @@ func TestCalculateCost_OpenAIGPT55ProLongContextAppliesWholeSessionMultipliers(t
 		OutputTokens: 4000,
 	}
 
-	cost, err := svc.CalculateCost("gpt-5.5-pro", tokens, 1.0)
+	cost, err := svc.CalculateCostUnified(billing.CostInput{Model: "gpt-5.5-pro", Tokens: tokens, RateMultiplier: 1.0})
 	require.NoError(t, err)
 
 	expectedInput := float64(tokens.InputTokens) * 30e-6 * 2.0
@@ -678,7 +682,7 @@ func TestCalculateCost_OpenAIGPT54LongContextAppliesMultiplierToCacheRead(t *tes
 		OutputTokens:    1000,
 	}
 
-	cost, err := svc.CalculateCost("gpt-5.4", tokens, 1.0)
+	cost, err := svc.CalculateCostUnified(billing.CostInput{Model: "gpt-5.4", Tokens: tokens, RateMultiplier: 1.0})
 	require.NoError(t, err)
 
 	expectedInput := float64(tokens.InputTokens) * 2.5e-6 * 2.0
@@ -712,7 +716,7 @@ func TestCalculateCost_OpenAIGPT54NoLongContextKeepsCacheReadAtBasePrice(t *test
 		OutputTokens:    1000,
 	}
 
-	cost, err := svc.CalculateCost("gpt-5.4", tokens, 1.0)
+	cost, err := svc.CalculateCostUnified(billing.CostInput{Model: "gpt-5.4", Tokens: tokens, RateMultiplier: 1.0})
 	require.NoError(t, err)
 
 	expectedCacheRead := float64(tokens.CacheReadTokens) * 0.25e-6
@@ -738,7 +742,7 @@ func TestCalculateCost_OpenAIGPT54LongContextAppliesMultiplierToCacheCreation(t 
 		OutputTokens:        1000,
 	}
 
-	cost, err := svc.CalculateCost("gpt-5.4", tokens, 1.0)
+	cost, err := svc.CalculateCostUnified(billing.CostInput{Model: "gpt-5.4", Tokens: tokens, RateMultiplier: 1.0})
 	require.NoError(t, err)
 
 	// The fixture sets CacheCreationPricePerToken to 2.5e-6 and
@@ -766,7 +770,7 @@ func TestCalculateCost_OpenAIGPT54NoLongContextKeepsCacheCreationAtBasePrice(t *
 		OutputTokens:        1000,
 	}
 
-	cost, err := svc.CalculateCost("gpt-5.4", tokens, 1.0)
+	cost, err := svc.CalculateCostUnified(billing.CostInput{Model: "gpt-5.4", Tokens: tokens, RateMultiplier: 1.0})
 	require.NoError(t, err)
 
 	expectedCacheCreation := float64(tokens.CacheCreationTokens) * 2.5e-6
@@ -805,7 +809,7 @@ func TestCalculateCost_LongContextAppliesMultiplierToCacheCreation5mAnd1h(t *tes
 		OutputTokens:          1000,
 	}
 
-	cost, err := svc.CalculateCost("claude-sonnet-4", tokens, 1.0)
+	cost, err := svc.CalculateCostUnified(billing.CostInput{Model: "claude-sonnet-4", Tokens: tokens, RateMultiplier: 1.0})
 	require.NoError(t, err)
 
 	expected5m := float64(tokens.CacheCreation5mTokens) * 4e-6 * 2.0
@@ -849,10 +853,14 @@ func TestCalculateCost_DoubaoEmbeddingVisionDifferentialInput(t *testing.T) {
 	svc := newTestCalculator()
 
 	// Mixed input has 1340 prompt tokens: 28 image and 1312 text tokens.
-	cost, err := svc.CalculateCost("doubao-embedding-vision", billingpricing.UsageTokens{
-		InputTokens:      1340,
-		ImageInputTokens: 28,
-	}, 1.0)
+	cost, err := svc.CalculateCostUnified(billing.CostInput{
+		Model: "doubao-embedding-vision",
+		Tokens: billingpricing.UsageTokens{
+			InputTokens:      1340,
+			ImageInputTokens: 28,
+		},
+		RateMultiplier: 1.0,
+	})
 	require.NoError(t, err)
 	wantText := float64(1312) * 0.098e-6
 	wantImage := float64(28) * 0.252e-6
@@ -864,16 +872,20 @@ func TestCalculateCost_DoubaoEmbeddingVisionDifferentialInput(t *testing.T) {
 
 	// Text-only input uses the text rate throughout.
 	textOnly := billingpricing.UsageTokens{InputTokens: 1340}
-	costText, err := svc.CalculateCost("doubao-embedding-vision", textOnly, 1.0)
+	costText, err := svc.CalculateCostUnified(billing.CostInput{Model: "doubao-embedding-vision", Tokens: textOnly, RateMultiplier: 1.0})
 	require.NoError(t, err)
 	require.InDelta(t, float64(1340)*0.098e-6, costText.InputCost, 1e-15)
 	require.Zero(t, costText.ImageInputCost)
 
 	// Cap upstream image token counts at total input tokens.
-	costWeird, err := svc.CalculateCost("doubao-embedding-vision", billingpricing.UsageTokens{
-		InputTokens:      10,
-		ImageInputTokens: 50,
-	}, 1.0)
+	costWeird, err := svc.CalculateCostUnified(billing.CostInput{
+		Model: "doubao-embedding-vision",
+		Tokens: billingpricing.UsageTokens{
+			InputTokens:      10,
+			ImageInputTokens: 50,
+		},
+		RateMultiplier: 1.0,
+	})
 	require.NoError(t, err)
 	require.Zero(t, costWeird.InputCost, "全为图片输入时文本费用为 0")
 	require.InDelta(t, float64(10)*0.252e-6, costWeird.ImageInputCost, 1e-15)
@@ -885,8 +897,6 @@ func TestCalculateCost_DoubaoEmbeddingVisionDifferentialInput(t *testing.T) {
 // must produce the asserted component charges and 0.016081 USD total, with
 // zero text output cost.
 func TestComputeTokenBreakdown_GptImage2ImageEditIssue4386(t *testing.T) {
-	svc := newTestCalculator()
-
 	pricing := &billingpricing.ModelPricing{
 		InputPricePerToken:       5e-6,
 		ImageInputPricePerToken:  8e-6,
@@ -901,7 +911,7 @@ func TestComputeTokenBreakdown_GptImage2ImageEditIssue4386(t *testing.T) {
 		ImageOutputTokens: 439,
 	}
 
-	cost := svc.ComputeTokenBreakdown(pricing, tokens, 1.0, "", false)
+	cost := billingpricing.ComputeTokenBreakdownAt(pricing, tokens, 1.0, "", false, time.Now())
 
 	wantTextInput := float64(19) * 5e-6     // 0.000095
 	wantImageInput := float64(352) * 8e-6   // 0.002816
@@ -1037,7 +1047,7 @@ func TestCalculateGrokImagineVideoCostUsesDefaultRateCard(t *testing.T) {
 func TestCalculateCost_ZeroTokens(t *testing.T) {
 	svc := newTestCalculator()
 
-	cost, err := svc.CalculateCost("claude-sonnet-4", billingpricing.UsageTokens{}, 1.0)
+	cost, err := svc.CalculateCostUnified(billing.CostInput{Model: "claude-sonnet-4", Tokens: billingpricing.UsageTokens{}, RateMultiplier: 1.0})
 	require.NoError(t, err)
 	require.Equal(t, 0.0, cost.TotalCost)
 	require.Equal(t, 0.0, cost.ActualCost)
@@ -1301,7 +1311,7 @@ func TestCalculateCost_SupportsCacheBreakdown(t *testing.T) {
 		CacheCreation5mTokens: 100000,
 		CacheCreation1hTokens: 50000,
 	}
-	cost, err := svc.CalculateCost("claude-sonnet-4", tokens, 1.0)
+	cost, err := svc.CalculateCostUnified(billing.CostInput{Model: "claude-sonnet-4", Tokens: tokens, RateMultiplier: 1.0})
 	require.NoError(t, err)
 
 	expected5m := float64(tokens.CacheCreation5mTokens) * 4e-6
@@ -1327,7 +1337,7 @@ func TestComputeCacheCreationCost_CapsContradictoryBreakdownAtAggregate(t *testi
 		CacheCreation1hTokens: 463184,
 	}
 
-	cost := billingpricing.ComputeCacheCreationCost(pricing, tokens, 0, 1)
+	cost := billingpricing.ComputeTokenBreakdownAt(pricing, tokens, 1, "", false, time.Now()).CacheCreationCost
 	require.Equal(t, float64(tokens.CacheCreationTokens), cost,
 		"billed cache-creation token equivalent must not exceed the positive aggregate")
 }
@@ -1512,7 +1522,7 @@ func TestComputeCacheCreationCost_PreservesZeroDetailFallback(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cost := billingpricing.ComputeCacheCreationCost(pricing, tt.tokens, 0, 1)
+			cost := billingpricing.ComputeTokenBreakdownAt(pricing, tt.tokens, 1, "", false, time.Now()).CacheCreationCost
 			// Allow float arithmetic residue in these calculated component amounts.
 			require.InDelta(t, 100*4e-6, cost, 1e-12)
 		})
@@ -1529,7 +1539,7 @@ func TestCalculateCost_LargeTokenCount(t *testing.T) {
 		InputTokens:  1_000_000,
 		OutputTokens: 1_000_000,
 	}
-	cost, err := svc.CalculateCost("claude-sonnet-4", tokens, 1.0)
+	cost, err := svc.CalculateCostUnified(billing.CostInput{Model: "claude-sonnet-4", Tokens: tokens, RateMultiplier: 1.0})
 	require.NoError(t, err)
 
 	// Input: 1M * 3e-6 = $3, Output: 1M * 15e-6 = $15
@@ -1551,10 +1561,10 @@ func TestCalculateCostWithServiceTier_PricingConfigUltrafastMultiplier(t *testin
 		OutputPrice:         testPtrFloat64(20e-6),
 	}
 	tokens := billingpricing.UsageTokens{InputTokens: 100, OutputTokens: 50}
-	standard, err := svc.CalculateCostInternal("claude-sonnet-4", tokens, 1, "", configPricing)
+	price, err := svc.GetModelPricingWithConfig("claude-sonnet-4", configPricing)
 	require.NoError(t, err)
-	ultrafast, err := svc.CalculateCostInternal("claude-sonnet-4", tokens, 1, "ultrafast", configPricing)
-	require.NoError(t, err)
+	standard := billingpricing.ComputeTokenBreakdownAt(price, tokens, 1, "", true, time.Now())
+	ultrafast := billingpricing.ComputeTokenBreakdownAt(price, tokens, 1, "ultrafast", true, time.Now())
 	// Allow float multiplication residue in these scaled component comparisons.
 	require.InDelta(t, standard.TotalCost*4, ultrafast.TotalCost, 1e-12)
 }
@@ -1567,10 +1577,10 @@ func TestCalculateCostWithServiceTier_OpenAIPriorityUsesPriorityPricing(t *testi
 	svc := newTestCalculator()
 	tokens := billingpricing.UsageTokens{InputTokens: 100, OutputTokens: 50, CacheReadTokens: 20}
 
-	baseCost, err := svc.CalculateCost("gpt-5.3-codex", tokens, 1.0)
+	baseCost, err := svc.CalculateCostUnified(billing.CostInput{Model: "gpt-5.3-codex", Tokens: tokens, RateMultiplier: 1.0})
 	require.NoError(t, err)
 
-	priorityCost, err := svc.CalculateCostWithServiceTier("gpt-5.3-codex", tokens, 1.0, "priority")
+	priorityCost, err := svc.CalculateCostUnified(billing.CostInput{Model: "gpt-5.3-codex", Tokens: tokens, RateMultiplier: 1.0, ServiceTier: "priority"})
 	require.NoError(t, err)
 
 	// Allow float multiplication residue in these scaled component comparisons.
@@ -1587,10 +1597,10 @@ func TestCalculateCostWithServiceTier_FlexUsesStandardPricing(t *testing.T) {
 	svc := newTestCalculator()
 	tokens := billingpricing.UsageTokens{InputTokens: 100, OutputTokens: 50, CacheCreationTokens: 40, CacheReadTokens: 20}
 
-	baseCost, err := svc.CalculateCost("gpt-5.4", tokens, 1.0)
+	baseCost, err := svc.CalculateCostUnified(billing.CostInput{Model: "gpt-5.4", Tokens: tokens, RateMultiplier: 1.0})
 	require.NoError(t, err)
 
-	flexCost, err := svc.CalculateCostWithServiceTier("gpt-5.4", tokens, 1.0, "flex")
+	flexCost, err := svc.CalculateCostUnified(billing.CostInput{Model: "gpt-5.4", Tokens: tokens, RateMultiplier: 1.0, ServiceTier: "flex"})
 	require.NoError(t, err)
 
 	require.InDelta(t, baseCost.InputCost, flexCost.InputCost, 1e-10)
@@ -1608,10 +1618,10 @@ func TestCalculateCostWithServiceTier_Gpt54MiniPriorityFallsBackToTierMultiplier
 	svc := newTestCalculator()
 	tokens := billingpricing.UsageTokens{InputTokens: 120, OutputTokens: 30, CacheCreationTokens: 12, CacheReadTokens: 8}
 
-	baseCost, err := svc.CalculateCost("gpt-5.4-mini", tokens, 1.0)
+	baseCost, err := svc.CalculateCostUnified(billing.CostInput{Model: "gpt-5.4-mini", Tokens: tokens, RateMultiplier: 1.0})
 	require.NoError(t, err)
 
-	priorityCost, err := svc.CalculateCostWithServiceTier("gpt-5.4-mini", tokens, 1.0, "priority")
+	priorityCost, err := svc.CalculateCostUnified(billing.CostInput{Model: "gpt-5.4-mini", Tokens: tokens, RateMultiplier: 1.0, ServiceTier: "priority"})
 	require.NoError(t, err)
 
 	// Allow float multiplication residue in these scaled component comparisons.
@@ -1629,10 +1639,10 @@ func TestCalculateCostWithServiceTier_Gpt54NanoFlexUsesStandardPricing(t *testin
 	svc := newTestCalculator()
 	tokens := billingpricing.UsageTokens{InputTokens: 100, OutputTokens: 50, CacheCreationTokens: 40, CacheReadTokens: 20}
 
-	baseCost, err := svc.CalculateCost("gpt-5.4-nano", tokens, 1.0)
+	baseCost, err := svc.CalculateCostUnified(billing.CostInput{Model: "gpt-5.4-nano", Tokens: tokens, RateMultiplier: 1.0})
 	require.NoError(t, err)
 
-	flexCost, err := svc.CalculateCostWithServiceTier("gpt-5.4-nano", tokens, 1.0, "flex")
+	flexCost, err := svc.CalculateCostUnified(billing.CostInput{Model: "gpt-5.4-nano", Tokens: tokens, RateMultiplier: 1.0, ServiceTier: "flex"})
 	require.NoError(t, err)
 
 	require.InDelta(t, baseCost.InputCost, flexCost.InputCost, 1e-10)
@@ -1650,10 +1660,10 @@ func TestCalculateCostWithServiceTier_PriorityFallsBackToTierMultiplierWithoutEx
 	svc := newTestCalculator()
 	tokens := billingpricing.UsageTokens{InputTokens: 120, OutputTokens: 30, CacheCreationTokens: 12, CacheReadTokens: 8}
 
-	baseCost, err := svc.CalculateCost("claude-sonnet-4", tokens, 1.0)
+	baseCost, err := svc.CalculateCostUnified(billing.CostInput{Model: "claude-sonnet-4", Tokens: tokens, RateMultiplier: 1.0})
 	require.NoError(t, err)
 
-	priorityCost, err := svc.CalculateCostWithServiceTier("claude-sonnet-4", tokens, 1.0, "priority")
+	priorityCost, err := svc.CalculateCostUnified(billing.CostInput{Model: "claude-sonnet-4", Tokens: tokens, RateMultiplier: 1.0, ServiceTier: "priority"})
 	require.NoError(t, err)
 
 	// Allow float multiplication residue in these scaled component comparisons.
@@ -1689,10 +1699,10 @@ func TestCalculateCostWithServiceTier_ClaudeOpus48FastUsesDoublePricing(t *testi
 	require.True(t, pricing.SupportsCacheBreakdown)
 	require.True(t, pricing.SupportsServiceTier)
 
-	baseCost, err := svc.CalculateCost("claude-opus-4-8", tokens, 1.0)
+	baseCost, err := svc.CalculateCostUnified(billing.CostInput{Model: "claude-opus-4-8", Tokens: tokens, RateMultiplier: 1.0})
 	require.NoError(t, err)
 
-	fastCost, err := svc.CalculateCostWithServiceTier("claude-opus-4-8", tokens, 1.0, "priority")
+	fastCost, err := svc.CalculateCostUnified(billing.CostInput{Model: "claude-opus-4-8", Tokens: tokens, RateMultiplier: 1.0, ServiceTier: "priority"})
 	require.NoError(t, err)
 
 	// The fixture's Claude Opus 4.8 Fast rates are twice its standard rates.
@@ -1775,10 +1785,10 @@ func TestCalculateCostWithServiceTier_MissingPriorityDoesNotInventMultiplier(t *
 	}))
 	tokens := billingpricing.UsageTokens{InputTokens: 100, OutputTokens: 50, CacheCreationTokens: 40, CacheReadTokens: 20}
 
-	baseCost, err := svc.CalculateCost("custom-no-priority", tokens, 1.0)
+	baseCost, err := svc.CalculateCostUnified(billing.CostInput{Model: "custom-no-priority", Tokens: tokens, RateMultiplier: 1.0})
 	require.NoError(t, err)
 
-	priorityCost, err := svc.CalculateCostWithServiceTier("custom-no-priority", tokens, 1.0, "priority")
+	priorityCost, err := svc.CalculateCostUnified(billing.CostInput{Model: "custom-no-priority", Tokens: tokens, RateMultiplier: 1.0, ServiceTier: "priority"})
 	require.NoError(t, err)
 
 	// Allow float multiplication residue in these scaled component comparisons.
@@ -1959,10 +1969,10 @@ func TestCalculateCostWithPricingConfigFastModeMultiplierUsesFinalStandardPrice(
 		CacheReadTokens:     40,
 	}
 
-	standard, err := svc.CalculateCostInternal("gpt-5.4", tokens, 1, "", configPricing)
+	price, err := svc.GetModelPricingWithConfig("gpt-5.4", configPricing)
 	require.NoError(t, err)
-	fast, err := svc.CalculateCostInternal("gpt-5.4", tokens, 1, "priority", configPricing)
-	require.NoError(t, err)
+	standard := billingpricing.ComputeTokenBreakdownAt(price, tokens, 1, "", true, time.Now())
+	fast := billingpricing.ComputeTokenBreakdownAt(price, tokens, 1, "priority", true, time.Now())
 
 	// The configured multiplier overrides catalog priority rates for text,
 	// image, and cache charges.
@@ -2161,8 +2171,6 @@ func TestGetModelPricingWithConfig_NilImageOutputPriceZerosAndMarksExplicit(t *t
 // pricing. Image cost must stay zero while the remaining text output uses its
 // ordinary rate.
 func TestComputeTokenBreakdown_ExplicitZeroImagePrice_NoFallback(t *testing.T) {
-	svc := newTestCalculator()
-
 	pricing := &billingpricing.ModelPricing{
 		InputPricePerToken:       3e-6,
 		OutputPricePerToken:      15e-6,
@@ -2174,7 +2182,7 @@ func TestComputeTokenBreakdown_ExplicitZeroImagePrice_NoFallback(t *testing.T) {
 		OutputTokens:      200,
 		ImageOutputTokens: 50,
 	}
-	bd := svc.ComputeTokenBreakdown(pricing, tokens, 1.0, "", false)
+	bd := billingpricing.ComputeTokenBreakdownAt(pricing, tokens, 1.0, "", false, time.Now())
 
 	// An explicit zero image-output rate prevents use of the text-output rate.
 	require.Equal(t, 0.0, bd.ImageOutputCost)
@@ -2188,8 +2196,6 @@ func TestComputeTokenBreakdown_ExplicitZeroImagePrice_NoFallback(t *testing.T) {
 // and image portions must use the text-output rate in their separately checked
 // components.
 func TestComputeTokenBreakdown_NonExplicitZeroImagePrice_FallsBackToOutput(t *testing.T) {
-	svc := newTestCalculator()
-
 	pricing := &billingpricing.ModelPricing{
 		InputPricePerToken:       3e-6,
 		OutputPricePerToken:      15e-6,
@@ -2201,7 +2207,7 @@ func TestComputeTokenBreakdown_NonExplicitZeroImagePrice_FallsBackToOutput(t *te
 		OutputTokens:      200,
 		ImageOutputTokens: 50,
 	}
-	bd := svc.ComputeTokenBreakdown(pricing, tokens, 1.0, "", false)
+	bd := billingpricing.ComputeTokenBreakdownAt(pricing, tokens, 1.0, "", false, time.Now())
 
 	// An unset image-output rate uses the text-output rate.
 	// Allow float residue in the selected media-unit charge comparisons.
@@ -2301,7 +2307,7 @@ func TestCalculateCostUnified_NilResolver_FallsBackToOldPath(t *testing.T) {
 	cost, err := svc.CalculateCostUnified(input)
 	require.NoError(t, err)
 
-	expected, err := svc.CalculateCostInternal("claude-sonnet-4", tokens, 1.0, "", nil)
+	expected, err := svc.CalculateCostUnified(billing.CostInput{Model: "claude-sonnet-4", Tokens: tokens, RateMultiplier: 1.0})
 	require.NoError(t, err)
 	// Allow float arithmetic residue in these calculated component amounts.
 	require.InDelta(t, expected.TotalCost, cost.TotalCost, 1e-10)

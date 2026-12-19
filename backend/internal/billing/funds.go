@@ -49,13 +49,6 @@ type Funds struct {
 // as supplied, and each operation forwards its caller context to storage.
 func NewFunds(store FundsStore) *Funds { return &Funds{store: store} }
 
-// Settle forwards request settlement to the configured store and returns
-// its result. The store owns validation, normalization, persistence, and
-// replay detection, including any changes it makes to the supplied command.
-func (f *Funds) Settle(ctx context.Context, cmd *UsageBillingCommand) (*UsageBillingApplyResult, error) {
-	return f.store.Apply(ctx, cmd)
-}
-
 // Reserve delegates task funding after checking the supplied task reference.
 // A nonnil command with empty Scope or ReserveRequestID fails before
 // storage; nil commands pass through for the adapter to interpret.

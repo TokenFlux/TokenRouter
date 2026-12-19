@@ -31,11 +31,6 @@ type GroupRateAdmin struct {
 		// rates.
 		InvalidateAuthCacheByGroupID(context.Context, int64)
 	} // group authentication snapshot invalidator
-	rateCacheInvalidator interface {
-		// InvalidateGroup supersedes cached user-group billing overrides for the
-		// specified group.
-		InvalidateGroup(int64)
-	} // optional gateway rate-resolver invalidator
 }
 
 // NewGroupRateAdmin binds an override repository and optional group
@@ -62,17 +57,9 @@ func (s *GroupRateAdmin) GetGroupRateMultipliers(ctx context.Context, groupID in
 	return s.userGroupRateRepo.GetByGroupID(ctx, groupID)
 }
 
-// SetRateCacheInvalidator attaches an optional rate-cache invalidator notified
-// after successful rate-multiplier writes.
-func (s *GroupRateAdmin) SetRateCacheInvalidator(invalidator interface{ InvalidateGroup(int64) }) {
-	if s != nil {
-		s.rateCacheInvalidator = invalidator
-	}
-}
-
 // ClearGroupRateMultipliers clears every billing rate multiplier for the group
-// while retaining RPM overrides, then notifies the optional authentication and
-// rate-cache invalidators. A nil repository makes the operation a no-op.
+// while retaining RPM overrides, then notifies the optional authentication
+// invalidator. A nil repository makes the operation a no-op.
 func (s *GroupRateAdmin) ClearGroupRateMultipliers(ctx context.Context, groupID int64) error {
 	if s.userGroupRateRepo == nil {
 		return nil
@@ -82,9 +69,6 @@ func (s *GroupRateAdmin) ClearGroupRateMultipliers(ctx context.Context, groupID 
 	}
 	if s.authCacheInvalidator != nil {
 		s.authCacheInvalidator.InvalidateAuthCacheByGroupID(ctx, groupID)
-	}
-	if s.rateCacheInvalidator != nil {
-		s.rateCacheInvalidator.InvalidateGroup(groupID)
 	}
 	return nil
 }
@@ -107,9 +91,6 @@ func (s *GroupRateAdmin) BatchSetGroupRateMultipliers(ctx context.Context, group
 	}
 	if s.authCacheInvalidator != nil {
 		s.authCacheInvalidator.InvalidateAuthCacheByGroupID(ctx, groupID)
-	}
-	if s.rateCacheInvalidator != nil {
-		s.rateCacheInvalidator.InvalidateGroup(groupID)
 	}
 	return nil
 }

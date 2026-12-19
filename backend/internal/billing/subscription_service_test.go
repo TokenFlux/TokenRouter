@@ -1614,7 +1614,7 @@ func TestDoWindowMaintenance_ExpiryTailMissingWindowDoesNotActivate(t *testing.T
 		MonthlyUsageUSD: 90,
 	}
 
-	svc.DoWindowMaintenance(sub)
+	require.NoError(t, svc.CheckAndActivateWindow(context.Background(), sub))
 
 	require.False(t, repo.activateCalled, "到期尾段不足完整月窗口时不应写入新的窗口起点")
 }
@@ -1636,7 +1636,7 @@ func TestDoWindowMaintenance_MissingDailyCardWindowStillActivates(t *testing.T) 
 		DailyLimitUSD: &dailyLimit,
 	}
 
-	svc.DoWindowMaintenance(sub)
+	require.NoError(t, svc.CheckAndActivateWindow(context.Background(), sub))
 
 	require.True(t, repo.activateCalled, "一次性日额度首次使用仍应激活窗口")
 	require.True(t, repo.lastActivation.Daily)

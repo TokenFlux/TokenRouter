@@ -118,15 +118,12 @@ func TestAdminService_ClearGroupRateMultipliers(t *testing.T) {
 	t.Run("clears rate multipliers only and invalidates caches", func(t *testing.T) {
 		repo := &userGroupRateRepoStubForGroupRate{}
 		authInv := &groupInvalidatorStub{}
-		rateInv := &groupInvalidatorStub{}
 		svc := billing.NewGroupRateAdmin(repo, authInv)
-		svc.SetRateCacheInvalidator(rateInv)
 
 		err := svc.ClearGroupRateMultipliers(context.Background(), 42)
 		require.NoError(t, err)
 		require.Equal(t, []int64{42}, repo.clearedRateGroupIDs)
 		require.Equal(t, []int64{42}, authInv.groups)
-		require.Equal(t, []int64{42}, rateInv.groups)
 	})
 
 	t.Run("returns nil when repo is nil", func(t *testing.T) {

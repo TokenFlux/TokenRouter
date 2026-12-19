@@ -2,9 +2,11 @@ package pricingcontract
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	billingpricing "github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	billingtestkit "github.com/TokenFlux/TokenRouter/internal/billing/testkit"
 )
@@ -48,19 +50,19 @@ func TestOpenAIFastBillingUsesExplicitCatalogRates(t *testing.T) {
 			CacheReadInputTokenCostPriority: 1e-6,
 		},
 	}
-	billing := billingtestkit.Calculator(newCatalogFixture(catalogFixture{pricingData: catalog}), nil)
+	calc := billingtestkit.Calculator(newCatalogFixture(catalogFixture{pricingData: catalog}), nil)
 	// One million tokens in each populated bucket turns the dollar-per-token
 	// fixture rates into readily distinguishable dollar totals for Standard
 	// and accelerated requests.
 	tokens := billingpricing.UsageTokens{InputTokens: 1_000_000, OutputTokens: 1_000_000}
 
 	standard := func(model string) *billingpricing.CostBreakdown {
-		cost, err := billing.CalculateCost(model, tokens, 1)
+		cost, err := calc.CalculateCostUnified(billing.CostInput{Model: model, Tokens: tokens, RateMultiplier: 1})
 		require.NoError(t, err)
 		return cost
 	}
 	fast := func(model, tier string) *billingpricing.CostBreakdown {
-		cost, err := billing.CalculateCostWithServiceTier(model, tokens, 1, tier)
+		cost, err := calc.CalculateCostUnified(billing.CostInput{Model: model, Tokens: tokens, RateMultiplier: 1, ServiceTier: tier})
 		require.NoError(t, err)
 		return cost
 	}
@@ -93,7 +95,7 @@ func TestOpenAIFastBillingUsesExplicitCatalogRates(t *testing.T) {
 		})
 		t.Run(tt.model+"/no_tier_unchanged", func(t *testing.T) {
 			base := standard(tt.model)
-			noTier, err := billing.CalculateCostWithServiceTier(tt.model, tokens, 1, "")
+			noTier, err := calc.CalculateCostUnified(billing.CostInput{Model: tt.model, Tokens: tokens, RateMultiplier: 1, ServiceTier: ""})
 			require.NoError(t, err)
 			// The USD bucket and total comparisons allow
 			// token-rate multiplication rounding.
@@ -101,7 +103,7 @@ func TestOpenAIFastBillingUsesExplicitCatalogRates(t *testing.T) {
 		})
 		t.Run(tt.model+"/default_equals_standard", func(t *testing.T) {
 			base := standard(tt.model)
-			defaultCost, err := billing.CalculateCostWithServiceTier(tt.model, tokens, 1, "default")
+			defaultCost, err := calc.CalculateCostUnified(billing.CostInput{Model: tt.model, Tokens: tokens, RateMultiplier: 1, ServiceTier: "default"})
 			require.NoError(t, err)
 			// The USD bucket and total comparisons allow
 			// token-rate multiplication rounding.
@@ -117,7 +119,6 @@ func TestOpenAIFastBillingUsesExplicitCatalogRates(t *testing.T) {
 // to a price record with explicit twofold priority rates. It checks that the
 // factor wins, then removing it restores the explicit rates.
 func TestOpenAIFastBilling_FastMultiplierOverridesCatalogRates(t *testing.T) {
-	svc := billingtestkit.Calculator(nil, map[string]*billingpricing.ModelPricing{})
 	t.Parallel()
 
 	catalog := &billingpricing.ModelPricing{
@@ -138,9 +139,9 @@ func TestOpenAIFastBilling_FastMultiplierOverridesCatalogRates(t *testing.T) {
 	pricing.FastMultiplier = &multiplier
 
 	tokens := billingpricing.UsageTokens{InputTokens: 1_000_000, OutputTokens: 1_000_000, CacheReadTokens: 1_000_000}
-	standard := svc.ComputeTokenBreakdown(pricing, tokens, 1, "", false)
-	fast := svc.ComputeTokenBreakdown(pricing, tokens, 1, "fast", false)
-	priority := svc.ComputeTokenBreakdown(pricing, tokens, 1, "priority", false)
+	standard := billingpricing.ComputeTokenBreakdownAt(pricing, tokens, 1, "", false, time.Now())
+	fast := billingpricing.ComputeTokenBreakdownAt(pricing, tokens, 1, "fast", false, time.Now())
+	priority := billingpricing.ComputeTokenBreakdownAt(pricing, tokens, 1, "priority", false, time.Now())
 
 	// The USD bucket and total comparisons allow
 	// token-rate multiplication rounding.
@@ -152,7 +153,7 @@ func TestOpenAIFastBilling_FastMultiplierOverridesCatalogRates(t *testing.T) {
 	// explicit priority pricing.
 	withoutOverride := *pricing
 	withoutOverride.FastMultiplier = nil
-	enforced := svc.ComputeTokenBreakdown(&withoutOverride, tokens, 1, "fast", false)
+	enforced := billingpricing.ComputeTokenBreakdownAt(&withoutOverride, tokens, 1, "fast", false, time.Now())
 	// The USD bucket and total comparisons allow
 	// token-rate multiplication rounding.
 	require.InDelta(t, standard.TotalCost*2, enforced.TotalCost, 1e-9,
@@ -173,7 +174,7 @@ func TestModelNameDoesNotCreateCommercialRules(t *testing.T) {
 		require.Nil(t, price.MaxReasoningEffortMultiplier)
 		require.Zero(t, price.CacheCreationPricePerToken)
 		for _, tier := range []string{"priority", "ultrafast"} {
-			cost := billingpricing.ComputeTokenBreakdown(price, billingpricing.UsageTokens{InputTokens: 100}, 1, tier, false)
+			cost := billingpricing.ComputeTokenBreakdownAt(price, billingpricing.UsageTokens{InputTokens: 100}, 1, tier, false, time.Now())
 			// The USD bucket and total comparisons allow
 			// token-rate multiplication rounding.
 			require.InDelta(t, 100e-6, cost.TotalCost, 1e-12)

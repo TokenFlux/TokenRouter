@@ -583,9 +583,10 @@ func TestUnknownServiceMetadataDoesNotInvalidatePrices(t *testing.T) {
 // configured mirror or local-only locations. Explicit model-type filtering
 // survives the endpoint switch without touching credential-bearing URLs.
 func TestNormalizeRemoteCatalogURL(t *testing.T) {
+	const defaultRemoteURL = "https://models.dev/experimental/v2.0/api.json"
 	for input, want := range map[string]string{
-		"https://models.dev/catalog.json?type=all": RemoteURL + "?type=all",
-		"https://models.dev/api.json?type=chat":    RemoteURL + "?type=chat",
+		"https://models.dev/catalog.json?type=all": defaultRemoteURL + "?type=all",
+		"https://models.dev/api.json?type=chat":    defaultRemoteURL + "?type=chat",
 		"https://mirror.example/catalog.json":      "https://mirror.example/catalog.json",
 		"":                                         "",
 	} {

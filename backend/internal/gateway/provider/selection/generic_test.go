@@ -915,12 +915,6 @@ func resetGatewayHotpathStatsForTest() {
 	billing.SharedWindowCostMetrics().BatchSQL.Store(0)
 	billing.SharedWindowCostMetrics().Fallback.Store(0)
 	billing.SharedWindowCostMetrics().Errors.Store(0)
-
-	billing.SharedGroupRateMetrics().Hit.Store(0)
-	billing.SharedGroupRateMetrics().Miss.Store(0)
-	billing.SharedGroupRateMetrics().Load.Store(0)
-	billing.SharedGroupRateMetrics().Shared.Store(0)
-	billing.SharedGroupRateMetrics().Fallback.Store(0)
 }
 
 // TestWithWindowCostPrefetch_BatchReadAndContextReuse supplies one cached

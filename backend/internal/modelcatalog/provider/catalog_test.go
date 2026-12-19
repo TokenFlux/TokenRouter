@@ -48,7 +48,6 @@ func TestPricingConcurrentReadAndReload(t *testing.T) {
 				if price == nil || price.OutputCostPerToken-price.InputCostPerToken != 1 {
 					inconsistent.Store(true)
 				}
-				_ = service.GetStatus()
 				_ = service.Snapshot()
 			}
 		})

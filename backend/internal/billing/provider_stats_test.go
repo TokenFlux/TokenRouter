@@ -2,6 +2,7 @@ package billing
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -34,9 +35,9 @@ func TestModelFileStatsCost_DistinguishesFreeCatalogFromUnpriced(t *testing.T) {
 		},
 	}, CalculatorOptions{})
 
-	require.Nil(t, freeCalc.ModelFileStatsCost("free-model", UsageTokens{}, "", ""))
+	require.Nil(t, freeCalc.modelFileStatsCostAtWithCatalogTime("free-model", UsageTokens{}, "", "", "", time.Time{}, true))
 
-	gotFree := freeCalc.ModelFileStatsCost("free-model", UsageTokens{InputTokens: 100}, "", "")
+	gotFree := freeCalc.modelFileStatsCostAtWithCatalogTime("free-model", UsageTokens{InputTokens: 100}, "", "", "", time.Time{}, true)
 	require.NotNil(t, gotFree)
 	require.Zero(t, *gotFree)
 
@@ -45,5 +46,5 @@ func TestModelFileStatsCost_DistinguishesFreeCatalogFromUnpriced(t *testing.T) {
 			Source: string(pricing.PricingSourceUnpriced),
 		},
 	}, CalculatorOptions{})
-	require.Nil(t, unpricedCalc.ModelFileStatsCost("unpriced-model", UsageTokens{InputTokens: 100}, "", ""))
+	require.Nil(t, unpricedCalc.modelFileStatsCostAtWithCatalogTime("unpriced-model", UsageTokens{InputTokens: 100}, "", "", "", time.Time{}, true))
 }

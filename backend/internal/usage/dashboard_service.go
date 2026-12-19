@@ -245,16 +245,6 @@ func (s *DashboardService) GetPublicDashboardStats(ctx context.Context) (*Dashbo
 	return stats, nil
 }
 
-// GetUsageTrendWithFilters queries the repository for the selected usage
-// trend and wraps failures.
-func (s *DashboardService) GetUsageTrendWithFilters(ctx context.Context, startTime, endTime time.Time, granularity string, userID, apiKeyID, providerID, groupID int64, model string, requestType *int16, stream *bool, billingType *int8) ([]TrendDataPoint, error) {
-	trend, err := s.usageRepo.GetUsageTrendWithFilters(ctx, startTime, endTime, granularity, userID, apiKeyID, providerID, groupID, model, requestType, stream, billingType)
-	if err != nil {
-		return nil, fmt.Errorf("get usage trend with filters: %w", err)
-	}
-	return trend, nil
-}
-
 // GetUsageTrendWithUsageFilters queries the repository for trend buckets using
 // the complete unified usage filter set and wraps failures.
 func (s *DashboardService) GetUsageTrendWithUsageFilters(ctx context.Context, startTime, endTime time.Time, granularity string, filters UsageLogFilters) ([]TrendDataPoint, error) {
@@ -265,32 +255,6 @@ func (s *DashboardService) GetUsageTrendWithUsageFilters(ctx context.Context, st
 	return trend, nil
 }
 
-// GetModelStatsWithFilters queries the repository for the selected model
-// grouping and wraps failures.
-func (s *DashboardService) GetModelStatsWithFilters(ctx context.Context, startTime, endTime time.Time, userID, apiKeyID, providerID, groupID int64, requestType *int16, stream *bool, billingType *int8) ([]ModelStat, error) {
-	stats, err := s.usageRepo.GetModelStatsWithFilters(ctx, startTime, endTime, userID, apiKeyID, providerID, groupID, requestType, stream, billingType)
-	if err != nil {
-		return nil, fmt.Errorf("get model stats with filters: %w", err)
-	}
-	return stats, nil
-}
-
-// GetModelStatsWithFiltersBySource normalizes modelSource and queries model
-// grouping under the base scalar selectors. Requested-model queries delegate to
-// GetModelStatsWithFilters, while other normalized dimensions call source-aware
-// storage directly.
-func (s *DashboardService) GetModelStatsWithFiltersBySource(ctx context.Context, startTime, endTime time.Time, userID, apiKeyID, providerID, groupID int64, requestType *int16, stream *bool, billingType *int8, modelSource string) ([]ModelStat, error) {
-	normalizedSource := NormalizeModelSource(modelSource)
-	if normalizedSource == ModelSourceRequested {
-		return s.GetModelStatsWithFilters(ctx, startTime, endTime, userID, apiKeyID, providerID, groupID, requestType, stream, billingType)
-	}
-	stats, err := s.usageRepo.GetModelStatsWithFiltersBySource(ctx, startTime, endTime, userID, apiKeyID, providerID, groupID, requestType, stream, billingType, normalizedSource)
-	if err != nil {
-		return nil, fmt.Errorf("get model stats with filters by source: %w", err)
-	}
-	return stats, nil
-}
-
 // GetModelStatsWithUsageFiltersBySource normalizes modelSource and queries
 // model grouping under the complete unified selector set, wrapping repository
 // failures. Unrecognized model sources default to requested-model grouping
@@ -299,16 +263,6 @@ func (s *DashboardService) GetModelStatsWithUsageFiltersBySource(ctx context.Con
 	stats, err := s.usageRepo.GetModelStatsWithUsageFiltersBySource(ctx, startTime, endTime, filters, NormalizeModelSource(modelSource))
 	if err != nil {
 		return nil, fmt.Errorf("get model stats with usage filters: %w", err)
-	}
-	return stats, nil
-}
-
-// GetGroupStatsWithFilters queries the repository for the selected group
-// grouping and wraps failures.
-func (s *DashboardService) GetGroupStatsWithFilters(ctx context.Context, startTime, endTime time.Time, userID, apiKeyID, providerID, groupID int64, requestType *int16, stream *bool, billingType *int8) ([]GroupStat, error) {
-	stats, err := s.usageRepo.GetGroupStatsWithFilters(ctx, startTime, endTime, userID, apiKeyID, providerID, groupID, requestType, stream, billingType)
-	if err != nil {
-		return nil, fmt.Errorf("get group stats with filters: %w", err)
 	}
 	return stats, nil
 }

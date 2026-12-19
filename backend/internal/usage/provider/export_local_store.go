@@ -38,7 +38,6 @@ const (
 // LocalExportStore implements usage.UsageExportArtifactStore over an os.Root
 // directory handle that blocks path traversal and escaping symlinks.
 type LocalExportStore struct {
-	dir  string           // cleaned filesystem path of the export root directory
 	root *os.Root         // confined OS directory handle
 	now  func() time.Time // clock function for deterministic stale-part testing
 }
@@ -78,18 +77,9 @@ func NewLocalExportStore(dir string) (*LocalExportStore, error) {
 		}
 	}
 	return &LocalExportStore{
-		dir:  cleaned,
 		root: root,
 		now:  time.Now,
 	}, nil
-}
-
-// Dir returns the cleaned filesystem path of the confined export root directory.
-func (s *LocalExportStore) Dir() string {
-	if s == nil {
-		return ""
-	}
-	return s.dir
 }
 
 // Close releases the underlying os.Root file descriptor.

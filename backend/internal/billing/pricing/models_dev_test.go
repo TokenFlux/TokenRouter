@@ -3,6 +3,7 @@ package pricing
 import (
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -23,20 +24,20 @@ func TestModelsDevContextPricesAndCacheTTL(t *testing.T) {
 		input int     // queried input-token count
 		price float64 // USD per million input tokens
 	}{{100, 3}, {101, 6}, {200, 6}, {201, 9}} {
-		cost := ComputeTokenBreakdown(base, UsageTokens{InputTokens: tc.input}, 1, "", true)
+		cost := ComputeTokenBreakdownAt(base, UsageTokens{InputTokens: tc.input}, 1, "", true, time.Now())
 		// Catalog million-token quotes become per-token floats and scaled intervals;
 		// allow conversion rounding in the cost and quote comparisons.
 		require.InDelta(t, float64(tc.input)*tc.price/1e6, cost.TotalCost, 1e-12)
 	}
-	cache := ComputeTokenBreakdown(base, UsageTokens{CacheCreationTokens: 30, CacheCreation5mTokens: 10, CacheCreation1hTokens: 20}, 1, "", true)
+	cache := ComputeTokenBreakdownAt(base, UsageTokens{CacheCreationTokens: 30, CacheCreation5mTokens: 10, CacheCreation1hTokens: 20}, 1, "", true, time.Now())
 	require.InDelta(t, 30*3.75/1e6, cache.TotalCost, 1e-12)
-	intervals := LongContextDisplayPricingIntervals(base, 2)
+	intervals := longContextDisplayPricingIntervalsAt(base, 2, time.Now())
 	require.Len(t, intervals, 3)
 	require.InDelta(t, 12e-6, intervals[1].InputPricePerToken, 1e-12)
 	require.Equal(t, 0.0, intervals[1].CacheReadPricePerToken)
 	require.Nil(t, WithoutLongContextDisplayPricing(base).ContextPrices)
 	paid := MultiplyModelPricing(base, 2)
-	require.InDelta(t, 101*12e-6, ComputeTokenBreakdown(paid, UsageTokens{InputTokens: 101}, 1, "", true).TotalCost, 1e-12)
+	require.InDelta(t, 101*12e-6, ComputeTokenBreakdownAt(paid, UsageTokens{InputTokens: 101}, 1, "", true, time.Now()).TotalCost, 1e-12)
 }
 
 // TestModelsDevExplicitFreeFastAndCacheTTL converts paid priority cache writes
@@ -50,16 +51,16 @@ func TestModelsDevExplicitFreeFastAndCacheTTL(t *testing.T) {
 	claude, err := ResolveModelPricing("claude-test", entries["claude-test"])
 	require.NoError(t, err)
 	usage := UsageTokens{CacheCreationTokens: 30, CacheCreation5mTokens: 10, CacheCreation1hTokens: 20}
-	cost := ComputeTokenBreakdown(claude, usage, 1, "priority", true)
+	cost := ComputeTokenBreakdownAt(claude, usage, 1, "priority", true, time.Now())
 	// The priority cache amount is converted from a million-token quote; allow
 	// binary rounding when comparing its USD cost.
 	require.InDelta(t, 30*7.5/1e6, cost.TotalCost, 1e-12)
-	fast, ok := FastModeDisplayPricing(claude)
+	fast, ok := selectFastModeDisplayPricing(claude, time.Now())
 	require.True(t, ok)
 	require.Zero(t, fast.CacheCreation1hPrice)
 	gpt, err := ResolveModelPricing("gpt-5.5", entries["gpt-5.5"])
 	require.NoError(t, err)
-	require.Zero(t, ComputeTokenBreakdown(gpt, UsageTokens{InputTokens: 10, OutputTokens: 10}, 1, "priority", true).TotalCost)
+	require.Zero(t, ComputeTokenBreakdownAt(gpt, UsageTokens{InputTokens: 10, OutputTokens: 10}, 1, "priority", true, time.Now()).TotalCost)
 }
 
 // TestModelsDevExplicitZeroOneHourCachePrice parses a positive short-TTL rate
@@ -71,7 +72,7 @@ func TestModelsDevExplicitZeroOneHourCachePrice(t *testing.T) {
 	base, err := ResolveModelPricing("claude-test", entries["claude-test"])
 	require.NoError(t, err)
 	require.True(t, base.SupportsCacheBreakdown)
-	require.Zero(t, ComputeTokenBreakdown(base, UsageTokens{CacheCreationTokens: 10, CacheCreation1hTokens: 10}, 1, "", true).TotalCost)
+	require.Zero(t, ComputeTokenBreakdownAt(base, UsageTokens{CacheCreationTokens: 10, CacheCreation1hTokens: 10}, 1, "", true, time.Now()).TotalCost)
 }
 
 // TestModelsDevZeroCacheWriteDoesNotUseModelFallback parses an explicitly free
@@ -82,7 +83,7 @@ func TestModelsDevZeroCacheWriteDoesNotUseModelFallback(t *testing.T) {
 	require.NoError(t, err)
 	base, err := ResolveModelPricing("gpt-5.6-sol", entries["gpt-5.6-sol"])
 	require.NoError(t, err)
-	require.Zero(t, ComputeTokenBreakdown(base, UsageTokens{CacheCreationTokens: 10}, 1, "", true).TotalCost)
+	require.Zero(t, ComputeTokenBreakdownAt(base, UsageTokens{CacheCreationTokens: 10}, 1, "", true, time.Now()).TotalCost)
 }
 
 // TestModelsDevImageOutputScope converts original Google image, research, text,

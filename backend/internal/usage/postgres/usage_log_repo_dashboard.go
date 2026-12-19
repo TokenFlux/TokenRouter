@@ -29,16 +29,6 @@ import (
 // administrator today spans use twenty-four elapsed hours and recent rates use
 // separate system-clock windows.
 
-// UserStats contains raw actor request, token, and actual-charge totals.
-type UserStats struct {
-	TotalRequests   int64   `json:"total_requests"`    // matching retained request count
-	TotalTokens     int64   `json:"total_tokens"`      // input output and cache tokens
-	TotalCost       float64 `json:"total_cost"`        // actual user charges in USD
-	InputTokens     int64   `json:"input_tokens"`      // recorded input token count
-	OutputTokens    int64   `json:"output_tokens"`     // recorded output token count
-	CacheReadTokens int64   `json:"cache_read_tokens"` // recorded cache-read token count
-}
-
 // DashboardStats combines administrator entity, usage, activity, and recent-rate
 // metrics.
 type DashboardStats = usage.DashboardStats
@@ -76,41 +66,6 @@ func (r *Store) getPerformanceStats(ctx context.Context, userID int64, includeOw
 	// Convert five-minute counts to integer per-minute averages, truncating
 	// fractions.
 	return requestCount / 5, tokenCount / 5, nil
-}
-
-// GetUserStats returns raw actor totals for the supplied half-open range.
-// TotalCost contains actual user charges, while TotalTokens includes
-// creation/read-cache tokens; the caller authorizes the actor before exposing
-// its summary.
-func (r *Store) GetUserStats(ctx context.Context, userID int64, startTime, endTime time.Time) (*UserStats, error) {
-	query := `
-		SELECT
-			COUNT(*) as total_requests,
-			COALESCE(SUM(input_tokens + output_tokens + cache_creation_tokens + cache_read_tokens), 0) as total_tokens,
-			COALESCE(SUM(actual_cost), 0) as total_cost,
-			COALESCE(SUM(input_tokens), 0) as input_tokens,
-			COALESCE(SUM(output_tokens), 0) as output_tokens,
-			COALESCE(SUM(cache_read_tokens), 0) as cache_read_tokens
-		FROM usage_logs
-		WHERE user_id = $1 AND created_at >= $2 AND created_at < $3
-	`
-
-	stats := &UserStats{}
-	if err := scanSingleRow(
-		ctx,
-		r.sql,
-		query,
-		[]any{userID, startTime, endTime},
-		&stats.TotalRequests,
-		&stats.TotalTokens,
-		&stats.TotalCost,
-		&stats.InputTokens,
-		&stats.OutputTokens,
-		&stats.CacheReadTokens,
-	); err != nil {
-		return nil, err
-	}
-	return stats, nil
 }
 
 // runDashboardQueries executes independent callbacks using the store's

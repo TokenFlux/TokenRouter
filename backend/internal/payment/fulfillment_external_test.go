@@ -379,175 +379,6 @@ func TestParseLegacyPaymentOrderID(t *testing.T) {
 	}
 }
 
-// TestResolveRedeemAction_CodeNotFound supplies no code and no lookup error to
-// model an absent prior grant. It expects the creation decision from the
-// classifier before any redemption is performed.
-func TestResolveRedeemAction_CodeNotFound(t *testing.T) {
-	t.Parallel()
-	action := payment.ResolveRedeemAction(nil, nil)
-	assert.Equal(t, payment.RedeemActionCreate, action, "nil code with nil error should create")
-}
-
-// TestResolveRedeemAction_LookupError supplies a database lookup error with no
-// code. It expects the creation decision, documenting that this classifier
-// treats the lookup failure as requiring a create attempt.
-func TestResolveRedeemAction_LookupError(t *testing.T) {
-	t.Parallel()
-	action := payment.ResolveRedeemAction(nil, errors.New("db connection lost"))
-	assert.Equal(t, payment.RedeemActionCreate, action, "lookup error should fall back to create")
-}
-
-// TestResolveRedeemAction_LookupErrorWithNonNilCode supplies an unused code
-// together with a lookup error. It expects creation because the error takes
-// precedence over the simultaneously returned code observation.
-func TestResolveRedeemAction_LookupErrorWithNonNilCode(t *testing.T) {
-	t.Parallel()
-	// Supply both a code and an error to expose precedence; returning a code
-	// alongside failure still selects another creation attempt.
-	code := &billing.RedeemCode{Status: billing.StatusUnused}
-	action := payment.ResolveRedeemAction(code, errors.New("partial error"))
-	assert.Equal(t, payment.RedeemActionCreate, action, "non-nil error should always result in create regardless of code")
-}
-
-// TestResolveRedeemAction_CodeExistsAndUsed supplies a used balance code with
-// its sole redemption consumed. It expects completion skipping from the action
-// classifier based on this prior-use fixture.
-func TestResolveRedeemAction_CodeExistsAndUsed(t *testing.T) {
-	t.Parallel()
-	code := &billing.RedeemCode{
-		Code:      "test-code-123",
-		Status:    billing.StatusUsed,
-		Type:      billing.RedeemTypeBalance,
-		Value:     10.0,
-		MaxUses:   1,
-		UsedCount: 1,
-	}
-	action := payment.ResolveRedeemAction(code, nil)
-	assert.Equal(t, payment.RedeemActionSkipCompleted, action, "used code should skip to completed")
-}
-
-// TestResolveRedeemAction_CodeExistsAndUnused supplies an existing unused
-// balance code after a successful lookup. It expects redemption of that code
-// as the next action, bypassing another creation decision.
-func TestResolveRedeemAction_CodeExistsAndUnused(t *testing.T) {
-	t.Parallel()
-	code := &billing.RedeemCode{
-		Code:   "test-code-456",
-		Status: billing.StatusUnused,
-		Type:   billing.RedeemTypeBalance,
-		Value:  25.0,
-	}
-	action := payment.ResolveRedeemAction(code, nil)
-	assert.Equal(t, payment.RedeemActionRedeem, action, "unused code should skip creation and proceed to redeem")
-}
-
-// TestResolveRedeemAction_CodeExistsWithExpiredStatus supplies an existing
-// expired code to the action selector. It still expects redemption selection,
-// leaving actual status rejection to the later redemption implementation.
-func TestResolveRedeemAction_CodeExistsWithExpiredStatus(t *testing.T) {
-	t.Parallel()
-	// Use expired status as a non-used code observation; the action selector
-	// delegates actual status acceptance to the redemption rules.
-	code := &billing.RedeemCode{
-		Code:   "expired-code",
-		Status: billing.StatusExpired,
-	}
-	action := payment.ResolveRedeemAction(code, nil)
-	assert.Equal(t, payment.RedeemActionRedeem, action, "expired-status code is not IsUsed(), should redeem")
-}
-
-// TestResolveRedeemAction_Table compares absent, used and unused codes with
-// successful or failed lookups. Each immutable parallel case asserts the
-// action, including error precedence over an otherwise used code.
-func TestResolveRedeemAction_Table(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		// name identifies each case, while code and err jointly supply the lookup
-		// observation; expected records the next action selected from their
-		// combination.
-		name string              // named redemption action case
-		code *billing.RedeemCode // supplied prior code observation
-		// err takes precedence over a returned code whenever nonnil, including a
-		// code whose status would otherwise skip completion.
-		err      error                // supplied code lookup error
-		expected payment.RedeemAction // expected next redemption action
-	}{
-		{
-			name:     "nil code, nil error — first run",
-			code:     nil,
-			err:      nil,
-			expected: payment.RedeemActionCreate,
-		},
-		{
-			name:     "nil code, lookup error — treat as not found",
-			code:     nil,
-			err:      billing.ErrRedeemCodeNotFound,
-			expected: payment.RedeemActionCreate,
-		},
-		{
-			name:     "nil code, generic DB error — treat as not found",
-			code:     nil,
-			err:      errors.New("connection refused"),
-			expected: payment.RedeemActionCreate,
-		},
-		{
-			name:     "code exists, used — previous run completed redeem",
-			code:     &billing.RedeemCode{Status: billing.StatusUsed, MaxUses: 1, UsedCount: 1},
-			err:      nil,
-			expected: payment.RedeemActionSkipCompleted,
-		},
-		{
-			name:     "code exists, unused — previous run created code but crashed before redeem",
-			code:     &billing.RedeemCode{Status: billing.StatusUnused},
-			err:      nil,
-			expected: payment.RedeemActionRedeem,
-		},
-		{
-			name:     "code exists but error also set — error takes precedence",
-			code:     &billing.RedeemCode{Status: billing.StatusUsed, MaxUses: 1, UsedCount: 1},
-			err:      errors.New("unexpected"),
-			expected: payment.RedeemActionCreate,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			got := payment.ResolveRedeemAction(tt.code, tt.err)
-			assert.Equal(t, tt.expected, got)
-		})
-	}
-}
-
-// TestRedeemAction_DistinctValues compares all three action constants pairwise
-// to protect their separate observable values. A caller can distinguish
-// creation, redemption and completion skipping in the asserted enumeration.
-func TestRedeemAction_DistinctValues(t *testing.T) {
-	t.Parallel()
-	assert.NotEqual(t, payment.RedeemActionCreate, payment.RedeemActionRedeem)
-	assert.NotEqual(t, payment.RedeemActionCreate, payment.RedeemActionSkipCompleted)
-	assert.NotEqual(t, payment.RedeemActionRedeem, payment.RedeemActionSkipCompleted)
-}
-
-// TestResolveRedeemAction_IsUsedCanUseConsistency supplies fully consumed used
-// and available unused codes. It checks IsUsed and CanUse alongside the
-// selected skip or redeem actions for those two fixture states.
-func TestResolveRedeemAction_IsUsedCanUseConsistency(t *testing.T) {
-	t.Parallel()
-
-	usedCode := &billing.RedeemCode{Status: billing.StatusUsed, MaxUses: 1, UsedCount: 1}
-	unusedCode := &billing.RedeemCode{Status: billing.StatusUnused, MaxUses: 1}
-
-	assert.True(t, usedCode.IsUsed())
-	assert.False(t, usedCode.CanUse())
-	assert.Equal(t, payment.RedeemActionSkipCompleted, payment.ResolveRedeemAction(usedCode, nil))
-
-	assert.False(t, unusedCode.IsUsed())
-	assert.True(t, unusedCode.CanUse())
-	assert.Equal(t, payment.RedeemActionRedeem, payment.ResolveRedeemAction(unusedCode, nil))
-}
-
 // TestExpectedNotificationProviderKeyPrefersOrderInstanceProvider registers
 // official Alipay but supplies an EasyPay instance binding for the order. It
 // expects that binding to determine callback provider identity for the visible
@@ -556,10 +387,10 @@ func TestExpectedNotificationProviderKeyPrefersOrderInstanceProvider(t *testing.
 	t.Parallel()
 
 	registry := payment.NewRegistry()
-	registry.Register(paymenttestkit.StaticProvider{
+	registry.Replace([]payment.Provider{paymenttestkit.StaticProvider{
 		Key:   payment.TypeAlipay,
 		Types: []payment.PaymentType{payment.TypeAlipay},
-	})
+	}})
 
 	assert.Equal(t,
 		payment.TypeEasyPay,
@@ -575,10 +406,10 @@ func TestExpectedNotificationProviderKeyUsesRegistryMappingForLegacyOrders(t *te
 	t.Parallel()
 
 	registry := payment.NewRegistry()
-	registry.Register(paymenttestkit.StaticProvider{
+	registry.Replace([]payment.Provider{paymenttestkit.StaticProvider{
 		Key:   payment.TypeEasyPay,
 		Types: []payment.PaymentType{payment.TypeAlipay},
-	})
+	}})
 
 	assert.Equal(t,
 		payment.TypeEasyPay,
@@ -606,10 +437,10 @@ func TestExpectedNotificationProviderKeyPrefersOrderSnapshotProviderKey(t *testi
 	t.Parallel()
 
 	registry := payment.NewRegistry()
-	registry.Register(paymenttestkit.StaticProvider{
+	registry.Replace([]payment.Provider{paymenttestkit.StaticProvider{
 		Key:   payment.TypeAlipay,
 		Types: []payment.PaymentType{payment.TypeAlipay},
-	})
+	}})
 
 	assert.Equal(t,
 		payment.TypeEasyPay,

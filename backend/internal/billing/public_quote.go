@@ -55,18 +55,6 @@ func (r *PriceResolver) PublicQuote(ctx context.Context, input PublicQuoteInput)
 	return r.calculator.DisplayPricingWithResolvedMultipliers(input.Model, input.RateMultiplier, resolved)
 }
 
-// GroupPublicQuoter prepares a reusable quoting closure for one group that
-// reuses BillingSettings while the underlying pricing snapshot stays unchanged
-// and atomically refreshes both BillingSettings and model cards together when
-// a newer pricing snapshot is published mid-listing. Unversioned custom price
-// sources delegate each call to PublicQuote so mutable settings never freeze.
-func (r *PriceResolver) GroupPublicQuoter(
-	ctx context.Context,
-	groupID int64,
-) func(context.Context, PublicQuoteInput) ModelDisplayPricing {
-	return r.NewGroupPublicQuoteSession(ctx, groupID).QuoteModel
-}
-
 // NewGroupPublicQuoteSession captures one group's BillingSettings snapshot so
 // both model cards and standalone DeepSeek tool cards quote against the same
 // pricing revision without repeating per-tool settings reads.

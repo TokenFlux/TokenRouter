@@ -109,13 +109,17 @@ func TestRedeemConcurrencyUsesOuterEntTransaction(t *testing.T) {
 	user, err := tx.Client().User.Create().SetEmail("test-concurrency-" + uuid.NewString() + "@example.com").
 		SetPasswordHash("hash").SetConcurrency(3).SetBalance(10).Save(ctx)
 	require.NoError(t, err)
-	participant := billingpostgres.RedeemInTx(tx, identitypostgres.NewConcurrencyStore(tx.Client()))
-	require.NoError(t, participant.ApplyConcurrency(ctx, user.ID, 7))
+	txCtx := dbent.NewTxContext(ctx, tx)
+	mutations := billingpostgres.NewRedeemMutations(tx.Client(), billingpostgres.RedeemWriters{
+		Balances:    billingpostgres.BalanceInTx(tx),
+		Concurrency: identitypostgres.NewConcurrencyStore(tx.Client()),
+	})
+	require.NoError(t, mutations.ApplyConcurrency(txCtx, user.ID, 7))
 	inside, err := tx.Client().User.Get(ctx, user.ID)
 	require.NoError(t, err)
 	require.Equal(t, 10, inside.Concurrency)
 	require.Equal(t, 10.0, inside.Balance)
-	require.NoError(t, participant.ApplyConcurrency(ctx, user.ID, -12))
+	require.NoError(t, mutations.ApplyConcurrency(txCtx, user.ID, -12))
 	inside, err = tx.Client().User.Get(ctx, user.ID)
 	require.NoError(t, err)
 	require.Zero(t, inside.Concurrency, "负数兑换保持下限为零")

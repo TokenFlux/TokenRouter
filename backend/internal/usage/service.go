@@ -50,33 +50,6 @@ func (s *UsageService) GetByID(ctx context.Context, id int64) (*UsageLog, error)
 	return log, nil
 }
 
-// ListByUser returns a page of records for the supplied acting user.
-func (s *UsageService) ListByUser(ctx context.Context, userID int64, params pagination.PaginationParams) ([]UsageLog, *pagination.PaginationResult, error) {
-	logs, pagination, err := s.usageRepo.ListByUser(ctx, userID, params)
-	if err != nil {
-		return nil, nil, fmt.Errorf("list usage logs: %w", err)
-	}
-	return logs, pagination, nil
-}
-
-// ListByAPIKey returns a page of records for the supplied API key.
-func (s *UsageService) ListByAPIKey(ctx context.Context, apiKeyID int64, params pagination.PaginationParams) ([]UsageLog, *pagination.PaginationResult, error) {
-	logs, pagination, err := s.usageRepo.ListByAPIKey(ctx, apiKeyID, params)
-	if err != nil {
-		return nil, nil, fmt.Errorf("list usage logs: %w", err)
-	}
-	return logs, pagination, nil
-}
-
-// ListByProvider returns a page of records for the supplied execution provider.
-func (s *UsageService) ListByProvider(ctx context.Context, providerID int64, params pagination.PaginationParams) ([]UsageLog, *pagination.PaginationResult, error) {
-	logs, pagination, err := s.usageRepo.ListByProvider(ctx, providerID, params)
-	if err != nil {
-		return nil, nil, fmt.Errorf("list usage logs: %w", err)
-	}
-	return logs, pagination, nil
-}
-
 // GetUsageRanking returns public billing-user ranks and totals for a half-open
 // range. PostgreSQL defaults nonpositive limits to twenty and unrecognized sort
 // metrics to total tokens; the HTTP caller applies configured field visibility
@@ -124,17 +97,6 @@ func (s *UsageService) GetAPIKeyDashboardStats(ctx context.Context, apiKeyID int
 	return stats, nil
 }
 
-// GetUserUsageTrendByUserID returns bucketed usage for the user and their
-// currently owned team over a half-open range. PostgreSQL uses daily formatting
-// for unsupported granularity values, while ownership is resolved at query time.
-func (s *UsageService) GetUserUsageTrendByUserID(ctx context.Context, userID int64, startTime, endTime time.Time, granularity string) ([]TrendDataPoint, error) {
-	trend, err := s.usageRepo.GetUserUsageTrendByUserID(ctx, userID, startTime, endTime, granularity)
-	if err != nil {
-		return nil, fmt.Errorf("get user usage trend: %w", err)
-	}
-	return trend, nil
-}
-
 // GetUsageTrendWithFilters returns trend buckets over a half-open range using
 // the unified usage filter object. Unknown granularities use daily formatting
 // in PostgreSQL; UsageLogRepository documents its legacy request-ID path.
@@ -144,17 +106,6 @@ func (s *UsageService) GetUsageTrendWithFilters(ctx context.Context, startTime, 
 		return nil, fmt.Errorf("get usage trend with filters: %w", err)
 	}
 	return trend, nil
-}
-
-// GetUserModelStats returns request-model totals for the user and their
-// currently owned team over a half-open range. PostgreSQL reads the current
-// ownership relation while keeping owner rows in one scope branch.
-func (s *UsageService) GetUserModelStats(ctx context.Context, userID int64, startTime, endTime time.Time) ([]ModelStat, error) {
-	stats, err := s.usageRepo.GetUserModelStats(ctx, userID, startTime, endTime)
-	if err != nil {
-		return nil, fmt.Errorf("get user model stats: %w", err)
-	}
-	return stats, nil
 }
 
 // GetModelStatsWithFiltersBySource normalizes modelSource and returns totals
@@ -255,18 +206,6 @@ func (s *UsageService) ListWithFilters(ctx context.Context, params pagination.Pa
 		return nil, nil, fmt.Errorf("list usage logs with filters: %w", err)
 	}
 	return logs, result, nil
-}
-
-// GetGlobalStats returns recorded totals over the supplied global half-open
-// range. PostgreSQL excludes missing durations from the average and returns
-// zero-valued statistics when no record matches, while user charges remain
-// separate from standard recorded costs.
-func (s *UsageService) GetGlobalStats(ctx context.Context, startTime, endTime time.Time) (*UsageStats, error) {
-	stats, err := s.usageRepo.GetGlobalStats(ctx, startTime, endTime)
-	if err != nil {
-		return nil, fmt.Errorf("get global usage stats: %w", err)
-	}
-	return stats, nil
 }
 
 // GetStatsWithFilters returns matching recorded totals and selected endpoint

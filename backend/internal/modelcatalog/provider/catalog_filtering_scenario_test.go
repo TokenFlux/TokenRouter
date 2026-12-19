@@ -141,7 +141,7 @@ func assertCatalogResponse(t *testing.T, w http.ResponseWriter, r *http.Request,
 func TestOfflineCatalogPrefersOrdinaryAPIPrice(t *testing.T) {
 	service := newOfflinePricingFixture(t)
 	t.Cleanup(service.Stop)
-	for _, reader := range []*Service{service, service.ReadOnlySnapshot()} {
+	for _, reader := range []*Service{service, readOnlySnapshot(service)} {
 		price := reader.GetModelPricing("glm-5-turbo")
 		require.NotNil(t, price)
 		_, err := pricing.ResolveModelPricing("glm-5-turbo", price)
@@ -165,7 +165,7 @@ func TestOfflineCatalogPrefersOrdinaryAPIPrice(t *testing.T) {
 func TestOfflineCatalogKeepsQualifiedPublicIdentity(t *testing.T) {
 	service := newOfflinePricingFixture(t)
 	t.Cleanup(service.Stop)
-	for _, reader := range []*Service{service, service.ReadOnlySnapshot()} {
+	for _, reader := range []*Service{service, readOnlySnapshot(service)} {
 		model := "xai/grok-4.1-fast-reasoning"
 		require.Equal(t, "xai", reader.ModelEntry(model).Provider)
 		require.Equal(t, 2000000, *reader.ModelAttributes(model).Context)

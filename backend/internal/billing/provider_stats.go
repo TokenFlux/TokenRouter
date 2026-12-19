@@ -200,15 +200,6 @@ func (r *PriceResolver) ResolveProviderStatsWithMode(ctx context.Context, input 
 	return cost, purepricing.BillingModeToken
 }
 
-// ModelFileStatsCost calculates catalog token cost at unit user rate using
-// normalized service tier and the supplied final effort. Its calculation uses
-// direct catalog token rates regardless of operation counts. Errors, absent
-// usage, and unpriced or negative results return nil, while explicitly free
-// catalog models with positive token usage return a non-nil pointer to zero.
-func (s *Calculator) ModelFileStatsCost(model string, tokens UsageTokens, serviceTier, effort string) *float64 {
-	return s.modelFileStatsCostAtWithCatalogTime(model, tokens, serviceTier, effort, "", time.Time{}, true)
-}
-
 // modelFileStatsCostAtWithCatalogTime computes catalog token provider cost at
 // the supplied instant, optionally applying catalog built-in time pricing. A
 // zero instant delegates to the calculator clock for catalog calendar and

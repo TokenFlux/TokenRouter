@@ -166,20 +166,6 @@ func ValidateCheckoutPending(count, max int) error {
 	return nil
 }
 
-// ValidateCheckoutDaily compares the supplied purchase amount with prior paid
-// purchase values and the ceiling. Supply nonnil order entries; CreateCheckout
-// invokes this check when its daily ceiling is positive.
-//
-// Balance history contributes PayAmount, including fees, while other order
-// types contribute Amount. The current amount comes from
-// CheckoutDraft.LimitAmount, so balance credit multipliers and subscription
-// gateway conversion do not replace that current principal here. The
-// comparison uses the unrounded floating total; exceeding the ceiling returns
-// remaining allowance clamped at zero and formatted to two decimals.
-func ValidateCheckoutDaily(orders []*Order, amount, limit float64) error {
-	return ValidateCheckoutDailyInBaseCurrency(orders, amount, limit, DefaultPaymentCurrency, nil)
-}
-
 // ValidateCheckoutDailyInBaseCurrency compares the current base-currency
 // purchase amount against today's paid orders normalized into baseCurrency.
 // Orders carrying a matching recorded base_amount snapshot use that immutable

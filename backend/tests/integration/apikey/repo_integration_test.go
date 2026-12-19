@@ -3,18 +3,13 @@
 package apikey_test
 
 import (
-	"context"
-	"sync"
 	"testing"
 	"time"
 
-	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
-	billingpostgres "github.com/TokenFlux/TokenRouter/internal/billing/postgres"
-	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/pagination"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -594,103 +589,6 @@ func (s *APIKeyRepoSuite) TestCRUD_Search_ClearGroupID() {
 	countAfter, err := s.repo.CountByGroupID(s.ctx, group.ID)
 	s.Require().NoError(err, "CountByGroupID after clear")
 	s.Require().Equal(int64(0), countAfter, "expected 0 keys in group after clear")
-}
-
-// TestIncrementQuotaUsed_Basic records successive usage increments on a newly
-// created key. Returned cumulative values are 1.5 after the first write and 4
-// after the second.
-func (s *APIKeyRepoSuite) TestIncrementQuotaUsed_Basic() {
-	user := s.mustCreateUser("incr-basic@test.com")
-	key := s.mustCreateApiKey(user.ID, "sk-incr-basic", "Incr", nil)
-
-	newQuota, err := s.usage.IncrementQuotaUsed(s.ctx, key.ID, 1.5)
-	s.Require().NoError(err, "IncrementQuotaUsed")
-	s.Require().Equal(1.5, newQuota, "第一次递增后应为 1.5")
-
-	newQuota, err = s.usage.IncrementQuotaUsed(s.ctx, key.ID, 2.5)
-	s.Require().NoError(err, "IncrementQuotaUsed second")
-	s.Require().Equal(4.0, newQuota, "第二次递增后应为 4.0")
-}
-
-// TestIncrementQuotaUsed_NotFound adds quota usage to an ID absent from the
-// suite fixture. The repository returns APIKeyNotFound for that attempted
-// increment operation.
-func (s *APIKeyRepoSuite) TestIncrementQuotaUsed_NotFound() {
-	_, err := s.usage.IncrementQuotaUsed(s.ctx, 999999, 1.0)
-	s.Require().ErrorIs(err, apikey.ErrAPIKeyNotFound, "不存在的 key 应返回 ErrAPIKeyNotFound")
-}
-
-// TestIncrementQuotaUsed_DeletedKey soft deletes a key before attempting a
-// usage increment. The repository returns APIKeyNotFound even though the
-// deleted storage row previously existed.
-func (s *APIKeyRepoSuite) TestIncrementQuotaUsed_DeletedKey() {
-	user := s.mustCreateUser("incr-deleted@test.com")
-	key := s.mustCreateApiKey(user.ID, "sk-incr-del", "Deleted", nil)
-
-	s.Require().NoError(s.repo.Delete(s.ctx, key.ID), "Delete")
-
-	_, err := s.usage.IncrementQuotaUsed(s.ctx, key.ID, 1.0)
-	s.Require().ErrorIs(err, apikey.ErrAPIKeyNotFound, "已删除的 key 应返回 ErrAPIKeyNotFound")
-}
-
-// TestIncrementQuotaUsed_Concurrent performs ten PostgreSQL usage increments
-// through committed rows shared by its workers. Every write succeeds and the
-// final usage equals their summed increments.
-func TestIncrementQuotaUsed_Concurrent(t *testing.T) {
-	integrationDB, client := keyDatabase(t)
-	repo := newKeyStoreFixture(client, integrationDB)
-	usage := billingpostgres.NewKeyUsageStore(client, integrationDB)
-	ctx := context.Background()
-
-	u, err := client.User.Create().
-		SetEmail("concurrent-incr-" + time.Now().Format(time.RFC3339Nano) + "@test.com").
-		SetPasswordHash("hash").
-		SetStatus(billing.StatusActive).
-		SetRole(identity.RoleUser).
-		Save(ctx)
-	require.NoError(t, err, "create user")
-
-	k := &apikey.APIKey{
-		UserID: u.ID,
-		Key:    "sk-concurrent-" + time.Now().Format(time.RFC3339Nano),
-		Name:   "Concurrent",
-		Status: billing.StatusActive,
-	}
-	require.NoError(t, repo.Create(ctx, k), "create api key")
-	// Remove the dependent key before its owner once test workers have joined;
-	// fixture cleanup discards deletion errors before the database itself is
-	// closed.
-	t.Cleanup(func() {
-		_ = client.APIKey.DeleteOneID(k.ID).Exec(ctx)
-		_ = client.User.DeleteOneID(u.ID).Exec(ctx)
-	})
-
-	// Ten writers provide a bounded concurrent accumulation case.
-	const goroutines = 10
-	// Each writer contributes one identical quota usage unit.
-	const increment = 1.0
-	// Each worker owns one error slot. Join all workers before reading those slots
-	// or final usage so neither assertion can observe an unfinished increment.
-	var wg sync.WaitGroup
-	errs := make([]error, goroutines)
-
-	for i := range goroutines {
-		wg.Add(1)
-		go func(idx int) {
-			defer wg.Done()
-			_, errs[idx] = usage.IncrementQuotaUsed(ctx, k.ID, increment)
-		}(i)
-	}
-	wg.Wait()
-
-	for i, e := range errs {
-		require.NoError(t, e, "goroutine %d failed", i)
-	}
-
-	got, err := repo.GetByID(ctx, k.ID)
-	require.NoError(t, err, "GetByID")
-	require.Equal(t, float64(goroutines)*increment, got.QuotaUsed,
-		"并发递增后总和应为 %v，实际为 %v", float64(goroutines)*increment, got.QuotaUsed)
 }
 
 // TestDeleteWithAudit_TombstonesWithoutRetainingCredential deletes an existing

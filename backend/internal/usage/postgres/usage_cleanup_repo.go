@@ -43,13 +43,6 @@ type CleanupStore struct {
 	maintenanceLocker usage.MaintenanceLocker // optional shared database-heavy maintenance lock
 }
 
-// NewUsageCleanupRepository binds the default Ent client and SQL database for
-// cleanup operations. An available client selects Ent task CRUD, while SQL
-// remains required for claiming and deleting usage batches.
-func NewUsageCleanupRepository(client *dbent.Client, sqlDB *sql.DB) usage.UsageCleanupRepository {
-	return NewCleanupStoreWithSQL(client, sqlDB)
-}
-
 // NewCleanupStoreWithSQL binds task persistence and batch deletion to
 // caller-owned dependencies. A nonnil client selects Ent task CRUD, and the
 // supplied SQL executor retains its own connection and transaction lifecycle.

@@ -73,7 +73,7 @@ func TestPaymentExpiryStopCancelsChannelAndPreventsNextPhase(t *testing.T) {
 	// Bound loopback network waits independently to two seconds.
 	client.Timeout = 2 * time.Second
 	registry := payment.NewRegistry()
-	registry.Register(expiryHTTPProvider{client: client, url: server.URL})
+	registry.Replace([]payment.Provider{expiryHTTPProvider{client: client, url: server.URL}})
 	bindings := payment.NewProviderBindings(expiryChannelInstances{}, registry, nil, payment.BindingRuntime{}, true)
 	store := &expiryChannelOrders{}
 	fulfillment := payment.NewFulfillment(store, bindings, registry, nil, nil, payment.FulfillmentRuntime{})

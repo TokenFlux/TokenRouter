@@ -170,13 +170,6 @@ func (s *RefundWorkflow) compensateFailure(ctx context.Context, p *RefundPlan, r
 	return &RefundResult{Status: RefundResultFailed, Warning: "gateway failed: " + cause.Error() + ", rolled back"}, nil
 }
 
-// QueryAndFinalizeRefund reconciles an order using the refund evidence already
-// saved locally. It returns the same recovery guidance as the administrative
-// lookup when the provider cannot verify the existing attempt.
-func (s *RefundWorkflow) QueryAndFinalizeRefund(ctx context.Context, id int64) (*RefundResult, error) {
-	return s.QueryAndFinalizeRefundWithReference(ctx, id, "")
-}
-
 // QueryAndFinalizeRefundWithReference queries an existing pending or recoverable refunding
 // operation and completes local recovery from that observation. It requires
 // valid pending detail or prepared receipt before resolving the order's

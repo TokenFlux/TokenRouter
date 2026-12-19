@@ -752,13 +752,6 @@ func (r *SubscriptionStore) BatchUpdateExpiredStatus(ctx context.Context) (int64
 	return int64(n), err
 }
 
-// CountByGroupID returns the compatibility result zero with no error for every
-// supplied group and context. It executes no database query, so callers cannot
-// use this result to establish that a group has no grants.
-func (r *SubscriptionStore) CountByGroupID(_ context.Context, _ int64) (int64, error) {
-	return 0, nil
-}
-
 // attachUserSubscriptionRelations enriches the supplied grant slice after
 // history queries that bypass subscription deletion filtering. Empty input
 // returns immediately. It gathers positive user, plan and optional

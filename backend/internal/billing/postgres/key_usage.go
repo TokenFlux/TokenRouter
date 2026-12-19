@@ -6,7 +6,6 @@ import (
 	"time"
 
 	dbent "github.com/TokenFlux/TokenRouter/ent"
-	"github.com/TokenFlux/TokenRouter/ent/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
 )
@@ -40,14 +39,10 @@ const (
 			updated_at = NOW()`
 )
 
-// KeyUsageStore writes API Key quota and spending observations through bound
-// Ent/SQL connections.
+// KeyUsageStore writes API Key spending observations through a bound SQL
+// connection.
 type KeyUsageStore struct {
-	// client and sql are independently supplied connections retained by this
-	// store. Each method uses its designated connection directly, so the caller
-	// arranges shared transaction scope when needed.
-	client *dbent.Client // bound Ent quota-update client
-	sql    KeyUsageSQL   // bound SQL usage executor
+	sql KeyUsageSQL // bound SQL usage executor
 }
 
 // KeyUsageSQL provides execution and row-query operations for API Key usage
@@ -63,42 +58,11 @@ type KeyUsageSQL interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }
 
-// NewKeyUsageStore binds caller-owned Ent and SQL connections for usage
-// operations. Ent quota increments use client and other methods use db; the
-// caller supplies compatible connections and owns any transaction, since this
-// store does not select one from ctx.
-func NewKeyUsageStore(client *dbent.Client, db KeyUsageSQL) *KeyUsageStore {
-	return &KeyUsageStore{client: client, sql: db}
-}
-
-// IncrementQuotaUsed adds amount to a non-deleted key's quota usage and
-// returns the stored result. Ent not-found becomes ErrAPIKeyNotFound; this
-// entry does not mark quota_exhausted, and callers validate the supplied
-// amount.
-func (r *KeyUsageStore) IncrementQuotaUsed(ctx context.Context, id int64, amount float64) (float64, error) {
-	updated, err := r.client.APIKey.UpdateOneID(id).
-		Where(apikey.DeletedAtIsNil()).
-		AddQuotaUsed(amount).
-		Save(ctx)
-	if err != nil {
-		if dbent.IsNotFound(err) {
-			return 0, billing.ErrAPIKeyNotFound
-		}
-		return 0, err
-	}
-	return updated.QuotaUsed, nil
-}
-
-// IncrementRateLimitUsageAt adds cost to each non-deleted key spending window
-// using the supplied window anchors. Missing or expired starts reset usage to
-// cost and install the corresponding anchor; active windows accumulate.
-func (r *KeyUsageStore) IncrementRateLimitUsageAt(ctx context.Context, id int64, cost float64, anchors billing.APIKeyRateLimitWindowAnchors) error {
-	_, err := r.sql.ExecContext(ctx, `
-		UPDATE api_keys SET
-`+apiKeyRateLimitUsageSetSQL+`
-		WHERE id = $2 AND deleted_at IS NULL`,
-		cost, id, anchors.Now, anchors.DayStart, anchors.WeekStart)
-	return err
+// NewKeyUsageStore binds the caller-owned SQL connection for key rate-limit
+// operations. The caller owns any surrounding transaction, since this store
+// does not select one from ctx.
+func NewKeyUsageStore(_ *dbent.Client, db KeyUsageSQL) *KeyUsageStore {
+	return &KeyUsageStore{sql: db}
 }
 
 // ResetRateLimitWindows clears usage for present expired starts using the

@@ -261,17 +261,6 @@ func (r *SettlementStore) ResolveUsableSubscriptionForGroup(ctx context.Context,
 	return r.resolveUsableSubscriptionForGroup(ctx, userID, groupID, nil)
 }
 
-// ResolvePreferredSubscriptionForGroup reads the selected grant for a positive
-// user, subscription and group. Invalid subscription IDs return
-// ErrSubscriptionNotFound; selection stays pinned, and the returned quota
-// snapshot needs transactional reservation before task submission.
-func (r *SettlementStore) ResolvePreferredSubscriptionForGroup(ctx context.Context, userID, subscriptionID, groupID int64) (*billing.UserSubscription, error) {
-	if subscriptionID <= 0 {
-		return nil, billing.ErrSubscriptionNotFound
-	}
-	return r.resolveUsableSubscriptionForGroup(ctx, userID, groupID, &subscriptionID)
-}
-
 // resolveUsableSubscriptionForGroup reads eligible grant rows in expiry, start
 // and ID order using one Go observation time. Rows must belong to the positive
 // user, be undeleted and unheld, have stored active or pending status, contain

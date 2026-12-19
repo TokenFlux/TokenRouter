@@ -517,7 +517,7 @@ func TestModelDisplayPricingImageInputFastRates(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			pricing := billingpricing.BuildTokenDisplayPricing(&tt.pricing, 2)
+			pricing := billingpricing.BuildTokenDisplayPricingAt(&tt.pricing, 2, time.Now())
 			if pricing.ImageInputPricePerToken != tt.wantImage {
 				t.Fatalf("image input price = %g, want %g", pricing.ImageInputPricePerToken, tt.wantImage)
 			}

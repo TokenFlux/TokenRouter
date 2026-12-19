@@ -1362,20 +1362,6 @@ func (s *SubscriptionService) ListActiveUserSubscriptions(ctx context.Context, u
 	return subs, nil
 }
 
-// ListSubscriptionsBySourceOrderID reads exact order-linked grants and
-// normalizes their returned stale-window and status fields. Read errors
-// propagate, with no order-owner validation or persisted maintenance
-// introduced by these display transformations.
-func (s *SubscriptionService) ListSubscriptionsBySourceOrderID(ctx context.Context, sourceOrderID int64) ([]UserSubscription, error) {
-	subs, err := s.userSubRepo.ListBySourceOrderID(ctx, sourceOrderID)
-	if err != nil {
-		return nil, err
-	}
-	normalizeExpiredWindows(subs, s.clock.calendar())
-	NormalizeSubscriptionStatus(subs)
-	return subs, nil
-}
-
 // ListPlanSubscriptions counts/pages plan grants through the repository, then
 // normalizes returned window/status fields in-memory. The repository owns
 // effective pagination and ordering; helper reset and status observations use
@@ -1654,25 +1640,6 @@ func (s *SubscriptionService) ValidateAndCheckLimits(sub *UserSubscription) (nee
 		needsMaintenance = true
 	}
 	return needsMaintenance, s.CheckUsageLimits(context.Background(), sub, 0)
-}
-
-// DoWindowMaintenance performs best-effort activation and reset for a nonnil
-// grant under a fresh five-second background budget. It discards repository
-// errors and leaves any local reset mutations visible; admission uses the
-// separate maintenance-and-reread path.
-func (s *SubscriptionService) DoWindowMaintenance(sub *UserSubscription) {
-	if sub == nil {
-		return
-	}
-	// Run compatibility maintenance under a fresh background budget, separate
-	// from any request cancellation. Discard operation errors here; strict
-	// admission uses the separate stored maintenance-and-reread entry.
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if sub.NeedsWindowActivationAt(s.clock.now()) {
-		_ = s.CheckAndActivateWindow(ctx, sub)
-	}
-	_ = s.CheckAndResetWindows(ctx, sub)
 }
 
 // GetSubscriptionProgress reads a grant by ID, mapping any lookup error to

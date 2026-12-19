@@ -349,10 +349,15 @@ func TestGetRequestTierPrice(t *testing.T) {
 	}
 
 	// Allow binary representation residue in these USD unit-price comparisons.
-	require.InDelta(t, 0.04, billingpricing.GetRequestTierPrice(resolved, "1K"), 1e-12)
-	require.InDelta(t, 0.04, billingpricing.GetRequestTierPrice(resolved, "1k"), 1e-12)
-	require.InDelta(t, 0.08, billingpricing.GetRequestTierPrice(resolved, "2K"), 1e-12)
-	require.InDelta(t, 0.0, billingpricing.GetRequestTierPrice(resolved, "4K"), 1e-12)
+	p1, ok := billingpricing.GetRequestTierPriceValue(resolved, "1K")
+	require.True(t, ok)
+	require.InDelta(t, 0.04, p1, 1e-12)
+	p1Lower, ok := billingpricing.GetRequestTierPriceValue(resolved, "1k")
+	require.True(t, ok)
+	require.InDelta(t, 0.04, p1Lower, 1e-12)
+	p2, ok := billingpricing.GetRequestTierPriceValue(resolved, "2K")
+	require.True(t, ok)
+	require.InDelta(t, 0.08, p2, 1e-12)
 
 	price, ok := billingpricing.GetRequestTierPriceValue(resolved, "4K")
 	require.False(t, ok)
@@ -372,8 +377,12 @@ func TestGetRequestTierPriceByContext(t *testing.T) {
 	}
 
 	// Allow binary representation residue in these USD unit-price comparisons.
-	require.InDelta(t, 0.05, billingpricing.GetRequestTierPriceByContext(resolved, 50000), 1e-12)
-	require.InDelta(t, 0.10, billingpricing.GetRequestTierPriceByContext(resolved, 200000), 1e-12)
+	pShort, ok := billingpricing.GetRequestTierPriceByContextValue(resolved, 50000)
+	require.True(t, ok)
+	require.InDelta(t, 0.05, pShort, 1e-12)
+	pLong, ok := billingpricing.GetRequestTierPriceByContextValue(resolved, 200000)
+	require.True(t, ok)
+	require.InDelta(t, 0.10, pLong, 1e-12)
 
 	price, ok := billingpricing.GetRequestTierPriceByContextValue(resolved, 0)
 	require.False(t, ok)
@@ -392,7 +401,9 @@ func TestGetRequestTierPrice_NilPerRequestPrice(t *testing.T) {
 	}
 
 	// Allow binary representation residue in these USD unit-price comparisons.
-	require.InDelta(t, 0.0, billingpricing.GetRequestTierPrice(resolved, "1K"), 1e-12)
+	price, ok := billingpricing.GetRequestTierPriceValue(resolved, "1K")
+	require.False(t, ok)
+	require.Zero(t, price)
 }
 
 // TestResolve_WithPricingConfigOverride_TokenFlat supplies manual input and
@@ -1023,8 +1034,12 @@ func TestResolve_WithPricingConfigOverride_PerRequest(t *testing.T) {
 	require.InDelta(t, 0.05, resolved.DefaultPerRequestPrice, 1e-12)
 	require.Len(t, resolved.RequestTiers, 2)
 
-	require.InDelta(t, 0.03, billingpricing.GetRequestTierPriceByContext(resolved, 50000), 1e-12)
-	require.InDelta(t, 0.10, billingpricing.GetRequestTierPriceByContext(resolved, 200000), 1e-12)
+	pShort, ok := billingpricing.GetRequestTierPriceByContextValue(resolved, 50000)
+	require.True(t, ok)
+	require.InDelta(t, 0.03, pShort, 1e-12)
+	pLong, ok := billingpricing.GetRequestTierPriceByContextValue(resolved, 200000)
+	require.True(t, ok)
+	require.InDelta(t, 0.10, pLong, 1e-12)
 }
 
 // TestResolve_WithPricingConfigOverride_PriceMultiplierScalesPerRequestPrices
@@ -1048,7 +1063,9 @@ func TestResolve_WithPricingConfigOverride_PriceMultiplierScalesPerRequestPrices
 
 	// Allow binary representation residue in these USD unit-price comparisons.
 	require.InDelta(t, 0.10, resolved.DefaultPerRequestPrice, 1e-12)
-	require.InDelta(t, 0.06, billingpricing.GetRequestTierPriceByContext(resolved, 50000), 1e-12)
+	pCtx, ok := billingpricing.GetRequestTierPriceByContextValue(resolved, 50000)
+	require.True(t, ok)
+	require.InDelta(t, 0.06, pCtx, 1e-12)
 }
 
 // TestResolve_WithPricingConfigOverride_PerRequestNilPrice omits the default
@@ -1127,10 +1144,18 @@ func TestResolve_WithPricingConfigOverride_ImageTierLabels(t *testing.T) {
 	})
 
 	// Allow binary representation residue in these USD unit-price comparisons.
-	require.InDelta(t, 0.04, billingpricing.GetRequestTierPrice(resolved, "1K"), 1e-12)
-	require.InDelta(t, 0.08, billingpricing.GetRequestTierPrice(resolved, "2K"), 1e-12)
-	require.InDelta(t, 0.16, billingpricing.GetRequestTierPrice(resolved, "4K"), 1e-12)
-	require.InDelta(t, 0.0, billingpricing.GetRequestTierPrice(resolved, "8K"), 1e-12) // not found
+	p1, ok := billingpricing.GetRequestTierPriceValue(resolved, "1K")
+	require.True(t, ok)
+	require.InDelta(t, 0.04, p1, 1e-12)
+	p2, ok := billingpricing.GetRequestTierPriceValue(resolved, "2K")
+	require.True(t, ok)
+	require.InDelta(t, 0.08, p2, 1e-12)
+	p4, ok := billingpricing.GetRequestTierPriceValue(resolved, "4K")
+	require.True(t, ok)
+	require.InDelta(t, 0.16, p4, 1e-12)
+	p8, ok := billingpricing.GetRequestTierPriceValue(resolved, "8K")
+	require.False(t, ok)
+	require.Zero(t, p8)
 }
 
 // TestResolve_WithPricingConfigOverride_SourceIsPricingConfig supplies one
@@ -1274,17 +1299,18 @@ func TestGetRequestTierPriceByContext_EmptyTiers(t *testing.T) {
 		RequestTiers: nil, // empty
 	}
 
-	price := billingpricing.GetRequestTierPriceByContext(resolved, 50000)
-	// Allow binary representation residue in these USD unit-price comparisons.
-	require.InDelta(t, 0.0, price, 1e-12)
+	price, ok := billingpricing.GetRequestTierPriceByContextValue(resolved, 50000)
+	require.False(t, ok)
+	require.Zero(t, price)
 
 	resolved2 := &billingpricing.ResolvedPricing{
 		Mode:         routing.BillingModePerRequest,
 		RequestTiers: []routing.PricingInterval{},
 	}
 
-	price2 := billingpricing.GetRequestTierPriceByContext(resolved2, 50000)
-	require.InDelta(t, 0.0, price2, 1e-12)
+	price2, ok := billingpricing.GetRequestTierPriceByContextValue(resolved2, 50000)
+	require.False(t, ok)
+	require.Zero(t, price2)
 }
 
 // TestGetRequestTierPriceByContext_ExactBoundary queries 128000 and the
@@ -1301,14 +1327,16 @@ func TestGetRequestTierPriceByContext_ExactBoundary(t *testing.T) {
 
 	// The shared matcher uses lower-exclusive and upper-inclusive ranges, so the
 	// exact upper endpoint still belongs to the short-context request tier.
-	price := billingpricing.GetRequestTierPriceByContext(resolved, 128000)
+	price, ok := billingpricing.GetRequestTierPriceByContextValue(resolved, 128000)
+	require.True(t, ok)
 	// Allow binary representation residue in these USD unit-price comparisons.
 	require.InDelta(t, 0.05, price, 1e-12)
 
 	// Advance one token beyond that endpoint to exercise the next range; this
 	// distinguishes threshold comparison from a price inherited through the
 	// default path.
-	price2 := billingpricing.GetRequestTierPriceByContext(resolved, 128001)
+	price2, ok := billingpricing.GetRequestTierPriceByContextValue(resolved, 128001)
+	require.True(t, ok)
 	require.InDelta(t, 0.10, price2, 1e-12)
 }
 

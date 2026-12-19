@@ -359,11 +359,6 @@ func (h *PaymentHandler) GetPaymentConfig(c *gin.Context) {
 	response.Success(c, cfg)
 }
 
-// GetPlans delegates the buyer sale-plan response to billing's plan handler.
-func (h *PaymentHandler) GetPlans(c *gin.Context) {
-	billinghttpapi.NewPlanHandler(h.plans).GetPlans(c)
-}
-
 // GetCheckoutInfo assembles available method limits, checkout configuration
 // and sale-plan displays for the authenticated buyer. Limit, configuration and
 // buyer lookup errors abort the request, while the sale-plan read error is discarded.

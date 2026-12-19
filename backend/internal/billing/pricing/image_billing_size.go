@@ -35,12 +35,11 @@ const (
 	// outputs (such as 7680x4320 UHD at 33.2 MP or 8192x8192 / 22528x2816 at 63..67 MP).
 	max4KImageBillingPixels int64 = 5120 * 4096
 
-	// These evidence labels identify output selection, input selection, the
-	// synthesized default, and a reserved legacy-source spelling for size records.
+	// These evidence labels identify output selection, input selection, and the
+	// synthesized default for size records.
 	ImageSizeSourceOutput  = "output"  // recognized output dimension evidence
 	ImageSizeSourceInput   = "input"   // recognized supplied input evidence
 	ImageSizeSourceDefault = "default" // synthesized 2K billing evidence
-	ImageSizeSourceLegacy  = "legacy"  // reserved legacy size-evidence label
 )
 
 // ImageBillingSizeResolution contains a normalized billing tier and the size

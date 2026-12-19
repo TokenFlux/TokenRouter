@@ -41,8 +41,6 @@ import (
 // Airwallex wire labels and limits govern endpoint validation, checkout
 // environment, token refresh, signed events and response handling.
 const (
-	// accepted demo service endpoint.
-	airwallexDemoAPIBase = "https://api-demo.airwallex.com/api/v1"
 	// accepted production service endpoint.
 	airwallexProdAPIBase    = "https://api.airwallex.com/api/v1"
 	airwallexDefaultCountry = "CN" // default checkout country label

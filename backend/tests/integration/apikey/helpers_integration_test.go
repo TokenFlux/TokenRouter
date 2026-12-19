@@ -16,7 +16,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	apikeypostgres "github.com/TokenFlux/TokenRouter/internal/apikey/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
-	billingpostgres "github.com/TokenFlux/TokenRouter/internal/billing/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	identitypostgres "github.com/TokenFlux/TokenRouter/internal/identity/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -36,13 +35,12 @@ type APIKeyRepoSuite struct {
 	// cleanup closes it.
 	root        *dbent.Client
 	suite.Suite // assertion and suite lifecycle support
-	// ctx, client, repo, and usage are replaced together before each case.
-	// client, repo, and usage share that case transaction, which its test cleanup
+	// ctx, client, and repo are replaced together before each case.
+	// client and repo share that case transaction, which its test cleanup
 	// rolls back after assertions.
-	ctx    context.Context                // case execution context
-	client *dbent.Client                  // case transaction client
-	repo   *apikeypostgres.KeyStore       // transaction-bound key storage fixture
-	usage  *billingpostgres.KeyUsageStore // transaction-bound key usage fixture
+	ctx    context.Context          // case execution context
+	client *dbent.Client            // case transaction client
+	repo   *apikeypostgres.KeyStore // transaction-bound key storage fixture
 }
 
 // SetupSuite starts the suite database through keyDatabase and retains its Ent
@@ -64,7 +62,37 @@ func (s *APIKeyRepoSuite) SetupTest() {
 	s.T().Cleanup(func() { _ = tx.Rollback() })
 	s.client = tx.Client()
 	s.repo = newKeyStoreFixture(s.client, tx)
-	s.usage = billingpostgres.NewKeyUsageStore(s.client, tx)
+}
+
+// mustIncrementQuotaUsed advances a key's persisted quota_used directly inside
+// the suite's transaction to simulate concurrent settlement updates.
+func (s *APIKeyRepoSuite) mustIncrementQuotaUsed(keyID int64, amount float64) {
+	s.T().Helper()
+	_, err := s.client.ExecContext(s.ctx,
+		`UPDATE api_keys SET quota_used = quota_used + $1, updated_at = NOW() WHERE id = $2 AND deleted_at IS NULL`,
+		amount, keyID,
+	)
+	s.Require().NoError(err, "increment quota_used")
+}
+
+// mustIncrementRateLimitUsage advances a key's persisted spending-window
+// counters directly inside the suite's transaction to simulate concurrent
+// settlement updates.
+func (s *APIKeyRepoSuite) mustIncrementRateLimitUsage(keyID int64, cost float64, anchors billing.APIKeyRateLimitWindowAnchors) {
+	s.T().Helper()
+	_, err := s.client.ExecContext(s.ctx,
+		`UPDATE api_keys SET
+			usage_5h = usage_5h + $1,
+			usage_1d = usage_1d + $1,
+			usage_7d = usage_7d + $1,
+			window_5h_start = COALESCE(window_5h_start, $3),
+			window_1d_start = COALESCE(window_1d_start, $4),
+			window_7d_start = COALESCE(window_7d_start, $5),
+			updated_at = NOW()
+		WHERE id = $2 AND deleted_at IS NULL`,
+		cost, keyID, anchors.Now, anchors.DayStart, anchors.WeekStart,
+	)
+	s.Require().NoError(err, "increment rate limit usage")
 }
 
 // mustCreateUser inserts an active ordinary user with a fixture password hash

@@ -16,7 +16,7 @@ import (
 // Stored usage records retain the granted amount independently of later code
 // edits. Update inputs distinguish omitted fields from provided pointers,
 // with a zero expiration time requesting removal of the deadline. Read models
-// can carry optional user and usage details; their slices and pointers follow
+// can carry optional user details; their slices and pointers follow
 // the storage and response converters' sharing rules.
 
 // Promo code status values determine whether the eligibility checks can admit
@@ -45,11 +45,6 @@ type PromoCode struct {
 	Notes     string     // administrator promotion note
 	CreatedAt time.Time  // promotion creation timestamp
 	UpdatedAt time.Time  // latest promotion mutation timestamp
-
-	// UsageRecords contains receipts supplied by a loading caller. The
-	// repository's ordinary code conversion leaves it unset; consumers manage
-	// any attached slice's mutable storage.
-	UsageRecords []PromoCodeUsage // optional loaded grant receipts
 }
 
 // PromoCodeUsage records one user's grant amount and its receipt timestamp.
@@ -60,9 +55,6 @@ type PromoCodeUsage struct {
 	BonusAmount float64   // USD
 	UsedAt      time.Time // grant receipt timestamp
 
-	// PromoCode holds optional code details attached by a loader. Ordinary usage
-	// conversion leaves it nil and does not fetch the granting code.
-	PromoCode *PromoCode // optional loaded code
 	// User holds optional recipient details from an eagerly loaded user edge.
 	// Its account pointers retain their converter-defined sharing with the
 	// underlying entity.
@@ -172,13 +164,6 @@ func (p *PromoCode) CanUseAt(now time.Time) bool {
 	}
 	return true
 }
-
-// IsExpired reports whether the code's optional deadline precedes the current
-// system time.
-//
-// It delegates to IsExpiredAt; nil deadlines and equality with the observed
-// time both return false.
-func (p *PromoCode) IsExpired() bool { return p.IsExpiredAt(time.Now()) }
 
 // IsExpiredAt reports whether the optional expiration timestamp is earlier
 // than now.

@@ -11,7 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	dbent "github.com/TokenFlux/TokenRouter/ent"
-	billingpostgres "github.com/TokenFlux/TokenRouter/internal/billing/postgres"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 )
@@ -43,7 +42,7 @@ func TestExecutionStoreUsesNativeStateAndOuterTransaction(t *testing.T) {
 	another, err := store.GetByID(ctx, row.ID)
 	require.NoError(t, err)
 	require.Equal(t, "fixture-key", another.View().GetCredential("api_key"))
-	_, err = billingpostgres.ProviderUsageInTx(f.db).Increment(ctx, row.ID, 2.5)
+	_, err = f.db.ExecContext(ctx, `UPDATE providers SET extra = COALESCE(extra, '{}'::jsonb) || jsonb_build_object('quota_used', 2.5) WHERE id = $1`, row.ID)
 	require.NoError(t, err)
 	writer, ok := store.(interface {
 		// UpdateConfiguration participates in the supplied Ent transaction while

@@ -30,11 +30,10 @@ import (
 // them into free ranges. Time and effort factors are applied to token costs
 // separately from request or media-unit charging.
 
-// These OpenAI wire labels identify Fast service tiers for billing consumers;
-// priority is used when querying the calculated Fast display view.
+// OpenAIFastTierPriority identifies the priority service-tier wire label used
+// when querying the calculated Fast display view.
 const (
-	OpenAIFastTierPriority  = openai.ServiceTierPriority  // priority service-tier wire label
-	OpenAIFastTierUltrafast = openai.ServiceTierUltrafast // ultrafast service-tier wire label
+	OpenAIFastTierPriority = openai.ServiceTierPriority // priority service-tier wire label
 )
 
 // ErrModelPricingUnavailable lets callers identify that the chosen model or
@@ -313,30 +312,6 @@ func CalculateTokenCost(resolved *ResolvedPricing, input CostInput) (*CostBreakd
 	return breakdown, nil
 }
 
-// ComputeTokenBreakdown returns token component costs and a rate-scaled total.
-// Callers supply non-nil prices, nonnegative counts whose context sums fit int,
-// and finite amounts. Context tiers are ordered by ascending threshold with
-// non-nil prices; the last exceeded tier prices the entire usage.
-//
-// A configured Fast factor scales standard buckets; otherwise available
-// priority buckets replace their standard counterparts. Built-in long-context
-// multipliers apply when enabled and eligible, with input-side scaling also
-// passed to cache creation. Absolute context tiers inherit the base
-// service-tier modifiers before recursive calculation.
-//
-// Image input is split from InputTokens and capped there; image output is
-// charged separately while text output is reduced to at least zero. Cache
-// creation is partitioned into billed TTL buckets by SettleCacheWrite. Negative
-// user rates become zero, and LongContextBillingApplied records an increase over
-// the corresponding base-rate charge.
-func ComputeTokenBreakdown(
-	pricing *ModelPricing, tokens UsageTokens,
-	rateMultiplier float64, serviceTier string,
-	applyLongCtx bool,
-) *CostBreakdown {
-	return ComputeTokenBreakdownAt(pricing, tokens, rateMultiplier, serviceTier, applyLongCtx, time.Now())
-}
-
 // ComputeTokenBreakdownAt selects context and dated service pricing before
 // splitting the input and cache buckets. A selected directory tier transforms
 // rates once and leaves no legacy tier adjustment to apply again. Both sides
@@ -524,13 +499,6 @@ func (tokens UsageTokens) inputCosts(textRate, imageRate float64) (textCost, ima
 	return float64(text) * textRate, float64(images) * imageRate
 }
 
-// ComputeCacheCreationCost returns cache-creation cost from SettleCacheWrite
-// with multiplier applied to the selected rates. Callers supply non-nil pricing
-// and finite amounts and factors.
-func ComputeCacheCreationCost(pricing *ModelPricing, tokens UsageTokens, price, multiplier float64) float64 {
-	return SettleCacheWrite(modelCacheWriteRates(pricing, price), tokens, "", multiplier).Cost
-}
-
 // CalculatePerRequestCost returns a unit-priced total for requests or media
 // usage. Positive UsageUnits takes precedence over RequestCount; otherwise a
 // nonpositive count becomes one. Callers provide non-nil resolution, finite
@@ -607,13 +575,6 @@ func ShouldApplySessionLongContextPricing(tokens UsageTokens, pricing *ModelPric
 		return totalInputTokens >= pricing.LongContextInputThreshold
 	}
 	return totalInputTokens > pricing.LongContextInputThreshold
-}
-
-// DisplayPricingFromResolved uses the current time for all service and calendar
-// rules in one quote. The supplied prices and resulting display use the same
-// availability and ownership rules as DisplayPricingFromResolvedAt.
-func DisplayPricingFromResolved(model string, rateMultiplier float64, resolved *ResolvedPricing) (ModelDisplayPricing, bool) {
-	return DisplayPricingFromResolvedAt(model, rateMultiplier, resolved, time.Now())
 }
 
 // DisplayPricingFromResolvedAt returns a priced display snapshot and whether it
@@ -978,13 +939,6 @@ func SameDisplayTokenPricing(a *ModelPricing, b *ModelPricing, at time.Time) boo
 	return reflect.DeepEqual(ModelPricingDisplayInterval(0, nil, a, 1, at), ModelPricingDisplayInterval(0, nil, b, 1, at))
 }
 
-// BuildTokenDisplayPricing uses the current time for all service and calendar
-// rules in one quote. The supplied prices and resulting display use the same
-// availability and ownership rules as BuildTokenDisplayPricingAt.
-func BuildTokenDisplayPricing(pricing *ModelPricing, rateMultiplier float64) ModelDisplayPricing {
-	return BuildTokenDisplayPricingAt(pricing, rateMultiplier, time.Now())
-}
-
 // BuildTokenDisplayPricingAt returns active service-tier token amounts scaled by
 // rateMultiplier. Built-in absolute tiers or eligible long-context multipliers
 // produce interval display instead of flat amounts. Callers supply non-nil
@@ -1047,13 +1001,6 @@ func CacheCreationDisplayPrices(pricing *ModelPricing) (float64, float64) {
 		return short, 0
 	}
 	return short, pricing.CacheCreation1hPrice
-}
-
-// LongContextDisplayPricingIntervals quotes built-in context bands at the
-// current instant. A model with no absolute bands or eligible long-context
-// multiplier returns an empty slice so the caller can display a flat rate.
-func LongContextDisplayPricingIntervals(pricing *ModelPricing, rateMultiplier float64) []ModelDisplayPricingInterval {
-	return longContextDisplayPricingIntervalsAt(pricing, rateMultiplier, time.Now())
 }
 
 // longContextDisplayPricingIntervalsAt builds displayed ranges for built-in
@@ -1178,21 +1125,6 @@ func ModelPricingDisplayInterval(minTokens int, maxTokens *int, pricing *ModelPr
 		interval.FastImageOutputPricePerToken = fastPricing.ImageOutputPricePerToken * rateMultiplier
 	}
 	return interval
-}
-
-// FastModeDisplayPricing returns the Fast amount view and whether Fast prices
-// are displayable. Configured Fast factors scale a recursive price copy first,
-// including an explicit zero factor. Otherwise a shallow copy substitutes
-// present or positive legacy priority amounts into corresponding standard
-// buckets.
-//
-// A priority cache-write amount also scales both TTL prices by the ratio of
-// priority amount to standard amount when the standard price is positive.
-// Unavailable buckets retain their selected values, and copied metadata
-// pointers remain shared. The original scalar prices are left available for
-// standard display.
-func FastModeDisplayPricing(pricing *ModelPricing) (*ModelPricing, bool) {
-	return selectFastModeDisplayPricing(pricing, time.Now())
 }
 
 // selectFastModeDisplayPricing chooses the calendar-adjusted Fast rates at a

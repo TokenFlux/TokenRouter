@@ -322,20 +322,6 @@ func VisibleMethodProviderKeyForSource(method, source string) (string, bool) {
 	}
 }
 
-// ResumeVisibleMethodEnabledSettingKey returns the Alipay/WeChat exposure
-// setting key for a normalized method. Other labels return empty, so settings
-// callers apply exposure rules only to the two supported visible method keys.
-func ResumeVisibleMethodEnabledSettingKey(method string) string {
-	switch NormalizeVisibleMethod(method) {
-	case TypeAlipay:
-		return SettingPaymentVisibleMethodAlipayEnabled
-	case TypeWxpay:
-		return SettingPaymentVisibleMethodWxpayEnabled
-	default:
-		return ""
-	}
-}
-
 // ResumeVisibleMethodSourceSettingKey returns the Alipay/WeChat source-choice
 // setting key for a normalized method. Other labels return empty, leaving
 // provider-specific methods outside that pair of configurable source labels.

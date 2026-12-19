@@ -150,3 +150,9 @@ func newBillingFixture(catalog *Service) *billing.Calculator {
 		LoadLocation: pricing.LoadPricingLocation,
 	})
 }
+
+// readOnlySnapshot constructs a standalone Service view from s's current
+// options and published snapshot for test assertions.
+func readOnlySnapshot(s *Service) *Service {
+	return NewServiceFromSnapshot(s.currentOptions(), nil, s.Snapshot())
+}

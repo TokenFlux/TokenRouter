@@ -154,7 +154,7 @@ func TestUserSubscriptionEffectiveStatus_DeletedAtReturnsRevoked(t *testing.T) {
 	}
 
 	require.Equal(t, SubscriptionStatusRevoked, sub.EffectiveStatus(now))
-	require.False(t, sub.IsActive())
+	require.False(t, sub.IsEffective())
 }
 
 // subscriptionLimitPtr returns fresh scalar storage for a display-test quota

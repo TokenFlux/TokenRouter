@@ -76,7 +76,10 @@ func TestSubscriptionParticipantReadsUncommittedAndRollsBack(t *testing.T) {
 			result, err := subs.AssignSubscription(callCtx, &billing.AssignSubscriptionInput{UserID: user.ID, PlanID: plan.ID})
 			require.NoError(t, err)
 			require.NotZero(t, result.ID)
-			require.NoError(t, billingpostgres.RedeemInTx(tx).ApplyBalance(ctx, user.ID, 5))
+			redeemMutations := billingpostgres.NewRedeemMutations(tx.Client(), billingpostgres.RedeemWriters{
+				Balances: billingpostgres.BalanceInTx(tx),
+			})
+			require.NoError(t, redeemMutations.ApplyBalance(dbent.NewTxContext(ctx, tx), user.ID, 5))
 			inside, err := tx.Client().User.Get(ctx, user.ID)
 			require.NoError(t, err)
 			require.Equal(t, 15.0, inside.Balance)

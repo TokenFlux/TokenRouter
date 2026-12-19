@@ -64,10 +64,6 @@ var (
 	ErrRedeemConcurrencyUnsupported = errors.New("user repository does not support atomic redeem concurrency adjustments")
 )
 
-// ctxKeySkipRedeemAffiliate identifies payment workflow ownership of the
-// redemption rebate step.
-type ctxKeySkipRedeemAffiliate struct{}
-
 // IssueAndRedeemInput describes a single-use server-issued redeem code to be
 // created when absent and redeemed atomically within one transaction.
 type IssueAndRedeemInput struct {
@@ -178,14 +174,6 @@ type RedeemService struct {
 	// its accrual attempt.
 	affiliateService RedeemAffiliate // optional positive-balance rebate source
 	runtime          RedeemRuntime   // payment clock observation and dispatch
-}
-
-// ContextSkipRedeemAffiliate returns a derived context marking rebate
-// ownership by the payment workflow. The caller passes a usable parent
-// context; any non-nil marker value causes the redemption rebate helper to
-// skip accrual.
-func ContextSkipRedeemAffiliate(ctx context.Context) context.Context {
-	return context.WithValue(ctx, ctxKeySkipRedeemAffiliate{}, true)
 }
 
 // NewRedeemService binds redemption dependencies and defaults a nil Now
@@ -766,13 +754,10 @@ func (s *RedeemService) invalidateRedeemCaches(ctx context.Context, userID int64
 }
 
 // tryAccrueAffiliateRebateForRedeem accrues a positive-balance redemption
-// rebate when affiliate support is present and enabled. A non-nil
-// payment-ownership marker skips this step; accrual errors are observed and do
-// not replace completed issuance, while positive returned rebates are logged.
+// rebate when affiliate support is present and enabled. Accrual errors are
+// observed and do not replace completed issuance, while positive returned
+// rebates are logged.
 func (s *RedeemService) tryAccrueAffiliateRebateForRedeem(ctx context.Context, userID int64, amount float64) {
-	if ctx.Value(ctxKeySkipRedeemAffiliate{}) != nil {
-		return
-	}
 	if s.affiliateService == nil || !s.affiliateService.IsEnabled(ctx) {
 		return
 	}
@@ -789,15 +774,6 @@ func (s *RedeemService) tryAccrueAffiliateRebateForRedeem(ctx context.Context, u
 	}
 }
 
-// GetByID delegates reading a credential by ID and wraps persistence errors.
-func (s *RedeemService) GetByID(ctx context.Context, id int64) (*RedeemCode, error) {
-	code, err := s.redeemRepo.GetByID(ctx, id)
-	if err != nil {
-		return nil, fmt.Errorf("get redeem code: %w", err)
-	}
-	return code, nil
-}
-
 // GetByCode delegates reading the supplied credential spelling and wraps
 // persistence errors.
 func (s *RedeemService) GetByCode(ctx context.Context, code string) (*RedeemCode, error) {
@@ -806,16 +782,6 @@ func (s *RedeemService) GetByCode(ctx context.Context, code string) (*RedeemCode
 		return nil, fmt.Errorf("get redeem code: %w", err)
 	}
 	return redeemCode, nil
-}
-
-// List delegates administrator pagination and returns the repository rows and
-// page metadata.
-func (s *RedeemService) List(ctx context.Context, params pagination.PaginationParams) ([]RedeemCode, *pagination.PaginationResult, error) {
-	codes, pagination, err := s.redeemRepo.List(ctx, params)
-	if err != nil {
-		return nil, nil, fmt.Errorf("list redeem codes: %w", err)
-	}
-	return codes, pagination, nil
 }
 
 // Delete rejects recorded use before requesting repository deletion, retaining

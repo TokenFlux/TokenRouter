@@ -196,7 +196,7 @@ func TestCanceledPartialCleanupRepairsCommittedData(t *testing.T) {
 	agg.SetPreAggregationSettings(nil)
 	agg.Start()
 	defer agg.Stop()
-	cr := &canceledCleanup{UsageCleanupRepository: NewUsageCleanupRepository(client, integrationDB), operator: u.ID, observed: make(chan struct{})}
+	cr := &canceledCleanup{UsageCleanupRepository: NewCleanupStoreWithSQL(client, integrationDB), operator: u.ID, observed: make(chan struct{})}
 	cleanup := usage.NewUsageCleanupService(cr, nil, agg, &usage.Options{UsageCleanup: usage.UsageCleanupConfig{Enabled: true, BatchSize: 1}})
 	task, e := cleanup.CreateTask(ctx, usage.UsageCleanupFilters{StartTime: now.Add(-time.Hour), EndTime: now.Add(time.Hour), UserID: &u.ID}, u.ID)
 	require.NoError(t, e)

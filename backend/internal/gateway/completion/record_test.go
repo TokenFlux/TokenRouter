@@ -266,7 +266,7 @@ func TestRecordCyberPreservesZeroUsage(t *testing.T) {
 // calls run serially so tests can inspect the retained buckets after recording.
 func (s *recordTTLStats) ResolveProviderStats(_ context.Context, input billing.ProviderStatsCostInput) *float64 {
 	s.tokens = input.Tokens
-	cost := pricing.ComputeCacheCreationCost(&pricing.ModelPricing{SupportsCacheBreakdown: true, CacheCreation5mPrice: 1e-6, CacheCreation1hPrice: 2e-6}, input.Tokens, 0, 1)
+	cost := pricing.SettleCacheWrite(pricing.CacheWriteRates{Default: 1e-6, TTL5m: new(1e-6), TTL1h: new(2e-6)}, input.Tokens, "", 1).Cost
 	return &cost
 }
 

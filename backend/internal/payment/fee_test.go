@@ -105,7 +105,7 @@ func TestCalculatePayAmount(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got := CalculatePayAmountForCurrency(tt.amount, tt.feeRate, DefaultPaymentCurrency)
+			got := CalculatePayAmountWithFeeForCurrency(tt.amount, FeeConfig{FeeRate: tt.feeRate}, DefaultPaymentCurrency).PayAmountStringForCurrency(DefaultPaymentCurrency)
 			if got != tt.expected {
 				t.Fatalf("CalculatePayAmount(%v, %v) = %q, want %q", tt.amount, tt.feeRate, got, tt.expected)
 			}
@@ -216,9 +216,9 @@ func TestCalculatePayAmountForCurrency(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			got := CalculatePayAmountForCurrency(tt.amount, tt.feeRate, tt.currency)
+			got := CalculatePayAmountWithFeeForCurrency(tt.amount, FeeConfig{FeeRate: tt.feeRate}, tt.currency).PayAmountStringForCurrency(tt.currency)
 			if got != tt.expected {
-				t.Fatalf("CalculatePayAmountForCurrency(%v, %v, %q) = %q, want %q", tt.amount, tt.feeRate, tt.currency, got, tt.expected)
+				t.Fatalf("CalculatePayAmountWithFeeForCurrency(%v, %v, %q) = %q, want %q", tt.amount, tt.feeRate, tt.currency, got, tt.expected)
 			}
 		})
 	}

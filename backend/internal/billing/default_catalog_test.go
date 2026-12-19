@@ -197,7 +197,7 @@ func TestDefaultPriceContextIntervalsInheritRootModifiers(t *testing.T) {
 				// The last band has no local multiplier. Charge an input above its
 				// threshold to compare the displayed multiplier with actual settlement.
 				const inputTokens = 201
-				cost := pricing.ComputeTokenBreakdown(base, pricing.UsageTokens{InputTokens: inputTokens}, 1, "ultrafast", true)
+				cost := pricing.ComputeTokenBreakdownAt(base, pricing.UsageTokens{InputTokens: inputTokens}, 1, "ultrafast", true, time.Now())
 				for _, price := range row.ContextIntervals[2].Prices {
 					if price.Key == "ultrafast_input" {
 						require.InDelta(t, cost.InputCost, *price.Value*inputTokens/1e6, 1e-14)

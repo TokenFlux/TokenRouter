@@ -74,54 +74,6 @@ func TestGetIntervalForContext_Empty(t *testing.T) {
 	require.Nil(t, FindMatchingInterval(p.Intervals, 1000))
 }
 
-// TestGetTierByLabel queries exact, differently cased, and absent size labels.
-// Existing labels return their programmed unit amounts, while an unconfigured
-// label returns nil.
-func TestGetTierByLabel(t *testing.T) {
-	p := &ModelPricingEntry{
-		Intervals: []PricingInterval{
-			{TierLabel: "1K", PerRequestPrice: new(float64(0.04))},
-			{TierLabel: "2K", PerRequestPrice: new(float64(0.08))},
-			{TierLabel: "HD", PerRequestPrice: new(float64(0.12))},
-		},
-	}
-
-	tests := []struct {
-		name  string // subtest display case label
-		label string // queried tier label text
-		// wantNil selects the missing-tier assertion; want is read only for matched
-		// tiers. This lets the table keep absence separate from a numeric zero
-		// amount.
-		wantNil bool    // expected absent matching result
-		want    float64 // expected matched unit amount
-	}{
-		{"exact match", "1K", false, 0.04},
-		{"case insensitive", "hd", false, 0.12},
-		{"not found", "4K", true, 0},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := p.GetTierByLabel(tt.label)
-			if tt.wantNil {
-				require.Nil(t, result)
-				return
-			}
-			require.NotNil(t, result)
-			// The expected flat unit amounts use decimal float64 literals; permit
-			// representation tolerance in these label-price comparisons.
-			require.InDelta(t, tt.want, *result.PerRequestPrice, 1e-12)
-		})
-	}
-}
-
-// TestGetTierByLabel_Empty requests a size label from an absent tier list. It
-// must return nil, leaving the caller to handle the missing configured tier.
-func TestGetTierByLabel_Empty(t *testing.T) {
-	p := &ModelPricingEntry{Intervals: nil}
-	require.Nil(t, p.GetTierByLabel("1K"))
-}
-
 // TestModelPricingEntryClone mutates copied model labels, interval labels, and
 // nested time settings. Each asserted source value must remain unchanged after
 // those mutations to the clone.

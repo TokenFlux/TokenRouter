@@ -274,7 +274,7 @@ func TestGetPublicOrderByResumeTokenChecksUpstreamForPendingOrder(t *testing.T) 
 
 	registry := payment.NewRegistry()
 	provider := &paymentResumeLookupProvider{}
-	registry.Register(provider)
+	registry.Replace([]payment.Provider{provider})
 
 	svc := paymenttestkit.Lifecycle(client,
 		registry, nil, nil, resumeSvc,
@@ -320,7 +320,7 @@ func TestVerifyOrderPublicDoesNotCheckUpstreamForPendingOrder(t *testing.T) {
 
 	registry := payment.NewRegistry()
 	provider := &paymentResumeLookupProvider{}
-	registry.Register(provider)
+	registry.Replace([]payment.Provider{provider})
 
 	svc := paymenttestkit.Lifecycle(client,
 		registry, nil, nil, nil, true)

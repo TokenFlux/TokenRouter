@@ -26,12 +26,12 @@ import (
 var ErrProviderNotFound = infraerrors.NotFound("PROVIDER_NOT_FOUND", "payment provider not registered")
 
 // Registry maps payment methods to shared provider instances under a
-// read/write mutex. Construct it with NewRegistry before registering providers
+// read/write mutex. Construct it with NewRegistry before replacing providers
 // so its method map is initialized.
 type Registry struct {
 	mu sync.RWMutex // method map synchronization
-	// providers holds shared provider values. Register and Replace overwrite
-	// method entries under mu; each provider owns synchronization for its own
+	// providers holds shared provider values. Replace overwrites the method map
+	// atomically under mu; each provider owns synchronization for its own
 	// operations and configuration.
 	providers map[PaymentType]Provider // registered method providers
 }
@@ -40,19 +40,6 @@ type Registry struct {
 func NewRegistry() *Registry {
 	return &Registry{
 		providers: make(map[PaymentType]Provider),
-	}
-}
-
-// Register assigns the nonnil provider to each method it reports, replacing
-// existing bindings for those methods. The provider remains shared, and its
-// SupportedTypes call runs while the registry write lock is held.
-func (r *Registry) Register(p Provider) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	// The writer lock covers every reported method so concurrent lookups cannot
-	// observe this provider's registration halfway through its method list.
-	for _, t := range p.SupportedTypes() {
-		r.providers[t] = p
 	}
 }
 
@@ -94,31 +81,6 @@ func (r *Registry) GetProviderKey(t PaymentType) string {
 		return ""
 	}
 	return p.ProviderKey()
-}
-
-// SupportedTypes returns a new slice of the currently registered method keys.
-// Their order follows map iteration; modifying the slice leaves registry
-// membership unchanged, while the provider values remain shared.
-func (r *Registry) SupportedTypes() []PaymentType {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	types := make([]PaymentType, 0, len(r.providers))
-	for t := range r.providers {
-		types = append(types, t)
-	}
-	return types
-}
-
-// Clear replaces the registry method map with an empty map under the write
-// lock. Previously returned providers remain available to their callers;
-// clearing membership does not close provider resources.
-func (r *Registry) Clear() {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	// Replace membership while holding the lookup mutex. Existing provider
-	// references stay with their callers after future lookups start using the
-	// empty map.
-	r.providers = make(map[PaymentType]Provider)
 }
 
 // Replace publishes the method bindings reported by a complete nonnil provider

@@ -32,10 +32,6 @@ import (
 // versioned catalog; callers apply supplements before publication and keep
 // published catalog maps and shared price values read-only for existing views.
 
-// RemoteURL identifies the complete models.dev catalog endpoint used when
-// configuring the application's remote catalog loader.
-const RemoteURL = "https://models.dev/experimental/v2.0/api.json"
-
 // offlineData and modelSupplements provide the catalog and official supplement
 // inputs shipped with each binary.
 var (

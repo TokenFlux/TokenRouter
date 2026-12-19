@@ -135,7 +135,7 @@ func TestCalculateCost_PartialLongContextMultiplierDefaultsToOne(t *testing.T) {
 				"long_context_input_token_threshold": 272000,
 				"long_context_input_cost_multiplier": 2.0}
 		}`))
-		cost, err := service.CalculateCost("partial-in", tokens, 1)
+		cost, err := service.CalculateCostUnified(billing.CostInput{Model: "partial-in", Tokens: tokens, RateMultiplier: 1})
 		require.NoError(t, err)
 		require.InDelta(t, 300000*2e-6*2, cost.InputCost, 1e-10)
 		require.InDelta(t, 1000*1e-5, cost.OutputCost, 1e-10)
@@ -150,7 +150,7 @@ func TestCalculateCost_PartialLongContextMultiplierDefaultsToOne(t *testing.T) {
 				"long_context_input_token_threshold": 272000,
 				"long_context_output_cost_multiplier": 1.5}
 		}`))
-		cost, err := service.CalculateCost("partial-out", tokens, 1)
+		cost, err := service.CalculateCostUnified(billing.CostInput{Model: "partial-out", Tokens: tokens, RateMultiplier: 1})
 		require.NoError(t, err)
 		require.InDelta(t, 300000*2e-6, cost.InputCost, 1e-10)
 		require.InDelta(t, 1000*1e-5*1.5, cost.OutputCost, 1e-10)
@@ -192,7 +192,7 @@ func TestCalculateCost_ClaudeSonnetCatalogLadderIsDataDriven(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 200000, pricing.LongContextInputThreshold)
 	require.False(t, pricing.LongContextThresholdInclusive)
-	cost, err := service.CalculateCost("claude-sonnet-4-5", billingpricing.UsageTokens{InputTokens: 250000, OutputTokens: 1000}, 1)
+	cost, err := service.CalculateCostUnified(billing.CostInput{Model: "claude-sonnet-4-5", Tokens: billingpricing.UsageTokens{InputTokens: 250000, OutputTokens: 1000}, RateMultiplier: 1})
 	require.NoError(t, err)
 	require.True(t, cost.LongContextBillingApplied)
 	require.InDelta(t, 250000*3e-6*2, cost.InputCost, 1e-10)
@@ -305,7 +305,7 @@ func TestBillingService_GPT56UsesLongContextPricingAcrossModelsAndTiers(t *testi
 				if tier.name != "standard" {
 					serviceTier = tier.name
 				}
-				cost, err := svc.CalculateCostWithServiceTier(model.name, tokens, 1, serviceTier)
+				cost, err := svc.CalculateCostUnified(billing.CostInput{Model: model.name, Tokens: tokens, RateMultiplier: 1, ServiceTier: serviceTier})
 				require.NoError(t, err)
 				require.InDelta(t, float64(tokens.InputTokens)*model.input*tier.priceScale*2, cost.InputCost, 1e-12)
 				require.InDelta(t, float64(tokens.CacheCreationTokens)*model.cacheWrite*tier.priceScale*2, cost.CacheCreationCost, 1e-12)
@@ -323,7 +323,7 @@ func TestBillingService_GPT56LongContextBoundaryIsExclusive(t *testing.T) {
 	svc := newBillingFixture(newStubCatalogFromJSON(t, gpt56LadderCatalogJSON))
 	tokens := billingpricing.UsageTokens{InputTokens: 100000, CacheCreationTokens: 100000, CacheReadTokens: 72000, OutputTokens: 10}
 
-	cost, err := svc.CalculateCost("gpt-5.6-sol", tokens, 1)
+	cost, err := svc.CalculateCostUnified(billing.CostInput{Model: "gpt-5.6-sol", Tokens: tokens, RateMultiplier: 1})
 	require.NoError(t, err)
 	require.InDelta(t, 100000*5e-6, cost.InputCost, 1e-12)
 	require.InDelta(t, 100000*6.25e-6, cost.CacheCreationCost, 1e-12)
@@ -654,7 +654,7 @@ func TestModelsCatalogEmbeddingDefaultPricing(t *testing.T) {
 	} {
 		t.Run(tc.model, func(t *testing.T) {
 			value := catalogPriceForTest(t, service, tc.model)
-			cost := billingpricing.ComputeTokenBreakdown(value, billingpricing.UsageTokens{InputTokens: 1000000}, 1, "", true)
+			cost := billingpricing.ComputeTokenBreakdownAt(value, billingpricing.UsageTokens{InputTokens: 1000000}, 1, "", true, time.Now())
 			require.InDelta(t, tc.price, cost.TotalCost, 1e-12)
 		})
 	}
@@ -672,7 +672,7 @@ func TestModelsCatalogMediaSupplementAliases(t *testing.T) {
 	require.NoError(t, service.ForceUpdate())
 	for _, model := range []string{"gpt-image-2", "openai/gpt-image-2"} {
 		value := catalogPriceForTest(t, service, model)
-		cost := billingpricing.ComputeTokenBreakdown(value, billingpricing.UsageTokens{InputTokens: 1000, ImageInputTokens: 1000}, 1, "", true)
+		cost := billingpricing.ComputeTokenBreakdownAt(value, billingpricing.UsageTokens{InputTokens: 1000, ImageInputTokens: 1000}, 1, "", true, time.Now())
 		require.InDelta(t, 0.008, cost.TotalCost, 1e-12, model)
 		require.Equal(t, "local_supplement", service.GetModelPricing(model).PriceSources["image_input"])
 	}
@@ -702,10 +702,10 @@ func TestModelsCatalogGeminiImageTextPricing(t *testing.T) {
 		for _, model := range []string{tc.model, "google/" + tc.model} {
 			t.Run(model, func(t *testing.T) {
 				value := catalogPriceForTest(t, service, model)
-				cost := billingpricing.ComputeTokenBreakdown(value, billingpricing.UsageTokens{OutputTokens: 2000, ImageOutputTokens: 1000}, 1, "", true)
+				cost := billingpricing.ComputeTokenBreakdownAt(value, billingpricing.UsageTokens{OutputTokens: 2000, ImageOutputTokens: 1000}, 1, "", true, time.Now())
 				require.InDelta(t, 1000*tc.textPrice, cost.OutputCost, 1e-12)
 				require.InDelta(t, 1000*tc.imagePrice, cost.ImageOutputCost, 1e-12)
-				display := billingpricing.BuildTokenDisplayPricing(value, 1)
+				display := billingpricing.BuildTokenDisplayPricingAt(value, 1, time.Now())
 				require.InDelta(t, tc.textPrice, display.OutputPricePerToken, 1e-12)
 				require.InDelta(t, tc.imagePrice, display.ImageOutputPricePerToken, 1e-12)
 				require.Equal(t, "models.dev", service.GetModelPricing(model).Source)
@@ -793,18 +793,18 @@ func TestModelsCatalogGrokInclusiveContextBoundary(t *testing.T) {
 				{billingpricing.UsageTokens{InputTokens: 200001, OutputTokens: 1000}, 0.812004, true},
 				{billingpricing.UsageTokens{InputTokens: 100000, CacheReadTokens: 100000, OutputTokens: 1000}, 0.512, true},
 			} {
-				cost := billingpricing.ComputeTokenBreakdown(base, tc.tokens, 1, "", true)
+				cost := billingpricing.ComputeTokenBreakdownAt(base, tc.tokens, 1, "", true, time.Now())
 				require.InDelta(t, tc.want, cost.TotalCost, 1e-12)
 				require.Equal(t, tc.long, cost.LongContextBillingApplied)
 			}
 			// Display ranges use exclusive lower limits and inclusive upper limits.
 			// Ending the base range at 199,999 places 200,000 in the higher range,
 			// matching this model's billing switch.
-			intervals := billingpricing.LongContextDisplayPricingIntervals(base, 1)
+			intervals := billingpricing.BuildTokenDisplayPricingAt(base, 1, time.Now()).ContextIntervals
 			require.Len(t, intervals, 2)
 			require.Equal(t, 199999, *intervals[0].MaxTokens)
 			require.Equal(t, 199999, intervals[1].MinTokens)
-			cost := billingpricing.ComputeTokenBreakdown(base, billingpricing.UsageTokens{InputTokens: 200000, OutputTokens: 1000}, 1, "", false)
+			cost := billingpricing.ComputeTokenBreakdownAt(base, billingpricing.UsageTokens{InputTokens: 200000, OutputTokens: 1000}, 1, "", false, time.Now())
 			require.InDelta(t, 0.406, cost.TotalCost, 1e-12)
 		})
 	}
@@ -825,7 +825,7 @@ func TestModelsCatalogExplicitZeroImageOutput(t *testing.T) {
 	}, remote)
 	require.NoError(t, service.ForceUpdate())
 	base := catalogPriceForTest(t, service, "gemini-image-test")
-	cost := billingpricing.ComputeTokenBreakdown(base, billingpricing.UsageTokens{OutputTokens: 2000, ImageOutputTokens: 1000}, 1, "", true)
+	cost := billingpricing.ComputeTokenBreakdownAt(base, billingpricing.UsageTokens{OutputTokens: 2000, ImageOutputTokens: 1000}, 1, "", true, time.Now())
 	require.InDelta(t, 0.012, cost.OutputCost, 1e-12)
 	require.Zero(t, cost.ImageOutputCost)
 	require.True(t, base.ImageOutputPriceExplicit)
@@ -851,7 +851,6 @@ func TestSupplementRulesPublishAtomically(t *testing.T) {
 	require.Equal(t, "local_supplement", raw.PriceSources["image_prices"])
 	require.Nil(t, service.GetModelPricing(billingpricing.BillingDefaultsKey))
 	require.NotContains(t, service.Snapshot().Data, billingpricing.BillingDefaultsKey)
-	require.NotContains(t, service.ListModelNamesByProvider(""), billingpricing.BillingDefaultsKey)
 	require.Equal(t, service.GetModelPricing("anthropic/claude-test").ImagePrices, raw.ImagePrices)
 	// Fix the clock inside the supplied UTC price period so token cost assertions
 	// apply its multiplier along with the request's Fast and Max rules from the
@@ -1050,7 +1049,7 @@ func TestV2GPT62CacheWritesUseAbsoluteRates(t *testing.T) {
 	regular := billingpricing.ComputeTokenBreakdownAt(value, mixed, 1, "ultrafast", true, after)
 	require.InDelta(t, long.CacheCreationCost*3, promotional.CacheCreationCost, 1e-12)
 	require.InDelta(t, long.CacheCreationCost*6, regular.CacheCreationCost, 1e-12)
-	display := billingpricing.BuildTokenDisplayPricing(value, 1)
+	display := billingpricing.BuildTokenDisplayPricingAt(value, 1, time.Now())
 	require.NotEmpty(t, display.ContextIntervals)
 	require.InDelta(t, 5e-6, *display.ContextIntervals[0].CacheWrite12hPricePerToken, 1e-13)
 }
@@ -1066,11 +1065,21 @@ func TestV2CacheWriteOverridesKeepUniformFallback(t *testing.T) {
 	tokens := billingpricing.UsageTokens{
 		CacheCreationTokens: 5000, CacheCreation30mTokens: new(3000), CacheCreation12hTokens: new(2000),
 	}
-	mixed := billingpricing.ComputeTokenBreakdown(effective, tokens, 1, "", true)
+	mixed := billingpricing.ComputeTokenBreakdownAt(effective, tokens, 1, "", true, time.Now())
 	require.InDelta(t, 0.018, mixed.CacheCreationCost, 1e-12)
-	require.InDelta(t, 0.018, *billingpricing.CalculateStatsCost(card, tokens, 1), 1e-12)
+	statsCard := *card
+	statsCard.Models = []string{"gpt-6.2-sol"}
+	statsCost, _ := billingpricing.ResolveProviderStatsOverrideWithMode(billingpricing.ProviderStatsInput{
+		Rules:        []billingpricing.ProviderStatsPricingRule{{ProviderIDs: []int64{1}, Pricing: []billingpricing.ModelPricingEntry{statsCard}}},
+		ProviderID:   1,
+		Models:       []string{"gpt-6.2-sol"},
+		Tokens:       tokens,
+		RequestCount: 1,
+	})
+	require.NotNil(t, statsCost)
+	require.InDelta(t, 0.018, *statsCost, 1e-12)
 	tokens.CacheCreation30mTokens = nil
-	aggregate := billingpricing.ComputeTokenBreakdown(effective, tokens, 1, "", true)
+	aggregate := billingpricing.ComputeTokenBreakdownAt(effective, tokens, 1, "", true, time.Now())
 	require.InDelta(t, 0.03, aggregate.CacheCreationCost, 1e-12)
 }
 
@@ -1111,13 +1120,13 @@ func TestV2ScalarServiceTierPricesScaleImages(t *testing.T) {
 	service := newOfflinePricingFixture(t)
 	price := catalogPriceForTest(t, service, "google-vertex/gemini-3.1-flash-lite-image")
 	tokens := billingpricing.UsageTokens{OutputTokens: 1000000, ImageOutputTokens: 1000000}
-	require.InDelta(t, 54, billingpricing.ComputeTokenBreakdown(price, tokens, 1, "priority", true).ImageOutputCost, 1e-12)
-	quote := billingpricing.BuildTokenDisplayPricing(price, 1)
+	require.InDelta(t, 54, billingpricing.ComputeTokenBreakdownAt(price, tokens, 1, "priority", true, time.Now()).ImageOutputCost, 1e-12)
+	quote := billingpricing.BuildTokenDisplayPricingAt(price, 1, time.Now())
 	require.InDelta(t, 54e-6, quote.FastImageOutputPricePerToken, 1e-12)
 	ultrafast := *price
 	ultrafast.UltrafastMultiplier = new(4.0)
-	require.InDelta(t, 120, billingpricing.ComputeTokenBreakdown(&ultrafast, tokens, 1, "ultrafast", true).ImageOutputCost, 1e-12)
-	ultrafastQuote := billingpricing.BuildTokenDisplayPricing(&ultrafast, 1)
+	require.InDelta(t, 120, billingpricing.ComputeTokenBreakdownAt(&ultrafast, tokens, 1, "ultrafast", true, time.Now()).ImageOutputCost, 1e-12)
+	ultrafastQuote := billingpricing.BuildTokenDisplayPricingAt(&ultrafast, 1, time.Now())
 	require.NotNil(t, ultrafastQuote.Ultrafast)
 	require.InDelta(t, 120e-6, ultrafastQuote.Ultrafast.ImageOutput, 1e-12)
 }

@@ -34,22 +34,11 @@ import (
 // sending, while audit-read errors are not exposed separately by the store
 // boolean.
 
-// Redeem actions choose missing-code creation, unused-code redemption or
-// used-code continuation in balance fulfillment. FulfillmentLeaseDuration
-// supplies the stale recharging takeover age for timestamp-conditioned
-// finalization. Adapter confirmation metadata carries narrowly scoped permission
-// to bind a verified EasyPay transaction after an initial merchant-number echo.
+// FulfillmentLeaseDuration supplies the stale recharging takeover age for
+// timestamp-conditioned finalization. Adapter confirmation metadata carries
+// narrowly scoped permission to bind a verified EasyPay transaction after an
+// initial merchant-number echo.
 const (
-	// RedeemActionCreate selects code creation before redemption when lookup
-	// returned nil or any error.
-	RedeemActionCreate RedeemAction = iota
-	// RedeemActionRedeem selects redemption of the returned code without checking
-	// its expiry or buyer ownership here.
-	RedeemActionRedeem
-	// RedeemActionSkipCompleted skips another redemption when the returned code
-	// reports used, then continues rebate/completion work.
-	RedeemActionSkipCompleted
-
 	// FulfillmentLeaseDuration is the five-minute stale recharging age used by
 	// conditional claim, independently of notification timing or provider state.
 	FulfillmentLeaseDuration = 5 * time.Minute
@@ -64,10 +53,6 @@ const (
 // lookups report absence. HTTP webhook handling acknowledges this classified
 // result after verification to stop its ordinary missing-order retry path.
 var ErrOrderNotFound = errors.New("payment order not found")
-
-// RedeemAction is the code-lookup decision used before balance entitlement
-// continuation.
-type RedeemAction int
 
 // HandlePaymentNotification handles accepted success, paid, processing or
 // Stripe failure observations after order/provider checks. Nil notifications,
@@ -588,31 +573,12 @@ func (s *Fulfillment) AcquirePaymentFulfillmentLease(ctx context.Context, o *Ord
 	return &FulfillmentLease{Version: updatedAt}, nil
 }
 
-// ResolveRedeemAction selects code creation for nil result or any lookup
-// error, including an error accompanying an existing code. A used code selects
-// completed-grant continuation, while other returned codes select redemption;
-// expiry and buyer ownership are not checked by this helper.
-func ResolveRedeemAction(existing *billing.RedeemCode, lookupErr error) RedeemAction {
-	if existing == nil || lookupErr != nil {
-		return RedeemActionCreate
-	}
-	if existing.IsUsed() {
-		return RedeemActionSkipCompleted
-	}
-	return RedeemActionRedeem
-}
-
-// DoBalance resumes order-owned balance delivery from code lookup, then
-// applies order rebate and lease-conditioned completion. Supply a nonnil
-// order/lease and usable redeemer; lookup errors select creation and later
-// creation failures remain visible.
-//
-// A code reporting used skips another redemption but still runs remaining
-// rebate/completion, without checking its recorded buyer here. Missing code is
-// created with stored Amount; an existing unused code is redeemed under
-// ContextSkipRedeemAffiliate so the separate order rebate owns that promotion
-// step. These operations do not share one enclosing transaction, so a later
-// error can leave the grant available for the next attempt to recognize.
+// DoBalance delivers order-owned balance via IssueAndRedeem, then applies
+// order rebate and lease-conditioned completion. Supply a nonnil order/lease
+// and usable redeemer; IssueAndRedeem bypasses billing's own affiliate step via
+// SkipAffiliate so the separate order rebate owns that promotion step. These
+// operations do not share one enclosing transaction, so a later error can leave
+// the grant available for the next attempt to recognize idempotently.
 func (s *Fulfillment) DoBalance(ctx context.Context, o *Order, lease *FulfillmentLease) error {
 	// Issue and redeem atomically in a single billing transaction with
 	// self-service rate limits and billing's own affiliate step bypassed so

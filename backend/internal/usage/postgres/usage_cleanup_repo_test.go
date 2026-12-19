@@ -300,12 +300,12 @@ func TestUsageCleanupTaskFromEntInvalidFilters(t *testing.T) {
 	require.Empty(t, task)
 }
 
-// TestNewUsageCleanupRepository constructs cleanup persistence with a nil Ent
-// client and mocked SQL database. The constructor returns a nonnil repository
+// TestNewCleanupStoreWithSQL constructs cleanup persistence with a nil Ent
+// client and mocked SQL database. The constructor returns a nonnil store
 // with those supplied persistence dependencies bound.
-func TestNewUsageCleanupRepository(t *testing.T) {
+func TestNewCleanupStoreWithSQL(t *testing.T) {
 	db, _ := newSQLMock(t)
-	repo := NewUsageCleanupRepository(nil, db)
+	repo := NewCleanupStoreWithSQL(nil, db)
 	require.NotNil(t, repo)
 }
 

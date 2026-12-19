@@ -869,71 +869,6 @@ func TestGetModelPricing_ImageModelDoesNotFallbackToTextModel(t *testing.T) {
 	require.Nil(t, got)
 }
 
-// TestListModelNamesByProvider_ReturnsMatchingModels queries one provider from
-// mixed-provider fixture records. The result must contain exactly its two model
-// identities and retain their asserted alphabetical order for administrative
-// listing.
-func TestListModelNamesByProvider_ReturnsMatchingModels(t *testing.T) {
-	svc := newModelCatalogFixture(modelCatalogFixture{
-		pricingData: map[string]*billingpricing.CatalogModelPricing{
-			"claude-opus-4-5-20251101": {Provider: "anthropic", InputCostPerToken: 1.5e-5},
-			"claude-sonnet-4-5":        {Provider: "anthropic", InputCostPerToken: 3e-6},
-			"gpt-4o":                   {Provider: "openai", InputCostPerToken: 5e-6},
-			"gemini-2.5-pro":           {Provider: "google", InputCostPerToken: 1.25e-6},
-		},
-	})
-
-	got := svc.ListModelNamesByProvider("anthropic")
-	require.ElementsMatch(t, []string{"claude-opus-4-5-20251101", "claude-sonnet-4-5"}, got)
-	require.Equal(t, "claude-opus-4-5-20251101", got[0])
-	require.Equal(t, "claude-sonnet-4-5", got[1])
-}
-
-// TestListModelNamesByProvider_CaseInsensitive stores a mixed-case provider
-// identity and queries lower and upper case. Both queries must return the same
-// model list, protecting provider matching across those spellings.
-func TestListModelNamesByProvider_CaseInsensitive(t *testing.T) {
-	svc := newModelCatalogFixture(modelCatalogFixture{
-		pricingData: map[string]*billingpricing.CatalogModelPricing{
-			"gpt-4o": {Provider: "OpenAI", InputCostPerToken: 5e-6},
-		},
-	})
-
-	got := svc.ListModelNamesByProvider("openai")
-	require.Equal(t, []string{"gpt-4o"}, got)
-
-	got2 := svc.ListModelNamesByProvider("OPENAI")
-	require.Equal(t, []string{"gpt-4o"}, got2)
-}
-
-// TestListModelNamesByProvider_NoMatch queries another provider from a
-// populated fixture catalog. The unmatched result must be a nonnil empty list,
-// allowing callers to enumerate it without a missing-result distinction.
-func TestListModelNamesByProvider_NoMatch(t *testing.T) {
-	svc := newModelCatalogFixture(modelCatalogFixture{
-		pricingData: map[string]*billingpricing.CatalogModelPricing{
-			"gpt-4o": {Provider: "openai", InputCostPerToken: 5e-6},
-		},
-	})
-
-	got := svc.ListModelNamesByProvider("anthropic")
-	require.NotNil(t, got)
-	require.Empty(t, got)
-}
-
-// TestListModelNamesByProvider_EmptyCatalog queries a provider from an empty
-// price map. The result must remain a nonnil empty list, matching the
-// collection shape returned for populated maps with no matches.
-func TestListModelNamesByProvider_EmptyCatalog(t *testing.T) {
-	svc := newModelCatalogFixture(modelCatalogFixture{
-		pricingData: map[string]*billingpricing.CatalogModelPricing{},
-	})
-
-	got := svc.ListModelNamesByProvider("openai")
-	require.NotNil(t, got)
-	require.Empty(t, got)
-}
-
 // TestGetModelModalities combines explicit modality fields, compatibility
 // modes, media prices, and support flags. Sanitized results must match each
 // fixture, while unknown identities and different version spellings retain nil
@@ -1228,14 +1163,14 @@ func TestModelsCatalogFallbackOriginAndSupplements(t *testing.T) {
 		require.InDelta(t, 1e-6, reader.GetModelPricing("ollama-cloud/gpt-5.4").InputCostPerToken, 1e-12)
 	}
 	check(service, 5e-6)
-	check(service.ReadOnlySnapshot(), 5e-6)
+	check(readOnlySnapshot(service), 5e-6)
 	require.NoError(t, os.WriteFile(patch, []byte(`{
 		"claude-opus-4-6":{"input_cost_per_token":0},
 		"claude-opus-4-7":{"input_cost_per_token":0.000008,"output_cost_per_token":0.00004}
 	}`), 0o600))
 	require.NoError(t, service.ForceUpdate())
 	check(service, 5e-6)
-	check(service.ReadOnlySnapshot(), 5e-6)
+	check(readOnlySnapshot(service), 5e-6)
 	require.InDelta(t, 8e-6, service.GetModelPricing("claude-opus-4-7").InputCostPerToken, 1e-12)
 }
 
@@ -1246,7 +1181,7 @@ func TestModelsCatalogFallbackDoesNotBorrowRelayOnlyModel(t *testing.T) {
 	remote := &catalogRemoteFixture{body: []byte(`{"relay":{"id":"relay","models":{"claude-opus-4-6":{"id":"claude-opus-4-6","type":"chat","capabilities":{},"cost":{"text":{"input":{"price":1},"output":{"price":2}}}}}},"anthropic":{"id":"anthropic","models":{"claude-opus-4-6":{"id":"claude-opus-4-6","type":"chat","capabilities":{},"canonical_id":"anthropic/claude-opus-4-6","limit":{"context":200000}}}}}`)}
 	service := NewService(Options{DataDir: t.TempDir(), RemoteURL: "https://models.dev/catalog.json"}, remote)
 	require.NoError(t, service.ForceUpdate())
-	for _, reader := range []*Service{service, service.ReadOnlySnapshot()} {
+	for _, reader := range []*Service{service, readOnlySnapshot(service)} {
 		require.Nil(t, reader.GetModelPricing("claude-opus-4-6"))
 		price := reader.GetModelPricing("relay/claude-opus-4-6")
 		require.NotNil(t, price)
@@ -1452,7 +1387,7 @@ func TestModelsCatalogSupplementAndConcurrentReaders(t *testing.T) {
 			for range 10 {
 				_ = s.ModelAttributes("claude-test")
 				_ = s.AttributesSnapshot()
-				_ = s.ReadOnlySnapshot()
+				_ = readOnlySnapshot(s)
 			}
 		})
 	}

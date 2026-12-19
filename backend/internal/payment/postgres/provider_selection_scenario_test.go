@@ -533,10 +533,10 @@ func TestGetWebhookProviderAllowsSingleInstanceRegistryFallback(t *testing.T) {
 	require.NoError(t, err)
 
 	registry := payment.NewRegistry()
-	registry.Register(webhookProviderTestDouble{
+	registry.Replace([]payment.Provider{webhookProviderTestDouble{
 		key:   payment.TypeStripe,
 		types: []payment.PaymentType{payment.TypeStripe},
-	})
+	}})
 
 	svc := payment.NewProviderBindings(paymentpostgres.NewInstanceStore(client), registry, nil, payment.BindingRuntime{Factory: paymentadapter.CreateProvider, RegistryFactory: paymentadapter.CreateProvider}, true)
 
@@ -582,10 +582,10 @@ func TestGetWebhookProviderRejectsRegistryFallbackForPinnedOrder(t *testing.T) {
 	require.NoError(t, err)
 
 	registry := payment.NewRegistry()
-	registry.Register(webhookProviderTestDouble{
+	registry.Replace([]payment.Provider{webhookProviderTestDouble{
 		key:   payment.TypeWxpay,
 		types: []payment.PaymentType{payment.TypeWxpay},
-	})
+	}})
 
 	svc := payment.NewProviderBindings(paymentpostgres.NewInstanceStore(client), registry, nil, payment.BindingRuntime{Factory: paymentadapter.CreateProvider, RegistryFactory: paymentadapter.CreateProvider}, true)
 

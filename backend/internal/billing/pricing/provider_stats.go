@@ -100,31 +100,6 @@ func UniqueNonEmptyProviderStatsModels(models []string) []string {
 	return out
 }
 
-// TryCustomRules returns the first applicable, calculable cost in supplied rule
-// order without time-schedule evaluation. Callers keep rule data stable and
-// supply trimmed model text and validated usage. Matching a selector alone is
-// insufficient: an effective model card and a non-nil calculated amount are
-// required.
-//
-// A zero calculated amount is usable and ends selection, while missing model
-// cards or nil costs leave later rules eligible. Custom card prices establish
-// their own cost base, so this path does not inherit catalog service tiers,
-// user effort factors, or group charging rates; callers needing time-based
-// multipliers supply PricingAt and LoadLocation via ResolveProviderStatsOverride.
-func TryCustomRules(
-	rules []ProviderStatsPricingRule, providerID, groupID int64,
-	model string, tokens UsageTokens, requestCount int,
-) *float64 {
-	cost, _ := tryCustomRulesWithMode(model, ProviderStatsInput{
-		Rules:        rules,
-		ProviderID:   providerID,
-		GroupID:      groupID,
-		Tokens:       tokens,
-		RequestCount: requestCount,
-	})
-	return cost
-}
-
 // tryCustomRulesWithMode resolves a provider card together with its billing unit.
 // A present zero amount remains a priced result; no matching calculable card
 // returns nil and an empty mode so callers can apply their ordinary fallback.
@@ -277,32 +252,6 @@ func FindPricingForModelByPredicate(pricingList []ModelPricingEntry, modelLower 
 	return nil
 }
 
-// CalculateStatsCost returns a usable custom-card cost with its optional amount
-// multiplier and time pricing inactive. Callers evaluating daily schedules pass
-// an observation instant and timezone loader to CalculateStatsCostAt instead.
-func CalculateStatsCost(pricing *ModelPricingEntry, tokens UsageTokens, requestCount int) *float64 {
-	return CalculateStatsCostAt(pricing, tokens, requestCount, time.Time{}, nil)
-}
-
-// CalculateStatsCostAt returns a usable custom-card cost using the shared
-// ResolvePriceCards and CalculateCost engine with service-tier, Max-effort,
-// and built-in long-context multipliers disabled. Nil or modifier-only cards
-// return nil. Request, image, and video modes use shared unit-tier pricing
-// without time multipliers; empty or token mode requires positive recognized
-// token usage and applies TimePricing at the supplied instant.
-func CalculateStatsCostAt(
-	pricing *ModelPricingEntry,
-	tokens UsageTokens,
-	requestCount int,
-	at time.Time,
-	loadLocation func(string) (*time.Location, error),
-) *float64 {
-	return calculateStatsCost("", pricing, tokens, requestCount, statsCostOptions{
-		pricingAt:    at,
-		loadLocation: loadLocation,
-	})
-}
-
 // calculateStatsCost delegates direct provider-statistics card pricing to
 // ResolvePriceCards and CalculateCost without a catalog base, suppressing
 // service-tier, Max-effort, and built-in long-context multipliers.
@@ -351,19 +300,6 @@ func calculateStatsCost(
 	return &cost
 }
 
-// HasAnyTokenStatsPrice reports a supplied statistics token amount pointer,
-// including a zero image rate. Nil cards and cards containing only
-// modifiers or intervals leave the flat statistics amount unspecified.
-func HasAnyTokenStatsPrice(pricing *ModelPricingEntry) bool {
-	return pricing != nil && (pricing.InputPrice != nil ||
-		pricing.OutputPrice != nil ||
-		pricing.CacheWritePrice != nil ||
-		pricing.CacheWrite5mPrice != nil || pricing.CacheWrite1hPrice != nil || pricing.CacheWrite30mPrice != nil || pricing.CacheWrite12hPrice != nil ||
-		pricing.CacheReadPrice != nil ||
-		pricing.ImageInputPrice != nil ||
-		pricing.ImageOutputPrice != nil)
-}
-
 // HasAnyStatsTokenUsage reports positive recognized text, cache, or
 // image-output usage. Image-input is a subset of InputTokens, while
 // EffectiveCacheWriteTotal promotes detail-only cache writes when the outer
@@ -374,21 +310,6 @@ func HasAnyStatsTokenUsage(tokens UsageTokens) bool {
 		EffectiveCacheWriteTotal(tokens) > 0 ||
 		tokens.CacheReadTokens > 0 ||
 		tokens.ImageOutputTokens > 0
-}
-
-// ResolveProviderStatsOverride returns the first calculable custom cost and
-// handled flag for the supplied model candidates. Models are tried in input
-// order, and each candidate's rules are tried until a cost is found or its rule
-// list ends before the next model is considered. Callers supply trimmed full
-// identities, validated usage, and stable rule and card data.
-//
-// A selector match or effective card alone can still yield no usable cost.
-// Those misses leave later models eligible, while a present zero cost ends
-// selection as a handled free override. If every candidate misses, the caller
-// can continue to catalog pricing.
-func ResolveProviderStatsOverride(input ProviderStatsInput) (*float64, bool) {
-	cost, _ := ResolveProviderStatsOverrideWithMode(input)
-	return cost, cost != nil
 }
 
 // ResolveProviderStatsOverrideWithMode preserves the selected cost card's unit.

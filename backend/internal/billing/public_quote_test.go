@@ -270,7 +270,7 @@ func TestGroupPublicQuoterRefreshesUnversionedSettingsPerCall(t *testing.T) {
 		settings: pricing.BillingSettings{LongContextPricingEnabled: true},
 	}
 	resolver := NewPriceResolver(source, NewCalculator(catalog, CalculatorOptions{}), nil, nil)
-	quoter := resolver.GroupPublicQuoter(context.Background(), groupID)
+	quoter := resolver.NewGroupPublicQuoteSession(context.Background(), groupID).QuoteModel
 
 	first := quoter(context.Background(), PublicQuoteInput{
 		PricingInput:   PricingInput{Model: "claude-sonnet-test", GroupID: &groupID},

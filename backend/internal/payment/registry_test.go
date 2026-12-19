@@ -58,7 +58,7 @@ func TestRegistryRegisterAndGetProvider(t *testing.T) {
 		key:            "testpay",
 		supportedTypes: []PaymentType{TypeAlipay, TypeWxpay},
 	}
-	r.Register(p)
+	r.Replace([]Provider{p})
 
 	got, err := r.GetProvider(TypeAlipay)
 	if err != nil {
@@ -102,7 +102,7 @@ func TestRegistryGetProviderByKey(t *testing.T) {
 		key:            "easypay",
 		supportedTypes: []PaymentType{TypeAlipay},
 	}
-	r.Register(p)
+	r.Replace([]Provider{p})
 
 	got, err := r.GetProviderByKey("easypay")
 	if err != nil {
@@ -151,7 +151,7 @@ func TestRegistryGetProviderKeyKnownType(t *testing.T) {
 		key:            "stripe",
 		supportedTypes: []PaymentType{TypeStripe},
 	}
-	r.Register(p)
+	r.Replace([]Provider{p})
 
 	key := r.GetProviderKey(TypeStripe)
 	if key != "stripe" {
@@ -159,57 +159,8 @@ func TestRegistryGetProviderKeyKnownType(t *testing.T) {
 	}
 }
 
-// TestRegistrySupportedTypes registers EasyPay and Stripe with three distinct
-// methods. It checks count and set membership without asserting map
-// enumeration order, protecting the registry's complete method set.
-func TestRegistrySupportedTypes(t *testing.T) {
-	t.Parallel()
-	r := NewRegistry()
-
-	p1 := &mockProvider{
-		name:           "EasyPay",
-		key:            "easypay",
-		supportedTypes: []PaymentType{TypeAlipay, TypeWxpay},
-	}
-	p2 := &mockProvider{
-		name:           "Stripe",
-		key:            "stripe",
-		supportedTypes: []PaymentType{TypeStripe},
-	}
-	r.Register(p1)
-	r.Register(p2)
-
-	types := r.SupportedTypes()
-	if len(types) != 3 {
-		t.Fatalf("SupportedTypes() len = %d, want 3", len(types))
-	}
-
-	typeSet := make(map[PaymentType]bool)
-	for _, tp := range types {
-		typeSet[tp] = true
-	}
-	for _, expected := range []PaymentType{TypeAlipay, TypeWxpay, TypeStripe} {
-		if !typeSet[expected] {
-			t.Fatalf("SupportedTypes() missing %q", expected)
-		}
-	}
-}
-
-// TestRegistrySupportedTypesEmpty enumerates a newly constructed registry
-// before registration. It requires zero methods, protecting empty availability
-// without requiring a particular nil-versus-empty slice representation.
-func TestRegistrySupportedTypesEmpty(t *testing.T) {
-	t.Parallel()
-	r := NewRegistry()
-
-	types := r.SupportedTypes()
-	if len(types) != 0 {
-		t.Fatalf("SupportedTypes() on empty registry should be empty, got %d", len(types))
-	}
-}
-
-// TestRegistryOverwriteExisting registers two providers for the same method in
-// sequence. The final lookup must return the later display name, protecting
+// TestRegistryOverwriteExisting replaces two providers for the same method in
+// one call. The final lookup must return the later display name, protecting
 // replacement of that method's binding.
 func TestRegistryOverwriteExisting(t *testing.T) {
 	t.Parallel()
@@ -225,8 +176,7 @@ func TestRegistryOverwriteExisting(t *testing.T) {
 		key:            "new",
 		supportedTypes: []PaymentType{TypeAlipay},
 	}
-	r.Register(p1)
-	r.Register(p2)
+	r.Replace([]Provider{p1, p2})
 
 	got, err := r.GetProvider(TypeAlipay)
 	if err != nil {
@@ -237,10 +187,9 @@ func TestRegistryOverwriteExisting(t *testing.T) {
 	}
 }
 
-// TestRegistryConcurrentAccess starts distinct-method writers alongside
-// enumeration and absent-method readers, then joins every goroutine. It
-// requires the final method count to equal writer count; it does not assert
-// shared provider internals or successful absent lookups.
+// TestRegistryConcurrentAccess starts writers calling Replace alongside
+// concurrent GetProvider and GetProviderKey readers, then joins every
+// goroutine and verifies the published mapping remains readable.
 func TestRegistryConcurrentAccess(t *testing.T) {
 	t.Parallel()
 	r := NewRegistry()
@@ -250,41 +199,34 @@ func TestRegistryConcurrentAccess(t *testing.T) {
 	var wg sync.WaitGroup
 	wg.Add(goroutines * 2)
 
-	// Start one writer per distinct method and mark each task done on exit. The
-	// final join counts completed registrations independently of concurrent
-	// absent-method reads.
 	for i := range goroutines {
 		go func(idx int) {
 			defer wg.Done()
 			p := &mockProvider{
 				name:           fmt.Sprintf("Provider-%d", idx),
 				key:            fmt.Sprintf("key-%d", idx),
-				supportedTypes: []PaymentType{fmt.Sprintf("type-%d", idx)},
+				supportedTypes: []PaymentType{"shared-type", fmt.Sprintf("type-%d", idx)},
 			}
-			r.Register(p)
+			r.Replace([]Provider{p})
 		}(i)
 	}
 
-	// Start readers alongside writers and discard errors for their deliberately
-	// absent method. Their done signals join with writers before the final
-	// supported-method count is inspected.
 	for range goroutines {
 		go func() {
 			defer wg.Done()
-			_ = r.SupportedTypes()
-			_, _ = r.GetProvider("some-type")
-			_ = r.GetProviderKey("some-type")
+			_, _ = r.GetProvider("shared-type")
+			_ = r.GetProviderKey("shared-type")
 		}()
 	}
 
-	// Join all fixture work before enumerating the final table. That makes the
-	// distinct method count an observation after every writer completed, rather
-	// than an in-progress snapshot.
 	wg.Wait()
 
-	types := r.SupportedTypes()
-	if len(types) != goroutines {
-		t.Fatalf("after concurrent registration, expected %d types, got %d", goroutines, len(types))
+	got, err := r.GetProvider("shared-type")
+	if err != nil {
+		t.Fatalf("after concurrent replacement, GetProvider(shared-type) error: %v", err)
+	}
+	if got.ProviderKey() == "" || r.GetProviderKey("shared-type") != got.ProviderKey() {
+		t.Fatalf("after concurrent replacement, inconsistent key %q vs %q", got.ProviderKey(), r.GetProviderKey("shared-type"))
 	}
 }
 
@@ -295,7 +237,7 @@ func TestRegistryConcurrentAccess(t *testing.T) {
 func TestRegistryReplacePublishesOnlyCompleteMap(t *testing.T) {
 	registry := NewRegistry()
 	old := &mockProvider{name: "old", supportedTypes: []string{TypeAlipay, TypeWxpay}}
-	registry.Register(old)
+	registry.Replace([]Provider{old})
 	next := &mockProvider{name: "new-a", supportedTypes: []string{TypeAlipay}}
 	blocked := &blockedProvider{
 		mockProvider: mockProvider{name: "new-b", supportedTypes: []string{TypeWxpay}},

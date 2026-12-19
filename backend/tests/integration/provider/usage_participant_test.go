@@ -47,20 +47,13 @@ func TestProviderUsageParticipantKeepsOuterTransaction(t *testing.T) {
 	tx, err := client.Tx(ctx)
 	require.NoError(t, err)
 	defer func() { _ = tx.Rollback() }()
-	// Bind usage to the existing Ent transaction so its counters and the
+	// Bind usage to the existing Ent transaction so its reset and the
 	// later rename can be inspected together before the caller rolls them back.
 	participant := billingpostgres.ProviderUsageInTx(tx.Client())
-	crossed, err := participant.Increment(ctx, row.ID, 2)
-	require.NoError(t, err)
-	require.True(t, crossed)
-	inside, err := tx.Client().Provider.Get(ctx, row.ID)
-	require.NoError(t, err)
-	require.Equal(t, float64(7), inside.Extra["quota_used"])
-	require.Equal(t, float64(11), inside.Extra["quota_monthly_used"])
 	require.NoError(t, participant.ResetAndClearRateLimitCooldown(ctx, row.ID))
 	_, err = tx.Client().Provider.UpdateOneID(row.ID).SetName("pending-name").Save(ctx)
 	require.NoError(t, err)
-	inside, err = tx.Client().Provider.Get(ctx, row.ID)
+	inside, err := tx.Client().Provider.Get(ctx, row.ID)
 	require.NoError(t, err)
 	for _, key := range []string{"quota_used", "quota_daily_used", "quota_weekly_used", "quota_monthly_used"} {
 		require.Equal(t, float64(0), inside.Extra[key], key)

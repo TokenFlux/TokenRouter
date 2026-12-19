@@ -364,7 +364,9 @@ func TestUsagePerformanceLateWriteKeepsSnapshotAndExistingRows(t *testing.T) {
 	go func() { result <- repo.CreateBestEffort(ctx, row) }()
 	queued := <-repo.bestEffortBatchCh
 	err := <-result
-	require.True(t, usage.IsUsageLogCreateDropped(err))
+	var createErr *usage.UsageLogCreateError
+	require.ErrorAs(t, err, &createErr)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
 	require.False(t, usage.IsUsageLogCreateNotPersisted(err))
 	p.Values["upstream_first_output_ms"] = 999
 	repo.flushBestEffortBatch(integrationDB, []usageLogBestEffortRequest{queued})

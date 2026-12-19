@@ -127,7 +127,7 @@ func TestEasyPayRefundPostgresOutcomes(t *testing.T) {
 				require.Nil(t, result)
 				_, _, retryErr := workflow.PrepareRefund(ctx, order.ID, 50, "retry", true, true)
 				require.Error(t, retryErr)
-				_, queryErr := workflow.QueryAndFinalizeRefund(ctx, order.ID)
+				_, queryErr := workflow.QueryAndFinalizeRefundWithReference(ctx, order.ID, "")
 				require.Equal(t, "REFUND_QUERY_UNSUPPORTED", apperror.Reason(queryErr))
 			} else {
 				require.NoError(t, err)

@@ -187,7 +187,7 @@ func TestPaymentProvidersFailedInitialLoadRetries(t *testing.T) {
 func TestPaymentProvidersFailedRefreshPreservesPublished(t *testing.T) {
 	d := &paymentDriver{}
 	reg := payment.NewRegistry()
-	reg.Register(paymenttestkit.StaticProvider{Key: payment.TypeStripe, Types: []string{payment.TypeStripe}})
+	reg.Replace([]payment.Provider{paymenttestkit.StaticProvider{Key: payment.TypeStripe, Types: []string{payment.TypeStripe}}})
 	s := payment.NewProviderBindings(paymentpostgres.NewInstanceStore(dbent.NewClient(dbent.Driver(d))), reg, nil, payment.BindingRuntime{}, false)
 	s.RefreshProviders(context.Background())
 	if _, err := reg.GetProvider(payment.TypeStripe); err != nil {

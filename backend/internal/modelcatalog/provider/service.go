@@ -529,30 +529,6 @@ func (s *Service) GetModelModalities(modelName string) ([]string, []string) {
 	return query.GetModelModalities(modelName)
 }
 
-// GetStatus returns a fresh administrative map describing the retained
-// publication and latest candidate outcome. The count covers price entries,
-// version uses catalog identity when available, and local_hash contains a
-// short content-hash prefix.
-func (s *Service) GetStatus() map[string]any {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	version := s.localHash
-	if s.modelCatalog != nil {
-		version = s.modelCatalog.Version
-	}
-
-	// The full publication version remains available beside the compact source
-	// hash prefix, letting status display both supplement identity and a short
-	// raw-catalog reference.
-	return map[string]any{
-		"model_count":  len(s.pricingData),
-		"version":      version,
-		"last_error":   s.lastCatalogError,
-		"last_updated": s.lastUpdated,
-		"local_hash":   s.localHash[:min(8, len(s.localHash))],
-	}
-}
-
 // ForceUpdate requests an unconditional remote candidate or reloads local
 // layers when RemoteURL is blank. Remote candidates finish disk replacement
 // before publication; local rebuilds can publish from retained bytes without
@@ -565,24 +541,6 @@ func (s *Service) ForceUpdate() error {
 // directory.
 func (s *Service) catalogFilePath() string {
 	return filepath.Join(s.currentOptions().DataDir, "models_dev_catalog_v2.json")
-}
-
-// ListModelNamesByProvider returns sorted price-entry names for a normalized,
-// case-insensitive provider match. It reads the retained price map under mu
-// and expects its stored entries to be nonnil, as supplied by publication.
-func (s *Service) ListModelNamesByProvider(provider string) []string {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
-	provider = strings.ToLower(strings.TrimSpace(provider))
-	names := make([]string, 0)
-	for name, p := range s.pricingData {
-		if strings.EqualFold(p.Provider, provider) {
-			names = append(names, name)
-		}
-	}
-	sort.Strings(names)
-	return names
 }
 
 // Start invokes scheduled synchronization once after initialization and
@@ -643,11 +601,4 @@ func (s *Service) catalogQuery() *purepricing.CatalogQuery {
 		Entries:    s.pricingData,
 		Candidates: candidates,
 	}
-}
-
-// ReadOnlySnapshot constructs a service for one administrative query from
-// copied prices and retained metadata identity. Callers use its read methods
-// for that capture; update methods are still part of Service.
-func (s *Service) ReadOnlySnapshot() *Service {
-	return NewServiceFromSnapshot(s.currentOptions(), nil, s.Snapshot())
 }

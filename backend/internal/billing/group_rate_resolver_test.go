@@ -252,14 +252,13 @@ func (s *userGroupRateRepoHotpathStub) GetByUserAndGroup(ctx context.Context, us
 // atomic reset occurs separately and does not create an isolated test
 // snapshot.
 func resetGatewayRateStatsForTest() {
-	m := SharedGroupRateMetrics()
 	// Reset all shared counters before the next case starts; the test's quiet
 	// resolver state is required because these stores are separate operations.
-	m.Hit.Store(0)
-	m.Miss.Store(0)
-	m.Load.Store(0)
-	m.Shared.Store(0)
-	m.Fallback.Store(0)
+	groupRateMetrics.Hit.Store(0)
+	groupRateMetrics.Miss.Store(0)
+	groupRateMetrics.Load.Store(0)
+	groupRateMetrics.Shared.Store(0)
+	groupRateMetrics.Fallback.Store(0)
 }
 
 // GroupRateCacheStats reads cumulative hit, miss, load, shared and fallback

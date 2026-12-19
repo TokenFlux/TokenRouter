@@ -72,9 +72,9 @@ func TestCheckBillingEligibilityAllowsBalanceAtMinimumReserve(t *testing.T) {
 }
 
 // TestBillingCacheServiceQueueHighLoad submits twice the queue capacity in
-// deductions and one Key increment with workers running. It checks bounded
-// submission time and eventually observes some balance and Key updates,
-// without asserting every submitted write completed.
+// Key rate-limit usage increments with workers running. It checks bounded
+// submission time and eventually observes Key updates, without asserting every
+// submitted write completed.
 func TestBillingCacheServiceQueueHighLoad(t *testing.T) {
 	cache := &billingCacheWorkerStub{}
 	svc := NewEligibility(cache, nil, nil, func() EligibilityOptions { return EligibilityOptions{} }, nil)
@@ -83,21 +83,13 @@ func TestBillingCacheServiceQueueHighLoad(t *testing.T) {
 
 	start := time.Now()
 	for range cacheWriteBufferSize * 2 {
-		svc.QueueDeductBalance(1, 1)
+		svc.QueueUpdateAPIKeyRateLimitUsage(9, 1.5)
 	}
 	// The burst timing covers enqueue and any synchronous full-queue fallback,
 	// not a guarantee that every asynchronous cache write has drained.
 	require.Less(t, time.Since(start), 2*time.Second)
 
-	svc.QueueUpdateAPIKeyRateLimitUsage(9, 1.5)
-
-	// Poll balanceUpdates and apiKeyUpdates because queued writes finish after
-	// submission. Both positive observations protect deduction and spending
-	// dispatch without requiring a count for every task in the burst.
-	require.Eventually(t, func() bool {
-		return atomic.LoadInt64(&cache.balanceUpdates) > 0
-	}, 2*time.Second, 10*time.Millisecond)
-
+	// Poll apiKeyUpdates because queued writes finish after submission.
 	require.Eventually(t, func() bool {
 		return atomic.LoadInt64(&cache.apiKeyUpdates) > 0
 	}, 2*time.Second, 10*time.Millisecond)
@@ -113,9 +105,9 @@ func TestBillingCacheServiceEnqueueAfterStopReturnsFalse(t *testing.T) {
 	svc.Stop()
 
 	enqueued := svc.enqueueCacheWrite(cacheWriteTask{
-		kind:   cacheWriteDeductBalance,
-		userID: 1,
-		amount: 1,
+		kind:     cacheWriteUpdateRateLimitUsage,
+		apiKeyID: 9,
+		amount:   1,
 	})
 	require.False(t, enqueued)
 }

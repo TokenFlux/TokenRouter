@@ -711,27 +711,6 @@ func (s *UsageLogRepoSuite) TestListByProvider() {
 	s.Require().Equal(int64(1), page.Total)
 }
 
-// TestGetUserStats records two actor requests inside a fixed bounded interval.
-// It checks request count and separate input/output token sums from the raw
-// summary.
-func (s *UsageLogRepoSuite) TestGetUserStats() {
-	user := mustCreateUser(s.T(), s.client, &identity.User{Email: "userstats@test.com"})
-	apiKey := mustCreateApiKey(s.T(), s.client, &apikey.APIKey{UserID: user.ID, Key: "sk-userstats", Name: "k"})
-	provider := mustCreateProvider(s.T(), s.client, &providercore.Record{Name: "acc-userstats"})
-
-	base := time.Date(2025, 1, 15, 12, 0, 0, 0, time.UTC)
-	s.createUsageLog(user, apiKey, provider, 10, 20, 0.5, base)
-	s.createUsageLog(user, apiKey, provider, 15, 25, 0.6, base.Add(1*time.Hour))
-
-	startTime := base.Add(-1 * time.Hour)
-	endTime := base.Add(2 * time.Hour)
-	stats, err := s.repo.GetUserStats(s.ctx, user.ID, startTime, endTime)
-	s.Require().NoError(err, "GetUserStats")
-	s.Require().Equal(int64(2), stats.TotalRequests)
-	s.Require().Equal(int64(25), stats.InputTokens)
-	s.Require().Equal(int64(45), stats.OutputTokens)
-}
-
 // TestListWithFilters selects one fixture actor after recording its usage. It
 // checks the filtered listing contains one row and the counted page reports one
 // match.

@@ -46,14 +46,6 @@ type FeeBreakdown struct {
 	PayAmount     float64 `json:"pay_amount"`      // final channel charge
 }
 
-// CalculatePayAmountForCurrency returns the formatted channel charge
-// using a percentage fee and no fixed fee. Pass finite numeric inputs;
-// nonpositive rates add no fee, and currency helpers choose the output
-// precision.
-func CalculatePayAmountForCurrency(rechargeAmount float64, feeRate float64, currency string) string {
-	return CalculatePayAmountWithFeeForCurrency(rechargeAmount, FeeConfig{FeeRate: feeRate}, currency).PayAmountStringForCurrency(currency)
-}
-
 // CalculatePayAmountWithFeeForCurrency returns the base, fee components,
 // and final charge at currency precision. Callers provide finite inputs
 // and perform business amount validation before this decimal arithmetic.

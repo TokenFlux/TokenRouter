@@ -22,6 +22,23 @@ import (
 // difference between an explicit free override and an unavailable cost
 // that returns nil.
 
+// emptyProviderStatsSource supplies an empty group rule set so catalog fallback
+// in ProviderStatsResolver.ResolveWithMode is exercised directly.
+type emptyProviderStatsSource struct{}
+
+func (emptyProviderStatsSource) ProviderStatsGroup(context.Context, int64) (*billing.ProviderStatsPricingConfig, error) {
+	return &billing.ProviderStatsPricingConfig{}, nil
+}
+
+func resolveCatalogProviderStatsCost(bs *billing.Calculator, model string, tokens pricing.UsageTokens, serviceTier, effort string) *float64 {
+	return billing.NewPriceResolver(nil, bs, nil, nil, emptyProviderStatsSource{}).ResolveProviderStats(context.Background(), billing.ProviderStatsCostInput{
+		UpstreamModel:   model,
+		Tokens:          tokens,
+		ServiceTier:     serviceTier,
+		ReasoningEffort: effort,
+	})
+}
+
 // TestTryModelFilePricing_Success supplies separate input and output prices
 // for measured token usage. It checks that catalog provider-cost calculation
 // returns the sum of both dollar buckets.
@@ -33,7 +50,7 @@ func TestTryModelFilePricing_Success(t *testing.T) {
 		},
 	})
 	tokens := pricing.UsageTokens{InputTokens: 100, OutputTokens: 50}
-	result := bs.ModelFileStatsCost("claude-sonnet-4", tokens, "", "")
+	result := resolveCatalogProviderStatsCost(bs, "claude-sonnet-4", tokens, "", "")
 	require.NotNil(t, result)
 	// The input and output buckets each contribute $0.10. Compare their dollar
 	// sum with a small absolute tolerance for floating-point arithmetic.
@@ -56,7 +73,7 @@ func TestTryModelFilePricing_AppliesLongContextPricing(t *testing.T) {
 	})
 	tokens := pricing.UsageTokens{InputTokens: 101, OutputTokens: 10, CacheReadTokens: 5}
 
-	result := bs.ModelFileStatsCost("gpt-5.6-sol", tokens, "", "")
+	result := resolveCatalogProviderStatsCost(bs, "gpt-5.6-sol", tokens, "", "")
 
 	require.NotNil(t, result)
 	// Input and cache reads use the 2x long-context rate; output uses 1.5x.
@@ -101,7 +118,7 @@ func TestTryModelFilePricing_AppliesServiceTierPricing(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := bs.ModelFileStatsCost("gpt-5.6-sol", tokens, tt.serviceTier, "")
+			result := resolveCatalogProviderStatsCost(bs, "gpt-5.6-sol", tokens, tt.serviceTier, "")
 			require.NotNil(t, result)
 			// Compare provider USD amounts with an
 			// absolute rounding tolerance.
@@ -137,7 +154,7 @@ func TestTryModelFilePricing_CombinesPriorityAndLongContextPricing(t *testing.T)
 		CacheReadTokens:     5,
 	}
 
-	result := bs.ModelFileStatsCost("gpt-5.6-sol", tokens, "priority", "")
+	result := resolveCatalogProviderStatsCost(bs, "gpt-5.6-sol", tokens, "priority", "")
 
 	require.NotNil(t, result)
 	// Apply priority prices before the 2x input and 1.5x output long-context
@@ -151,7 +168,7 @@ func TestTryModelFilePricing_CombinesPriorityAndLongContextPricing(t *testing.T)
 func TestTryModelFilePricing_PricingNotFound(t *testing.T) {
 	bs := newTestBillingServiceWithPrices(map[string]*pricing.ModelPricing{})
 	tokens := pricing.UsageTokens{InputTokens: 100, OutputTokens: 50}
-	result := bs.ModelFileStatsCost("nonexistent-model", tokens, "", "")
+	result := resolveCatalogProviderStatsCost(bs, "nonexistent-model", tokens, "", "")
 	require.Nil(t, result)
 }
 
@@ -163,7 +180,7 @@ func TestTryModelFilePricing_NilFallback(t *testing.T) {
 		"claude-sonnet-4": nil,
 	})
 	tokens := pricing.UsageTokens{InputTokens: 100}
-	result := bs.ModelFileStatsCost("claude-sonnet-4", tokens, "", "")
+	result := resolveCatalogProviderStatsCost(bs, "claude-sonnet-4", tokens, "", "")
 	require.Nil(t, result)
 }
 
@@ -178,7 +195,7 @@ func TestTryModelFilePricing_ZeroCost(t *testing.T) {
 		},
 	})
 	tokens := pricing.UsageTokens{}
-	result := bs.ModelFileStatsCost("claude-sonnet-4", tokens, "", "")
+	result := resolveCatalogProviderStatsCost(bs, "claude-sonnet-4", tokens, "", "")
 	require.Nil(t, result)
 }
 
@@ -198,7 +215,7 @@ func TestTryModelFilePricing_WithImageOutput(t *testing.T) {
 		OutputTokens:      50,
 		ImageOutputTokens: 10,
 	}
-	result := bs.ModelFileStatsCost("claude-sonnet-4", tokens, "", "")
+	result := resolveCatalogProviderStatsCost(bs, "claude-sonnet-4", tokens, "", "")
 	require.NotNil(t, result)
 	// Reported ImageOutputTokens is included in OutputTokens. Charging only
 	// the remaining output tokens as text makes the image portion contribute
@@ -226,7 +243,7 @@ func TestTryModelFilePricing_WithCacheTokens(t *testing.T) {
 		CacheCreationTokens: 200,
 		CacheReadTokens:     300,
 	}
-	result := bs.ModelFileStatsCost("claude-sonnet-4", tokens, "", "")
+	result := resolveCatalogProviderStatsCost(bs, "claude-sonnet-4", tokens, "", "")
 	require.NotNil(t, result)
 	// Cache creation and reads are separate priced observations here. Their
 	// $0.60 and $0.15 amounts add to the $0.20 input/output total. Compare

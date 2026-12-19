@@ -205,13 +205,6 @@ type UsageLog struct {
 	Subscription *billing.UserSubscription // loaded subscription display data
 }
 
-// TotalTokens returns input, output, cache-creation and cache-read tokens
-// summed once. Call it on a nonnil record; cache-TTL detail counters and
-// image-specific token fields stay outside this general token total.
-func (u *UsageLog) TotalTokens() int {
-	return u.InputTokens + u.OutputTokens + u.CacheCreationTokens + u.CacheReadTokens
-}
-
 // EffectiveRequestType returns the record's supported execution category, or
 // unknown for a nil receiver. A valid non-unknown RequestType takes
 // precedence over its legacy booleans, including special execution categories

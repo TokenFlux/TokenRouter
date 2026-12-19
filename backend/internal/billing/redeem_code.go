@@ -212,12 +212,6 @@ func (r *RedeemCode) EffectiveStatus() string {
 	return r.PersistedStatus()
 }
 
-// IsUsed reports whether current display status denotes exhausted finite use
-// capacity.
-func (r *RedeemCode) IsUsed() bool {
-	return r.EffectiveStatus() == StatusUsed
-}
-
 // isUsableRedeemStatus reports whether a derived effective status allows
 // direct redemption.
 func isUsableRedeemStatus(status string) bool {

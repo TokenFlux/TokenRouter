@@ -89,18 +89,3 @@ func IsUsageLogCreateNotPersisted(err error) bool {
 	}
 	return target.disposition == usageLogCreateDispositionNotPersisted
 }
-
-// IsUsageLogCreateDropped reports whether the first UsageLogCreateError found
-// in the chain has the dropped disposition. Nil errors and chains with no such
-// wrapper return false. Callers supply nonnil wrapper pointers in error chains;
-// a typed-nil wrapper reached by errors.As panics.
-func IsUsageLogCreateDropped(err error) bool {
-	if err == nil {
-		return false
-	}
-	var target *UsageLogCreateError
-	if !errors.As(err, &target) {
-		return false
-	}
-	return target.disposition == usageLogCreateDispositionDropped
-}

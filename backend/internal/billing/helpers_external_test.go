@@ -264,11 +264,16 @@ func (s *settingsPrices) GetEffectiveBillingSettings(context.Context, int64) pri
 }
 
 // GetEffectiveConfigModelPricing selects a matching fixture card
-// for model using MatchPriceCard and returns its clone. Context
+// for model using FindEffectivePricingForModel and returns its clone. Context
 // and group ID do not change the search; absence of an effective
 // exact or wildcard match returns nil.
 func (s *settingsPrices) GetEffectiveConfigModelPricing(_ context.Context, _ int64, model string) *pricing.ModelPricingEntry {
-	return pricing.MatchPriceCard(s.cards, model)
+	card := pricing.FindEffectivePricingForModel(s.cards, pricing.NormalizePriceModelName(model))
+	if card == nil {
+		return nil
+	}
+	cp := card.Clone()
+	return &cp
 }
 
 // settingsResolver constructs a resolver and returns its retained

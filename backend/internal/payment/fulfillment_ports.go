@@ -119,8 +119,6 @@ type FulfillmentStore interface {
 // usage record.
 type FulfillmentRedeemer interface {
 	// GetByCode reads the order-owned redeem credential and its usage state.
-	// ResolveRedeemAction treats any lookup error or nil result as creation, so
-	// callers keep later creation/redemption failures visible.
 	GetByCode(context.Context, string) (*billing.RedeemCode, error)
 	// CreateCode persists a balance redeem code for an unfinished checkout order.
 	// DoBalance invokes it before redemption when lookup yields no usable code;

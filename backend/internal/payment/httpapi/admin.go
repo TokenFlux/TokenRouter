@@ -10,7 +10,6 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
-	billinghttpapi "github.com/TokenFlux/TokenRouter/internal/billing/httpapi"
 	idempotencyhttp "github.com/TokenFlux/TokenRouter/internal/idempotency/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/payment"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
@@ -40,7 +39,6 @@ type AdminHandler struct {
 	idempotencyhttp.Executor
 	paymentService *payment.Runtime       // administrative payment runtime
 	configService  *payment.ConfigService // payment configuration service
-	plans          *billing.Plans         // administrative plan operations
 	calendar       timezone.Calendar      // dashboard timezone date parser
 }
 
@@ -214,15 +212,13 @@ type AdminQueryRefundRequest struct {
 	RefundID string `json:"refund_id,omitempty"`
 }
 
-// NewAdminHandler retains runtime, configuration, plans and calendar
-// dependencies for administrator payment routes. Callers supply their access
-// middleware and usable services; custom date-range handling uses the given
-// calendar parser.
-func NewAdminHandler(paymentService *payment.Runtime, configService *payment.ConfigService, plans *billing.Plans, calendar timezone.Calendar) *AdminHandler {
+// NewAdminHandler retains runtime, configuration, and calendar dependencies
+// for administrator payment routes. Callers supply their access middleware and
+// usable services; custom date-range handling uses the given calendar parser.
+func NewAdminHandler(paymentService *payment.Runtime, configService *payment.ConfigService, _ *billing.Plans, calendar timezone.Calendar) *AdminHandler {
 	return &AdminHandler{
 		paymentService: paymentService,
 		configService:  configService,
-		plans:          plans,
 		calendar:       calendar,
 	}
 }
@@ -556,30 +552,6 @@ func (h *AdminHandler) QueryAndFinalizeRefund(c *gin.Context) {
 		return
 	}
 	response.Success(c, result)
-}
-
-// ListPlans delegates the administrator plan listing to billing's shared HTTP
-// handler.
-func (h *AdminHandler) ListPlans(c *gin.Context) {
-	billinghttpapi.NewPlanHandler(h.plans).ListPlans(c)
-}
-
-// CreatePlan delegates administrator plan creation to billing's shared HTTP
-// handler.
-func (h *AdminHandler) CreatePlan(c *gin.Context) {
-	billinghttpapi.NewPlanHandler(h.plans).CreatePlan(c)
-}
-
-// UpdatePlan delegates administrator plan updates to billing's shared HTTP
-// handler.
-func (h *AdminHandler) UpdatePlan(c *gin.Context) {
-	billinghttpapi.NewPlanHandler(h.plans).UpdatePlan(c)
-}
-
-// DeletePlan delegates administrator plan deletion to billing's shared HTTP
-// handler.
-func (h *AdminHandler) DeletePlan(c *gin.Context) {
-	billinghttpapi.NewPlanHandler(h.plans).DeletePlan(c)
 }
 
 // ListProviders writes administrator instance data with configuration returned

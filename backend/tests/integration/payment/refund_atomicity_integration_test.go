@@ -148,7 +148,7 @@ func TestPaymentRefundPostgresAtomicity(t *testing.T) {
 				results := make(chan outcome, 2)
 				for range 2 {
 					go func() {
-						result, callErr := svc.QueryAndFinalizeRefund(ctx, order.ID)
+						result, callErr := svc.QueryAndFinalizeRefundWithReference(ctx, order.ID, "")
 						results <- outcome{result: result, err: callErr}
 					}()
 				}
@@ -197,7 +197,7 @@ $$`, functionName, orderID, user.ID))
 				_, err = integrationDB.ExecContext(ctx, fmt.Sprintf("CREATE TRIGGER %s BEFORE INSERT ON payment_audit_logs FOR EACH ROW EXECUTE FUNCTION %s()", triggerName, functionName))
 				require.NoError(t, err)
 
-				result, callErr := svc.QueryAndFinalizeRefund(ctx, order.ID)
+				result, callErr := svc.QueryAndFinalizeRefundWithReference(ctx, order.ID, "")
 				require.Nil(t, result)
 				require.Equal(t, "REFUND_RECOVERY_REQUIRED", apperror.Reason(callErr))
 				require.Equal(t, "could not record the confirmed refund", apperror.FromError(callErr).Metadata["reason"])
@@ -209,7 +209,7 @@ $$`, functionName, orderID, user.ID))
 				// failed transaction rolled back.
 				_, err = integrationDB.ExecContext(ctx, fmt.Sprintf("DROP TRIGGER %s ON payment_audit_logs", triggerName))
 				require.NoError(t, err)
-				result, err = svc.QueryAndFinalizeRefund(ctx, order.ID)
+				result, err = svc.QueryAndFinalizeRefundWithReference(ctx, order.ID, "")
 				require.NoError(t, err)
 				require.True(t, result.Success)
 				require.Equal(t, 50.0, result.BalanceDeducted)
@@ -220,7 +220,7 @@ $$`, functionName, orderID, user.ID))
 			// order to check rejection of that terminal state and
 			// retained balance, status, and success-audit
 			// observations.
-			_, err = svc.QueryAndFinalizeRefund(ctx, order.ID)
+			_, err = svc.QueryAndFinalizeRefundWithReference(ctx, order.ID, "")
 			require.Error(t, err)
 			assertRefundPostgresState(t, ctx, client, user.ID, order.ID, 50, payment.OrderStatusRefunded, 1)
 		})

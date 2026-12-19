@@ -38,47 +38,6 @@ func ProviderUsageInTx(exec postgresinfra.Executor) ProviderUsageParticipant {
 	return ProviderUsageParticipant{exec: exec}
 }
 
-// Increment adds amount to total usage and positive daily/weekly/monthly quota
-// periods, returning a total-ceiling crossing flag. The caller supplies finite
-// stored quota values and amount; absent non-deleted rows return false with no
-// error after an empty successful result.
-//
-// Expired enabled periods reset to amount before their new start is recorded,
-// with fixed schedules also receiving a next reset timestamp. Crossing
-// compares returned usage against a positive total limit and reconstructs the
-// prior total by subtracting amount. It identifies this statement's crossing,
-// while the caller owns transaction completion and scheduler notification.
-func (p ProviderUsageParticipant) Increment(ctx context.Context, id int64, amount float64) (bool, error) {
-	// Update all enabled quota periods with total usage in one statement, then
-	// use its returned total to identify the event for this increment.
-	rows, err := p.exec.QueryContext(ctx,
-		providerQuotaIncrementSQL+`
-		RETURNING
-			COALESCE((extra->>'quota_used')::numeric, 0),
-			COALESCE((extra->>'quota_limit')::numeric, 0)`,
-		amount, id)
-	if err != nil {
-		return false, err
-	}
-	// Close the rows after inspection and discard its cleanup error; query, scan
-	// and iteration failures determine the reported increment outcome on this path.
-	defer func() { _ = rows.Close() }()
-
-	var newUsed, limit float64
-	if rows.Next() {
-		if err := rows.Scan(&newUsed, &limit); err != nil {
-			return false, err
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return false, err
-	}
-
-	// A total-limit event requires a positive ceiling reached from below;
-	// subtract this increment from returned usage to reconstruct its prior total.
-	return limit > 0 && newUsed >= limit && (newUsed-amount) < limit, nil
-}
-
 // ResetAndClearRateLimitCooldown zeros provider quota amounts, removes period
 // start/reset metadata and clears rate-limit timestamps. Other extra keys and
 // scheduling restrictions retain their stored values; missing non-deleted

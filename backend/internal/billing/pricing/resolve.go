@@ -639,17 +639,6 @@ func IntervalToModelPricingWithBase(iv *PricingInterval, supportsCacheBreakdown 
 	return pricing
 }
 
-// GetRequestTierPrice returns the first matching label amount, or zero on a
-// miss. The value-only result combines missing and explicit free prices;
-// callers needing availability use GetRequestTierPriceValue.
-func GetRequestTierPrice(resolved *ResolvedPricing, tierLabel string) float64 {
-	price, ok := GetRequestTierPriceValue(resolved, tierLabel)
-	if !ok {
-		return 0
-	}
-	return price
-}
-
 // GetRequestTierPriceValue returns the first trimmed, case-insensitive label
 // price and its presence. Nil resolution, blank labels, and unmatched tiers
 // return false. Video labels share canonical resolution aliases, while image
@@ -714,18 +703,6 @@ func GetRequestTierPriceValue(resolved *ResolvedPricing, tierLabel string) (floa
 		}
 	}
 	return 0, false
-}
-
-// GetRequestTierPriceByContext returns the first unlabeled context amount, or
-// zero on a miss. The value-only result merges absence with explicit free
-// prices; callers needing that distinction use
-// GetRequestTierPriceByContextValue.
-func GetRequestTierPriceByContext(resolved *ResolvedPricing, totalContextTokens int) float64 {
-	price, ok := GetRequestTierPriceByContextValue(resolved, totalContextTokens)
-	if !ok {
-		return 0
-	}
-	return price
 }
 
 // GetRequestTierPriceByContextValue returns the first priced unlabeled range

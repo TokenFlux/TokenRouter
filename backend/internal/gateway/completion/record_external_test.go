@@ -281,10 +281,14 @@ func TestGatewayServiceRecordUsage_QoderUsesStandardRequestedModelPricing(t *tes
 	svc := newGatewayRecordUsageServiceWithBillingRepoForTest(usageRepo, billingRepo, &completiontestkit.UserStore{}, &completiontestkit.SubscriptionStore{})
 
 	usage := upstream.TokenUsage{InputTokens: 1200, OutputTokens: 300}
-	expectedCost, err := svc.Dependencies.Calculator.CalculateCost("gpt-5.4", pricing.UsageTokens{
-		InputTokens:  usage.InputTokens,
-		OutputTokens: usage.OutputTokens,
-	}, 1.1)
+	expectedCost, err := svc.Dependencies.Calculator.CalculateCostUnified(billing.CostInput{
+		Model: "gpt-5.4",
+		Tokens: pricing.UsageTokens{
+			InputTokens:  usage.InputTokens,
+			OutputTokens: usage.OutputTokens,
+		},
+		RateMultiplier: 1.1,
+	})
 	require.NoError(t, err)
 
 	err = svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
@@ -1233,10 +1237,14 @@ func TestGatewayServiceRecordUsage_QoderUpstreamBasisUsesStandardUpstreamPricing
 	svc := newGatewayRecordUsageServiceWithBillingRepoForTest(usageRepo, billingRepo, &completiontestkit.UserStore{}, &completiontestkit.SubscriptionStore{})
 
 	usage := upstream.TokenUsage{InputTokens: 1200, OutputTokens: 300}
-	expectedCost, err := svc.Dependencies.Calculator.CalculateCost("gpt-5.4-mini", pricing.UsageTokens{
-		InputTokens:  usage.InputTokens,
-		OutputTokens: usage.OutputTokens,
-	}, 1)
+	expectedCost, err := svc.Dependencies.Calculator.CalculateCostUnified(billing.CostInput{
+		Model: "gpt-5.4-mini",
+		Tokens: pricing.UsageTokens{
+			InputTokens:  usage.InputTokens,
+			OutputTokens: usage.OutputTokens,
+		},
+		RateMultiplier: 1,
+	})
 	require.NoError(t, err)
 
 	err = svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{
@@ -1960,9 +1968,9 @@ func TestGatewayServiceRecordUsage_FastSpeedDowngradedByUpstreamResponse(t *test
 	require.Equal(t, "standard", *usageRepo.LastLog.ServiceTier)
 
 	tokens := pricing.UsageTokens{InputTokens: 100, OutputTokens: 50}
-	standardCost, err := svc.Dependencies.Calculator.CalculateCost("claude-opus-5", tokens, 1.0)
+	standardCost, err := svc.Dependencies.Calculator.CalculateCostUnified(billing.CostInput{Model: "claude-opus-5", Tokens: tokens, RateMultiplier: 1.0})
 	require.NoError(t, err)
-	fastCost, err := svc.Dependencies.Calculator.CalculateCostWithServiceTier("claude-opus-5", tokens, 1.0, "fast")
+	fastCost, err := svc.Dependencies.Calculator.CalculateCostUnified(billing.CostInput{Model: "claude-opus-5", Tokens: tokens, RateMultiplier: 1.0, ServiceTier: "fast"})
 	require.NoError(t, err)
 	require.Greater(t, fastCost.TotalCost, standardCost.TotalCost, "fast mode must carry a premium for the test to be meaningful")
 	// Floating-point comparisons allow rounding from price and multiplier arithmetic.
@@ -1996,7 +2004,7 @@ func TestGatewayServiceRecordUsage_FastSpeedHonouredKeepsPremium(t *testing.T) {
 	require.NotNil(t, usageRepo.LastLog)
 	require.Equal(t, "fast", *usageRepo.LastLog.ServiceTier)
 
-	fastCost, err := svc.Dependencies.Calculator.CalculateCostWithServiceTier("claude-opus-5", pricing.UsageTokens{InputTokens: 100, OutputTokens: 50}, 1.0, "fast")
+	fastCost, err := svc.Dependencies.Calculator.CalculateCostUnified(billing.CostInput{Model: "claude-opus-5", Tokens: pricing.UsageTokens{InputTokens: 100, OutputTokens: 50}, RateMultiplier: 1.0, ServiceTier: "fast"})
 	require.NoError(t, err)
 	// Floating-point comparisons allow rounding from price and multiplier arithmetic.
 	require.InDelta(t, fastCost.TotalCost, usageRepo.LastLog.TotalCost, 1e-10)
@@ -2916,9 +2924,10 @@ func TestOpenAIGatewayServiceRecordUsage_GPT56SeparatesCacheWriteForBillingAndSt
 	require.NoError(t, err)
 	require.NotNil(t, usageRepo.LastLog)
 	require.Equal(t, 700, usageRepo.LastLog.InputTokens)
+	require.Equal(t, 50, usageRepo.LastLog.OutputTokens)
 	require.Equal(t, 200, usageRepo.LastLog.CacheCreationTokens)
 	require.Equal(t, 100, usageRepo.LastLog.CacheReadTokens)
-	require.Equal(t, 1050, usageRepo.LastLog.TotalTokens())
+	require.Equal(t, 1050, usageRepo.LastLog.InputTokens+usageRepo.LastLog.OutputTokens+usageRepo.LastLog.CacheCreationTokens+usageRepo.LastLog.CacheReadTokens)
 	// Floating-point comparisons allow rounding from price and multiplier arithmetic.
 	require.InDelta(t, 700*5e-6, usageRepo.LastLog.InputCost, 1e-12)
 	require.InDelta(t, 200*6.25e-6, usageRepo.LastLog.CacheCreationCost, 1e-12)
@@ -3141,7 +3150,7 @@ func TestOpenAIGatewayServiceRecordUsage_ServiceTierPriorityUsesFastPricing(t *t
 	require.NotNil(t, usageRepo.LastLog.ServiceTier)
 	require.Equal(t, serviceTier, *usageRepo.LastLog.ServiceTier)
 
-	baseCost, calcErr := svc.Dependencies.Calculator.CalculateCost("gpt-5.4", pricing.UsageTokens{InputTokens: 100, OutputTokens: 50}, 1.0)
+	baseCost, calcErr := svc.Dependencies.Calculator.CalculateCostUnified(billing.CostInput{Model: "gpt-5.4", Tokens: pricing.UsageTokens{InputTokens: 100, OutputTokens: 50}, RateMultiplier: 1.0})
 	require.NoError(t, calcErr)
 	// Floating-point comparisons allow rounding from price and multiplier arithmetic.
 	require.InDelta(t, baseCost.TotalCost*2, usageRepo.LastLog.TotalCost, 1e-10)
@@ -3176,7 +3185,7 @@ func TestOpenAIGatewayServiceRecordUsage_ServiceTierUltrafastScalesCost(t *testi
 	require.NoError(t, err)
 	require.NotNil(t, usageRepo.LastLog)
 
-	baseCost, calcErr := svc.Dependencies.Calculator.CalculateCost("gpt-5.4", pricing.UsageTokens{InputTokens: 80, OutputTokens: 50, CacheReadTokens: 20}, 1.0)
+	baseCost, calcErr := svc.Dependencies.Calculator.CalculateCostUnified(billing.CostInput{Model: "gpt-5.4", Tokens: pricing.UsageTokens{InputTokens: 80, OutputTokens: 50, CacheReadTokens: 20}, RateMultiplier: 1.0})
 	require.NoError(t, calcErr)
 	// Floating-point comparisons allow rounding from price and multiplier arithmetic.
 	require.InDelta(t, baseCost.TotalCost*4, usageRepo.LastLog.TotalCost, 1e-10)
@@ -3359,10 +3368,14 @@ func TestOpenAIGatewayServiceRecordUsage_BillsMappedRequestsUsingRequestedModel(
 	usage := openai.ForwardUsage{InputTokens: 20, OutputTokens: 10}
 
 	// Bill the requested gpt-5.4 model.
-	expectedCost, err := svc.Dependencies.Calculator.CalculateCost("gpt-5.4", pricing.UsageTokens{
-		InputTokens:  20,
-		OutputTokens: 10,
-	}, 1.1)
+	expectedCost, err := svc.Dependencies.Calculator.CalculateCostUnified(billing.CostInput{
+		Model: "gpt-5.4",
+		Tokens: pricing.UsageTokens{
+			InputTokens:  20,
+			OutputTokens: 10,
+		},
+		RateMultiplier: 1.1,
+	})
 	require.NoError(t, err)
 
 	err = svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{
@@ -3480,10 +3493,14 @@ func TestOpenAIGatewayServiceRecordUsage_GroupMappedOverridesBillingModelWhenMap
 	usage := openai.ForwardUsage{InputTokens: 20, OutputTokens: 10}
 
 	// A changed GroupMappedModel determines the billing model.
-	expectedCost, err := svc.Dependencies.Calculator.CalculateCost("gpt-5.4", pricing.UsageTokens{
-		InputTokens:  20,
-		OutputTokens: 10,
-	}, 1.1)
+	expectedCost, err := svc.Dependencies.Calculator.CalculateCostUnified(billing.CostInput{
+		Model: "gpt-5.4",
+		Tokens: pricing.UsageTokens{
+			InputTokens:  20,
+			OutputTokens: 10,
+		},
+		RateMultiplier: 1.1,
+	})
 	require.NoError(t, err)
 
 	err = svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{
@@ -3521,10 +3538,14 @@ func TestOpenAIGatewayServiceRecordUsage_UpstreamBillingSourceOverridesRequested
 	svc := newOpenAIRecordUsageServiceForTest(usageRepo, userRepo, subRepo, nil)
 	usage := openai.ForwardUsage{InputTokens: 20, OutputTokens: 10}
 
-	expectedCost, err := svc.Dependencies.Calculator.CalculateCost("gpt-5.4-mini", pricing.UsageTokens{
-		InputTokens:  20,
-		OutputTokens: 10,
-	}, 1.1)
+	expectedCost, err := svc.Dependencies.Calculator.CalculateCostUnified(billing.CostInput{
+		Model: "gpt-5.4-mini",
+		Tokens: pricing.UsageTokens{
+			InputTokens:  20,
+			OutputTokens: 10,
+		},
+		RateMultiplier: 1.1,
+	})
 	require.NoError(t, err)
 
 	err = svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{
@@ -3583,7 +3604,7 @@ func TestOpenAIGatewayServiceRecordUsage_ResponsesMappedBillingModelHonorsBillin
 			subRepo := &completiontestkit.SubscriptionStore{}
 			svc := newOpenAIRecordUsageServiceForTest(usageRepo, userRepo, subRepo, nil)
 
-			expectedCost, err := svc.Dependencies.Calculator.CalculateCost(tt.wantBillingModel, tokens, 1.1)
+			expectedCost, err := svc.Dependencies.Calculator.CalculateCostUnified(billing.CostInput{Model: tt.wantBillingModel, Tokens: tokens, RateMultiplier: 1.1})
 			require.NoError(t, err)
 
 			err = svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{
@@ -3628,10 +3649,14 @@ func TestOpenAIGatewayServiceRecordUsage_BillsCompactOpenAIModelAlias(t *testing
 	svc := newOpenAIRecordUsageServiceForTest(usageRepo, userRepo, subRepo, nil)
 	usage := openai.ForwardUsage{InputTokens: 20, OutputTokens: 10}
 
-	_, err := svc.Dependencies.Calculator.CalculateCost("gpt-5.5", pricing.UsageTokens{
-		InputTokens:  20,
-		OutputTokens: 10,
-	}, 1.1)
+	_, err := svc.Dependencies.Calculator.CalculateCostUnified(billing.CostInput{
+		Model: "gpt-5.5",
+		Tokens: pricing.UsageTokens{
+			InputTokens:  20,
+			OutputTokens: 10,
+		},
+		RateMultiplier: 1.1,
+	})
 	require.NoError(t, err)
 
 	err = svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{
@@ -3668,10 +3693,14 @@ func TestOpenAIGatewayServiceRecordUsage_FallsBackToUpstreamModelWhenPrimaryUnpr
 	svc := newOpenAIRecordUsageServiceForTest(usageRepo, userRepo, subRepo, nil)
 	usage := openai.ForwardUsage{InputTokens: 20, OutputTokens: 10}
 
-	_, err := svc.Dependencies.Calculator.CalculateCost("gpt-5.4", pricing.UsageTokens{
-		InputTokens:  20,
-		OutputTokens: 10,
-	}, 1.1)
+	_, err := svc.Dependencies.Calculator.CalculateCostUnified(billing.CostInput{
+		Model: "gpt-5.4",
+		Tokens: pricing.UsageTokens{
+			InputTokens:  20,
+			OutputTokens: 10,
+		},
+		RateMultiplier: 1.1,
+	})
 	require.NoError(t, err)
 
 	err = svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{
@@ -4446,7 +4475,7 @@ func TestOpenAIGatewayServiceRecordUsage_ServiceTierDowngradedByUpstreamResponse
 	require.NotNil(t, usageRepo.LastLog.ServiceTier)
 	require.Equal(t, "default", *usageRepo.LastLog.ServiceTier, "usage log must record the tier actually billed")
 
-	baseCost, calcErr := svc.Dependencies.Calculator.CalculateCost("gpt-5.4", pricing.UsageTokens{InputTokens: 100, OutputTokens: 50}, 1.0)
+	baseCost, calcErr := svc.Dependencies.Calculator.CalculateCostUnified(billing.CostInput{Model: "gpt-5.4", Tokens: pricing.UsageTokens{InputTokens: 100, OutputTokens: 50}, RateMultiplier: 1.0})
 	require.NoError(t, calcErr)
 	// Floating-point comparisons allow rounding from price and multiplier arithmetic.
 	require.InDelta(t, baseCost.TotalCost, usageRepo.LastLog.TotalCost, 1e-10, "a request served at default must not pay the priority price")
@@ -4487,7 +4516,7 @@ func TestOpenAIGatewayServiceRecordUsage_CodexDefaultEchoKeepsFastBilling(t *tes
 			require.NotNil(t, usageRepo.LastLog.ServiceTier)
 			require.Equal(t, "priority", *usageRepo.LastLog.ServiceTier)
 
-			fastCost, calcErr := svc.Dependencies.Calculator.CalculateCostWithServiceTier("gpt-5.6-sol", tokens, 1.0, "priority")
+			fastCost, calcErr := svc.Dependencies.Calculator.CalculateCostUnified(billing.CostInput{Model: "gpt-5.6-sol", Tokens: tokens, RateMultiplier: 1.0, ServiceTier: "priority"})
 			require.NoError(t, calcErr)
 			// Floating-point comparisons allow rounding from price and multiplier arithmetic.
 			require.InDelta(t, fastCost.TotalCost, usageRepo.LastLog.TotalCost, 1e-10)
@@ -4523,7 +4552,7 @@ func TestOpenAIGatewayServiceRecordUsage_ServiceTierNeverRaisedByUpstreamRespons
 	require.NotNil(t, usageRepo.LastLog)
 	require.Nil(t, usageRepo.LastLog.ServiceTier)
 
-	baseCost, calcErr := svc.Dependencies.Calculator.CalculateCost("gpt-5.4", pricing.UsageTokens{InputTokens: 100, OutputTokens: 50}, 1.0)
+	baseCost, calcErr := svc.Dependencies.Calculator.CalculateCostUnified(billing.CostInput{Model: "gpt-5.4", Tokens: pricing.UsageTokens{InputTokens: 100, OutputTokens: 50}, RateMultiplier: 1.0})
 	require.NoError(t, calcErr)
 	// Floating-point comparisons allow rounding from price and multiplier arithmetic.
 	require.InDelta(t, baseCost.TotalCost, usageRepo.LastLog.TotalCost, 1e-10)
@@ -4594,12 +4623,16 @@ func expectedOpenAICost(t *testing.T, svc *completiontestkit.Recording, model st
 
 	// Separate both cache buckets from inclusive input before deriving expected cost,
 	// so the assertion cannot count cache tokens again at the ordinary input rate.
-	cost, err := svc.Dependencies.Calculator.CalculateCost(model, pricing.UsageTokens{
-		InputTokens:         max(usage.InputTokens-usage.CacheReadInputTokens-usage.CacheCreationInputTokens, 0),
-		OutputTokens:        usage.OutputTokens,
-		CacheCreationTokens: usage.CacheCreationInputTokens,
-		CacheReadTokens:     usage.CacheReadInputTokens,
-	}, multiplier)
+	cost, err := svc.Dependencies.Calculator.CalculateCostUnified(billing.CostInput{
+		Model: model,
+		Tokens: pricing.UsageTokens{
+			InputTokens:         max(usage.InputTokens-usage.CacheReadInputTokens-usage.CacheCreationInputTokens, 0),
+			OutputTokens:        usage.OutputTokens,
+			CacheCreationTokens: usage.CacheCreationInputTokens,
+			CacheReadTokens:     usage.CacheReadInputTokens,
+		},
+		RateMultiplier: multiplier,
+	})
 	require.NoError(t, err)
 	return cost
 }
@@ -4730,8 +4763,9 @@ func (s configuredPrices) GetEffectiveBillingSettings(ctx context.Context, id in
 // pricing evidence.
 func (s configuredPrices) GetEffectiveConfigModelPricing(ctx context.Context, id int64, model string) *pricing.ModelPricingEntry {
 	if id == s.groupID {
-		if card := pricing.MatchPriceCard(s.cards, model); card != nil {
-			return card
+		if card := pricing.FindEffectivePricingForModel(s.cards, pricing.NormalizePriceModelName(model)); card != nil {
+			cp := card.Clone()
+			return &cp
 		}
 	}
 	if s.base != nil {

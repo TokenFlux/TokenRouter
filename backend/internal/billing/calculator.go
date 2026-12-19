@@ -278,49 +278,6 @@ func (s *Calculator) CalculateCostUnified(input CostInput) (*CostBreakdown, erro
 	return purepricing.CalculateCost(resolved, s.ProjectCostInput(input, resolved))
 }
 
-// ComputeTokenBreakdown delegates token component arithmetic using the
-// supplied non-nil prices. Callers provide nonnegative counts with
-// representable context sums and finite amounts; service-tier and eligible
-// long-context rules apply when requested, while a negative user rate becomes
-// zero.
-func (s *Calculator) ComputeTokenBreakdown(
-	pricing *ModelPricing, tokens UsageTokens,
-	rateMultiplier float64, serviceTier string,
-	applyLongCtx bool,
-) *CostBreakdown {
-	return purepricing.ComputeTokenBreakdown(pricing, tokens, rateMultiplier, serviceTier, applyLongCtx)
-}
-
-// CalculateCost charges catalog token usage with the supplied user rate and
-// ordinary service tier. Catalog schedules use the injected current time,
-// long-context rules are enabled, and unavailable model pricing returns an
-// error.
-func (s *Calculator) CalculateCost(model string, tokens UsageTokens, rateMultiplier float64) (*CostBreakdown, error) {
-	return s.CalculateCostInternal(model, tokens, rateMultiplier, "", nil)
-}
-
-// CalculateCostWithServiceTier charges catalog token usage for the supplied
-// service tier and user rate. Catalog schedules use the injected current time;
-// long-context rules are enabled, and missing model rates return an error.
-func (s *Calculator) CalculateCostWithServiceTier(model string, tokens UsageTokens, rateMultiplier float64, serviceTier string) (*CostBreakdown, error) {
-	return s.CalculateCostInternal(model, tokens, rateMultiplier, serviceTier, nil)
-}
-
-// CalculateCostInternal resolves catalog token rates, optionally applying a
-// supplied card, and computes component charges. Catalog lookup errors return
-// before overrides; the catalog time schedule runs only when configPricing is
-// nil. Callers supply finite rates and representable nonnegative token counts.
-func (s *Calculator) CalculateCostInternal(model string, tokens UsageTokens, rateMultiplier float64, serviceTier string, configPricing *ModelPricingEntry) (*CostBreakdown, error) {
-	return s.calculateCostInternalAt(model, tokens, rateMultiplier, serviceTier, configPricing, time.Time{})
-}
-
-// calculateCostInternalAt resolves the catalog for the supplied pricing instant.
-// A missing instant uses the calculator clock. Calendar tier conditions and
-// catalog time multipliers both see the same instant for a single charge.
-func (s *Calculator) calculateCostInternalAt(model string, tokens UsageTokens, rateMultiplier float64, serviceTier string, configPricing *ModelPricingEntry, at time.Time) (*CostBreakdown, error) {
-	return s.calculateCostInternalAtWithFamily(model, tokens, rateMultiplier, serviceTier, configPricing, at, "")
-}
-
 // calculateCostInternalAtWithFamily resolves catalog token rates for the
 // supplied instant and forwards defaultFamily into cache-write settlement.
 func (s *Calculator) calculateCostInternalAtWithFamily(model string, tokens UsageTokens, rateMultiplier float64, serviceTier string, configPricing *ModelPricingEntry, at time.Time, defaultFamily CacheWriteFamily) (*CostBreakdown, error) {

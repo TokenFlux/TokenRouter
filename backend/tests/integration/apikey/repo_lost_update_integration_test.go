@@ -34,9 +34,8 @@ func (s *APIKeyRepoSuite) TestRotateCredentialPreservesConcurrentChanges() {
 	s.Require().NoError(err)
 	createdAt := stale.CreatedAt
 	anchors := billing.APIKeyRateLimitAnchors(time.Now(), timezone.NewCalendar(time.Local))
-	s.Require().NoError(s.usage.IncrementRateLimitUsageAt(s.ctx, key.ID, 17, anchors))
-	_, err = s.usage.IncrementQuotaUsed(s.ctx, key.ID, 30)
-	s.Require().NoError(err)
+	s.mustIncrementRateLimitUsage(key.ID, 17, anchors)
+	s.mustIncrementQuotaUsed(key.ID, 30)
 	key.Name = "concurrent edit"
 	key.Status = apikey.StatusAPIKeyDisabled
 	s.Require().NoError(s.repo.Update(s.ctx, key, apikey.APIKeyUpdateFields{Name: true, Status: true}))
@@ -123,10 +122,7 @@ func (s *APIKeyRepoSuite) TestUpdate_DoesNotRevertConcurrentQuotaUsage() {
 	s.Require().NoError(err, "GetByID")
 	s.Require().Zero(stale.QuotaUsed)
 
-	newUsed, err := s.usage.IncrementQuotaUsed(s.ctx, key.ID, 30)
-	s.Require().NoError(err, "IncrementQuotaUsed")
-	// A small tolerance compares the expected persisted quota usage.
-	s.Require().InDelta(30, newUsed, 1e-9)
+	s.mustIncrementQuotaUsed(key.ID, 30)
 
 	stale.Name = "after"
 	s.Require().NoError(
@@ -160,7 +156,7 @@ func (s *APIKeyRepoSuite) TestUpdate_DoesNotRevertConcurrentRateLimitUsage() {
 	s.Require().Zero(stale.Usage5h)
 
 	anchors := billing.APIKeyRateLimitAnchors(time.Now(), timezone.NewCalendar(time.Local))
-	s.Require().NoError(s.usage.IncrementRateLimitUsageAt(s.ctx, key.ID, 42, anchors), "IncrementRateLimitUsageAt")
+	s.mustIncrementRateLimitUsage(key.ID, 42, anchors)
 
 	stale.Name = "after"
 	s.Require().NoError(
@@ -190,10 +186,9 @@ func (s *APIKeyRepoSuite) TestUpdate_StillResetsUsageWhenDeclared() {
 	}
 	s.Require().NoError(s.repo.Create(s.ctx, key), "Create")
 
-	_, err := s.usage.IncrementQuotaUsed(s.ctx, key.ID, 30)
-	s.Require().NoError(err, "IncrementQuotaUsed")
+	s.mustIncrementQuotaUsed(key.ID, 30)
 	anchors := billing.APIKeyRateLimitAnchors(time.Now(), timezone.NewCalendar(time.Local))
-	s.Require().NoError(s.usage.IncrementRateLimitUsageAt(s.ctx, key.ID, 42, anchors), "IncrementRateLimitUsageAt")
+	s.mustIncrementRateLimitUsage(key.ID, 42, anchors)
 
 	current, err := s.repo.GetByID(s.ctx, key.ID)
 	s.Require().NoError(err, "GetByID")

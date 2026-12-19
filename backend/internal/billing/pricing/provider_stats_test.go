@@ -187,7 +187,7 @@ func TestFindPricingForModel(t *testing.T) {
 // absent price card. The returned nil cost must leave the caller free to try
 // another price source.
 func TestCalculateStatsCost_NilPricing(t *testing.T) {
-	result := CalculateStatsCost(nil, UsageTokens{}, 1)
+	result := calculateStatsCost("", nil, UsageTokens{}, 1, statsCostOptions{})
 	require.Nil(t, result)
 }
 
@@ -204,7 +204,7 @@ func TestCalculateStatsCost_TokenBilling(t *testing.T) {
 		InputTokens:  100,
 		OutputTokens: 50,
 	}
-	result := CalculateStatsCost(pricing, tokens, 1)
+	result := calculateStatsCost("", pricing, tokens, 1, statsCostOptions{})
 	require.NotNil(t, result)
 	// Input and output USD components combine decimal float64 prices; permit
 	// binary rounding in their summed expected cost.
@@ -228,7 +228,7 @@ func TestCalculateStatsCost_TokenBilling_WithCache(t *testing.T) {
 		CacheCreationTokens: 200,
 		CacheReadTokens:     300,
 	}
-	result := CalculateStatsCost(pricing, tokens, 1)
+	result := calculateStatsCost("", pricing, tokens, 1, statsCostOptions{})
 	require.NotNil(t, result)
 	// The text and aggregate cache buckets sum four decimal amounts; allow float64
 	// rounding residue in that total.
@@ -249,7 +249,7 @@ func TestCalculateStatsCost_TokenBilling_WithCacheTTLPricing(t *testing.T) {
 		CacheCreation5mTokens: 40,
 		CacheCreation1hTokens: 60,
 	}
-	result := CalculateStatsCost(pricing, tokens, 1)
+	result := calculateStatsCost("", pricing, tokens, 1, statsCostOptions{})
 	require.NotNil(t, result)
 	// Separately priced forty short-TTL and sixty hourly tokens produce decimal
 	// USD components; allow binary rounding when summing them.
@@ -270,17 +270,17 @@ func TestProviderStatsImageInputPricing(t *testing.T) {
 		CacheReadPrice:   contractFloat(1),
 		ImageOutputPrice: contractFloat(5),
 	}
-	require.Equal(t, contractFloat(17), CalculateStatsCost(&card, tokens, 1))
+	require.Equal(t, contractFloat(17), calculateStatsCost("", &card, tokens, 1, statsCostOptions{}))
 	card.Intervals = []PricingInterval{{
 		MinTokens:      5,
 		InputPrice:     contractFloat(2),
 		CacheReadPrice: contractFloat(1),
 	}}
-	require.Equal(t, contractFloat(27), CalculateStatsCost(&card, tokens, 1))
+	require.Equal(t, contractFloat(27), calculateStatsCost("", &card, tokens, 1, statsCostOptions{}))
 	card.ImageInputPrice = contractFloat(0)
-	require.Equal(t, contractFloat(15), CalculateStatsCost(&card, tokens, 1))
+	require.Equal(t, contractFloat(15), calculateStatsCost("", &card, tokens, 1, statsCostOptions{}))
 	card.ImageInputPrice = contractFloat(3)
-	require.Equal(t, contractFloat(33), CalculateStatsCost(&card, tokens, 1))
+	require.Equal(t, contractFloat(33), calculateStatsCost("", &card, tokens, 1, statsCostOptions{}))
 }
 
 // TestCalculateStatsCost_TokenBilling_WithImageOutput supplies total output
@@ -299,7 +299,7 @@ func TestCalculateStatsCost_TokenBilling_WithImageOutput(t *testing.T) {
 		OutputTokens:      50,
 		ImageOutputTokens: 10,
 	}
-	result := CalculateStatsCost(pricing, tokens, 1)
+	result := calculateStatsCost("", pricing, tokens, 1, statsCostOptions{})
 	require.NotNil(t, result)
 	// 100 input * 0.001 + (50 - 10) text output * 0.002 + 10 image output * 0.01 = 0.28.
 	require.InDelta(t, 0.28, *result, 1e-12)
@@ -319,7 +319,7 @@ func TestCalculateStatsCost_TokenBilling_PartialPricesNil(t *testing.T) {
 		OutputTokens:        50,
 		CacheCreationTokens: 200,
 	}
-	result := CalculateStatsCost(pricing, tokens, 1)
+	result := calculateStatsCost("", pricing, tokens, 1, statsCostOptions{})
 	require.NotNil(t, result)
 	// The input-only amount multiplies a decimal unit rate by usage; permit
 	// float64 representation residue in its comparison.
@@ -336,7 +336,7 @@ func TestCalculateStatsCost_TokenBilling_AllTokensZero(t *testing.T) {
 		OutputPrice: contractFloat(0.002),
 	}
 	tokens := UsageTokens{} // All usage is zero.
-	result := CalculateStatsCost(pricing, tokens, 1)
+	result := calculateStatsCost("", pricing, tokens, 1, statsCostOptions{})
 	// Zero usage yields nil, allowing the caller to continue price resolution.
 	require.Nil(t, result)
 }
@@ -350,7 +350,7 @@ func TestCalculateStatsCost_TokenBilling_ExplicitZeroPriceOverrides(t *testing.T
 		InputPrice:  contractFloat(0),
 	}
 	tokens := UsageTokens{InputTokens: 100, OutputTokens: 50}
-	result := CalculateStatsCost(pricing, tokens, 1)
+	result := calculateStatsCost("", pricing, tokens, 1, statsCostOptions{})
 	require.NotNil(t, result)
 	require.Zero(t, *result)
 }
@@ -363,7 +363,7 @@ func TestCalculateStatsCost_TokenBilling_BlankPricingDoesNotOverride(t *testing.
 		BillingMode: BillingModeToken,
 	}
 	tokens := UsageTokens{InputTokens: 100}
-	result := CalculateStatsCost(pricing, tokens, 1)
+	result := calculateStatsCost("", pricing, tokens, 1, statsCostOptions{})
 	require.Nil(t, result)
 }
 
@@ -376,7 +376,7 @@ func TestCalculateStatsCost_PerRequestBilling(t *testing.T) {
 		PerRequestPrice: contractFloat(0.05),
 	}
 	tokens := UsageTokens{InputTokens: 999, OutputTokens: 999}
-	result := CalculateStatsCost(pricing, tokens, 3)
+	result := calculateStatsCost("", pricing, tokens, 3, statsCostOptions{})
 	require.NotNil(t, result)
 	// Three flat request amounts multiply a decimal USD unit price; allow binary
 	// rounding in the expected request total.
@@ -391,7 +391,7 @@ func TestCalculateStatsCost_PerRequestBilling_PriceNil(t *testing.T) {
 		BillingMode: BillingModePerRequest,
 		// Per-request price intentionally omitted.
 	}
-	result := CalculateStatsCost(pricing, UsageTokens{}, 1)
+	result := calculateStatsCost("", pricing, UsageTokens{}, 1, statsCostOptions{})
 	require.Nil(t, result)
 }
 
@@ -403,7 +403,7 @@ func TestCalculateStatsCost_PerRequestBilling_ExplicitZeroPrice(t *testing.T) {
 		BillingMode:     BillingModePerRequest,
 		PerRequestPrice: contractFloat(0),
 	}
-	result := CalculateStatsCost(pricing, UsageTokens{}, 1)
+	result := calculateStatsCost("", pricing, UsageTokens{}, 1, statsCostOptions{})
 	require.NotNil(t, result)
 	require.Zero(t, *result)
 }
@@ -416,7 +416,7 @@ func TestCalculateStatsCost_ImageBilling(t *testing.T) {
 		BillingMode:     BillingModeImage,
 		PerRequestPrice: contractFloat(0.10),
 	}
-	result := CalculateStatsCost(pricing, UsageTokens{}, 2)
+	result := calculateStatsCost("", pricing, UsageTokens{}, 2, statsCostOptions{})
 	require.NotNil(t, result)
 	// Two flat image amounts multiply a decimal USD price; permit float64
 	// representation residue in the expected image total.
@@ -431,7 +431,7 @@ func TestCalculateStatsCost_ImageBilling_PriceNil(t *testing.T) {
 		BillingMode: BillingModeImage,
 		// Per-request price intentionally omitted.
 	}
-	result := CalculateStatsCost(pricing, UsageTokens{}, 1)
+	result := calculateStatsCost("", pricing, UsageTokens{}, 1, statsCostOptions{})
 	require.Nil(t, result)
 }
 
@@ -445,7 +445,7 @@ func TestCalculateStatsCost_AppliesPriceMultiplier(t *testing.T) {
 			PriceMultiplier: contractFloat(1.5),
 			InputPrice:      contractFloat(0.001),
 		}
-		result := CalculateStatsCost(pricing, UsageTokens{InputTokens: 100}, 1)
+		result := calculateStatsCost("", pricing, UsageTokens{InputTokens: 100}, 1, statsCostOptions{})
 		require.NotNil(t, result)
 		// The paid token total combines its decimal rate and 1.5 factor; allow
 		// multiplication rounding in that expected USD amount.
@@ -458,7 +458,7 @@ func TestCalculateStatsCost_AppliesPriceMultiplier(t *testing.T) {
 			PriceMultiplier: contractFloat(0),
 			PerRequestPrice: contractFloat(0.25),
 		}
-		result := CalculateStatsCost(pricing, UsageTokens{}, 2)
+		result := calculateStatsCost("", pricing, UsageTokens{}, 2, statsCostOptions{})
 		require.NotNil(t, result)
 		require.Zero(t, *result)
 	})
@@ -477,7 +477,7 @@ func TestCalculateStatsCost_DefaultBillingMode_FallsToToken(t *testing.T) {
 		InputTokens:  100,
 		OutputTokens: 50,
 	}
-	result := CalculateStatsCost(pricing, tokens, 1)
+	result := calculateStatsCost("", pricing, tokens, 1, statsCostOptions{})
 	require.NotNil(t, result)
 	// Default-mode input and output charges use decimal USD token rates; tolerate
 	// float64 residue in their summed amount.
@@ -508,7 +508,13 @@ func TestTryCustomRules_FirstMatchWins(t *testing.T) {
 		},
 	}
 	tokens := UsageTokens{InputTokens: 100, OutputTokens: 50}
-	result := TryCustomRules(configPricing.ProviderStatsPricingRules, 999, 1, "claude-opus-4", tokens, 1)
+	result, _ := tryCustomRulesWithMode("claude-opus-4", ProviderStatsInput{
+		Rules:        configPricing.ProviderStatsPricingRules,
+		ProviderID:   999,
+		GroupID:      1,
+		Tokens:       tokens,
+		RequestCount: 1,
+	})
 	require.NotNil(t, result)
 	// The first card's input and output prices add two decimal USD components;
 	// allow binary rounding in that selected cost.
@@ -539,7 +545,13 @@ func TestTryCustomRules_SkipsNonMatchingRules(t *testing.T) {
 		},
 	}
 	tokens := UsageTokens{InputTokens: 100}
-	result := TryCustomRules(configPricing.ProviderStatsPricingRules, 999, 1, "claude-opus-4", tokens, 1)
+	result, _ := tryCustomRulesWithMode("claude-opus-4", ProviderStatsInput{
+		Rules:        configPricing.ProviderStatsPricingRules,
+		ProviderID:   999,
+		GroupID:      1,
+		Tokens:       tokens,
+		RequestCount: 1,
+	})
 	require.NotNil(t, result)
 	// The later group's input cost uses its decimal unit amount; allow
 	// multiplication rounding in the expected USD total.
@@ -564,7 +576,13 @@ func TestTryCustomRules_NoMatch_ReturnsNil(t *testing.T) {
 		},
 	}
 	tokens := UsageTokens{InputTokens: 100}
-	result := TryCustomRules(configPricing.ProviderStatsPricingRules, 999, 2, "claude-opus-4", tokens, 1)
+	result, _ := tryCustomRulesWithMode("claude-opus-4", ProviderStatsInput{
+		Rules:        configPricing.ProviderStatsPricingRules,
+		ProviderID:   999,
+		GroupID:      2,
+		Tokens:       tokens,
+		RequestCount: 1,
+	})
 	require.Nil(t, result) // Neither provider nor group matches.
 }
 
@@ -592,7 +610,13 @@ func TestTryCustomRules_RuleMatchesButModelNot_ContinuesToNext(t *testing.T) {
 		},
 	}
 	tokens := UsageTokens{InputTokens: 100}
-	result := TryCustomRules(configPricing.ProviderStatsPricingRules, 999, 1, "claude-opus-4", tokens, 1)
+	result, _ := tryCustomRulesWithMode("claude-opus-4", ProviderStatsInput{
+		Rules:        configPricing.ProviderStatsPricingRules,
+		ProviderID:   999,
+		GroupID:      1,
+		Tokens:       tokens,
+		RequestCount: 1,
+	})
 	require.NotNil(t, result)
 	// The model-matched second card supplies a decimal input rate; permit
 	// multiplication residue in its expected USD total.
@@ -627,15 +651,15 @@ func TestCalculateStatsCostAt_TimePricing(t *testing.T) {
 		}
 		tokens := UsageTokens{InputTokens: 100}
 
-		gotIn := CalculateStatsCostAt(card, tokens, 1, inWindowWeekday, time.LoadLocation)
+		gotIn := calculateStatsCost("", card, tokens, 1, statsCostOptions{pricingAt: inWindowWeekday, loadLocation: time.LoadLocation})
 		require.NotNil(t, gotIn)
 		require.InDelta(t, 0.5, *gotIn, 1e-12)
 
-		gotOut := CalculateStatsCostAt(card, tokens, 1, outWindowWeekday, time.LoadLocation)
+		gotOut := calculateStatsCost("", card, tokens, 1, statsCostOptions{pricingAt: outWindowWeekday, loadLocation: time.LoadLocation})
 		require.NotNil(t, gotOut)
 		require.InDelta(t, 1.0, *gotOut, 1e-12)
 
-		gotWeekend := CalculateStatsCostAt(card, tokens, 1, inWindowWeekend, time.LoadLocation)
+		gotWeekend := calculateStatsCost("", card, tokens, 1, statsCostOptions{pricingAt: inWindowWeekend, loadLocation: time.LoadLocation})
 		require.NotNil(t, gotWeekend)
 		require.InDelta(t, 1.0, *gotWeekend, 1e-12)
 	})
@@ -653,7 +677,7 @@ func TestCalculateStatsCostAt_TimePricing(t *testing.T) {
 				Periods:  []TimePricingPeriod{{StartTime: "00:00", EndTime: "08:00", Multiplier: 0.5}},
 			},
 		}
-		got := CalculateStatsCostAt(card, UsageTokens{InputTokens: 100}, 1, inWindowWeekday, time.LoadLocation)
+		got := calculateStatsCost("", card, UsageTokens{InputTokens: 100}, 1, statsCostOptions{pricingAt: inWindowWeekday, loadLocation: time.LoadLocation})
 		require.NotNil(t, got)
 		// 100 * 0.02 = 2.0; * 0.5 (time) * 2.0 (price_multiplier) = 2.0.
 		require.InDelta(t, 2.0, *got, 1e-12)
@@ -665,7 +689,7 @@ func TestCalculateStatsCostAt_TimePricing(t *testing.T) {
 			InputPrice:  contractFloat(0),
 			TimePricing: schedule,
 		}
-		got := CalculateStatsCostAt(card, UsageTokens{InputTokens: 100}, 1, inWindowWeekday, time.LoadLocation)
+		got := calculateStatsCost("", card, UsageTokens{InputTokens: 100}, 1, statsCostOptions{pricingAt: inWindowWeekday, loadLocation: time.LoadLocation})
 		require.NotNil(t, got)
 		require.Zero(t, *got)
 	})
@@ -678,17 +702,17 @@ func TestCalculateStatsCostAt_TimePricing(t *testing.T) {
 		}
 		tokens := UsageTokens{InputTokens: 100}
 
-		gotZeroAt := CalculateStatsCostAt(card, tokens, 1, time.Time{}, time.LoadLocation)
+		gotZeroAt := calculateStatsCost("", card, tokens, 1, statsCostOptions{loadLocation: time.LoadLocation})
 		require.NotNil(t, gotZeroAt)
 		require.InDelta(t, 1.0, *gotZeroAt, 1e-12)
 
-		gotNilLoader := CalculateStatsCostAt(card, tokens, 1, inWindowWeekday, nil)
+		gotNilLoader := calculateStatsCost("", card, tokens, 1, statsCostOptions{pricingAt: inWindowWeekday})
 		require.NotNil(t, gotNilLoader)
 		require.InDelta(t, 1.0, *gotNilLoader, 1e-12)
 
 		localCard := card.Clone()
 		localCard.TimePricing.Timezone = "Local"
-		gotLocal := CalculateStatsCostAt(&localCard, tokens, 1, inWindowWeekday, time.LoadLocation)
+		gotLocal := calculateStatsCost("", &localCard, tokens, 1, statsCostOptions{pricingAt: inWindowWeekday, loadLocation: time.LoadLocation})
 		require.NotNil(t, gotLocal)
 		require.InDelta(t, 1.0, *gotLocal, 1e-12)
 	})
@@ -700,7 +724,7 @@ func TestCalculateStatsCostAt_TimePricing(t *testing.T) {
 				PerRequestPrice: contractFloat(0.05),
 				TimePricing:     schedule,
 			}
-			got := CalculateStatsCostAt(card, UsageTokens{}, 2, inWindowWeekday, time.LoadLocation)
+			got := calculateStatsCost("", card, UsageTokens{}, 2, statsCostOptions{pricingAt: inWindowWeekday, loadLocation: time.LoadLocation})
 			require.NotNil(t, got)
 			require.InDelta(t, 0.10, *got, 1e-12)
 		}
@@ -709,7 +733,7 @@ func TestCalculateStatsCostAt_TimePricing(t *testing.T) {
 			PerRequestPrice: contractFloat(0.25),
 			TimePricing:     schedule,
 		}
-		gotVideo := CalculateStatsCostAt(videoCard, UsageTokens{}, 4, inWindowWeekday, time.LoadLocation)
+		gotVideo := calculateStatsCost("", videoCard, UsageTokens{}, 4, statsCostOptions{pricingAt: inWindowWeekday, loadLocation: time.LoadLocation})
 		require.NotNil(t, gotVideo)
 		require.InDelta(t, 1.0, *gotVideo, 1e-12)
 
@@ -717,7 +741,7 @@ func TestCalculateStatsCostAt_TimePricing(t *testing.T) {
 			BillingMode: BillingModeVideo,
 			InputPrice:  contractFloat(0.01),
 		}
-		require.Nil(t, CalculateStatsCostAt(videoTokenOnly, UsageTokens{InputTokens: 100}, 1, inWindowWeekday, time.LoadLocation))
+		require.Nil(t, calculateStatsCost("", videoTokenOnly, UsageTokens{InputTokens: 100}, 1, statsCostOptions{pricingAt: inWindowWeekday, loadLocation: time.LoadLocation}))
 	})
 }
 
@@ -898,7 +922,7 @@ func TestCalculateStatsCost_AlignsWithCalculateCost(t *testing.T) {
 		},
 	}
 	// OutputTokens must not push context length past 1000; CacheReadPrice inherits 0.0005.
-	got := CalculateStatsCost(card, UsageTokens{InputTokens: 500, OutputTokens: 2000, CacheReadTokens: 200}, 1)
+	got := calculateStatsCost("", card, UsageTokens{InputTokens: 500, OutputTokens: 2000, CacheReadTokens: 200}, 1, statsCostOptions{})
 	require.NotNil(t, got)
 	require.InDelta(t, 500*0.001+200*0.0005, *got, 1e-12)
 

@@ -156,9 +156,9 @@ func TestStaleRefundFailureOverwritesSuccess(t *testing.T) {
 	// Observe this older call through completion and final stored status;
 	// its returned result and error are deliberately discarded before the
 	// worker signals that it ended.
-	go func() { _, _ = s.QueryAndFinalizeRefund(ctx, o.ID); close(done) }()
+	go func() { _, _ = s.QueryAndFinalizeRefundWithReference(ctx, o.ID, ""); close(done) }()
 	<-entered
-	result, e := s.QueryAndFinalizeRefund(ctx, o.ID)
+	result, e := s.QueryAndFinalizeRefundWithReference(ctx, o.ID, "")
 	require.NoError(t, e)
 	require.True(t, result.Success)
 	close(release)
@@ -208,7 +208,7 @@ func TestPendingRefundAuditLossSkipsDeduction(t *testing.T) {
 	// Recover through the recorded prepared operation after pending-audit
 	// rejection; the balance read afterward detects an extra deduction
 	// during this successful confirmation.
-	result, e = s.QueryAndFinalizeRefund(ctx, o.ID)
+	result, e = s.QueryAndFinalizeRefundWithReference(ctx, o.ID, "")
 	require.NoError(t, e)
 	require.True(t, result.Success)
 	u, e := c.User.Get(ctx, o.UserID)
@@ -310,7 +310,7 @@ func TestRefundPreparedRecoveryDoesNotRepeatChannelOrDeduction(t *testing.T) {
 	// Repeat confirmation while success-audit rejection remains installed
 	// so outside state reads can detect a second deduction before the
 	// retained recovery record can complete.
-	result, err = s.QueryAndFinalizeRefund(ctx, o.ID)
+	result, err = s.QueryAndFinalizeRefundWithReference(ctx, o.ID, "")
 	require.Nil(t, result)
 	require.Error(t, err)
 	assertRefundPostgresState(t, ctx, c, o.UserID, o.ID, 50, payment.OrderStatusRefunding, 0)
@@ -320,14 +320,14 @@ func TestRefundPreparedRecoveryDoesNotRepeatChannelOrDeduction(t *testing.T) {
 	// another provider refund or reducing funds again.
 	_, err = integrationDB.ExecContext(ctx, fmt.Sprintf("DROP TRIGGER %s ON payment_audit_logs", name))
 	require.NoError(t, err)
-	result, err = s.QueryAndFinalizeRefund(ctx, o.ID)
+	result, err = s.QueryAndFinalizeRefundWithReference(ctx, o.ID, "")
 	require.NoError(t, err)
 	require.True(t, result.Success)
 	assertRefundPostgresState(t, ctx, c, o.UserID, o.ID, 50, payment.OrderStatusRefunded, 1)
 	// Query the terminal order again so its rejection is checked alongside
 	// the unchanged refund POST count and the final stored balance, order,
 	// and success-audit count.
-	_, err = s.QueryAndFinalizeRefund(ctx, o.ID)
+	_, err = s.QueryAndFinalizeRefundWithReference(ctx, o.ID, "")
 	require.Error(t, err)
 	require.Equal(t, int32(1), refunds.Load())
 	assertRefundPostgresState(t, ctx, c, o.UserID, o.ID, 50, payment.OrderStatusRefunded, 1)
@@ -347,7 +347,7 @@ func TestRefundMissingRecoveryRequiresManualVerification(t *testing.T) {
 				calls.Add(1)
 				http.Error(w, "must not query", http.StatusInternalServerError)
 			})
-			result, err := s.QueryAndFinalizeRefund(ctx, o.ID)
+			result, err := s.QueryAndFinalizeRefundWithReference(ctx, o.ID, "")
 			require.Nil(t, result)
 			require.ErrorContains(t, err, "manual verification")
 			require.Zero(t, calls.Load())
@@ -398,7 +398,7 @@ func TestRefundInvalidPreparedFactsRequireManualVerification(t *testing.T) {
 			_, err = c.PaymentAuditLog.UpdateOneID(row.ID).SetDetail(string(data)).Save(ctx)
 			require.NoError(t, err)
 			before := calls.Load()
-			result, err := s.QueryAndFinalizeRefund(ctx, o.ID)
+			result, err := s.QueryAndFinalizeRefundWithReference(ctx, o.ID, "")
 			require.Nil(t, result)
 			require.ErrorContains(t, err, "manual verification")
 			require.Equal(t, before, calls.Load())

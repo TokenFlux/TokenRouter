@@ -29,7 +29,7 @@ func TestPricingUsesCompleteIdentity(t *testing.T) {
 	require.Same(t, price, query.GetModelPricing("models/gemini-3.8-flash"))
 	zero := 0.0
 	card := ModelPricingEntry{Models: []string{"gemini-3.8-flash-*"}, InputPrice: &zero}
-	require.NotNil(t, MatchPriceCard([]ModelPricingEntry{card}, "gemini-3.8-flash-high"))
+	require.NotNil(t, FindEffectivePricingForModel([]ModelPricingEntry{card}, NormalizePriceModelName("gemini-3.8-flash-high")))
 	query.Entries["gemini-3.8-flash-high"] = &CatalogModelPricing{InputCostPerToken: 7e-6}
 	require.Equal(t, 7e-6, query.GetModelPricing("gemini-3.8-flash-high").InputCostPerToken)
 }

@@ -183,14 +183,6 @@ func (a SubscriptionWindowActivation) Any() bool {
 	return a.Daily || a.Weekly || a.Monthly
 }
 
-// IsActive reports whether a nonnil grant has stored active status and
-// currently lies in its half-open lifetime. Deleted or refund-held grants
-// fail this check. Callers needing derived status use IsEffective.
-func (s *UserSubscription) IsActive() bool {
-	now := time.Now()
-	return s.DeletedAt == nil && s.RefundHoldOperationID == nil && s.Status == SubscriptionStatusActive && !now.Before(s.StartsAt) && now.Before(s.ExpiresAt)
-}
-
 // IsPending reports a nondeleted stored pending grant whose start is still
 // future at the wall clock. Nil grants return false; this predicate does not
 // validate expiry or derive other stored labels.
@@ -244,13 +236,6 @@ func (s *UserSubscription) EffectiveStatus(now time.Time) string {
 	default:
 		return SubscriptionStatusActive
 	}
-}
-
-// IsExpired reports whether a nonnil grant's expiry is at or before the
-// current wall clock. It reads the deadline alone; callers interpret deletion,
-// suspension and future start through the separate status helpers.
-func (s *UserSubscription) IsExpired() bool {
-	return !s.ExpiresAt.After(time.Now())
 }
 
 // DaysRemaining returns whole twenty-four-hour days rounded upward from the

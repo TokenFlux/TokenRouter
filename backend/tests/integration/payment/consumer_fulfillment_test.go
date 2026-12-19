@@ -989,7 +989,7 @@ func (r *recordedRedeemer) Redeem(_ context.Context, _ int64, code string) (*bil
 // duplicate call, and otherwise records the redemption in useCalls.
 func (r *recordedRedeemer) IssueAndRedeem(_ context.Context, input billing.IssueAndRedeemInput) (*billing.RedeemCode, error) {
 	if existing := r.repo.codesByCode[input.Code]; existing != nil {
-		if existing.IsUsed() {
+		if existing.EffectiveStatus() == billing.StatusUsed {
 			return existing, nil
 		}
 		r.repo.useCalls = append(r.repo.useCalls, input.Code)

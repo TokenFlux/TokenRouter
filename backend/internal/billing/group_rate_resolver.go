@@ -200,10 +200,6 @@ func (r *GroupRateResolver) Resolve(ctx context.Context, userID, groupID int64, 
 	return groupDefaultMultiplier
 }
 
-// SharedGroupRateMetrics returns the counters accumulated across all
-// group-rate resolvers.
-func SharedGroupRateMetrics() *GroupRateMetrics { return &groupRateMetrics }
-
 // Invalidate evicts and supersedes the cached override for one user/group pair.
 func (r *GroupRateResolver) Invalidate(userID, groupID int64) {
 	if r == nil || userID <= 0 || groupID <= 0 {
