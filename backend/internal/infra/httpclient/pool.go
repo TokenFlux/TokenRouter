@@ -3,6 +3,7 @@ package httpclient
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/hex"
 	"fmt"
 	"net"
@@ -15,6 +16,7 @@ import (
 	"github.com/imroc/req/v3"
 
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/proxy"
+	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
 	servertiming "github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/ipmatch"
 )
@@ -65,6 +67,17 @@ type Options struct {
 	ProxyURL              string        // HTTP, HTTPS, SOCKS5, or SOCKS5H proxy URL
 	Timeout               time.Duration // Overall request timeout
 	ResponseHeaderTimeout time.Duration // Timeout waiting for response headers
+	TLSHandshakeTimeout   time.Duration // TLS handshake timeout; default 5s when nonpositive
+	// HTTP1Only disables HTTP/2 negotiation (ForceAttemptHTTP2=false and empty
+	// non-nil TLSNextProto) and strips HTTP/2 from TLSProfile so WebSocket
+	// Upgrade handshakes stay on HTTP/1.1.
+	HTTP1Only bool
+	// DisableCompression disables net/http's automatic Accept-Encoding: gzip
+	// header injection when callers must preserve wire headers verbatim.
+	DisableCompression bool
+	// TLSProfile configures an optional TLS fingerprint dialer. When HTTP1Only
+	// is true, HTTP/2 ALPN entries are stripped before keying and dialing.
+	TLSProfile *tlsfingerprint.Profile
 	// InsecureSkipVerify requests disabled certificate verification and is
 	// rejected by buildTransport. Callers install trusted certificates while
 	// keeping upstream verification enabled.
@@ -121,6 +134,13 @@ type validatedTransport struct {
 // requests. Expired or least-recently-used entries are evicted when the cache
 // grows and their idle connections are closed.
 func GetClient(opts Options) (*http.Client, error) {
+	client, _, err := sharedClients.get(opts)
+	return client, err
+}
+
+// GetClientWithHit behaves like GetClient and additionally reports whether the
+// returned client was served from an existing cache entry.
+func GetClientWithHit(opts Options) (*http.Client, bool, error) {
 	return sharedClients.get(opts)
 }
 
@@ -161,16 +181,26 @@ func buildTransport(opts Options) (*http.Transport, error) {
 		maxIdleConnsPerHost = defaultMaxIdleConnsPerHost
 	}
 
+	tlsHandshakeTimeout := opts.TLSHandshakeTimeout
+	if tlsHandshakeTimeout <= 0 {
+		tlsHandshakeTimeout = defaultTLSHandshakeTimeout
+	}
+
 	transport := &http.Transport{
 		DialContext: (&net.Dialer{
 			Timeout: defaultDialTimeout,
 		}).DialContext,
-		TLSHandshakeTimeout:   defaultTLSHandshakeTimeout,
+		TLSHandshakeTimeout:   tlsHandshakeTimeout,
 		MaxIdleConns:          maxIdleConns,
 		MaxIdleConnsPerHost:   maxIdleConnsPerHost,
 		MaxConnsPerHost:       opts.MaxConnsPerHost, // Zero means unlimited
 		IdleConnTimeout:       defaultIdleConnTimeout,
 		ResponseHeaderTimeout: opts.ResponseHeaderTimeout,
+		DisableCompression:    opts.DisableCompression,
+	}
+	if opts.HTTP1Only {
+		transport.ForceAttemptHTTP2 = false
+		transport.TLSNextProto = make(map[string]func(string, *tls.Conn) http.RoundTripper)
 	}
 
 	if opts.InsecureSkipVerify {
@@ -183,6 +213,21 @@ func buildTransport(opts Options) (*http.Transport, error) {
 	if err != nil {
 		return nil, err
 	}
+
+	profile := effectiveTLSProfile(opts)
+	if profile != nil {
+		switch {
+		case parsed == nil:
+			transport.DialTLSContext = tlsfingerprint.NewDialer(profile, nil).DialTLSContext
+		case parsed.Scheme == "socks5" || parsed.Scheme == "socks5h":
+			transport.DialTLSContext = tlsfingerprint.NewSOCKS5ProxyDialer(profile, parsed).DialTLSContext
+		case parsed.Scheme == "http" || parsed.Scheme == "https":
+			transport.DialTLSContext = tlsfingerprint.NewHTTPProxyDialer(profile, parsed).DialTLSContext
+		default:
+			return nil, fmt.Errorf("unsupported proxy scheme %q for TLS fingerprint", parsed.Scheme)
+		}
+		return transport, nil
+	}
 	if parsed == nil {
 		return transport, nil
 	}
@@ -194,22 +239,38 @@ func buildTransport(opts Options) (*http.Transport, error) {
 	return transport, nil
 }
 
+// effectiveTLSProfile returns the profile actually used for dialing and keying,
+// removing HTTP/2 negotiation when HTTP1Only is set.
+func effectiveTLSProfile(opts Options) *tlsfingerprint.Profile {
+	if opts.TLSProfile == nil {
+		return nil
+	}
+	if opts.HTTP1Only {
+		return tlsfingerprint.HTTP1OnlyProfile(opts.TLSProfile)
+	}
+	return opts.TLSProfile
+}
+
 // buildClientKey encodes a SHA-256 digest of the trimmed proxy URL and every
 // construction option into the shared-client identity. Hashing avoids keeping
 // plaintext proxy credentials in cache keys. Raw nonpositive limits remain in
 // the key even when construction selects equal defaults, so effective
 // equivalence does not merge entries.
 func buildClientKey(opts Options) string {
-	return fmt.Sprintf("%s|%s|%s|%t|%t|%t|%d|%d|%d",
+	return fmt.Sprintf("%s|%s|%s|%s|%t|%t|%t|%t|%t|%d|%d|%d|%s",
 		hashProxyURL(opts.ProxyURL),
 		opts.Timeout.String(),
 		opts.ResponseHeaderTimeout.String(),
+		opts.TLSHandshakeTimeout.String(),
+		opts.HTTP1Only,
+		opts.DisableCompression,
 		opts.InsecureSkipVerify,
 		opts.ValidateResolvedIP,
 		opts.AllowPrivateHosts,
 		opts.MaxIdleConns,
 		opts.MaxIdleConnsPerHost,
 		opts.MaxConnsPerHost,
+		tlsfingerprint.CacheKey(effectiveTLSProfile(opts)),
 	)
 }
 
@@ -250,7 +311,7 @@ func (c *sharedClientCache) buildEntry(opts Options) (*http.Client, error) {
 	return buildClient(opts)
 }
 
-func (c *sharedClientCache) get(opts Options) (*http.Client, error) {
+func (c *sharedClientCache) get(opts Options) (*http.Client, bool, error) {
 	key := buildClientKey(opts)
 	now := c.currentTime()
 	nowUnix := now.UnixNano()
@@ -261,7 +322,7 @@ func (c *sharedClientCache) get(opts Options) (*http.Client, error) {
 			atomic.StoreInt64(&entry.lastUsed, nowUnix)
 			client := entry.client
 			c.mu.RUnlock()
-			return client, nil
+			return client, true, nil
 		}
 	}
 	c.mu.RUnlock()
@@ -276,14 +337,14 @@ func (c *sharedClientCache) get(opts Options) (*http.Client, error) {
 		client := entry.client
 		c.mu.Unlock()
 		closeIdleClients(evicted)
-		return client, nil
+		return client, true, nil
 	}
 
 	client, err := c.buildEntry(opts)
 	if err != nil {
 		c.mu.Unlock()
 		closeIdleClients(evicted)
-		return nil, err
+		return nil, false, err
 	}
 
 	if c.maxEntries > 0 {
@@ -297,7 +358,7 @@ func (c *sharedClientCache) get(opts Options) (*http.Client, error) {
 	}
 	c.mu.Unlock()
 	closeIdleClients(evicted)
-	return client, nil
+	return client, false, nil
 }
 
 func (c *sharedClientCache) evictExpiredLocked(now time.Time, evicted []*http.Client) []*http.Client {

@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
 	servertiming "github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 )
 
@@ -230,25 +231,29 @@ func TestSharedClientCache_BoundedEvictionAndIdleTTL(t *testing.T) {
 		return &http.Client{Transport: servertiming.WrapRoundTripper(base)}, nil
 	}
 
-	c1, err := cache.get(Options{ProxyURL: "http://proxy-1:8080"})
+	c1, hit, err := cache.get(Options{ProxyURL: "http://proxy-1:8080"})
 	require.NoError(t, err)
+	require.False(t, hit)
 	base1 := transports["http://proxy-1:8080"]
 
 	now = now.Add(time.Minute)
-	_, err = cache.get(Options{ProxyURL: "http://proxy-2:8080"})
+	_, hit, err = cache.get(Options{ProxyURL: "http://proxy-2:8080"})
 	require.NoError(t, err)
+	require.False(t, hit)
 	base2 := transports["http://proxy-2:8080"]
 
 	// Touch proxy-1 so proxy-2 becomes the least-recently-used entry.
 	now = now.Add(time.Minute)
-	c1Again, err := cache.get(Options{ProxyURL: "http://proxy-1:8080"})
+	c1Again, hit, err := cache.get(Options{ProxyURL: "http://proxy-1:8080"})
 	require.NoError(t, err)
+	require.True(t, hit)
 	require.Same(t, c1, c1Again)
 
 	// Inserting proxy-3 must evict proxy-2 and close its idle connections.
 	now = now.Add(time.Minute)
-	_, err = cache.get(Options{ProxyURL: "http://proxy-3:8080"})
+	_, hit, err = cache.get(Options{ProxyURL: "http://proxy-3:8080"})
 	require.NoError(t, err)
+	require.False(t, hit)
 	base3 := transports["http://proxy-3:8080"]
 	require.Len(t, cache.entries, 2)
 	require.Equal(t, int32(0), base1.closed.Load())
@@ -257,8 +262,9 @@ func TestSharedClientCache_BoundedEvictionAndIdleTTL(t *testing.T) {
 
 	// Advance past idleTTL and confirm remaining stale entries are evicted and rebuilt.
 	now = now.Add(6 * time.Minute)
-	c1Rebuilt, err := cache.get(Options{ProxyURL: "http://proxy-1:8080"})
+	c1Rebuilt, hit, err := cache.get(Options{ProxyURL: "http://proxy-1:8080"})
 	require.NoError(t, err)
+	require.False(t, hit)
 	require.NotSame(t, c1, c1Rebuilt)
 	require.Equal(t, int32(1), base1.closed.Load())
 	require.Equal(t, int32(1), base3.closed.Load())
@@ -283,4 +289,33 @@ func TestBuildClientKey_HashesProxyURL(t *testing.T) {
 	require.NotContains(t, keyA, "proxy.example")
 	require.True(t, strings.HasPrefix(keyA, "sha256:"))
 	require.True(t, strings.HasPrefix(keyEmpty, "|"))
+}
+
+// TestBuildTransport_HTTP1OnlyAndDisableCompression verifies transport flags,
+// TLS handshake timeout override, and cache-key separation for HTTP1Only and
+// DisableCompression options, including stripping HTTP/2 from TLS profiles.
+func TestBuildTransport_HTTP1OnlyAndDisableCompression(t *testing.T) {
+	profile := &tlsfingerprint.Profile{Name: "h2", ALPNProtocols: []string{"h2", "http/1.1"}}
+	transport, err := buildTransport(Options{
+		HTTP1Only:           true,
+		DisableCompression:  true,
+		TLSHandshakeTimeout: 10 * time.Second,
+		TLSProfile:          profile,
+	})
+	require.NoError(t, err)
+	require.False(t, transport.ForceAttemptHTTP2)
+	require.NotNil(t, transport.TLSNextProto)
+	require.True(t, transport.DisableCompression)
+	require.Equal(t, 10*time.Second, transport.TLSHandshakeTimeout)
+	require.NotNil(t, transport.DialTLSContext)
+
+	keyH1 := buildClientKey(Options{HTTP1Only: true})
+	keyDefault := buildClientKey(Options{})
+	keyNoComp := buildClientKey(Options{DisableCompression: true})
+	require.NotEqual(t, keyH1, keyDefault)
+	require.NotEqual(t, keyNoComp, keyDefault)
+	require.Equal(t,
+		buildClientKey(Options{HTTP1Only: true, TLSProfile: profile}),
+		buildClientKey(Options{HTTP1Only: true, TLSProfile: tlsfingerprint.HTTP1OnlyProfile(profile)}),
+	)
 }
