@@ -156,7 +156,8 @@ type StreamOptions struct {
 	// client error trimming; caller storage/redaction policy remains outside the
 	// reader.
 	MarkCyber func(CyberObservation)
-	// ToolCorrector runs after native image/search observation; mapped renames
+	// ToolCorrector runs after native image/search observation only on Codex
+	// streams (CodexFailureTerminal) for non-"response." events; mapped renames
 	// require a usable constructor-initialized corrector and its statistics
 	// storage.
 	ToolCorrector *CodexToolCorrector
@@ -785,13 +786,17 @@ func ReadStreamingResponse(ctx context.Context, resp *http.Response, c *upstream
 			}
 
 			// Observe native image/search counters before tool repair, then apply
-			// Codex names/arguments before client tool and namespace restoration sees
-			// those output nodes.
-			if correctedData, corrected := options.ToolCorrector.CorrectToolCallsInSSEBytes(dataBytes); corrected {
-				dataBytes = correctedData
-				data = string(correctedData)
-				line = "data: " + data
-				eventType = wire.EffectiveOpenAISSEEventType(dataBytes, eventType)
+			// Codex names/arguments only on Codex streams for non-"response."
+			// events (CodexToolCorrector targets Chat Completions shapes and would
+			// otherwise falsely trigger on standard Responses "function_call" frames)
+			// before client tool and namespace restoration sees those output nodes.
+			if options.CodexFailureTerminal && options.ToolCorrector != nil && !strings.HasPrefix(eventType, "response.") {
+				if correctedData, corrected := options.ToolCorrector.CorrectToolCallsInSSEBytes(dataBytes); corrected {
+					dataBytes = correctedData
+					data = string(correctedData)
+					line = "data: " + data
+					eventType = wire.EffectiveOpenAISSEEventType(dataBytes, eventType)
+				}
 			}
 			if imageOutput, ok := wire.ExtractImageGenerationOutputFromSSEData(dataBytes, streamSeenImages); ok {
 				streamImageOutputs = append(streamImageOutputs, imageOutput)
@@ -811,7 +816,7 @@ func ReadStreamingResponse(ctx context.Context, resp *http.Response, c *upstream
 			}
 			restoredData, restoreErr := options.RestoreClientTools(dataBytes)
 			if restoreErr != nil {
-				streamEarlyErr = fmt.Errorf("restore Grok Responses client tool response: %w", restoreErr)
+				streamEarlyErr = fmt.Errorf("restore OpenAI Responses client tool response: %w", restoreErr)
 				return
 			}
 			restoredData, restoreErr = options.RestoreNamespace(restoredData)
