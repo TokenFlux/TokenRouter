@@ -2,6 +2,8 @@ package routing
 
 import (
 	"sort"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // admin_catalog.go builds administrative model lists from configured provider
@@ -85,16 +87,24 @@ func NewAdminCatalog(options AdminCatalogOptions) *AdminCatalog { return &AdminC
 func (s *AdminCatalog) Available(input AdminCatalogInput, configured func() []string) (AdminCatalogResult, error) {
 	kind := CatalogClaude
 	switch input.Platform {
-	case "openai":
+	case capability.PlatformOpenAI:
 		kind = CatalogOpenAI
-	case "gemini":
+	case capability.PlatformGemini:
 		kind = CatalogGemini
-	case "antigravity":
+	case capability.PlatformAntigravity:
 		kind = CatalogAntigravity
-	case "qoder":
+	case capability.PlatformQoder:
 		kind = CatalogQoder
-	case "grok":
+	case capability.PlatformGrok:
 		kind = CatalogGrok
+	case capability.PlatformAnthropic,
+		capability.PlatformKimi,
+		capability.PlatformZhipu,
+		capability.PlatformDeepseek,
+		capability.PlatformMinimax,
+		capability.PlatformJev,
+		capability.PlatformOpenCode:
+		kind = CatalogClaude
 	}
 	requested := configured()
 	sort.Strings(requested)

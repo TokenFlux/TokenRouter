@@ -526,6 +526,7 @@ func (m sourceModel) entry(id, provider string) (Entry, error) {
 		Attachment:             m.Attachment,
 		Responses:              m.Responses,
 		Media:                  m.Media,
+		Operation:              optionalCatalogString(m.Operation),
 	}
 	if m.Name != "" {
 		attrs.DisplayName = &m.Name

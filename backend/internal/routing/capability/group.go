@@ -129,11 +129,7 @@ func DefaultGroupClientProtocols(_ string) []ProtocolID {
 // ValidateGroupClientProtocols rejects unknown or duplicate client identifiers
 // and returns a new slice in catalogue order. Platform does not restrict group
 // admission, and an empty input produces an allocated empty selection.
-func ValidateGroupClientProtocols(platform string, protocols []ProtocolID) ([]ProtocolID, error) {
-	supported := make(map[ProtocolID]struct{})
-	for _, protocol := range SupportedGroupClientProtocols(platform) {
-		supported[protocol] = struct{}{}
-	}
+func ValidateGroupClientProtocols(_ string, protocols []ProtocolID) ([]ProtocolID, error) {
 	known := make(map[ProtocolID]struct{}, len(canonicalGroupClientProtocols))
 	for _, protocol := range canonicalGroupClientProtocols {
 		known[protocol] = struct{}{}
@@ -143,9 +139,6 @@ func ValidateGroupClientProtocols(platform string, protocols []ProtocolID) ([]Pr
 	for i, protocol := range protocols {
 		if _, ok := known[protocol]; !ok {
 			return nil, fmt.Errorf("allowed_protocols[%d] contains unknown protocol %q", i, protocol)
-		}
-		if _, ok := supported[protocol]; !ok {
-			return nil, fmt.Errorf("protocol %q is not supported by platform %q", protocol, platform)
 		}
 		if _, ok := seen[protocol]; ok {
 			return nil, fmt.Errorf("protocol %q is duplicated", protocol)

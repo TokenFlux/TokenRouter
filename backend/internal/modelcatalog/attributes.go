@@ -55,6 +55,10 @@ type Attributes struct {
 	Conditions              *ParameterConditions   `json:"conditions,omitempty"`                // request state capability restrictions
 	Responses               *ResponsesCapabilities `json:"responses,omitempty"`                 // native OpenAI Responses capabilities
 	Media                   *MediaCapabilities     `json:"media,omitempty"`                     // media adapter parameter capabilities
+	// Operation records the catalog operation category (for example chat,
+	// embedding, image, video, speech, transcription, realtime, or decision).
+	// Empty means unknown; it is omitted from JSON serialization and overrides.
+	Operation string `json:"-"`
 }
 
 // Presentation contains model metadata for display; it does not authorize gateway requests.
@@ -133,6 +137,9 @@ func Merge(base, patch Attributes) Attributes {
 	}
 	base.Responses = mergeResponses(base.Responses, patch.Responses)
 	base.Media = mergeMedia(base.Media, patch.Media)
+	if patch.Operation != "" {
+		base.Operation = patch.Operation
+	}
 	return base.Clone()
 }
 
@@ -272,9 +279,15 @@ func Common(values []Attributes) (Attributes, bool) {
 	}
 	result := values[0]
 	first := values[0]
+	first.Operation = ""
 	different := false
 	for _, value := range values[1:] {
-		different = different || !reflect.DeepEqual(value, first)
+		comparable := value
+		comparable.Operation = ""
+		different = different || !reflect.DeepEqual(comparable, first)
+		if result.Operation != value.Operation {
+			result.Operation = ""
+		}
 		result.Context = MinimumLimit(result.Context, value.Context)
 		result.InputLimit = MinimumLimit(result.InputLimit, value.InputLimit)
 		result.OutputLimit = MinimumLimit(result.OutputLimit, value.OutputLimit)

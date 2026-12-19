@@ -138,11 +138,11 @@ type CataloguePolicies interface {
 	// nil when no readable policy exists. Read failures stop candidate preparation
 	// so an unavailable restriction cannot admit a model.
 	GetGroupPolicy(context.Context, int64) (*GroupPolicyView, error)
-	// GetPricingConfigForGroup returns the group's independent pricing
-	// configuration for billing identity selection. Absence or read failure leaves
+	// GetBillingModelSourceForGroup returns the group's scalar billing model
+	// source without cloning full pricing cards. Absence or read failure leaves
 	// preparation's default billing source; model permission remains governed by
 	// the group policy.
-	GetPricingConfigForGroup(context.Context, int64) (*PricingConfig, error)
+	GetBillingModelSourceForGroup(context.Context, int64) (string, error)
 }
 
 // RequestableResolver checks finite configured names against one prepared group
@@ -359,14 +359,8 @@ func (s *RequestableResolver) prepareWithPolicy(
 		query.policy = policy
 		query.billingSource = BillingModelSourceGroupMapped
 		if s.GroupPolicies != nil {
-			// Read scalar billing source directly when backed by PricingConfigService
-			// to avoid cloning model cards; retain group-mapped billing on read failure.
-			if pricingSvc, ok := s.GroupPolicies.(*PricingConfigService); ok {
-				if source, err := pricingSvc.GetBillingModelSourceForGroup(ctx, *groupID); err == nil && source != "" {
-					query.billingSource = source
-				}
-			} else if config, err := s.GroupPolicies.GetPricingConfigForGroup(ctx, *groupID); err == nil && config != nil && config.BillingModelSource != "" {
-				query.billingSource = config.BillingModelSource
+			if source, err := s.GroupPolicies.GetBillingModelSourceForGroup(ctx, *groupID); err == nil && source != "" {
+				query.billingSource = source
 			}
 		}
 	}
@@ -421,9 +415,12 @@ func catalogueRoutes(provider capability.ProviderProtocols, policy *GroupPolicyV
 		for _, edit := range []bool{false, true} {
 			intent := protocol.ImageIntent{Explicit: true, Edit: edit, Count: 1}
 			image, supported := capability.ResolveRouteForIntent(provider, source, policy.ProtocolFallbacks, intent)
-			if supported && image != target {
-				routes = append(routes, catalogueRoute{source: source, target: image})
-				target = image
+			if !supported {
+				continue
+			}
+			candidate := catalogueRoute{source: source, target: image}
+			if !slices.Contains(routes, candidate) {
+				routes = append(routes, candidate)
 			}
 		}
 	}
@@ -726,15 +723,17 @@ func matchesCataloguePlatform(provider *CatalogueProvider, platform string) bool
 	return platform == "" || provider.Platform == platform
 }
 
-// modelSupportsClientProtocol checks declared output against the selected
-// entry. Image operations require positive evidence; unknown ordinary text
-// models remain requestable, and mixed text/image outputs retain text routes.
+// modelSupportsClientProtocol checks modelcatalog operation and modality
+// declarations against the selected client protocol. Specialized media,
+// embedding, audio, and video entries require positive catalog evidence;
+// unknown ordinary text models remain requestable on text protocols, while
+// unrecognized protocols fail closed.
 func modelSupportsClientProtocol(target modelrules.Target, attrs modelcatalog.Attributes) bool {
 	source := capability.ProtocolID(target.ClientProtocol)
 	if source == "" {
 		return true
 	}
-	embedding := strings.HasPrefix(strings.ToLower(target.Model), "text-embedding-")
+	embedding := attrs.Operation == "embedding"
 	if embedding || source == capability.ProtocolEmbeddings {
 		return embedding && source == capability.ProtocolEmbeddings
 	}
@@ -743,29 +742,89 @@ func modelSupportsClientProtocol(target modelrules.Target, attrs modelcatalog.At
 		capability.ProtocolDeepSeekFetch,
 		capability.ProtocolDeepSeekOCR,
 		capability.ProtocolDeepSeekTTS,
-		capability.ProtocolDeepSeekASR:
-		// Standalone DeepSeek tool endpoints accept no model field and surface as
-		// dedicated Marketplace tool cards rather than chat-model protocol chips.
+		capability.ProtocolDeepSeekASR,
+		capability.ProtocolCustomVoices:
+		// Standalone tool and voice-resource endpoints do not target chat models.
 		return false
+	case capability.ProtocolAlphaSearch, capability.ProtocolWebSearch, capability.ProtocolXSearch:
+		return attrs.Operation == "search"
 	case capability.ProtocolImagesGenerations, capability.ProtocolImagesEdits:
 		return RequireImageOperation(attrs, source, protocol.ImageIntent{Explicit: true}) == nil
-	case capability.ProtocolOpenAIChatCompletions, capability.ProtocolAnthropicMessages:
-		return !attrs.OutputOnly("image")
+	case capability.ProtocolVideosGenerations:
+		return modelSupportsVideoProtocol(attrs, "generate")
+	case capability.ProtocolVideosEdits:
+		return modelSupportsVideoProtocol(attrs, "edit")
+	case capability.ProtocolVideosExtensions:
+		return modelSupportsVideoProtocol(attrs, "extend")
+	case capability.ProtocolTTS:
+		return attrs.Operation == "speech" || (attrs.Operation == "" && attrs.OutputOnly("audio"))
+	case capability.ProtocolSTT:
+		return attrs.Operation == "transcription"
+	case capability.ProtocolVoiceRealtime:
+		return attrs.Operation == "realtime"
+	case capability.ProtocolOpenAIChatCompletions, capability.ProtocolAnthropicMessages, capability.ProtocolResponsesCompact:
+		return modelSupportsTextProtocol(attrs)
 	case capability.ProtocolOpenAIResponses, capability.ProtocolResponsesWebSocket:
-		return target.Platform != "grok" || !attrs.OutputOnly("image")
+		return modelSupportsTextOrHostedImage(target.Platform, attrs)
+	case capability.ProtocolSystemOne:
+		return attrs.Operation == "decision" || (attrs.Operation == "" && modelSupportsTextProtocol(attrs))
 	case capability.ProtocolGeminiGenerateContent:
 		switch upstream := capability.ProtocolID(target.UpstreamProtocol); upstream {
 		case "", capability.ProtocolGeminiGenerateContent:
-			return true
+			return !modelHasSpecializedNonTextOperation(attrs.Operation) && !attrs.OutputOnly("video") && !attrs.OutputOnly("audio")
 		case capability.ProtocolImagesGenerations, capability.ProtocolImagesEdits:
 			return RequireImageOperation(attrs, upstream, protocol.ImageIntent{Explicit: true}) == nil
 		case capability.ProtocolOpenAIResponses:
 			if target.Platform == capability.PlatformOpenAI && target.ProviderType == capability.ProviderTypeOAuth {
-				return true
+				return modelSupportsTextOrHostedImage(target.Platform, attrs)
 			}
 		}
-		return !attrs.OutputOnly("image")
+		return modelSupportsTextProtocol(attrs)
 	default:
-		return !attrs.OutputOnly("image")
+		return false
 	}
+}
+
+// modelHasSpecializedNonTextOperation reports whether a catalog operation
+// identifies a dedicated non-text workload excluded from conversation routes.
+func modelHasSpecializedNonTextOperation(operation string) bool {
+	switch operation {
+	case "embedding", "reranking", "video", "speech", "transcription", "realtime":
+		return true
+	default:
+		return false
+	}
+}
+
+// modelSupportsTextProtocol reports whether attrs admits ordinary text routes.
+func modelSupportsTextProtocol(attrs modelcatalog.Attributes) bool {
+	return !modelHasSpecializedNonTextOperation(attrs.Operation) &&
+		!attrs.OutputOnly("image") &&
+		!attrs.OutputOnly("video") &&
+		!attrs.OutputOnly("audio")
+}
+
+// modelSupportsTextOrHostedImage allows text models plus non-Grok image-only
+// models served through the hosted Responses image tool.
+func modelSupportsTextOrHostedImage(platform string, attrs modelcatalog.Attributes) bool {
+	if modelHasSpecializedNonTextOperation(attrs.Operation) || attrs.OutputOnly("video") || attrs.OutputOnly("audio") {
+		return false
+	}
+	return platform != capability.PlatformGrok || !attrs.OutputOnly("image")
+}
+
+// modelSupportsVideoProtocol checks explicit video output modality and optional
+// declared video operation lists.
+func modelSupportsVideoProtocol(attrs modelcatalog.Attributes, operation string) bool {
+	if attrs.Operation != "" && attrs.Operation != "video" {
+		return false
+	}
+	support := attrs.OutputSupport("video")
+	if support == nil || !*support {
+		return false
+	}
+	if attrs.Media != nil && attrs.Media.VideoOperations != nil {
+		return slices.Contains(attrs.Media.VideoOperations, operation)
+	}
+	return true
 }

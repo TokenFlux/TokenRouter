@@ -33,9 +33,18 @@ func Union(values []Attributes) Presentation {
 		return result
 	}
 	first := values[0]
+	firstComparable := first
+	firstComparable.Operation = ""
 	attrs := first.Clone()
 	for _, value := range values[1:] {
-		result.RouteDifferences = result.RouteDifferences || !reflect.DeepEqual(first, value)
+		comparable := value
+		comparable.Operation = ""
+		result.RouteDifferences = result.RouteDifferences || !reflect.DeepEqual(firstComparable, comparable)
+		if attrs.Operation == "" {
+			attrs.Operation = value.Operation
+		} else if value.Operation != "" && attrs.Operation != value.Operation {
+			attrs.Operation = ""
+		}
 		if attrs.DisplayName == nil || value.DisplayName == nil || *attrs.DisplayName != *value.DisplayName {
 			attrs.DisplayName = nil
 		}
@@ -71,7 +80,12 @@ func Union(values []Attributes) Presentation {
 	// Renderers can distinguish explicit rejection from missing information without publishing route identities.
 	if result.RouteDifferences {
 		for _, value := range values {
-			if !slices.ContainsFunc(result.Variants, func(prior Attributes) bool { return reflect.DeepEqual(prior, value) }) {
+			comparable := value
+			comparable.Operation = ""
+			if !slices.ContainsFunc(result.Variants, func(prior Attributes) bool {
+				prior.Operation = ""
+				return reflect.DeepEqual(prior, comparable)
+			}) {
 				result.Variants = append(result.Variants, value.Clone())
 			}
 		}

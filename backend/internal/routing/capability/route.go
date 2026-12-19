@@ -55,7 +55,7 @@ func ResolveRouteForIntent(provider ProviderProtocols, source ProtocolID, fallba
 		intent.Edit = source == ProtocolImagesEdits
 	}
 	if slices.Contains(enabled, source) && slices.Contains(NativeProtocolOptions(provider.Platform, provider.Type, provider.AuthMode), source) {
-		if intent.Explicit && provider.Platform == PlatformGrok && (intent.Mask || intent.GIF || intent.Preview || intent.References > 3) {
+		if intent.Explicit && provider.Platform == PlatformGrok && (intent.Mask || intent.GIF || intent.Preview) {
 			return "", false
 		}
 		return source, true
@@ -96,9 +96,6 @@ func intentAllowsTarget(provider ProviderProtocols, source, target ProtocolID, i
 		}
 		if target == ProtocolOpenAIResponses {
 			return provider.Platform == PlatformOpenAI && provider.Type == ProviderTypeOAuth
-		}
-		if provider.Platform == PlatformGrok && intent.References > 3 {
-			return false
 		}
 		return (intent.Edit && target == ProtocolImagesEdits) || (!intent.Edit && target == ProtocolImagesGenerations)
 	default:

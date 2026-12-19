@@ -103,12 +103,11 @@ func TestCatalogueReadsGroupOnce(t *testing.T) {
 	}
 }
 
-// GetPricingConfigForGroup counts a pricing read and returns upstream billing
-// identity for the fixture. The group ID is ignored so each test can isolate
-// read reuse from repository behavior.
-func (p *countedCataloguePolicies) GetPricingConfigForGroup(context.Context, int64) (*routing.PricingConfig, error) {
+// GetBillingModelSourceForGroup counts a pricing read and returns upstream
+// billing identity for the fixture.
+func (p *countedCataloguePolicies) GetBillingModelSourceForGroup(context.Context, int64) (string, error) {
 	p.pricingReads++
-	return &routing.PricingConfig{BillingModelSource: routing.BillingModelSourceUpstream}, nil
+	return routing.BillingModelSourceUpstream, nil
 }
 
 // Supports increments the fixture counter before delegating prepared model
