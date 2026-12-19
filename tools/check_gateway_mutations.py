@@ -55,7 +55,7 @@ CASES = (
     ),
     (
         "upstream/anthropic/response_converted.go",
-        "out.HasUsage = out.UsageState == protocol.UsageValid",
+        "out.HasUsage = summary.UsageState == protocol.UsageValid",
         "out.HasUsage = out.Usage.HasObservedTokens()",
         "upstream/anthropic",
         "TestConvertedReportedZero",

@@ -2,17 +2,21 @@ package postgres
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"testing"
 
+	"entgo.io/ent/dialect"
+	entsql "entgo.io/ent/dialect/sql"
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/stretchr/testify/require"
+
+	dbent "github.com/TokenFlux/TokenRouter/ent"
+	postgresinfra "github.com/TokenFlux/TokenRouter/internal/infra/postgres"
 )
 
 // provider_usage_store_test.go verifies transactional atomicity for
 // ProviderUsageStore.ResetQuotaUsedAndClearRateLimitCooldown across store-owned
-// *sql.DB transactions and caller-owned *sql.Tx executors.
+// *sql.DB transactions and caller-owned *sql.Tx or *ent.Tx executors.
 
 // TestProviderUsageStoreReset_CommitsResetAndOutboxInOneTx verifies that a
 // *sql.DB-backed store runs the quota reset and Changed callback inside one
@@ -29,7 +33,7 @@ func TestProviderUsageStoreReset_CommitsResetAndOutboxInOneTx(t *testing.T) {
 
 	var events []string
 	store := NewProviderUsageStore(db, ProviderUsageOptions{
-		Changed: func(_ context.Context, tx *sql.Tx, id int64) error {
+		Changed: func(_ context.Context, tx postgresinfra.Executor, id int64) error {
 			require.NotNil(t, tx)
 			require.Equal(t, int64(9), id)
 			events = append(events, "changed")
@@ -62,7 +66,7 @@ func TestProviderUsageStoreReset_RollsBackWhenOutboxFails(t *testing.T) {
 	boom := errors.New("outbox insert failed")
 	synced := false
 	store := NewProviderUsageStore(db, ProviderUsageOptions{
-		Changed: func(context.Context, *sql.Tx, int64) error { return boom },
+		Changed: func(context.Context, postgresinfra.Executor, int64) error { return boom },
 		Sync:    func(context.Context, int64) { synced = true },
 	})
 
@@ -86,15 +90,45 @@ func TestProviderUsageStoreReset_ReusesCallerTx(t *testing.T) {
 	mock.ExpectRollback()
 	mock.ExpectClose()
 
-	var gotTx *sql.Tx
+	var gotTx postgresinfra.Executor
 	store := NewProviderUsageStore(tx, ProviderUsageOptions{
-		Changed: func(_ context.Context, inner *sql.Tx, _ int64) error {
+		Changed: func(_ context.Context, inner postgresinfra.Executor, _ int64) error {
 			gotTx = inner
 			return nil
 		},
 	})
 
 	require.NoError(t, store.ResetQuotaUsedAndClearRateLimitCooldown(context.Background(), 11))
+	require.Same(t, tx, gotTx)
+	require.NoError(t, tx.Rollback())
+	require.NoError(t, db.Close())
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+// TestProviderUsageStoreReset_ReusesCallerEntTx confirms an *ent.Tx executor
+// runs reset and Changed inside that transaction without opening a nested one.
+func TestProviderUsageStoreReset_ReusesCallerEntTx(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+
+	mock.ExpectBegin()
+	client := dbent.NewClient(dbent.Driver(entsql.OpenDB(dialect.Postgres, db)))
+	tx, err := client.Tx(context.Background())
+	require.NoError(t, err)
+	mock.ExpectExec(`UPDATE providers SET extra =`).WithArgs(int64(12)).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectRollback()
+	mock.ExpectClose()
+
+	var gotTx postgresinfra.Executor
+	store := NewProviderUsageStore(tx, ProviderUsageOptions{
+		Changed: func(_ context.Context, inner postgresinfra.Executor, _ int64) error {
+			gotTx = inner
+			return nil
+		},
+	})
+
+	require.NoError(t, store.ResetQuotaUsedAndClearRateLimitCooldown(context.Background(), 12))
 	require.Same(t, tx, gotTx)
 	require.NoError(t, tx.Rollback())
 	require.NoError(t, db.Close())

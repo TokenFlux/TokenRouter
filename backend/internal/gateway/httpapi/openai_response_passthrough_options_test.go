@@ -118,14 +118,14 @@ func (r *passthroughFlushTestErrorBody) Read(p []byte) (int, error) {
 func (r *passthroughFlushTestErrorBody) Close() error { return nil }
 
 // runPassthroughFlushTest constructs a request-bound passthrough reader with
-// write-failure injection and optional setup callbacks. It returns result,
-// recorder, writer and error after synchronous reading; callers own the
+// write-failure injection and optional PassthroughOptions mutators. It returns
+// result, recorder, writer and error after synchronous reading; callers own the
 // supplied body and any setup-controlled resources.
 func runPassthroughFlushTest(
 	t *testing.T,
 	body io.ReadCloser,
 	failAfterWrites int,
-	setups ...func(*gin.Context),
+	setups ...func(*responseupstream.PassthroughOptions),
 ) (*responseupstream.StreamingResult, *httptest.ResponseRecorder, *passthroughFlushTestWriter, error) {
 	t.Helper()
 
@@ -138,9 +138,6 @@ func runPassthroughFlushTest(
 		failAfterWrites: failAfterWrites,
 	}
 	c.Writer = writer
-	for _, setup := range setups {
-		setup(c)
-	}
 
 	output := newAuxiliaryFixture(auxiliaryFixtureInputs{}).Output
 	output.Options = OpenAIResponseOptions{Configured: true, ReadLimit: 128 * 1024 * 1024, MaxLineSize: OpenAIResponseDefaultMaxLineSize}
@@ -150,7 +147,11 @@ func runPassthroughFlushTest(
 		Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
 		Body:       body,
 	}
-	result, err := responseupstream.ReadPassthroughStreaming(context.Background(), resp, upstreamcore.NewOutputContext(ResponseSink{Writer: c.Writer}), output.PassthroughOptions(context.Background(), c, &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, ID: 1, Platform: capability.PlatformOpenAI, Name: "flush-test"}}), time.Now(), "", "")
+	options := output.PassthroughOptions(context.Background(), c, &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, ID: 1, Platform: capability.PlatformOpenAI, Name: "flush-test"}})
+	for _, setup := range setups {
+		setup(&options)
+	}
+	result, err := responseupstream.ReadPassthroughStreaming(context.Background(), resp, upstreamcore.NewOutputContext(ResponseSink{Writer: c.Writer}), options, time.Now(), "", "")
 	return result, recorder, writer, err
 }
 
@@ -368,24 +369,30 @@ func TestOpenAIStreamingPassthroughScannerErrorFlushesWrittenResidual(t *testing
 }
 
 // TestOpenAIStreamingPassthroughNamespaceRestoreErrorFlushesWrittenResidualOnce
-// triggers namespace restoration failure with an overflowing numeric payload
-// after a prefix. It checks the restoration diagnostic and one flush of only
+// injects a namespace restoration failure on the second frame after a written
+// prefix. It checks the wrapped restoration diagnostic and one flush of only
 // the retained prefix.
 func TestOpenAIStreamingPassthroughNamespaceRestoreErrorFlushesWrittenResidualOnce(t *testing.T) {
 	writtenPrefix := `data: {"type":"response.output_text.delta","delta":"prefix"}` + "\n"
-	overflowData := `data: {"type":"response.output_text.delta","delta":"not-written","overflow":1e1000}`
+	failingData := `data: {"type":"response.output_text.delta","delta":"not-written"}`
+	restoreErr := errors.New("namespace restore failed")
 
 	_, recorder, writer, err := runPassthroughFlushTest(
 		t,
-		io.NopCloser(strings.NewReader(writtenPrefix+overflowData)),
+		io.NopCloser(strings.NewReader(writtenPrefix+failingData)),
 		-1,
-		func(c *gin.Context) {
-			SetOpenAIResponsesNamespaceNames(c, map[string]openai.ResponsesNamespaceName{
-				"collaboration__spawn_agent": {Namespace: "collaboration", Name: "spawn_agent"},
-			})
+		func(options *responseupstream.PassthroughOptions) {
+			next := options.RestoreNamespace
+			options.RestoreNamespace = func(body []byte) ([]byte, error) {
+				if strings.Contains(string(body), `"not-written"`) {
+					return body, restoreErr
+				}
+				return next(body)
+			}
 		},
 	)
 
+	require.ErrorIs(t, err, restoreErr)
 	require.ErrorContains(t, err, "restore OpenAI passthrough namespace response")
 	require.Equal(t, writtenPrefix, recorder.Body.String())
 	require.Equal(t, []int{len(writtenPrefix)}, writer.flushBodyLengths)

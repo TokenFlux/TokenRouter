@@ -281,9 +281,10 @@ func (p *deepSeekToolRun) reportToolScheduleResult(
 
 // reportMediaScheduleResult reports a media attempt outcome using the
 // typed selection-aware reporter when available so only advanced-scheduler
-// selections update EWMA statistics. Non-provider faults skip negative
-// feedback. Callers without ReportSelection or without a SelectionResult fall
-// back to the legacy ReportOpenAIProviderScheduleResult callback.
+// selections update EWMA statistics (a nil selection records basic cooldown
+// recovery without EWMA updates). Non-provider faults skip negative feedback.
+// Callers without ReportSelection fall back to the legacy
+// ReportOpenAIProviderScheduleResult callback.
 func reportMediaScheduleResult(
 	ctx context.Context,
 	ports attemptsupport.SelectionPorts,
@@ -304,7 +305,7 @@ func reportMediaScheduleResult(
 	if !success && (gatewayhttp.IsAnthropicBetaBlockedError(err) || !failover.IsProviderFault(err, 0)) {
 		return
 	}
-	if ports.ReportSelection != nil && selected != nil {
+	if ports.ReportSelection != nil {
 		if !success && err != nil && ports.ObserveOpenAIProviderHealthFailure != nil {
 			ports.ObserveOpenAIProviderHealthFailure(ctx, provider, err)
 		}

@@ -123,8 +123,10 @@ func providerSchedulerEventName(event providerpostgres.ProviderEvent) string {
 func providerUsageEvents(reader providerRecordsReader, cache scheduler.SnapshotCache) billingpostgres.ProviderUsageOptions {
 	events := newProviderEvents(reader, cache)
 	return billingpostgres.ProviderUsageOptions{
-		Changed: schedulerpostgres.EnqueueProviderQuotaChangedInTx,
-		Sync:    events.SyncOne,
+		Changed: func(ctx context.Context, exec postgresinfra.Executor, id int64) error {
+			return events.Write(ctx, exec, providerpostgres.ProviderChanged, &id, nil, nil)
+		},
+		Sync: events.SyncOne,
 	}
 }
 

@@ -6,7 +6,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
-	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
 	"github.com/TokenFlux/TokenRouter/internal/moderation"
 	openaiwire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
@@ -54,9 +53,6 @@ func provideTransportBindings(
 		support.Sticky = choices
 		b.Selection.ObserveOpenAIProviderHealthFailure = choices.ObserveOpenAIProviderHealthFailure
 		b.Selection.RecordOpenAIProviderSwitchForSelection = choices.RecordOpenAIProviderSwitchForSelection
-		b.Selection.ReportOpenAIProviderScheduleResult = func(a *gatewaycapture.ExecutionProvider, model string, success bool, first *int, errs ...error) bool {
-			return choices.ReportOpenAIProviderScheduleResult(a, model, success, first, errs...)
-		}
 		b.Selection.SelectProviderWithSchedulerForCapability = choices.SelectProviderWithSchedulerForCapability
 		b.Selection.BoundVideo = choices.BoundVideo
 		b.Selection.SelectImages = choices.SelectProviderWithSchedulerForImages

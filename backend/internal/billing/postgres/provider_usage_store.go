@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 
+	dbent "github.com/TokenFlux/TokenRouter/ent"
 	postgresinfra "github.com/TokenFlux/TokenRouter/internal/infra/postgres"
 )
 
@@ -13,9 +14,9 @@ import (
 // synchronization.
 // When constructed with a *sql.DB, the quota reset and Changed outbox callback
 // run inside a single transaction so a failed outbox enqueue rolls back the
-// reset; Sync runs only after commit succeeds. When constructed with a *sql.Tx,
-// both run inside the caller-owned transaction without beginning or committing
-// a nested transaction.
+// reset; Sync runs only after commit succeeds. When constructed with a *sql.Tx
+// or *ent.Tx, both run inside the caller-owned transaction without beginning or
+// committing a nested transaction.
 
 // ProviderUsageOptions supplies optional transactional change publication and
 // post-commit synchronization for provider usage resets.
@@ -23,14 +24,14 @@ type ProviderUsageOptions struct {
 	// Changed enqueues a scheduler change event inside the same transaction as
 	// the quota reset. Returning an error rolls back a store-owned transaction
 	// and propagates the error to the caller without invoking Sync.
-	Changed func(context.Context, *sql.Tx, int64) error // optional transactional provider change event
+	Changed func(context.Context, postgresinfra.Executor, int64) error // optional transactional provider change event
 	// Sync runs after the reset transaction succeeds (or after the caller-owned
-	// transaction statements succeed when exec is a *sql.Tx).
+	// transaction statements succeed when exec is a *sql.Tx or *ent.Tx).
 	Sync func(context.Context, int64) // optional reset snapshot synchronization
 }
 
 // ProviderUsageStore applies provider usage reset statements atomically with
-// their scheduler outbox event when supplied a *sql.DB or *sql.Tx.
+// their scheduler outbox event when supplied a *sql.DB, *sql.Tx, or *ent.Tx.
 type ProviderUsageStore struct {
 	exec    postgresinfra.Executor // bound provider usage executor
 	options ProviderUsageOptions   // transactional and post-commit callbacks
@@ -60,16 +61,16 @@ func (s *ProviderUsageStore) ResetQuotaUsedAndClearRateLimitCooldown(ctx context
 		if err := tx.Commit(); err != nil {
 			return err
 		}
-	case *sql.Tx:
+	case *sql.Tx, *dbent.Tx:
 		if err := s.resetInTx(ctx, exec, id); err != nil {
 			return err
 		}
 	default:
+		if s.options.Changed != nil {
+			return fmt.Errorf("provider quota reset outbox requires *sql.DB, *sql.Tx, or *ent.Tx executor, got %T", s.exec)
+		}
 		if err := ProviderUsageInTx(s.exec).ResetAndClearRateLimitCooldown(ctx, id); err != nil {
 			return err
-		}
-		if s.options.Changed != nil {
-			return fmt.Errorf("provider quota reset outbox requires *sql.DB or *sql.Tx executor, got %T", s.exec)
 		}
 	}
 	if s.options.Sync != nil {
@@ -78,12 +79,12 @@ func (s *ProviderUsageStore) ResetQuotaUsedAndClearRateLimitCooldown(ctx context
 	return nil
 }
 
-func (s *ProviderUsageStore) resetInTx(ctx context.Context, tx *sql.Tx, id int64) error {
-	if err := ProviderUsageInTx(tx).ResetAndClearRateLimitCooldown(ctx, id); err != nil {
+func (s *ProviderUsageStore) resetInTx(ctx context.Context, exec postgresinfra.Executor, id int64) error {
+	if err := ProviderUsageInTx(exec).ResetAndClearRateLimitCooldown(ctx, id); err != nil {
 		return err
 	}
 	if s.options.Changed != nil {
-		if err := s.options.Changed(ctx, tx, id); err != nil {
+		if err := s.options.Changed(ctx, exec, id); err != nil {
 			return err
 		}
 	}
