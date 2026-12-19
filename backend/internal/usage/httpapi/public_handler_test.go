@@ -105,14 +105,14 @@ func TestUsageUnrestrictedPreferredSubscriptionDoesNotExposeBalance(t *testing.T
 	c.Request = httptest.NewRequest(http.MethodGet, "/v1/usage", nil)
 	preferredID := int64(99)
 	c.Set(string(gatewayhttp.ContextKeyAPIKeyBilling), &billingcore.APIKeyBillingContext{
-		Mode: apikey.APIKeyBillingModeSubscription, Source: "subscription", Available: false,
+		Mode: billingcore.APIKeyBillingModeSubscription, Source: "subscription", Available: false,
 	})
 
 	publicUsageContractHandler().UsageUnrestricted(
 		c,
 		context.Background(),
 		&apikey.APIKey{
-			BillingMode:             apikey.APIKeyBillingModeSubscription,
+			BillingMode:             billingcore.APIKeyBillingModeSubscription,
 			PreferredSubscriptionID: &preferredID,
 			User:                    &identity.User{Balance: 123},
 		},

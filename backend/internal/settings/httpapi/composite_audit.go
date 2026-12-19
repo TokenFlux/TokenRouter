@@ -15,7 +15,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/settings/composite"
-	"github.com/TokenFlux/TokenRouter/internal/site"
+	settingsdto "github.com/TokenFlux/TokenRouter/internal/settings/httpapi/dto"
+	"github.com/TokenFlux/TokenRouter/internal/site/content"
 )
 
 // composite_audit.go computes changed settings labels and emits the
@@ -37,7 +38,7 @@ import (
 // Commit, using authenticated context identity when available. Nil snapshots and
 // an empty change list skip logging; the caller passes prepared values and its
 // audit request before final response readback.
-func (h *Handler) auditSettingsUpdate(c *gin.Context, before *composite.Snapshot, after *composite.Snapshot, beforeAuthSourceDefaults *identity.AuthSourceDefaultSettings, afterAuthSourceDefaults *identity.AuthSourceDefaultSettings, req UpdateSettingsRequest) {
+func (h *Handler) auditSettingsUpdate(c *gin.Context, before *composite.Snapshot, after *composite.Snapshot, beforeAuthSourceDefaults *identity.AuthSourceDefaultSettings, afterAuthSourceDefaults *identity.AuthSourceDefaultSettings, req settingsdto.UpdateSettingsRequest) {
 	if before == nil || after == nil {
 		return
 	}
@@ -67,7 +68,7 @@ func (h *Handler) auditSettingsUpdate(c *gin.Context, before *composite.Snapshot
 // uses ID, title, and body, while supported provider thresholds use 100 for
 // missing entries. Authentication-source grant differences are appended last
 // with nil grant records interpreted as zero defaults.
-func DiffSettings(before *composite.Snapshot, after *composite.Snapshot, beforeAuthSourceDefaults *identity.AuthSourceDefaultSettings, afterAuthSourceDefaults *identity.AuthSourceDefaultSettings, req UpdateSettingsRequest) []string {
+func DiffSettings(before *composite.Snapshot, after *composite.Snapshot, beforeAuthSourceDefaults *identity.AuthSourceDefaultSettings, afterAuthSourceDefaults *identity.AuthSourceDefaultSettings, req settingsdto.UpdateSettingsRequest) []string {
 	changed := make([]string, 0, 20)
 	if before.RegistrationEnabled != after.RegistrationEnabled {
 		changed = append(changed, "registration_enabled")
@@ -890,7 +891,7 @@ func equalDefaultSubscriptions(a, b []billing.DefaultSubscriptionSetting) bool {
 // equalLoginAgreementDocuments compares ordered legal records by ID, title,
 // and Markdown body. Nil and empty lists compare equal; localization pointers
 // and their revision metadata are outside this helper's selected audit comparison.
-func equalLoginAgreementDocuments(a, b []site.LoginAgreementDocument) bool {
+func equalLoginAgreementDocuments(a, b []content.LoginAgreementDocument) bool {
 	if len(a) != len(b) {
 		return false
 	}

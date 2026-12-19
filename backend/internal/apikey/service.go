@@ -17,11 +17,13 @@ import (
 	"golang.org/x/sync/singleflight"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/identity"
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/ipmatch"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/locale"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/pagination"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/team"
 )
 
 // service.go validates API key configuration, reconstructs authentication
@@ -82,8 +84,6 @@ var (
 	ErrInvalidAPIKeyFastModePolicy   = infraerrors.BadRequest("INVALID_API_KEY_FAST_MODE_POLICY", "invalid API key fast mode policy")
 	ErrInvalidAPIKeyBillingMode      = infraerrors.BadRequest("INVALID_API_KEY_BILLING_MODE", "invalid API key billing mode")
 	ErrPreferredSubscriptionRequired = infraerrors.BadRequest("PREFERRED_SUBSCRIPTION_REQUIRED", "subscription billing mode requires a subscription")
-	ErrPreferredSubscriptionInvalid  = billing.ErrPreferredSubscriptionInvalid
-	ErrPreferredSubscriptionGroup    = billing.ErrPreferredSubscriptionGroup
 	ErrCompositeKeyGroupsRequired    = infraerrors.BadRequest("COMPOSITE_KEY_GROUPS_REQUIRED", "composite api key requires at least one group")
 	ErrCompositeKeyTooManyGroups     = infraerrors.BadRequest("COMPOSITE_KEY_TOO_MANY_GROUPS", "composite api key supports at most 20 groups")
 	ErrCompositeKeyPrefixInvalid     = infraerrors.BadRequest("COMPOSITE_KEY_PREFIX_INVALID", "composite api key prefix is invalid")
@@ -98,18 +98,11 @@ var (
 	// callers before total-quota evaluation selects its separate rejection
 	// identity.
 	ErrAPIKeyExpired = infraerrors.Forbidden("API_KEY_EXPIRED", "The API key has expired.")
-	// ErrAPIKeyQuotaExhausted reports that saved total USD usage has reached the
-	// positive allowance checked during spending admission.
-	ErrAPIKeyQuotaExhausted = infraerrors.TooManyRequests("API_KEY_QUOTA_EXHAUSTED", "The API key quota has been exhausted.")
 
 	// Team lifecycle errors distinguish the assigned member from the paying owner
 	// so authentication identifies which active-user requirement failed.
 	ErrTeamActorInactive        = infraerrors.Forbidden("TEAM_ACTOR_INACTIVE", "The member assigned to this team API key is inactive")
 	ErrTeamBillingOwnerInactive = infraerrors.Forbidden("TEAM_BILLING_OWNER_INACTIVE", "The team billing owner is inactive")
-
-	// ErrAPIKeyNotFound reuses billing's missing-Key identity for credential
-	// lookup and hidden managed-record responses exposed by management callers.
-	ErrAPIKeyNotFound = billing.ErrAPIKeyNotFound
 )
 
 // APIKeyUpdateFields selects configuration and explicit usage-reset columns for
@@ -478,15 +471,15 @@ type APIKeyService struct {
 	// retained dependencies. Callers keep them usable through operations and bind
 	// optional cache, team, count and invalidation readers before concurrent
 	// service use.
-	apiKeyRepo            APIKeyRepository           // credential persistence and read dependency
-	userRepo              UserRepository             // creator and payer identity reader
-	groupRepo             GroupRepository            // binding and runtime group reader
-	userSubRepo           UserSubscriptionRepository // specified payer subscription reader
-	userGroupRateRepo     UserGroupRateRepository    // payer-group multiplier and RPM reader
-	cache                 APIKeyCache                // optional shared authentication cache adapter
-	rateLimitCacheInvalid RateLimitCacheInvalidator  // optional spending-cache reset dependency
-	concurrencyService    ConcurrencyReader          // optional live Key-count observation reader
-	teamRepo              TeamRepository             // optional current team context reader
+	apiKeyRepo            APIKeyRepository                // credential persistence and read dependency
+	userRepo              UserRepository                  // creator and payer identity reader
+	groupRepo             GroupRepository                 // binding and runtime group reader
+	userSubRepo           UserSubscriptionRepository      // specified payer subscription reader
+	userGroupRateRepo     billing.UserGroupRateRepository // payer-group multiplier and RPM reader
+	cache                 APIKeyCache                     // optional shared authentication cache adapter
+	rateLimitCacheInvalid RateLimitCacheInvalidator       // optional spending-cache reset dependency
+	concurrencyService    ConcurrencyReader               // optional live Key-count observation reader
+	teamRepo              TeamRepository                  // optional current team context reader
 	// cfg is retained, while authCfg, lookup capacity and
 	// invalidAuthAbuse capture startup choices. Later clock, generation, team and
 	// group callback calls can still read cfg, whose mutation is unsynchronized.
@@ -664,7 +657,7 @@ func NewAPIKeyService(
 	userRepo UserRepository,
 	groupRepo GroupRepository,
 	userSubRepo UserSubscriptionRepository,
-	userGroupRateRepo UserGroupRateRepository,
+	userGroupRateRepo billing.UserGroupRateRepository,
 	cache APIKeyCache,
 	cfg *Options,
 ) *APIKeyService {
@@ -839,7 +832,7 @@ func (s *APIKeyService) KeyIncrementAPIKeyErrorCount(ctx context.Context, userID
 // KeyCanUserBindGroup delegates binding eligibility to the supplied user view
 // for the selected group. Callers provide a nonnil group; a nil user returns
 // false under identity's permission rule.
-func (s *APIKeyService) KeyCanUserBindGroup(ctx context.Context, user *User, group *routing.Group) bool {
+func (s *APIKeyService) KeyCanUserBindGroup(ctx context.Context, user *identity.User, group *routing.Group) bool {
 	return user.CanBindGroup(group.ID, group.IsExclusive)
 }
 
@@ -852,19 +845,19 @@ func (s *APIKeyService) KeyCanUserBindGroup(ctx context.Context, user *User, gro
 // invalid state becomes the specified-subscription error. Callers supply the
 // current owner ID for team funding and subsequently check every final group
 // against the returned plan before storing or admitting the Key.
-func (s *APIKeyService) KeyResolveAPIKeyBillingConfiguration(ctx context.Context, billingUserID int64, rawMode string, preferredSubscriptionID *int64) (string, *int64, *UserSubscription, error) {
-	mode, ok := NormalizeAPIKeyBillingMode(rawMode)
+func (s *APIKeyService) KeyResolveAPIKeyBillingConfiguration(ctx context.Context, billingUserID int64, rawMode string, preferredSubscriptionID *int64) (string, *int64, *billing.UserSubscription, error) {
+	mode, ok := billing.NormalizeAPIKeyBillingMode(rawMode)
 	if !ok {
 		return "", nil, nil, ErrInvalidAPIKeyBillingMode
 	}
-	if mode != APIKeyBillingModeSubscription {
+	if mode != billing.APIKeyBillingModeSubscription {
 		return mode, nil, nil, nil
 	}
 	if preferredSubscriptionID == nil || *preferredSubscriptionID <= 0 {
 		return "", nil, nil, ErrPreferredSubscriptionRequired
 	}
 	if s == nil || s.userSubRepo == nil || billingUserID <= 0 {
-		return "", nil, nil, ErrPreferredSubscriptionInvalid
+		return "", nil, nil, billing.ErrPreferredSubscriptionInvalid
 	}
 
 	// Treat failed reads and unusable subscription data as the same
@@ -872,7 +865,7 @@ func (s *APIKeyService) KeyResolveAPIKeyBillingConfiguration(ctx context.Context
 	// for later group checks.
 	subscription, err := s.userSubRepo.GetByID(ctx, *preferredSubscriptionID)
 	if err != nil || subscription == nil || subscription.UserID != billingUserID || !subscription.IsEffective() || subscription.Plan == nil {
-		return "", nil, nil, ErrPreferredSubscriptionInvalid
+		return "", nil, nil, billing.ErrPreferredSubscriptionInvalid
 	}
 	id := subscription.ID
 	return mode, &id, subscription, nil
@@ -885,19 +878,19 @@ func (s *APIKeyService) KeyResolveAPIKeyBillingConfiguration(ctx context.Context
 // Callers provide already validated composite identifiers; entries with
 // nonpositive IDs are skipped by this range check, so it cannot replace
 // binding-input validation.
-func KeyValidatePreferredSubscriptionGroups(subscription *UserSubscription, group *routing.Group, compositeGroups []APIKeyCompositeGroup) error {
+func KeyValidatePreferredSubscriptionGroups(subscription *billing.UserSubscription, group *routing.Group, compositeGroups []APIKeyCompositeGroup) error {
 	if subscription == nil || subscription.Plan == nil {
-		return ErrPreferredSubscriptionInvalid
+		return billing.ErrPreferredSubscriptionInvalid
 	}
 	if len(subscription.Plan.GroupIDs) > 0 && (group == nil || group.ID <= 0) && len(compositeGroups) == 0 {
-		return ErrPreferredSubscriptionGroup
+		return billing.ErrPreferredSubscriptionGroup
 	}
 	if group != nil && group.ID > 0 && !subscriptionPlanIncludesGroup(subscription.Plan, group.ID) {
-		return ErrPreferredSubscriptionGroup
+		return billing.ErrPreferredSubscriptionGroup
 	}
 	for _, binding := range compositeGroups {
 		if binding.GroupID > 0 && !subscriptionPlanIncludesGroup(subscription.Plan, binding.GroupID) {
-			return ErrPreferredSubscriptionGroup
+			return billing.ErrPreferredSubscriptionGroup
 		}
 	}
 	return nil
@@ -912,10 +905,10 @@ func (s *APIKeyService) KeyBillingUserIDForScope(ctx context.Context, userID int
 		return userID, nil
 	}
 	if s.cfg != nil && !s.cfg.Team.Enabled {
-		return 0, ErrTeamFeatureDisabled
+		return 0, team.ErrTeamFeatureDisabled
 	}
 	if s.teamRepo == nil {
-		return 0, ErrTeamFeatureDisabled
+		return 0, team.ErrTeamFeatureDisabled
 	}
 	teamCtx, err := s.teamRepo.GetContextByUserID(ctx, userID)
 	if err != nil {
@@ -933,37 +926,37 @@ func (s *APIKeyService) KeyBillingUserIDForScope(ctx context.Context, userID int
 // join time no later than Key creation, then load the owner. This helper
 // returns the supplied or repository user pointer; callers needing independent
 // fields copy that view before request mutation.
-func (s *APIKeyService) KeyBillingUserForAPIKey(ctx context.Context, apiKey *APIKey) (*User, error) {
+func (s *APIKeyService) KeyBillingUserForAPIKey(ctx context.Context, apiKey *APIKey) (*identity.User, error) {
 	if apiKey == nil || apiKey.UserID <= 0 || s == nil {
-		return nil, ErrUserNotFound
+		return nil, billing.ErrUserNotFound
 	}
 	if apiKey.TeamID == nil {
 		if apiKey.User != nil && apiKey.User.ID == apiKey.UserID {
 			return apiKey.User, nil
 		}
 		if s.userRepo == nil {
-			return nil, ErrUserNotFound
+			return nil, billing.ErrUserNotFound
 		}
 		return s.userRepo.GetByID(ctx, apiKey.UserID)
 	}
 	if s.userRepo == nil {
-		return nil, ErrUserNotFound
+		return nil, billing.ErrUserNotFound
 	}
 	if s.cfg != nil && !s.cfg.Team.Enabled {
-		return nil, ErrTeamFeatureDisabled
+		return nil, team.ErrTeamFeatureDisabled
 	}
 	if s.teamRepo == nil {
-		return nil, ErrTeamFeatureDisabled
+		return nil, team.ErrTeamFeatureDisabled
 	}
 	teamCtx, err := s.teamRepo.GetContextByUserID(ctx, apiKey.UserID)
 	if err != nil {
 		return nil, err
 	}
 	if teamCtx == nil || teamCtx.Team == nil || teamCtx.Membership == nil || teamCtx.Owner == nil || teamCtx.Team.ID != *apiKey.TeamID {
-		return nil, ErrTeamMembershipRequired
+		return nil, billing.ErrTeamMembershipRequired
 	}
 	if teamCtx.Membership.JoinedAt.After(apiKey.CreatedAt) {
-		return nil, ErrTeamMembershipRequired
+		return nil, billing.ErrTeamMembershipRequired
 	}
 	return s.userRepo.GetByID(ctx, teamCtx.Owner.UserID)
 }
@@ -1049,17 +1042,17 @@ func (s *APIKeyService) Create(ctx context.Context, userID int64, req CreateAPIK
 	}
 	if scope == "team" {
 		if s.cfg != nil && !s.cfg.Team.Enabled {
-			return nil, ErrTeamFeatureDisabled
+			return nil, team.ErrTeamFeatureDisabled
 		}
 		if s.teamRepo == nil {
-			return nil, ErrTeamFeatureDisabled
+			return nil, team.ErrTeamFeatureDisabled
 		}
 		teamCtx, teamErr := s.teamRepo.GetContextByUserID(ctx, userID)
 		if teamErr != nil {
 			return nil, teamErr
 		}
-		if teamCtx.Team.Status != TeamStatusActive {
-			return nil, ErrTeamSuspended
+		if teamCtx.Team.Status != team.TeamStatusActive {
+			return nil, team.ErrTeamSuspended
 		}
 		user, err = s.userRepo.GetByID(ctx, teamCtx.Owner.UserID)
 		if err != nil {
@@ -1112,7 +1105,7 @@ func (s *APIKeyService) Create(ctx context.Context, userID int64, req CreateAPIK
 			return nil, ErrGroupNotAllowed
 		}
 	}
-	if billingMode == APIKeyBillingModeSubscription {
+	if billingMode == billing.APIKeyBillingModeSubscription {
 		var group *routing.Group
 		if req.GroupID != nil {
 			group, err = s.groupRepo.GetByID(ctx, *req.GroupID)
@@ -1179,7 +1172,7 @@ func (s *APIKeyService) Create(ctx context.Context, userID int64, req CreateAPIK
 		GroupID:                      req.GroupID,
 		IsComposite:                  req.IsComposite,
 		CompositeGroups:              compositeGroups,
-		Status:                       StatusActive,
+		Status:                       StatusAPIKeyActive,
 		FastModePolicy:               fastModePolicy,
 		ForceClaude1hCache:           forceClaude1hCache,
 		BillingMode:                  billingMode,
@@ -1298,7 +1291,7 @@ func (s *APIKeyService) GetByID(ctx context.Context, id int64) (*APIKey, error) 
 	if apiKey != nil && apiKey.ManagedBy != nil {
 		// Managed credentials are hidden from console views before presentation
 		// enrichment, so their identifiers return the normal missing-Key response.
-		return nil, fmt.Errorf("get api key: %w", ErrAPIKeyNotFound)
+		return nil, fmt.Errorf("get api key: %w", billing.ErrAPIKeyNotFound)
 	}
 	s.KeyCompileAPIKeyIPRules(apiKey)
 	if apiKey != nil {
@@ -1320,10 +1313,10 @@ func (s *APIKeyService) GetByID(ctx context.Context, id int64) (*APIKey, error) 
 // and reconstruction paths so shutdown waits before closing caches.
 func (s *APIKeyService) GetByKey(ctx context.Context, key string) (*APIKey, error) {
 	if key == "" || len(key) > MaxAPIKeyCredentialBytes {
-		return nil, ErrAPIKeyNotFound
+		return nil, billing.ErrAPIKeyNotFound
 	}
 	if s == nil {
-		return nil, fmt.Errorf("get api key: %w", ErrAPIKeyNotFound)
+		return nil, fmt.Errorf("get api key: %w", billing.ErrAPIKeyNotFound)
 	}
 	if !s.operations.enter() {
 		return nil, ErrAuthenticationStopped
@@ -1457,7 +1450,7 @@ func (s *APIKeyService) KeyApplyExplicitGroupFallback(ctx context.Context, apiKe
 	if *apiKey.GroupID > 0 {
 		visited[*apiKey.GroupID] = struct{}{}
 	}
-	var payer *User
+	var payer *identity.User
 	for range maxUnavailableFallbackHops {
 		if ctx != nil && ctx.Err() != nil {
 			return apiKey
@@ -1545,11 +1538,11 @@ func (s *APIKeyService) Update(ctx context.Context, id int64, userID int64, req 
 	if apiKey != nil && apiKey.ManagedBy != nil {
 		// Hide managed credentials before creator authorization and field processing,
 		// so console mutation returns the missing-Key identity for those records.
-		return nil, fmt.Errorf("get api key: %w", ErrAPIKeyNotFound)
+		return nil, fmt.Errorf("get api key: %w", billing.ErrAPIKeyNotFound)
 	}
 
 	if apiKey.UserID != userID {
-		return nil, ErrInsufficientPerms
+		return nil, identity.ErrInsufficientPerms
 	}
 	if apiKey.TeamID != nil {
 		apiKey, err = s.KeyHydrateTeamAPIKey(ctx, apiKey, nil)
@@ -1590,8 +1583,8 @@ func (s *APIKeyService) Update(ctx context.Context, id int64, userID int64, req 
 	targetBillingMode := APIKeyEffectiveBillingMode(apiKey)
 	targetPreferredSubscriptionID := apiKey.PreferredSubscriptionID
 	billingConfigurationRequested := req.BillingMode != nil || req.PreferredSubscriptionID != nil
-	var billingUser *User
-	var preferredSubscription *UserSubscription
+	var billingUser *identity.User
+	var preferredSubscription *billing.UserSubscription
 	if billingConfigurationRequested {
 		billingUser, err = s.KeyBillingUserForAPIKey(ctx, apiKey)
 		if err != nil {
@@ -1599,7 +1592,7 @@ func (s *APIKeyService) Update(ctx context.Context, id int64, userID int64, req 
 		}
 		apiKey.User = billingUser
 		if req.BillingMode != nil {
-			normalizedMode, ok := NormalizeAPIKeyBillingMode(*req.BillingMode)
+			normalizedMode, ok := billing.NormalizeAPIKeyBillingMode(*req.BillingMode)
 			if !ok {
 				return nil, ErrInvalidAPIKeyBillingMode
 			}
@@ -1608,7 +1601,7 @@ func (s *APIKeyService) Update(ctx context.Context, id int64, userID int64, req 
 		if req.PreferredSubscriptionID != nil {
 			targetPreferredSubscriptionID = req.PreferredSubscriptionID
 		}
-		if targetBillingMode != APIKeyBillingModeSubscription {
+		if targetBillingMode != billing.APIKeyBillingModeSubscription {
 			targetPreferredSubscriptionID = nil
 		} else if req.BillingMode != nil && req.PreferredSubscriptionID == nil && apiKey.PreferredSubscriptionID == nil {
 			return nil, ErrPreferredSubscriptionRequired
@@ -1672,13 +1665,13 @@ func (s *APIKeyService) Update(ctx context.Context, id int64, userID int64, req 
 			billingUserID := userID
 			if apiKey.TeamID != nil {
 				if s.teamRepo == nil {
-					return nil, ErrTeamFeatureDisabled
+					return nil, team.ErrTeamFeatureDisabled
 				}
 				// Map failed team reads and changed team identity to membership rejection
 				// before authorizing replacement bindings against the current owner.
 				teamCtx, teamErr := s.teamRepo.GetContextByUserID(ctx, userID)
 				if teamErr != nil || teamCtx.Team.ID != *apiKey.TeamID {
-					return nil, ErrTeamMembershipRequired
+					return nil, billing.ErrTeamMembershipRequired
 				}
 				billingUserID = teamCtx.Owner.UserID
 			}
@@ -1713,13 +1706,13 @@ func (s *APIKeyService) Update(ctx context.Context, id int64, userID int64, req 
 		billingUserID := userID
 		if apiKey.TeamID != nil {
 			if s.teamRepo == nil {
-				return nil, ErrTeamFeatureDisabled
+				return nil, team.ErrTeamFeatureDisabled
 			}
 			// Map failed team reads and changed team identity to membership rejection
 			// before using the owner's ordinary-group permissions.
 			teamCtx, teamErr := s.teamRepo.GetContextByUserID(ctx, userID)
 			if teamErr != nil || teamCtx.Team.ID != *apiKey.TeamID {
-				return nil, ErrTeamMembershipRequired
+				return nil, billing.ErrTeamMembershipRequired
 			}
 			billingUserID = teamCtx.Owner.UserID
 		}
@@ -1748,7 +1741,7 @@ func (s *APIKeyService) Update(ctx context.Context, id int64, userID int64, req 
 	// Recheck plan coverage whenever funding or binding inputs are supplied,
 	// including mode conversion, so the saved specified subscription covers the
 	// complete final group set.
-	if targetBillingMode == APIKeyBillingModeSubscription && (billingConfigurationRequested || req.GroupID != nil || req.CompositeGroups != nil || req.IsComposite != nil) {
+	if targetBillingMode == billing.APIKeyBillingModeSubscription && (billingConfigurationRequested || req.GroupID != nil || req.CompositeGroups != nil || req.IsComposite != nil) {
 		if billingUser == nil {
 			billingUser, err = s.KeyBillingUserForAPIKey(ctx, apiKey)
 			if err != nil {
@@ -1774,7 +1767,7 @@ func (s *APIKeyService) Update(ctx context.Context, id int64, userID int64, req 
 
 	if req.Status != nil {
 		if apiKey.TeamOwnerDisabled && *req.Status == StatusAPIKeyActive {
-			return nil, ErrInsufficientPerms
+			return nil, identity.ErrInsufficientPerms
 		}
 		apiKey.Status = *req.Status
 		fields.Status = true
@@ -1793,27 +1786,27 @@ func (s *APIKeyService) Update(ctx context.Context, id int64, userID int64, req 
 		apiKey.Quota = *req.Quota
 		fields.Quota = true
 		if apiKey.Status == StatusAPIKeyQuotaExhausted && (*req.Quota <= 0 || *req.Quota > apiKey.QuotaUsed) {
-			apiKey.Status = StatusActive
+			apiKey.Status = StatusAPIKeyActive
 		}
 	}
 	if req.ResetQuota != nil && *req.ResetQuota {
 		apiKey.QuotaUsed = 0
 		fields.QuotaUsed = true
 		if apiKey.Status == StatusAPIKeyQuotaExhausted {
-			apiKey.Status = StatusActive
+			apiKey.Status = StatusAPIKeyActive
 		}
 	}
 	if req.ClearExpiration {
 		apiKey.ExpiresAt = nil
 		fields.ExpiresAt = true
 		if apiKey.Status == StatusAPIKeyExpired {
-			apiKey.Status = StatusActive
+			apiKey.Status = StatusAPIKeyActive
 		}
 	} else if req.ExpiresAt != nil {
 		apiKey.ExpiresAt = req.ExpiresAt
 		fields.ExpiresAt = true
 		if apiKey.Status == StatusAPIKeyExpired && s.now().Before(*req.ExpiresAt) {
-			apiKey.Status = StatusActive
+			apiKey.Status = StatusAPIKeyActive
 		}
 	}
 
@@ -1905,11 +1898,11 @@ func (s *APIKeyService) Delete(ctx context.Context, id int64, userID int64) erro
 	if existing != nil && existing.ManagedBy != nil {
 		// Hide managed credentials before deletion authorization, so user-facing
 		// mutation returns the same missing-Key identity as other console operations.
-		return fmt.Errorf("get api key: %w", ErrAPIKeyNotFound)
+		return fmt.Errorf("get api key: %w", billing.ErrAPIKeyNotFound)
 	}
 
 	if existing == nil || existing.UserID != userID {
-		return ErrInsufficientPerms
+		return identity.ErrInsufficientPerms
 	}
 
 	// Tombstone the secret and soft-delete the row through storage before
@@ -1945,16 +1938,16 @@ func (s *APIKeyService) ValidateTeamKeyLifecycle(apiKey *APIKey) error {
 		return nil
 	}
 	if s != nil && s.cfg != nil && !s.cfg.Team.Enabled {
-		return ErrTeamFeatureDisabled
+		return team.ErrTeamFeatureDisabled
 	}
 	if apiKey.Team == nil || apiKey.TeamMembership == nil || apiKey.Team.ID != *apiKey.TeamID || apiKey.TeamMembership.TeamID != *apiKey.TeamID {
-		return ErrTeamMembershipRequired
+		return billing.ErrTeamMembershipRequired
 	}
 	if apiKey.TeamMembership.UserID != apiKey.UserID || apiKey.TeamMembership.JoinedAt.After(apiKey.CreatedAt) {
-		return ErrTeamMembershipRequired
+		return billing.ErrTeamMembershipRequired
 	}
-	if apiKey.Team.Status != TeamStatusActive {
-		return ErrTeamSuspended
+	if apiKey.Team.Status != team.TeamStatusActive {
+		return team.ErrTeamSuspended
 	}
 	if apiKey.ActorUser == nil || !apiKey.ActorUser.IsActive() {
 		return ErrTeamActorInactive
@@ -1980,8 +1973,8 @@ func (s *APIKeyService) CheckTeamMemberLimits(apiKey *APIKey) error {
 // billing unless membership is absent or owner. It uses the given
 // window-normalized values; current period normalization belongs to the team
 // repository before this check.
-func KeyCheckTeamMemberLimitSnapshot(member *TeamMembership) error {
-	if member == nil || member.Role == TeamRoleOwner {
+func KeyCheckTeamMemberLimitSnapshot(member *team.TeamMembership) error {
+	if member == nil || member.Role == team.TeamRoleOwner {
 		return nil
 	}
 	return billing.CheckMemberQuotaSnapshot(billing.MemberQuotaSnapshot{DailyLimitUSD: member.DailyLimitUSD, WeeklyLimitUSD: member.WeeklyLimitUSD, MonthlyLimitUSD: member.MonthlyLimitUSD, DailyUsageUSD: member.DailyUsageUSD, WeeklyUsageUSD: member.WeeklyUsageUSD, MonthlyUsageUSD: member.MonthlyUsageUSD})
@@ -2082,7 +2075,7 @@ func (s *APIKeyService) GetAvailableGroupsForScopeWithSubscription(ctx context.C
 	if err != nil || subscriptionID == nil {
 		return groups, err
 	}
-	_, _, subscription, err := s.KeyResolveAPIKeyBillingConfiguration(ctx, billingUserID, APIKeyBillingModeSubscription, subscriptionID)
+	_, _, subscription, err := s.KeyResolveAPIKeyBillingConfiguration(ctx, billingUserID, billing.APIKeyBillingModeSubscription, subscriptionID)
 	if err != nil {
 		return nil, err
 	}
@@ -2104,7 +2097,7 @@ func (s *APIKeyService) GetAvailableGroupsForScopeWithSubscription(ctx context.C
 // copied for response consumers.
 func (s *APIKeyService) ListBillingSubscriptionsForScope(ctx context.Context, userID int64, scope string) ([]APIKeyBillingSubscriptionOption, error) {
 	if s == nil || s.userSubRepo == nil {
-		return nil, ErrPreferredSubscriptionInvalid
+		return nil, billing.ErrPreferredSubscriptionInvalid
 	}
 	billingUserID, err := s.KeyBillingUserIDForScope(ctx, userID, scope)
 	if err != nil {
@@ -2135,7 +2128,7 @@ func (s *APIKeyService) ListBillingSubscriptionsForScope(ctx context.Context, us
 // KeyCanUserBindGroupInternal delegates binding eligibility to the supplied
 // user view for this group. Callers provide a nonnil group; a nil user returns
 // false under identity's permission rule.
-func (s *APIKeyService) KeyCanUserBindGroupInternal(user *User, group *routing.Group) bool {
+func (s *APIKeyService) KeyCanUserBindGroupInternal(user *identity.User, group *routing.Group) bool {
 	return user.CanBindGroup(group.ID, group.IsExclusive)
 }
 
@@ -2174,16 +2167,16 @@ func (s *APIKeyService) GetUserGroupRatesForScope(ctx context.Context, userID in
 		return s.GetUserGroupRates(ctx, userID)
 	}
 	if s.cfg != nil && !s.cfg.Team.Enabled {
-		return nil, ErrTeamFeatureDisabled
+		return nil, team.ErrTeamFeatureDisabled
 	}
 	if s.teamRepo == nil {
-		return nil, ErrTeamFeatureDisabled
+		return nil, team.ErrTeamFeatureDisabled
 	}
 	// A failed or incomplete team context cannot supply the payer for rates, so
 	// this path maps it to membership rejection before owner lookup.
 	teamCtx, err := s.teamRepo.GetContextByUserID(ctx, userID)
 	if err != nil || teamCtx == nil || teamCtx.Owner == nil {
-		return nil, ErrTeamMembershipRequired
+		return nil, billing.ErrTeamMembershipRequired
 	}
 	return s.GetUserGroupRates(ctx, teamCtx.Owner.UserID)
 }
@@ -2201,7 +2194,7 @@ func (s *APIKeyService) CheckAPIKeyQuotaAndExpiry(apiKey *APIKey) error {
 	}
 
 	if apiKey.IsQuotaExhausted() {
-		return ErrAPIKeyQuotaExhausted
+		return billing.ErrAPIKeyQuotaExhausted
 	}
 
 	return nil

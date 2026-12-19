@@ -12,6 +12,7 @@ import (
 
 	dbent "github.com/TokenFlux/TokenRouter/ent"
 	"github.com/TokenFlux/TokenRouter/ent/authidentity"
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	identitypostgres "github.com/TokenFlux/TokenRouter/internal/identity/postgres"
@@ -82,7 +83,7 @@ func TestPendingFinalizeRollbackAndCompensation(t *testing.T) {
 				require.Nil(t, stored.ConsumedAt)
 				require.Zero(t, n)
 				_, err = users.GetByID(ctx, user.ID)
-				require.ErrorIs(t, err, identity.ErrUserNotFound, "绑定失败后应补偿已经创建的用户")
+				require.ErrorIs(t, err, billing.ErrUserNotFound, "绑定失败后应补偿已经创建的用户")
 			} else {
 				require.NoError(t, err)
 				require.NotNil(t, stored.ConsumedAt)

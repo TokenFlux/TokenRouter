@@ -7,6 +7,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
+	"github.com/TokenFlux/TokenRouter/internal/server/httpx"
 )
 
 // admin_auth.go authenticates public administrator requests against the
@@ -34,7 +35,7 @@ func AdminAuth(
 			}
 		}
 		if token == "" {
-			AbortWithError(c, 401, "UNAUTHORIZED", "Authorization required")
+			httpx.AbortWithError(c, 401, "UNAUTHORIZED", "Authorization required")
 			return
 		}
 		if !ValidateJWTForAdmin(c, token, authService, userService, settingService, auditService) {
@@ -106,7 +107,7 @@ func ValidateJWTForAdmin(
 	}
 
 	if !user.IsAdmin() {
-		AbortWithError(c, 403, "FORBIDDEN", "Admin access required")
+		httpx.AbortWithError(c, 403, "FORBIDDEN", "Admin access required")
 		return false
 	}
 

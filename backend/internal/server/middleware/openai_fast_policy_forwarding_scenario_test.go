@@ -210,7 +210,7 @@ func newOpenAIFastPolicyForwardingAPIKey(id int64, key string, userID, groupID i
 func (r *openAIFastPolicyForwardingAPIKeyRepo) GetByKeyForAuth(_ context.Context, key string) (*apikey.APIKey, error) {
 	apiKey, ok := r.apiKeys[key]
 	if !ok {
-		return nil, apikey.ErrAPIKeyNotFound
+		return nil, billing.ErrAPIKeyNotFound
 	}
 	clone := *apiKey
 	return &clone, nil

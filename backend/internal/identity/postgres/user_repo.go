@@ -29,6 +29,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	billingpostgres "github.com/TokenFlux/TokenRouter/internal/billing/postgres"
 	identitycore "github.com/TokenFlux/TokenRouter/internal/identity"
+	"github.com/TokenFlux/TokenRouter/internal/identity/contact"
 	postgresinfra "github.com/TokenFlux/TokenRouter/internal/infra/postgres"
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/pagination"
@@ -216,7 +217,7 @@ func (r *UserStore) CountUsersByEmailDomain(ctx context.Context, domain string) 
 // destination email and domain keys before rechecking current account count
 // and storing permissions.
 func (r *UserStore) CreateWithRegistrationEmailGuards(ctx context.Context, userIn *identitycore.User, normalizedEmail, domain string) error {
-	return r.IdentityCreateWithNormalizationGuard(ctx, userIn, normalizedEmail, IdentityNormalizeEmailDomain(domain))
+	return r.IdentityCreateWithNormalizationGuard(ctx, userIn, normalizedEmail, identitycore.NormalizeRegistrationEmailDomain(domain))
 }
 
 // IdentityCreateWithNormalizationGuard stores an account, group permissions,
@@ -375,7 +376,7 @@ func (r *UserStore) GetByIDWithAvatar(ctx context.Context, id int64) (*identityc
 func (r *UserStore) getByIDMultiQuery(ctx context.Context, id int64) (*identitycore.User, error) {
 	m, err := r.client.User.Query().Where(dbuser.IDEQ(id)).Only(ctx)
 	if err != nil {
-		return nil, translatePersistenceError(err, identitycore.ErrUserNotFound, nil)
+		return nil, translatePersistenceError(err, billing.ErrUserNotFound, nil)
 	}
 
 	out := UserFromEntity(m)
@@ -535,7 +536,7 @@ func queryCurrentUserByIDSQL(
 	tracker := trackedQueryer{inner: exec}
 	if err := postgresinfra.ScanSingleRow(ctx, &tracker, query, []any{id}, dest...); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return nil, nil, false, translatePersistenceError(sql.ErrNoRows, identitycore.ErrUserNotFound, nil)
+			return nil, nil, false, translatePersistenceError(sql.ErrNoRows, billing.ErrUserNotFound, nil)
 		}
 		// Fall back to Ent's sequential queries only when QueryContext failed
 		// before returning rows with a PostgreSQL privilege or missing-schema
@@ -687,7 +688,7 @@ func (r *UserStore) GetByIDIncludeDeleted(ctx context.Context, id int64) (*ident
 	ctx = mixins.SkipSoftDelete(ctx)
 	m, err := r.client.User.Query().Where(dbuser.IDEQ(id)).Only(ctx)
 	if err != nil {
-		return nil, translatePersistenceError(err, identitycore.ErrUserNotFound, nil)
+		return nil, translatePersistenceError(err, billing.ErrUserNotFound, nil)
 	}
 	out := UserFromEntity(m)
 	groups, err := r.IdentityLoadAllowedGroups(ctx, []int64{id})
@@ -721,7 +722,7 @@ func (r *UserStore) GetByEmail(ctx context.Context, email string) (*identitycore
 		return nil, err
 	}
 	if len(matches) == 0 {
-		return nil, identitycore.ErrUserNotFound
+		return nil, billing.ErrUserNotFound
 	}
 	if len(matches) > 1 {
 		return nil, fmt.Errorf("normalized email lookup matched multiple users for %q", strings.TrimSpace(email))
@@ -842,13 +843,13 @@ func (r *UserStore) IdentityUpdateWithNormalizationGuard(ctx context.Context, us
 
 	existing, err := clientFromContext(txCtx, txClient).User.Get(txCtx, userIn.ID)
 	if err != nil {
-		return translatePersistenceError(err, identitycore.ErrUserNotFound, nil)
+		return translatePersistenceError(err, billing.ErrUserNotFound, nil)
 	}
 	oldEmail := existing.Email
 
 	updated, err := r.IdentityUpdateWithClient(txCtx, txClient, userIn, fields)
 	if err != nil {
-		return translatePersistenceError(err, identitycore.ErrUserNotFound, identitycore.ErrEmailExists)
+		return translatePersistenceError(err, billing.ErrUserNotFound, identitycore.ErrEmailExists)
 	}
 
 	if fields.AllowedGroups {
@@ -920,7 +921,7 @@ func IdentityEnsureEmailAuthIdentityWithClient(ctx context.Context, client *dben
 		// Do-nothing insertion can report no returned SQL row. Continue to ownership
 		// readback for that result, allowing a preexisting row to determine whether
 		// this email binding conflicts.
-		if !isSQLNoRowsError(err) {
+		if !postgresinfra.IsNoRows(err) {
 			return err
 		}
 	}
@@ -1017,7 +1018,7 @@ func (r *UserStore) Delete(ctx context.Context, id int64) error {
 
 	tx, err := r.client.Tx(ctx)
 	if err != nil && !errors.Is(err, dbent.ErrTxStarted) {
-		return translatePersistenceError(err, identitycore.ErrUserNotFound, nil)
+		return translatePersistenceError(err, billing.ErrUserNotFound, nil)
 	}
 	exec := r.client
 	if err == nil {
@@ -1037,7 +1038,7 @@ func (r *UserStore) Delete(ctx context.Context, id int64) error {
 		// owned removal finishes those linked writes before reporting successful
 		// account deletion.
 		if err := tx.Commit(); err != nil {
-			return translatePersistenceError(err, identitycore.ErrUserNotFound, nil)
+			return translatePersistenceError(err, billing.ErrUserNotFound, nil)
 		}
 	}
 	return nil
@@ -1059,7 +1060,7 @@ func (r *UserStore) IdentityDeleteUser(ctx context.Context, exec *dbent.Client, 
 		Where(authidentity.UserIDEQ(id)).
 		IDs(ctx)
 	if err != nil {
-		return translatePersistenceError(err, identitycore.ErrUserNotFound, nil)
+		return translatePersistenceError(err, billing.ErrUserNotFound, nil)
 	}
 	if len(identityIDs) > 0 {
 		// Remove decision references and channel rows before their identities.
@@ -1069,17 +1070,17 @@ func (r *UserStore) IdentityDeleteUser(ctx context.Context, exec *dbent.Client, 
 			Where(identityadoptiondecision.IdentityIDIn(identityIDs...)).
 			ClearIdentityID().
 			Save(ctx); err != nil {
-			return translatePersistenceError(err, identitycore.ErrUserNotFound, nil)
+			return translatePersistenceError(err, billing.ErrUserNotFound, nil)
 		}
 		if _, err := exec.AuthIdentityChannel.Delete().
 			Where(authidentitychannel.IdentityIDIn(identityIDs...)).
 			Exec(ctx); err != nil {
-			return translatePersistenceError(err, identitycore.ErrUserNotFound, nil)
+			return translatePersistenceError(err, billing.ErrUserNotFound, nil)
 		}
 		if _, err := exec.AuthIdentity.Delete().
 			Where(authidentity.UserIDEQ(id)).
 			Exec(ctx); err != nil {
-			return translatePersistenceError(err, identitycore.ErrUserNotFound, nil)
+			return translatePersistenceError(err, billing.ErrUserNotFound, nil)
 		}
 	}
 
@@ -1089,10 +1090,10 @@ func (r *UserStore) IdentityDeleteUser(ctx context.Context, exec *dbent.Client, 
 		if errors.As(err, &pqErr) && strings.Contains(pqErr.Message, "TEAM_OWNER_TRANSFER_REQUIRED") {
 			return team.ErrTeamOwnerTransferRequired
 		}
-		return translatePersistenceError(err, identitycore.ErrUserNotFound, nil)
+		return translatePersistenceError(err, billing.ErrUserNotFound, nil)
 	}
 	if affected == 0 {
-		return identitycore.ErrUserNotFound
+		return billing.ErrUserNotFound
 	}
 	return nil
 }
@@ -1301,7 +1302,7 @@ func IdentityUserListOrder(params pagination.PaginationParams) []func(*entsql.Se
 	sortOrder := params.NormalizedSortOrder(pagination.SortOrderDesc)
 
 	if sortBy == "last_used_at" {
-		return IdentityUserLastUsedAtOrder(sortOrder)
+		return usagequery.IdentityUserLastUsedAtOrder(sortOrder)
 	}
 
 	var field string
@@ -1384,13 +1385,6 @@ func (r *UserStore) GetLatestUsedAtByUserID(ctx context.Context, userID int64) (
 		return nil, err
 	}
 	return latestByUserID[userID], nil
-}
-
-// IdentityUserLastUsedAtOrder delegates activity timestamp and account ID
-// ordering to usage queries. The supplied sort direction selects their null
-// placement and tie-break behavior before account paging.
-func IdentityUserLastUsedAtOrder(sortOrder string) []func(*entsql.Selector) {
-	return usagequery.IdentityUserLastUsedAtOrder(sortOrder)
 }
 
 // IdentityFilterUsersByAttributes returns account IDs matching every supplied
@@ -1485,7 +1479,7 @@ func (r *UserStore) DeductBalance(ctx context.Context, id int64, amount float64)
 		return 0, fmt.Errorf("sql executor is not configured")
 	}
 
-	_, deductedAmount, err := IdentityDeductUserBalance(ctx, sqlq, id, amount)
+	_, deductedAmount, err := billingpostgres.DeductAvailableBalance(ctx, sqlq, id, amount)
 	if err != nil {
 		return 0, err
 	}
@@ -1495,14 +1489,14 @@ func (r *UserStore) DeductBalance(ctx context.Context, id int64, amount float64)
 // AdjustBalance delegates a delta and old/new reporting to billing storage.
 // The selected transaction retains the update scope, and insufficient or
 // missing funds remain the billing domain results for the caller.
-func (r *UserStore) AdjustBalance(ctx context.Context, id int64, delta float64) (identitycore.BalanceChange, error) {
+func (r *UserStore) AdjustBalance(ctx context.Context, id int64, delta float64) (billing.BalanceChange, error) {
 	return r.IdentityBillingBalance(ctx).AdjustBalance(ctx, id, delta)
 }
 
 // SetBalance delegates balance replacement and old/new reporting to billing
 // storage. The selected transaction retains update scope, while negative
 // replacement and missing account cases remain the billing domain results.
-func (r *UserStore) SetBalance(ctx context.Context, id int64, value float64) (identitycore.BalanceChange, error) {
+func (r *UserStore) SetBalance(ctx context.Context, id int64, value float64) (billing.BalanceChange, error) {
 	return r.IdentityBillingBalance(ctx).SetBalance(ctx, id, value)
 }
 
@@ -1757,7 +1751,7 @@ func (r *UserStore) UpdateEmailWithAliasGuard(
 	passwordHash string,
 ) error {
 	if userID <= 0 {
-		return identitycore.ErrUserNotFound
+		return billing.ErrUserNotFound
 	}
 	if strings.TrimSpace(email) == "" || passwordHash == "" {
 		return fmt.Errorf("email identity update requires email and password hash")
@@ -1792,7 +1786,7 @@ func (r *UserStore) UpdateEmailWithAliasGuard(
 		SetEmail(email).
 		SetPasswordHash(passwordHash).
 		Save(ctx); err != nil {
-		return translatePersistenceError(err, identitycore.ErrUserNotFound, identitycore.ErrEmailExists)
+		return translatePersistenceError(err, billing.ErrUserNotFound, identitycore.ErrEmailExists)
 	}
 	return nil
 }
@@ -1833,7 +1827,7 @@ func (r *UserStore) IdentityExistsByNormalizedEmail(ctx context.Context, normali
 			  AND ($2 = 0 OR id <> $2)
 		)
 	`, IdentityNormalizedUserEmailSQL)
-	if err := scanSingleRow(ctx, sqlq, query, []any{normalizedEmail, excludedUserID}, &exists); err != nil {
+	if err := postgresinfra.ScanSingleRow(ctx, sqlq, query, []any{normalizedEmail, excludedUserID}, &exists); err != nil {
 		return false, err
 	}
 	return exists, nil
@@ -1940,17 +1934,11 @@ func IdentityEmailAliasUniquenessLockKey(email string) string {
 // normalized registrable email domain. Empty normalization yields no key,
 // letting guarded creation omit unusable domain observations before locking.
 func IdentityRegistrationEmailDomainLockKey(domain string) string {
-	domain = IdentityNormalizeEmailDomain(domain)
+	domain = identitycore.NormalizeRegistrationEmailDomain(domain)
 	if domain == "" {
 		return ""
 	}
 	return "users:registration-email-domain:" + domain
-}
-
-// IdentityNormalizeEmailDomain delegates registrable-domain normalization used
-// by account quota keys and predicates.
-func IdentityNormalizeEmailDomain(domain string) string {
-	return identitycore.NormalizeRegistrationEmailDomain(domain)
 }
 
 // IdentityCountUsersByEmailDomainWithClient counts selected user rows in a
@@ -1959,7 +1947,7 @@ func IdentityNormalizeEmailDomain(domain string) string {
 // filtering.
 func IdentityCountUsersByEmailDomainWithClient(ctx context.Context, client *dbent.Client, domain string) (int, error) {
 	client = clientFromContext(ctx, client)
-	domain = IdentityNormalizeEmailDomain(domain)
+	domain = identitycore.NormalizeRegistrationEmailDomain(domain)
 	if client == nil || domain == "" {
 		return 0, nil
 	}
@@ -1971,7 +1959,7 @@ func IdentityCountUsersByEmailDomainWithClient(ctx context.Context, client *dben
 // outer spacing, and root dots are normalized in the expression before the
 // caller user query filters lifecycle.
 func IdentityUserEmailDomainPredicate(domain string) predicate.User {
-	domain = IdentityNormalizeEmailDomain(domain)
+	domain = identitycore.NormalizeRegistrationEmailDomain(domain)
 	escapedDomain := escapeLikePattern(domain)
 	exactPattern := "%@" + escapedDomain
 	subdomainPattern := "%@%." + escapedDomain
@@ -2005,7 +1993,7 @@ func (r *UserStore) AddGroupToAllowedGroups(ctx context.Context, userID int64, g
 	// Conflict-tolerant grant insertion can report no returned SQL row. Accept
 	// that result so repeated requests for an existing account/group grant do not
 	// become operation failures.
-	if isSQLNoRowsError(err) {
+	if postgresinfra.IsNoRows(err) {
 		return nil
 	}
 	return err
@@ -2047,7 +2035,7 @@ func (r *UserStore) GetFirstAdmin(ctx context.Context) (*identitycore.User, erro
 		Order(dbent.Asc(dbuser.FieldID)).
 		First(ctx)
 	if err != nil {
-		return nil, translatePersistenceError(err, identitycore.ErrUserNotFound, nil)
+		return nil, translatePersistenceError(err, billing.ErrUserNotFound, nil)
 	}
 
 	out := UserFromEntity(m)
@@ -2187,7 +2175,7 @@ func (r *UserStore) IdentitySyncUserAllowedGroupsWithClient(ctx context.Context,
 			// successful synchronization. Earlier grant removals have already run, so
 			// callers use their surrounding transaction to recover other insert
 			// failures.
-			if isSQLNoRowsError(err) {
+			if postgresinfra.IsNoRows(err) {
 				return nil
 			}
 			return err
@@ -2268,7 +2256,7 @@ func (r *UserStore) IdentitySyncUserDisabledPublicGroupsWithClient(ctx context.C
 		// No-row conflict results are accepted after denial replacement. The
 		// preceding deletion has already run, so callers own transactional recovery
 		// when another insertion error is returned.
-		if isSQLNoRowsError(err) {
+		if postgresinfra.IsNoRows(err) {
 			return nil
 		}
 		return err
@@ -2303,14 +2291,6 @@ func (r *UserStore) IdentitySqlExecutorFromContext(ctx context.Context) SQLExecu
 		}
 	}
 	return normalizeSQLExecutor(r.sql)
-}
-
-// IdentityDeductUserBalance delegates available-funds deduction and
-// prior-balance reporting to billing queries. The caller supplies the query
-// executor and surrounding transaction, while billing owns capped deduction
-// and missing-account results.
-func IdentityDeductUserBalance(ctx context.Context, q sqlQueryer, userID int64, amount float64) (float64, float64, error) {
-	return billingpostgres.DeductAvailableBalance(ctx, q, userID, amount)
 }
 
 // IdentityUpdateWithClient writes the selected scalar account flags through
@@ -2388,7 +2368,7 @@ func (r *UserStore) IdentityUpdateWithClient(ctx context.Context, client *dbent.
 		}
 	}
 	if fields.BalanceNotifyExtraEmails {
-		updateOp = updateOp.SetBalanceNotifyExtraEmails(IdentityMarshalExtraEmails(userIn.BalanceNotifyExtraEmails))
+		updateOp = updateOp.SetBalanceNotifyExtraEmails(contact.MarshalNotifyEmails(userIn.BalanceNotifyExtraEmails))
 	}
 	return updateOp.Save(ctx)
 }
@@ -2430,12 +2410,6 @@ func IdentityUserSignupSourceOrDefault(signupSource string) string {
 	}
 }
 
-// IdentityMarshalExtraEmails delegates notification-recipient JSON encoding
-// for the stored account field.
-func IdentityMarshalExtraEmails(entries []identitycore.NotifyEmailEntry) string {
-	return identitycore.MarshalNotifyEmails(entries)
-}
-
 // UpdateTotpSecret replaces the account encrypted authenticator secret or
 // clears it for nil input. Context transaction client takes precedence, and
 // missing accounts map to ErrUserNotFound through persistence error
@@ -2450,7 +2424,7 @@ func (r *UserStore) UpdateTotpSecret(ctx context.Context, userID int64, encrypte
 	}
 	_, err := update.Save(ctx)
 	if err != nil {
-		return translatePersistenceError(err, identitycore.ErrUserNotFound, nil)
+		return translatePersistenceError(err, billing.ErrUserNotFound, nil)
 	}
 	return nil
 }
@@ -2465,7 +2439,7 @@ func (r *UserStore) EnableTotp(ctx context.Context, userID int64) error {
 		SetTotpEnabledAt(time.Now()).
 		Save(ctx)
 	if err != nil {
-		return translatePersistenceError(err, identitycore.ErrUserNotFound, nil)
+		return translatePersistenceError(err, billing.ErrUserNotFound, nil)
 	}
 	return nil
 }
@@ -2481,7 +2455,7 @@ func (r *UserStore) DisableTotp(ctx context.Context, userID int64) error {
 		ClearTotpSecretEncrypted().
 		Save(ctx)
 	if err != nil {
-		return translatePersistenceError(err, identitycore.ErrUserNotFound, nil)
+		return translatePersistenceError(err, billing.ErrUserNotFound, nil)
 	}
 	return nil
 }
@@ -2521,29 +2495,11 @@ func translatePersistenceError(err error, notFound, conflict *infraerrors.Applic
 		return notFound.WithCause(err)
 	}
 
-	if conflict != nil && isUniqueConstraintViolation(err) {
+	if conflict != nil && postgresinfra.IsUniqueConstraintViolation(err) {
 		return conflict.WithCause(err)
 	}
 
 	return err
-}
-
-// isUniqueConstraintViolation delegates recognition of supported PostgreSQL
-// and message-based uniqueness failures.
-func isUniqueConstraintViolation(err error) bool {
-	return postgresinfra.IsUniqueConstraintViolation(err)
-}
-
-// isSQLNoRowsError delegates recognition of a SQL operation reporting no
-// matching record.
-func isSQLNoRowsError(err error) bool { return postgresinfra.IsNoRows(err) }
-
-// scanSingleRow delegates one-row querying and destination decoding to
-// infrastructure storage. The selected executor owns its transaction
-// participation, while missing, scanning, iteration, and cleanup errors follow
-// that helper.
-func scanSingleRow(ctx context.Context, q sqlQueryer, query string, args []any, dest ...any) error {
-	return postgresinfra.ScanSingleRow(ctx, q, query, args, dest...)
 }
 
 // escapeLikePattern escapes backslash, percent, and underscore in literal LIKE

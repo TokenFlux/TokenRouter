@@ -9,6 +9,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	identitytestkit "github.com/TokenFlux/TokenRouter/internal/identity/testkit"
+	settingscore "github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
 // TestAuthService_CreateRegisteredUser_RechecksDomainQuotaSwitch permits an
@@ -18,9 +19,9 @@ import (
 func TestAuthService_CreateRegisteredUser_RechecksDomainQuotaSwitch(t *testing.T) {
 	ctx := context.Background()
 	settings := map[string]string{
-		identity.SettingKeyRegistrationEnabled:                 "true",
-		identity.SettingKeyRegistrationEmailSuffixWhitelist:    `["@example.com"]`,
-		identity.SettingKeyRegistrationEmailDomainQuotaEnabled: "true",
+		settingscore.SettingKeyRegistrationEnabled:                 "true",
+		identity.SettingKeyRegistrationEmailSuffixWhitelist:        `["@example.com"]`,
+		settingscore.SettingKeyRegistrationEmailDomainQuotaEnabled: "true",
 	}
 	repo := &userRepoStub{nextID: 9, domainCounts: map[string]int{"custom.example": 0}}
 	cfg := &config.Config{UserDefaults: config.UserDefaultsConfig{Concurrency: 1}}
@@ -30,7 +31,7 @@ func TestAuthService_CreateRegisteredUser_RechecksDomainQuotaSwitch(t *testing.T
 	)
 
 	require.NoError(t, service.AuthValidateRegistrationEmailQuota(ctx, "first@custom.example"))
-	settings[identity.SettingKeyRegistrationEmailDomainQuotaEnabled] = "false"
+	settings[settingscore.SettingKeyRegistrationEmailDomainQuotaEnabled] = "false"
 
 	err := service.Storage.AuthCreateRegisteredUser(ctx, &identity.User{Email: "first@custom.example"}, &identity.AuthRegistrationArtifacts{
 		EnforceEmailDomainQuota: true,

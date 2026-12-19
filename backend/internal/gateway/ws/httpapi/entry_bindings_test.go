@@ -95,7 +95,7 @@ func TestAuthorizeTurn(t *testing.T) {
 			current.RateLimit5h = 1
 			auth := &turnAuthentication{key: current}
 			if name == "deleted" {
-				auth.err = apikey.ErrAPIKeyNotFound
+				auth.err = billing.ErrAPIKeyNotFound
 			}
 			if name == "subscription_missing" {
 				current.BillingMode = billing.APIKeyBillingModeSubscription
@@ -232,7 +232,7 @@ func (r *entryKeyReader) GetByKey(context.Context, string) (*apikey.APIKey, erro
 // unexpected eager identity lookup.
 func (r *entryKeyReader) Reauthenticate(context.Context, *apikey.APIKey, apikey.AuthenticationInput) (*apikey.APIKey, error) {
 	r.calls++
-	return nil, apikey.ErrAPIKeyNotFound
+	return nil, billing.ErrAPIKeyNotFound
 }
 
 // AcquireRequest returns the supplied context with a no-op release, zero wait

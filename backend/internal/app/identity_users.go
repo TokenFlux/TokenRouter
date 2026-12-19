@@ -5,6 +5,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
+	"github.com/TokenFlux/TokenRouter/internal/identity/contact"
 	identitypostgres "github.com/TokenFlux/TokenRouter/internal/identity/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/pagination"
 	"github.com/TokenFlux/TokenRouter/internal/site"
@@ -99,7 +100,7 @@ func billingIdentitySummary(u *identity.User) *billing.UserSummary {
 		DeletedAt:                  u.DeletedAt,
 	}
 	if u.BalanceNotifyExtraEmails != nil {
-		out.BalanceNotifyExtraEmails = make([]billing.NotifyEmailSummary, len(u.BalanceNotifyExtraEmails))
+		out.BalanceNotifyExtraEmails = make([]contact.Entry, len(u.BalanceNotifyExtraEmails))
 		copy(out.BalanceNotifyExtraEmails, u.BalanceNotifyExtraEmails)
 	}
 	return out

@@ -26,7 +26,7 @@ import (
 // when a batch attribute read fails.
 func provideKeyHTTP(keys *apikey.APIKeyService, capacity *routing.CapacityService, catalogue *routing.RequestableCatalogue, attributes *routing.ModelAttributeService) *keyhttp.APIKeyHandler[dto.Group] {
 	handler := keyhttp.NewAPIKeyHandler(keys, func(group *routing.Group, summary *accessview.GroupCapacitySummary) *dto.Group {
-		result := dto.GroupFromRouting(apikey.RoutingGroup(group))
+		result := dto.GroupFromRouting(routing.CloneGroup(group))
 		if result != nil && summary != nil {
 			result.Capacity = dto.GroupCapacityFromSummary(summary)
 		}
@@ -34,7 +34,7 @@ func provideKeyHTTP(keys *apikey.APIKeyService, capacity *routing.CapacityServic
 	})
 	handler.SetGroupCapacityService(capacity)
 	presentBase := func(ctx context.Context, group *routing.Group, summary *accessview.GroupCapacitySummary) *dto.Group {
-		result := dto.GroupFromRouting(apikey.RoutingGroup(group), locale.FromContext(ctx))
+		result := dto.GroupFromRouting(routing.CloneGroup(group), locale.FromContext(ctx))
 		if summary != nil {
 			result.Capacity = dto.GroupCapacityFromSummary(summary)
 		}
@@ -116,6 +116,6 @@ func applyResolvedGroupModels(result *dto.Group, models []routing.RequestableMod
 // provideKeyAdminHTTP binds API key administration and group response conversion.
 func provideKeyAdminHTTP(keys *apikey.Admin) *keyhttp.AdminAPIKeyHandler[dto.Group] {
 	return keyhttp.NewAdminAPIKeyHandler(keys, func(group *routing.Group) *dto.Group {
-		return dto.GroupFromRouting(apikey.RoutingGroup(group))
+		return dto.GroupFromRouting(routing.CloneGroup(group))
 	})
 }

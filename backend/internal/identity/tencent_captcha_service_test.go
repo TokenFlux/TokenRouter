@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/identity"
+	settingscore "github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
 // newTencentCaptchaTestService creates a Tencent fixture with the default site.
@@ -22,8 +23,8 @@ func newTencentCaptchaTestService(verifier identity.TencentCaptchaVerifier) (*id
 // other values are stored for the runtime reader to normalize before verification.
 func newTencentCaptchaTestServiceWithRegion(verifier identity.TencentCaptchaVerifier, region string) (*identity.RuntimeSettings, *identity.TencentCaptchaService) {
 	values := map[string]string{
-		identity.SettingKeyTencentCaptchaEnabled:        "true",
-		identity.SettingKeyTencentCaptchaAppID:          "123456789",
+		settingscore.SettingKeyTencentCaptchaEnabled:    "true",
+		settingscore.SettingKeyTencentCaptchaAppID:      "123456789",
 		identity.SettingKeyTencentCaptchaAppSecretKey:   "app-secret",
 		identity.SettingKeyTencentCaptchaCloudSecretID:  "cloud-secret-id",
 		identity.SettingKeyTencentCaptchaCloudSecretKey: "cloud-secret-key",
@@ -131,8 +132,8 @@ func TestTencentCaptchaServiceFailsClosedOnVerifierError(t *testing.T) {
 // zero verifier calls before the browser challenge is dispatched.
 func TestTencentCaptchaServiceRejectsIncompleteConfiguration(t *testing.T) {
 	settings := identity.NewRuntimeSettings(&captchaSettingsStore{values: map[string]string{
-		identity.SettingKeyTencentCaptchaEnabled: "true",
-		identity.SettingKeyTencentCaptchaAppID:   "123456789",
+		settingscore.SettingKeyTencentCaptchaEnabled: "true",
+		settingscore.SettingKeyTencentCaptchaAppID:   "123456789",
 	}})
 	verifier := &tencentCaptchaVerifierStub{response: &identity.TencentCaptchaVerifyResponse{CaptchaCode: 1}}
 	svc := identity.NewTencentCaptchaService(settings, verifier)

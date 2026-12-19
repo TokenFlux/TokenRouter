@@ -26,10 +26,11 @@ import (
 	xdraw "golang.org/x/image/draw"
 	"golang.org/x/sync/singleflight"
 
-	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/identity/authconfig"
+	"github.com/TokenFlux/TokenRouter/internal/identity/contact"
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/locale"
+	settingscore "github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
 // user_service.go manages account profiles, provider identity summaries,
@@ -78,7 +79,6 @@ const (
 	SettingKeyDingTalkConnectEnabled     = "dingtalk_connect_enabled"
 	SettingKeyLinuxDoConnectEnabled      = "linuxdo_connect_enabled"
 	SettingKeyOIDCConnectEnabled         = "oidc_connect_enabled"
-	SettingKeySiteName                   = "site_name"
 	SettingKeyWeChatConnectEnabled       = "wechat_connect_enabled"
 	SettingKeyWeChatConnectMPEnabled     = "wechat_connect_mp_enabled"
 	SettingKeyWeChatConnectMobileEnabled = "wechat_connect_mobile_enabled"
@@ -96,7 +96,6 @@ var (
 
 	// These errors report profile authorization, recipient limits, avatar input
 	// failures and identity controls to callers before or after their selected persistence work.
-	ErrBalanceNegative                  = billing.ErrBalanceNegative
 	ErrInsufficientPerms                = infraerrors.Forbidden("INSUFFICIENT_PERMISSIONS", "insufficient permissions")
 	ErrNotifyCodeUserRateLimit          = infraerrors.TooManyRequests("NOTIFY_CODE_USER_RATE_LIMIT", "too many verification codes requested, please try again later")
 	ErrAvatarInvalid                    = infraerrors.BadRequest("AVATAR_INVALID", "avatar must be a valid image data URL or http(s) URL")
@@ -1491,7 +1490,7 @@ func (s *UserService) ProfileAddOrVerifyNotifyEmail(ctx context.Context, userID 
 	if len(user.BalanceNotifyExtraEmails) >= ProfileMaxNotifyEmails {
 		return infraerrors.BadRequest("TOO_MANY_NOTIFY_EMAILS", fmt.Sprintf("maximum %d notification emails allowed", ProfileMaxNotifyEmails))
 	}
-	user.BalanceNotifyExtraEmails = append(user.BalanceNotifyExtraEmails, NotifyEmailEntry{
+	user.BalanceNotifyExtraEmails = append(user.BalanceNotifyExtraEmails, contact.Entry{
 		Email:    email,
 		Disabled: false,
 		Verified: true,
@@ -1509,7 +1508,7 @@ func (s *UserService) RemoveNotifyEmail(ctx context.Context, userID int64, email
 		return err
 	}
 
-	filtered := make([]NotifyEmailEntry, 0, len(user.BalanceNotifyExtraEmails))
+	filtered := make([]contact.Entry, 0, len(user.BalanceNotifyExtraEmails))
 	found := false
 	for _, e := range user.BalanceNotifyExtraEmails {
 		if strings.EqualFold(e.Email, email) {
@@ -1555,23 +1554,15 @@ func (s *UserService) ToggleNotifyEmail(ctx context.Context, userID int64, email
 // uses TokenRouter; email, code and locale are passed to the configured sender
 // as supplied.
 func (s *UserService) SendNotifyVerifyEmail(ctx context.Context, sender NotifyVerificationSender, userID int64, email, code, locale string) error {
-	siteName := "TokenRouter"
+	siteName := settingscore.DefaultSiteName
 	// Branding falls back to the built-in site name when the optional reader
 	// has no nonempty value, keeping the prepared verification notice renderable.
 	if s.settingRepo != nil {
-		if name, err := s.settingRepo.GetValue(ctx, SettingKeySiteName); err == nil && name != "" {
+		if name, err := s.settingRepo.GetValue(ctx, settingscore.SettingKeySiteName); err == nil && name != "" {
 			siteName = name
 		}
 	}
 	return sender.SendNotifyVerification(ctx, NotifyVerificationNotice{UserID: userID, Email: email, Code: code, Locale: locale, SiteName: siteName})
-}
-
-// NormalizeWeChatConnectModeSetting returns mp or mobile after case and
-// whitespace normalization. Every other value selects open, giving capability
-// and scope callers the common default mode for absent or unrecognized
-// settings.
-func NormalizeWeChatConnectModeSetting(raw string) string {
-	return authconfig.NormalizeWeChatConnectMode(raw)
 }
 
 // ParseWeChatConnectCapabilitySettings returns the open, official-account and
@@ -1585,7 +1576,7 @@ func NormalizeWeChatConnectModeSetting(raw string) string {
 // explicitly selected multi-capability combinations. The returned flags alone
 // do not establish credential presence or full login-configuration readiness.
 func ParseWeChatConnectCapabilitySettings(settings map[string]string, enabled bool, mode string) (bool, bool, bool) {
-	mode = NormalizeWeChatConnectModeSetting(mode)
+	mode = authconfig.NormalizeWeChatConnectMode(mode)
 	rawOpen, hasOpen := settings[SettingKeyWeChatConnectOpenEnabled]
 	rawMP, hasMP := settings[SettingKeyWeChatConnectMPEnabled]
 	rawMobile, hasMobile := settings[SettingKeyWeChatConnectMobileEnabled]

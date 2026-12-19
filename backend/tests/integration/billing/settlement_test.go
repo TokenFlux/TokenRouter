@@ -527,7 +527,7 @@ func TestUsageBillingRepositoryApply_PreferredSubscriptionChargesOverflowToBalan
 		SubscriptionRateMultiplier:      0.5,
 		SubscriptionRateMultiplierScale: 1,
 		BalanceRateMultiplier:           2,
-		APIKeyBillingMode:               apikey.APIKeyBillingModeSubscription,
+		APIKeyBillingMode:               billing.APIKeyBillingModeSubscription,
 		PreferredSubscriptionID:         &preferredID,
 	})
 

@@ -2,6 +2,8 @@ package billing
 
 import (
 	"context"
+
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 )
 
 // settlement_effects.go reconciles billing caches and dispatches
@@ -36,7 +38,7 @@ type SettlementEffectInput struct {
 	// Cost nil suppresses every Finalize effect. With a cost present, ActualCost
 	// supplies Key-window usage only when Result is absent; supplied results take
 	// precedence.
-	Cost *CostBreakdown // priced request cost breakdown
+	Cost *pricing.CostBreakdown // priced request cost breakdown
 	// Result supplies applied balance/subscription amounts and optional new
 	// balance. Finalize does not inspect Applied or deduplicate callbacks; the
 	// caller chooses when a result qualifies for post-commit work.

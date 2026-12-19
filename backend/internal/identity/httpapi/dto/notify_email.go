@@ -1,7 +1,7 @@
 package dto
 
 import (
-	"github.com/TokenFlux/TokenRouter/internal/identity"
+	"github.com/TokenFlux/TokenRouter/internal/identity/contact"
 )
 
 // notify_email.go converts notification recipients between identity records
@@ -23,7 +23,7 @@ type NotifyEmailEntry struct {
 // independently allocated DTO slice. Nil input returns nil; empty allocated
 // input produces an empty allocated result, and scalar email and flag values
 // are copied.
-func NotifyEmailEntriesFromIdentity(entries []identity.NotifyEmailEntry) []NotifyEmailEntry {
+func NotifyEmailEntriesFromIdentity(entries []contact.Entry) []NotifyEmailEntry {
 	if entries == nil {
 		return nil
 	}
@@ -42,13 +42,13 @@ func NotifyEmailEntriesFromIdentity(entries []identity.NotifyEmailEntry) []Notif
 // allocated identity slice. Nil input returns nil; empty allocated input
 // produces an empty allocated result, and scalar email and flag values are
 // copied.
-func NotifyEmailEntriesToIdentity(entries []NotifyEmailEntry) []identity.NotifyEmailEntry {
+func NotifyEmailEntriesToIdentity(entries []NotifyEmailEntry) []contact.Entry {
 	if entries == nil {
 		return nil
 	}
-	result := make([]identity.NotifyEmailEntry, len(entries))
+	result := make([]contact.Entry, len(entries))
 	for i, e := range entries {
-		result[i] = identity.NotifyEmailEntry{
+		result[i] = contact.Entry{
 			Email:    e.Email,
 			Disabled: e.Disabled,
 			Verified: e.Verified,

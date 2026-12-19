@@ -8,6 +8,9 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/settings"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
 
 // TestIsOpenAICyberWarningText supplies known Cyber warning wording, a Cyber
@@ -30,7 +33,7 @@ func TestIsOpenAICyberWarningText(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			require.Equal(t, tc.want, IsOpenAICyberWarningText(tc.text))
+			require.Equal(t, tc.want, openai.IsOpenAICyberWarningText(tc.text))
 		})
 	}
 }
@@ -45,8 +48,8 @@ func TestContentModerationRecordCyberWarning_ExtractsResponsesFailedError(t *tes
 	// recognition and policy outcomes from those supplied settings.
 	rawCfg, _ := json.Marshal(defaultContentModerationConfig())
 	settingRepo := &contentModerationTestSettingRepo{values: map[string]string{
-		SettingKeyRiskControlEnabled:      "true",
-		SettingKeyContentModerationConfig: string(rawCfg),
+		settings.SettingKeyRiskControlEnabled: "true",
+		SettingKeyContentModerationConfig:     string(rawCfg),
 	}}
 	repo := &contentModerationTestRepo{}
 	svc := newTestModeration(settingRepo, repo, nil, nil, nil, nil, nil)
@@ -78,8 +81,8 @@ func TestContentModerationRecordCyberWarning_RecordsCyberPolicyCode(t *testing.T
 	// recognition and policy outcomes from those supplied settings.
 	rawCfg, _ := json.Marshal(defaultContentModerationConfig())
 	settingRepo := &contentModerationTestSettingRepo{values: map[string]string{
-		SettingKeyRiskControlEnabled:      "true",
-		SettingKeyContentModerationConfig: string(rawCfg),
+		settings.SettingKeyRiskControlEnabled: "true",
+		SettingKeyContentModerationConfig:     string(rawCfg),
 	}}
 	repo := &contentModerationTestRepo{}
 	svc := newTestModeration(settingRepo, repo, nil, nil, nil, nil, nil)
@@ -161,8 +164,8 @@ func TestContentModerationCyberSessionBlockGroupInScope_RespectsRiskControlGroup
 			rawCfg, err := json.Marshal(cfg)
 			require.NoError(t, err)
 			settingRepo := &contentModerationTestSettingRepo{values: map[string]string{
-				SettingKeyRiskControlEnabled:      fmt.Sprintf("%t", tc.riskControlEnabled),
-				SettingKeyContentModerationConfig: string(rawCfg),
+				settings.SettingKeyRiskControlEnabled: fmt.Sprintf("%t", tc.riskControlEnabled),
+				SettingKeyContentModerationConfig:     string(rawCfg),
 			}}
 			svc := newTestModeration(settingRepo, nil, nil, nil, nil, nil, nil)
 			svc.Start()
@@ -187,8 +190,8 @@ func TestContentModerationRecordCyberWarning_SkipsGroupOutOfScope(t *testing.T) 
 	// recognition and policy outcomes from those supplied settings.
 	rawCfg, _ := json.Marshal(cfg)
 	settingRepo := &contentModerationTestSettingRepo{values: map[string]string{
-		SettingKeyRiskControlEnabled:      "true",
-		SettingKeyContentModerationConfig: string(rawCfg),
+		settings.SettingKeyRiskControlEnabled: "true",
+		SettingKeyContentModerationConfig:     string(rawCfg),
 	}}
 	repo := &contentModerationTestRepo{}
 	svc := newTestModeration(settingRepo, repo, nil, nil, nil, nil, nil)
@@ -223,8 +226,8 @@ func TestContentModerationRecordCyberWarning_SkipsModelOutOfScope(t *testing.T) 
 	// recognition and policy outcomes from those supplied settings.
 	rawCfg, _ := json.Marshal(cfg)
 	settingRepo := &contentModerationTestSettingRepo{values: map[string]string{
-		SettingKeyRiskControlEnabled:      "true",
-		SettingKeyContentModerationConfig: string(rawCfg),
+		settings.SettingKeyRiskControlEnabled: "true",
+		SettingKeyContentModerationConfig:     string(rawCfg),
 	}}
 	repo := &contentModerationTestRepo{}
 	svc := newTestModeration(settingRepo, repo, nil, nil, nil, nil, nil)
@@ -254,8 +257,8 @@ func TestContentModerationRecordCyberWarning_DefaultRecordsWithoutBan(t *testing
 	// recognition and policy outcomes from those supplied settings.
 	rawCfg, _ := json.Marshal(defaultContentModerationConfig())
 	settingRepo := &contentModerationTestSettingRepo{values: map[string]string{
-		SettingKeyRiskControlEnabled:      "true",
-		SettingKeyContentModerationConfig: string(rawCfg),
+		settings.SettingKeyRiskControlEnabled: "true",
+		SettingKeyContentModerationConfig:     string(rawCfg),
 	}}
 	repo := &contentModerationTestRepo{}
 	userRepo := &contentModerationTestUserRepo{user: &User{ID: userID, Email: "user@example.com", Status: StatusActive}}
@@ -301,8 +304,8 @@ func TestContentModerationRecordCyberWarning_BansWhenCyberThresholdReached(t *te
 	// recognition and policy outcomes from those supplied settings.
 	rawCfg, _ := json.Marshal(cfg)
 	settingRepo := &contentModerationTestSettingRepo{values: map[string]string{
-		SettingKeyRiskControlEnabled:      "true",
-		SettingKeyContentModerationConfig: string(rawCfg),
+		settings.SettingKeyRiskControlEnabled: "true",
+		SettingKeyContentModerationConfig:     string(rawCfg),
 	}}
 	repo := &contentModerationTestRepo{}
 	userRepo := &contentModerationTestUserRepo{user: &User{ID: userID, Email: "user@example.com", Status: StatusActive}}
@@ -341,8 +344,8 @@ func TestContentModerationRecordCyberWarning_CountsExistingWindowWarnings(t *tes
 	// recognition and policy outcomes from those supplied settings.
 	rawCfg, _ := json.Marshal(cfg)
 	settingRepo := &contentModerationTestSettingRepo{values: map[string]string{
-		SettingKeyRiskControlEnabled:      "true",
-		SettingKeyContentModerationConfig: string(rawCfg),
+		settings.SettingKeyRiskControlEnabled: "true",
+		SettingKeyContentModerationConfig:     string(rawCfg),
 	}}
 	now := time.Now()
 	repo := &contentModerationTestRepo{cyberWarnings: []ContentModerationCyberWarning{{

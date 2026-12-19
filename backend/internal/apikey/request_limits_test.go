@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/requestcontext"
 )
 
@@ -103,7 +104,7 @@ func TestRequestLimitSnapshotRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, used)
 	snapshot := service.KeySnapshotFromAPIKey(context.Background(), &APIKey{
-		ID: 1, UserID: 2, ConcurrencyLimit: 3, RPMLimit: 20, User: &User{ID: 2},
+		ID: 1, UserID: 2, ConcurrencyLimit: 3, RPMLimit: 20, User: &identity.User{ID: 2},
 	})
 	key, used, err := service.KeyApplyAuthCacheEntry("current", &APIKeyAuthCacheEntry{Snapshot: snapshot})
 	require.NoError(t, err)

@@ -39,12 +39,8 @@ const (
 // calls; changing it is not a synchronized runtime configuration operation.
 var smtpTestRootCAs *x509.CertPool
 
-type (
-	// Client performs context-aware SMTP sending and testing through shared connection negotiation.
-	Client struct{}
-	// SMTPConfig is the connection, sender, authentication, and TLS input supplied by notification callers.
-	SMTPConfig = contract.SMTPConfig
-)
+// Client performs context-aware SMTP sending and testing through shared connection negotiation.
+type Client struct{}
 
 // contextConn carries cancellation closure and caller deadline rules across SMTP and TLS socket wrappers.
 type contextConn struct {
@@ -74,7 +70,7 @@ func sanitizeEmailHeader(s string) string { return strings.NewReplacer("\r", "",
 // cleanup errors are discarded and success remains even if cancellation arrives
 // then. Before that acknowledgement, a send error can describe uncertain delivery;
 // callers decide retries from that outcome rather than assuming no bytes were accepted.
-func (s *Client) Send(ctx context.Context, config *SMTPConfig, to, subject, body string) (resultErr error) {
+func (s *Client) Send(ctx context.Context, config *contract.SMTPConfig, to, subject, body string) (resultErr error) {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -145,7 +141,7 @@ func smtpTLSConfig(host string) *tls.Config {
 // SMTP initialization on that socket. UseTLS false permits plaintext setup and
 // upgrades when advertised; required STARTTLS rejects an absent extension. Both
 // paths retain cancellation closure and request deadline limits through their socket wrappers.
-func (s *Client) connectSMTPContext(ctx context.Context, config *SMTPConfig) (*smtp.Client, error) {
+func (s *Client) connectSMTPContext(ctx context.Context, config *contract.SMTPConfig) (*smtp.Client, error) {
 	addr := fmt.Sprintf("%s:%d", config.Host, config.Port)
 	dialer := &net.Dialer{Timeout: smtpDialTimeout}
 	tlsConfig := smtpTLSConfig(config.Host)
@@ -239,7 +235,7 @@ func newSMTPClient(conn net.Conn, host string) (*smtp.Client, error) {
 // even when QUIT later fails or cancellation arrives during final protocol cleanup.
 // PLAIN authentication is attempted with the supplied username and password,
 // including empty strings; the server and net/smtp determine whether it succeeds.
-func (s *Client) Test(ctx context.Context, config *SMTPConfig) (resultErr error) {
+func (s *Client) Test(ctx context.Context, config *contract.SMTPConfig) (resultErr error) {
 	if err := ctx.Err(); err != nil {
 		return err
 	}

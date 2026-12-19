@@ -194,13 +194,13 @@ func (h *DingTalkHandler) DingTalkOAuthStart(c *gin.Context) {
 		redirectTo = DingTalkOAuthDefaultRedirectTo
 	}
 
-	browserSessionKey, err := GenerateOAuthPendingBrowserSession()
+	browserSessionKey, err := oauthpkce.Verifier()
 	if err != nil {
 		response.ErrorFrom(c, infraerrors.InternalServer("OAUTH_BROWSER_SESSION_GEN_FAILED", "failed to generate oauth browser session").WithCause(err))
 		return
 	}
 
-	secureCookie := IsRequestHTTPS(c)
+	secureCookie := response.IsRequestHTTPS(c)
 	// Save DingTalk start context and fresh browser proof before signed-target
 	// and authorize URL work. These cookie headers survive a later preparation
 	// failure, while the preceding pending token cookie is expired.
@@ -214,7 +214,7 @@ func (h *DingTalkHandler) DingTalkOAuthStart(c *gin.Context) {
 	SetOAuthPendingBrowserCookie(c, browserSessionKey, secureCookie)
 	ClearOAuthPendingSessionCookie(c, secureCookie)
 
-	if intent == OauthIntentBindCurrentUser {
+	if intent == identity.OAuthIntentBindCurrentUser {
 		bindCookieValue, err := h.binding.BuildOAuthBindUserCookieFromContext(c)
 		if err != nil {
 			response.ErrorFrom(c, err)
@@ -270,7 +270,7 @@ func (h *DingTalkHandler) DingTalkOAuthCallback(c *gin.Context) {
 		return
 	}
 
-	secureCookie := IsRequestHTTPS(c)
+	secureCookie := response.IsRequestHTTPS(c)
 	// Expire state, return, intent, and promotion cookies on later callback exits
 	// after code/state presence. The signed bind target is expired separately
 	// after successful binding continuation.
@@ -348,7 +348,7 @@ func (h *DingTalkHandler) DingTalkOAuthCallback(c *gin.Context) {
 	upstreamClaims := identity.DingTalkUpstreamClaims(staff, unionID, corpID)
 
 	// Bind the external identity to the authenticated user.
-	if intent == OauthIntentBindCurrentUser {
+	if intent == identity.OAuthIntentBindCurrentUser {
 		targetUserID, err := h.binding.ReadOAuthBindUserIDFromCookie(c, DingTalkOAuthBindUserCookieName)
 		if err != nil {
 			RedirectOAuthError(c, frontendCallback, "invalid_state", "invalid bind user cookie", "")
@@ -361,8 +361,8 @@ func (h *DingTalkHandler) DingTalkOAuthCallback(c *gin.Context) {
 		if bindResolvedEmail == "" {
 			bindResolvedEmail = identity.DingTalkSyntheticEmail(unionID)
 		}
-		if err := h.CreateOAuthPendingSession(c, OauthPendingSessionPayload{
-			Intent: OauthIntentBindCurrentUser, Identity: identityKey,
+		if err := h.CreateOAuthPendingSession(c, identity.OAuthPendingDraft{
+			Intent: identity.OAuthIntentBindCurrentUser, Identity: identityKey,
 			TargetUserID: &targetUserID, ResolvedEmail: bindResolvedEmail,
 			RedirectTo: redirectTo, BrowserSessionKey: browserSessionKey,
 			UpstreamIdentityClaims: upstreamClaims,
@@ -383,8 +383,8 @@ func (h *DingTalkHandler) DingTalkOAuthCallback(c *gin.Context) {
 		// The existing user ID permits profile synchronization immediately.
 		// Run it asynchronously so department lookups do not delay the login redirect.
 		h.syncer.Async(c.Request.Context(), cfg, client, existing.ID, staff, false)
-		if err := h.CreateOAuthPendingSession(c, OauthPendingSessionPayload{
-			Intent: OauthIntentLogin, Identity: identityKey, TargetUserID: &existing.ID,
+		if err := h.CreateOAuthPendingSession(c, identity.OAuthPendingDraft{
+			Intent: identity.OAuthIntentLogin, Identity: identityKey, TargetUserID: &existing.ID,
 			ResolvedEmail: existing.Email, RedirectTo: redirectTo, BrowserSessionKey: browserSessionKey,
 			UpstreamIdentityClaims: upstreamClaims,
 			CompletionResponse:     map[string]any{"redirect": redirectTo},
@@ -406,8 +406,8 @@ func (h *DingTalkHandler) DingTalkOAuthCallback(c *gin.Context) {
 			// Blocked registration leaves external identity ownership unresolved. Ask
 			// for an existing-account login with no target or resolved email, allowing
 			// credential proof to choose the eligible account.
-			if err := h.CreateOAuthPendingSession(c, OauthPendingSessionPayload{
-				Intent: OauthIntentLogin, Identity: identityKey, TargetUserID: nil,
+			if err := h.CreateOAuthPendingSession(c, identity.OAuthPendingDraft{
+				Intent: identity.OAuthIntentLogin, Identity: identityKey, TargetUserID: nil,
 				ResolvedEmail: "", RedirectTo: redirectTo, BrowserSessionKey: browserSessionKey,
 				UpstreamIdentityClaims: upstreamClaims,
 				CompletionResponse:     identity.DingTalkBindLoginCompletionResponse(redirectTo),
@@ -419,8 +419,8 @@ func (h *DingTalkHandler) DingTalkOAuthCallback(c *gin.Context) {
 			return
 		}
 		syntheticEmail := identity.DingTalkSyntheticEmail(unionID)
-		if err := h.CreateOAuthPendingSession(c, OauthPendingSessionPayload{
-			Intent: OauthIntentLogin, Identity: identityKey, TargetUserID: nil,
+		if err := h.CreateOAuthPendingSession(c, identity.OAuthPendingDraft{
+			Intent: identity.OAuthIntentLogin, Identity: identityKey, TargetUserID: nil,
 			ResolvedEmail: syntheticEmail, RedirectTo: redirectTo, BrowserSessionKey: browserSessionKey,
 			UpstreamIdentityClaims: upstreamClaims,
 			CompletionResponse:     map[string]any{"redirect": redirectTo, "synthetic_email": syntheticEmail},
@@ -447,8 +447,8 @@ func (h *DingTalkHandler) DingTalkOAuthCallback(c *gin.Context) {
 			// binding so the next browser request supplies account credentials.
 			completionResponse = identity.DingTalkBindLoginCompletionResponse(redirectTo)
 		}
-		if err := h.CreateOAuthPendingSession(c, OauthPendingSessionPayload{
-			Intent: OauthIntentLogin, Identity: identityKey, TargetUserID: nil,
+		if err := h.CreateOAuthPendingSession(c, identity.OAuthPendingDraft{
+			Intent: identity.OAuthIntentLogin, Identity: identityKey, TargetUserID: nil,
 			ResolvedEmail: "", RedirectTo: redirectTo, BrowserSessionKey: browserSessionKey,
 			UpstreamIdentityClaims: upstreamClaims,
 			CompletionResponse:     completionResponse,

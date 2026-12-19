@@ -12,7 +12,7 @@ import (
 	"github.com/lib/pq"
 
 	dbent "github.com/TokenFlux/TokenRouter/ent"
-	"github.com/TokenFlux/TokenRouter/internal/identity"
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/promotion"
 )
 
@@ -153,7 +153,7 @@ func NewAffiliateRepository(client *dbent.Client, balances TransferBalanceFactor
 // controls participation and completion.
 func (r *affiliateRepository) EnsureUserAffiliate(ctx context.Context, userID int64) (*promotion.AffiliateSummary, error) {
 	if userID <= 0 {
-		return nil, identity.ErrUserNotFound
+		return nil, billing.ErrUserNotFound
 	}
 	client := clientFromContext(ctx, r.client)
 	return ensureUserAffiliateWithClient(ctx, client, userID)
@@ -890,7 +890,7 @@ LIMIT $`+fmt.Sprint(len(args)-1)+` OFFSET $`+fmt.Sprint(len(args)), args...)
 // selected client supplies the read's transaction visibility.
 func (r *affiliateRepository) GetAffiliateUserOverview(ctx context.Context, userID int64) (*promotion.AffiliateUserOverview, error) {
 	if userID <= 0 {
-		return nil, identity.ErrUserNotFound
+		return nil, billing.ErrUserNotFound
 	}
 	client := clientFromContext(ctx, r.client)
 	rows, err := client.QueryContext(ctx, affiliateUserOverviewSQL, userID)
@@ -906,7 +906,7 @@ func (r *affiliateRepository) GetAffiliateUserOverview(ctx context.Context, user
 		if err := rows.Err(); err != nil {
 			return nil, err
 		}
-		return nil, identity.ErrUserNotFound
+		return nil, billing.ErrUserNotFound
 	}
 
 	var overview promotion.AffiliateUserOverview
@@ -1208,7 +1208,7 @@ func queryUserBalance(ctx context.Context, client affiliateQueryExecer, userID i
 		if err := rows.Err(); err != nil {
 			return 0, err
 		}
-		return 0, identity.ErrUserNotFound
+		return 0, billing.ErrUserNotFound
 	}
 	var balance float64
 	if err := rows.Scan(&balance); err != nil {
@@ -1244,7 +1244,7 @@ LIMIT 1`, userID)
 		if err := rows.Err(); err != nil {
 			return nil, err
 		}
-		return nil, identity.ErrUserNotFound
+		return nil, billing.ErrUserNotFound
 	}
 
 	var snapshot affiliateTransferSnapshot
@@ -1309,7 +1309,7 @@ func isAffiliateUniqueViolation(err error) bool {
 // code-format rules before persistence.
 func (r *affiliateRepository) UpdateUserAffCode(ctx context.Context, userID int64, newCode string) error {
 	if userID <= 0 {
-		return identity.ErrUserNotFound
+		return billing.ErrUserNotFound
 	}
 	code := strings.ToUpper(strings.TrimSpace(newCode))
 	if code == "" {
@@ -1339,7 +1339,7 @@ WHERE user_id = $2`, code, userID)
 		// custom-code success is reported.
 		affected, _ := res.RowsAffected()
 		if affected == 0 {
-			return identity.ErrUserNotFound
+			return billing.ErrUserNotFound
 		}
 		return nil
 	})
@@ -1356,7 +1356,7 @@ WHERE user_id = $2`, code, userID)
 // generateAffiliateCode's toolchain behavior.
 func (r *affiliateRepository) ResetUserAffCode(ctx context.Context, userID int64) (string, error) {
 	if userID <= 0 {
-		return "", identity.ErrUserNotFound
+		return "", billing.ErrUserNotFound
 	}
 	var newCode string
 	err := r.withTx(ctx, func(txCtx context.Context, txClient *dbent.Client) error {
@@ -1388,7 +1388,7 @@ WHERE user_id = $2`, candidate, userID)
 			// candidate as its saved code.
 			affected, _ := res.RowsAffected()
 			if affected == 0 {
-				return identity.ErrUserNotFound
+				return billing.ErrUserNotFound
 			}
 			newCode = candidate
 			return nil
@@ -1412,7 +1412,7 @@ WHERE user_id = $2`, candidate, userID)
 // transaction.
 func (r *affiliateRepository) SetUserRebateRate(ctx context.Context, userID int64, ratePercent *float64) error {
 	if userID <= 0 {
-		return identity.ErrUserNotFound
+		return billing.ErrUserNotFound
 	}
 	return r.withTx(ctx, func(txCtx context.Context, txClient *dbent.Client) error {
 		if _, err := ensureUserAffiliateWithClient(txCtx, txClient, userID); err != nil {
@@ -1433,7 +1433,7 @@ WHERE user_id = $2`, nullableArg(ratePercent), userID)
 		// attempt.
 		affected, _ := res.RowsAffected()
 		if affected == 0 {
-			return identity.ErrUserNotFound
+			return billing.ErrUserNotFound
 		}
 		return nil
 	})

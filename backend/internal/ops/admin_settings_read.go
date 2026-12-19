@@ -52,6 +52,6 @@ func ReadAdminSettings(settings map[string]string) *AdminReadSettings {
 			result.OpsMetricsIntervalSeconds = v
 		}
 	}
-	result.OpenAIQuotaAutoPauseSettings = ParseQuotaAutoPauseSettings(settings[SettingKeyOpsAdvancedSettings])
+	result.OpenAIQuotaAutoPauseSettings = ParseQuotaAutoPauseSettings(settings[settingvalues.SettingKeyOpsAdvancedSettings])
 	return result
 }

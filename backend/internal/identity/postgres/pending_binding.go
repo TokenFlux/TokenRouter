@@ -16,6 +16,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/ent/pendingauthsession"
 	"github.com/TokenFlux/TokenRouter/ent/predicate"
 	dbuser "github.com/TokenFlux/TokenRouter/ent/user"
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	identitycore "github.com/TokenFlux/TokenRouter/internal/identity"
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 )
@@ -54,8 +55,8 @@ func UpdatePendingOAuthSessionProgress(
 		return nil, infraerrors.BadRequest("PENDING_AUTH_SESSION_INVALID", "pending auth session is invalid")
 	}
 
-	localFlowState := clonePendingMap(session.LocalFlowState)
-	localFlowState[identitycore.OAuthCompletionResponseKey] = clonePendingMap(completionResponse)
+	localFlowState := identitycore.ClonePendingMap(session.LocalFlowState)
+	localFlowState[identitycore.OAuthCompletionResponseKey] = identitycore.ClonePendingMap(completionResponse)
 
 	update := client.PendingAuthSession.UpdateOneID(session.ID).
 		SetIntent(strings.TrimSpace(intent)).
@@ -87,7 +88,7 @@ func ResolvePendingOAuthTargetUserID(ctx context.Context, client *dbent.Client, 
 
 	userEntity, err := FindUserByNormalizedEmail(ctx, client, email)
 	if err != nil {
-		if errors.Is(err, identitycore.ErrUserNotFound) {
+		if errors.Is(err, billing.ErrUserNotFound) {
 			return 0, infraerrors.InternalServer("PENDING_AUTH_TARGET_USER_NOT_FOUND", "pending auth target user was not found")
 		}
 		return 0, err
@@ -130,7 +131,7 @@ func FindUserByNormalizedEmail(ctx context.Context, client *dbent.Client, email 
 		return nil, err
 	}
 	if len(matches) == 0 {
-		return nil, identitycore.ErrUserNotFound
+		return nil, billing.ErrUserNotFound
 	}
 	if len(matches) > 1 {
 		return nil, infraerrors.Conflict("USER_EMAIL_CONFLICT", "normalized email matched multiple users")
@@ -225,7 +226,7 @@ func EnsurePendingOAuthIdentityForUser(ctx context.Context, tx *dbent.Tx, sessio
 		SetProviderType(strings.TrimSpace(session.ProviderType)).
 		SetProviderKey(strings.TrimSpace(session.ProviderKey)).
 		SetProviderSubject(strings.TrimSpace(session.ProviderSubject)).
-		SetMetadata(cloneOAuthMetadata(session.UpstreamIdentityClaims))
+		SetMetadata(identitycore.CloneOAuthMetadata(session.UpstreamIdentityClaims))
 	if issuer := oauthIdentityIssuer(session); issuer != nil {
 		create = create.SetIssuer(strings.TrimSpace(*issuer))
 	}
@@ -250,10 +251,10 @@ func EnsurePendingWeChatOAuthIdentityForUser(ctx context.Context, tx *dbent.Tx, 
 	providerKey := strings.TrimSpace(session.ProviderKey)
 	providerSubject := strings.TrimSpace(session.ProviderSubject)
 	providerKeys := identitycore.WeChatCompatibleProviderKeys(providerKey)
-	channel := strings.TrimSpace(pendingSessionStringValue(session.UpstreamIdentityClaims, "channel"))
-	channelAppID := strings.TrimSpace(pendingSessionStringValue(session.UpstreamIdentityClaims, "channel_app_id"))
-	channelSubject := strings.TrimSpace(pendingSessionStringValue(session.UpstreamIdentityClaims, "channel_subject"))
-	metadata := cloneOAuthMetadata(session.UpstreamIdentityClaims)
+	channel := strings.TrimSpace(identitycore.PendingSessionStringValue(session.UpstreamIdentityClaims, "channel"))
+	channelAppID := strings.TrimSpace(identitycore.PendingSessionStringValue(session.UpstreamIdentityClaims, "channel_app_id"))
+	channelSubject := strings.TrimSpace(identitycore.PendingSessionStringValue(session.UpstreamIdentityClaims, "channel_subject"))
+	metadata := identitycore.CloneOAuthMetadata(session.UpstreamIdentityClaims)
 
 	identityRecords, err := client.AuthIdentity.Query().
 		Where(
@@ -291,7 +292,7 @@ func EnsurePendingWeChatOAuthIdentityForUser(ctx context.Context, tx *dbent.Tx, 
 	switch {
 	case identity != nil:
 		update := client.AuthIdentity.UpdateOneID(identity.ID).
-			SetMetadata(mergeOAuthMetadata(identity.Metadata, metadata))
+			SetMetadata(identitycore.MergeOAuthMetadata(identity.Metadata, metadata))
 		if identity.UserID != userID {
 			update = update.SetUserID(userID)
 		}
@@ -312,7 +313,7 @@ func EnsurePendingWeChatOAuthIdentityForUser(ctx context.Context, tx *dbent.Tx, 
 		update := client.AuthIdentity.UpdateOneID(legacyOpenIDIdentity.ID).
 			SetProviderKey(providerKey).
 			SetProviderSubject(providerSubject).
-			SetMetadata(mergeOAuthMetadata(legacyOpenIDIdentity.Metadata, metadata))
+			SetMetadata(identitycore.MergeOAuthMetadata(legacyOpenIDIdentity.Metadata, metadata))
 		if issuer := oauthIdentityIssuer(session); issuer != nil {
 			update = update.SetIssuer(strings.TrimSpace(*issuer))
 		}
@@ -361,7 +362,7 @@ func EnsurePendingWeChatOAuthIdentityForUser(ctx context.Context, tx *dbent.Tx, 
 		return nil, err
 	}
 
-	channelMetadata := mergeOAuthMetadata(ChannelRecordMetadata(channelRecord), metadata)
+	channelMetadata := identitycore.MergeOAuthMetadata(ChannelRecordMetadata(channelRecord), metadata)
 	if channelRecord == nil {
 		if _, err := client.AuthIdentityChannel.Create().
 			SetIdentityID(identity.ID).
@@ -508,7 +509,7 @@ func ChannelRecordMetadata(channel *dbent.AuthIdentityChannel) map[string]any {
 	if channel == nil {
 		return map[string]any{}
 	}
-	return cloneOAuthMetadata(channel.Metadata)
+	return identitycore.CloneOAuthMetadata(channel.Metadata)
 }
 
 // ApplyPendingOAuthBinding applies selected pending identity and profile
@@ -605,11 +606,11 @@ func ApplyPendingOAuthBindingTx(
 
 	adoptedDisplayName := ""
 	if decision != nil && decision.AdoptDisplayName {
-		adoptedDisplayName = normalizeAdoptedOAuthDisplayName(pendingSessionStringValue(session.UpstreamIdentityClaims, "suggested_display_name"))
+		adoptedDisplayName = identitycore.NormalizeAdoptedOAuthDisplayName(identitycore.PendingSessionStringValue(session.UpstreamIdentityClaims, "suggested_display_name"))
 	}
 	adoptedAvatarURL := ""
 	if decision != nil && decision.AdoptAvatar {
-		adoptedAvatarURL = pendingSessionStringValue(session.UpstreamIdentityClaims, "suggested_avatar_url")
+		adoptedAvatarURL = identitycore.PendingSessionStringValue(session.UpstreamIdentityClaims, "suggested_avatar_url")
 	}
 	shouldAdoptAvatar := false
 	if decision != nil && decision.AdoptAvatar && adoptedAvatarURL != "" {
@@ -618,7 +619,7 @@ func ApplyPendingOAuthBindingTx(
 		// the selected profile writes begin.
 		if err := identitycore.ValidateUserAvatar(adoptedAvatarURL); err == nil {
 			shouldAdoptAvatar = true
-		} else if !shouldSkipAvatarAdoption(err) {
+		} else if !identitycore.ShouldSkipAvatarAdoption(err) {
 			return err
 		}
 	}
@@ -636,7 +637,7 @@ func ApplyPendingOAuthBindingTx(
 		return err
 	}
 
-	metadata := cloneOAuthMetadata(identity.Metadata)
+	metadata := identitycore.CloneOAuthMetadata(identity.Metadata)
 	maps.Copy(metadata, session.UpstreamIdentityClaims)
 	if decision != nil && decision.AdoptDisplayName && adoptedDisplayName != "" {
 		metadata["display_name"] = adoptedDisplayName
@@ -865,42 +866,6 @@ func PendingOAuthIdentityExistsForUser(
 	return count > 0, nil
 }
 
-// clonePendingMap delegates a new outer copy of pending metadata entries. Nil
-// and empty input produce allocated empty maps; nested maps, slices, and
-// pointers remain shared for callers to treat accordingly.
-func clonePendingMap(values map[string]any) map[string]any {
-	return identitycore.ClonePendingMap(values)
-}
-
-// pendingSessionStringValue delegates trimmed string lookup from stored
-// pending metadata. Missing keys and unsupported value types return empty
-// text, leaving step and issuer selection to the calling flow.
-func pendingSessionStringValue(values map[string]any, key string) string {
-	return identitycore.PendingSessionStringValue(values, key)
-}
-
-// cloneOAuthMetadata delegates a new outer provider metadata map with copied
-// entries. Nil and empty input become allocated empty maps; nested mutable
-// values remain shared before later independent changes.
-func cloneOAuthMetadata(values map[string]any) map[string]any {
-	return identitycore.CloneOAuthMetadata(values)
-}
-
-// mergeOAuthMetadata delegates outer copying of the base provider map and
-// overlay replacement. Overlay values win even when nil, and nested values
-// remain shared with supplied metadata collections.
-func mergeOAuthMetadata(base map[string]any, overlay map[string]any) map[string]any {
-	return identitycore.MergeOAuthMetadata(base, overlay)
-}
-
-// normalizeAdoptedOAuthDisplayName delegates trimming and the one-hundred-rune
-// limit for provider-name adoption. Blank or shorter input retains its trimmed
-// value, and oversized input becomes a complete-rune prefix before account
-// persistence.
-func normalizeAdoptedOAuthDisplayName(value string) string {
-	return identitycore.NormalizeAdoptedOAuthDisplayName(value)
-}
-
 // oauthIdentityIssuer maps pending state and delegates issuer-hint selection
 // for provider metadata. OIDC key takes precedence over its issuer claim;
 // other types use the claim when present, and missing values return nil.
@@ -914,7 +879,3 @@ func oauthIdentityIssuer(session *dbent.PendingAuthSession) *string {
 func shouldBindPendingOAuthIdentity(session *dbent.PendingAuthSession, decision *dbent.IdentityAdoptionDecision) bool {
 	return identitycore.ShouldBindPendingOAuthIdentity(PendingAuthSessionFromEntity(session), IdentityAdoptionDecisionFromEntity(decision))
 }
-
-// shouldSkipAvatarAdoption delegates recognition of invalid-format, oversized,
-// and non-image provider avatar hints.
-func shouldSkipAvatarAdoption(err error) bool { return identitycore.ShouldSkipAvatarAdoption(err) }

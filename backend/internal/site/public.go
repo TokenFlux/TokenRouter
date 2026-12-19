@@ -13,6 +13,8 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/pkg/locale"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
+	settingscore "github.com/TokenFlux/TokenRouter/internal/settings"
+	sitecontent "github.com/TokenFlux/TokenRouter/internal/site/content"
 )
 
 // public.go resolves public site settings, legal consent revisions, and
@@ -37,58 +39,28 @@ const (
 	defaultLoginAgreementMode = "modal"
 	defaultLoginAgreementDate = "2026-03-31"
 
-	// Public display keys identify values copied by InputSource's allowlist and
-	// interpreted here; credentials used by authentication conversion have a broader read list.
-	SettingKeyAPIBaseURL                          = "api_base_url"
-	SettingKeyProviderQuotaNotifyEnabled          = "provider_quota_notify_enabled"
-	SettingKeyAffiliateEnabled                    = "affiliate_enabled"
-	SettingKeyAliyunCaptchaEnabled                = "aliyun_captcha_enabled"
-	SettingKeyAliyunCaptchaPrefix                 = "aliyun_captcha_prefix"
-	SettingKeyAliyunCaptchaSceneID                = "aliyun_captcha_scene_id"
-	SettingKeyAllowUserViewErrorRequests          = "allow_user_view_error_requests"
-	SettingKeyBackendModeEnabled                  = "backend_mode_enabled"
-	SettingKeyBalanceIconSVG                      = "balance_icon_svg"
-	SettingKeyBalanceLowNotifyEnabled             = "balance_low_notify_enabled"
-	SettingKeyBalanceLowNotifyRechargeURL         = "balance_low_notify_recharge_url"
-	SettingKeyBalanceLowNotifyThreshold           = "balance_low_notify_threshold"
-	SettingKeyBalanceUnitName                     = "balance_unit_name"
-	SettingKeyBalanceUnitSymbol                   = "balance_unit_symbol"
-	SettingKeyContactInfo                         = "contact_info"
-	SettingKeyCreativeEnabled                     = "creative_enabled"
-	SettingKeyCustomEndpoints                     = "custom_endpoints"
-	SettingKeyCustomMenuItems                     = "custom_menu_items"
-	SettingKeyDocURL                              = "doc_url"
-	SettingKeyEmailVerifyEnabled                  = "email_verify_enabled"
-	SettingKeyFooterLinks                         = "footer_links"
-	SettingKeyFooterText                          = "footer_text"
-	SettingKeyForceEmailOnThirdPartySignup        = "force_email_on_third_party_signup"
-	SettingKeyHideCcsImportButton                 = "hide_ccs_import_button"
-	SettingKeyHomeContent                         = "home_content"
-	SettingKeyHomeFeaturedModels                  = "home_featured_models"
-	SettingKeyInvitationCodeEnabled               = "invitation_code_enabled"
-	SettingKeyLoginAgreementDocuments             = "login_agreement_documents"
-	SettingKeyLoginAgreementEnabled               = "login_agreement_enabled"
-	SettingKeyLoginAgreementMode                  = "login_agreement_mode"
-	SettingKeyLoginAgreementUpdatedAt             = "login_agreement_updated_at"
-	SettingKeyPasswordResetEnabled                = "password_reset_enabled"
-	SettingKeyPromoCodeEnabled                    = "promo_code_enabled"
-	SettingKeyPurchaseSubscriptionEnabled         = "purchase_subscription_enabled"
-	SettingKeyPurchaseSubscriptionURL             = "purchase_subscription_url"
-	SettingKeyRegistrationEmailDomainQuotaEnabled = "registration_email_domain_quota_enabled"
-	SettingKeyRegistrationEnabled                 = "registration_enabled"
-	SettingKeyRiskControlEnabled                  = "risk_control_enabled"
-	SettingKeySiteLogo                            = "site_logo"
-	SettingKeySiteName                            = "site_name"
-	SettingKeySiteSubtitle                        = "site_subtitle"
-	SettingKeyTableDefaultPageSize                = "table_default_page_size"
-	SettingKeyTablePageSizeOptions                = "table_page_size_options"
-	SettingKeyTencentCaptchaAppID                 = "tencent_captcha_app_id"
-	SettingKeyTencentCaptchaEnabled               = "tencent_captcha_enabled"
-	SettingKeyTotpEnabled                         = "totp_enabled"
-	SettingKeyTurnstileEnabled                    = "turnstile_enabled"
-	SettingKeyTurnstileSiteKey                    = "turnstile_site_key"
-	SettingKeyUserEmailChangeEnabled              = "user_email_change_enabled"
-	SettingPaymentEnabled                         = "payment_enabled"
+	// Public display keys identify site-owned values copied by InputSource's
+	// allowlist and interpreted here; cross-module keys live in internal/settings.
+	SettingKeyAPIBaseURL                  = "api_base_url"
+	SettingKeyContactInfo                 = "contact_info"
+	SettingKeyCustomEndpoints             = "custom_endpoints"
+	SettingKeyCustomMenuItems             = "custom_menu_items"
+	SettingKeyDocURL                      = "doc_url"
+	SettingKeyFooterLinks                 = "footer_links"
+	SettingKeyFooterText                  = "footer_text"
+	SettingKeyHideCcsImportButton         = "hide_ccs_import_button"
+	SettingKeyHomeContent                 = "home_content"
+	SettingKeyHomeFeaturedModels          = "home_featured_models"
+	SettingKeyLoginAgreementDocuments     = "login_agreement_documents"
+	SettingKeyLoginAgreementEnabled       = "login_agreement_enabled"
+	SettingKeyLoginAgreementMode          = "login_agreement_mode"
+	SettingKeyLoginAgreementUpdatedAt     = "login_agreement_updated_at"
+	SettingKeyPurchaseSubscriptionEnabled = "purchase_subscription_enabled"
+	SettingKeyPurchaseSubscriptionURL     = "purchase_subscription_url"
+	SettingKeySiteLogo                    = "site_logo"
+	SettingKeySiteSubtitle                = "site_subtitle"
+	SettingKeyTableDefaultPageSize        = "table_default_page_size"
+	SettingKeyTablePageSizeOptions        = "table_page_size_options"
 )
 
 // PublicSource supplies display strings and module-interpreted browser settings from storage.
@@ -197,8 +169,8 @@ func (s *PublicService) GetPublicSettings(ctx context.Context) (*PublicSettings,
 
 	// Recovery availability combines both switches so the browser advertises
 	// password-reset entry only when this public policy also enables email verification.
-	emailVerifyEnabled := settings[SettingKeyEmailVerifyEnabled] == "true"
-	passwordResetEnabled := emailVerifyEnabled && settings[SettingKeyPasswordResetEnabled] == "true"
+	emailVerifyEnabled := settings[settingscore.SettingKeyEmailVerifyEnabled] == "true"
+	passwordResetEnabled := emailVerifyEnabled && settings[settingscore.SettingKeyPasswordResetEnabled] == "true"
 	registrationEmailSuffixWhitelist := input.Auth.RegistrationSuffixes
 	tableDefaultPageSize, tablePageSizeOptions := ParseTablePreferences(
 		settings[SettingKeyTableDefaultPageSize],
@@ -234,14 +206,14 @@ func (s *PublicService) GetPublicSettings(ctx context.Context) (*PublicSettings,
 	var balanceLowNotifyThreshold float64
 	// Invalid or negative threshold strings leave the public amount at zero.
 	// This reader accepts ParseFloat's nonnegative result and does not apply a finite-number check.
-	if v, err := strconv.ParseFloat(settings[SettingKeyBalanceLowNotifyThreshold], 64); err == nil && v >= 0 {
+	if v, err := strconv.ParseFloat(settings[settingscore.SettingKeyBalanceLowNotifyThreshold], 64); err == nil && v >= 0 {
 		balanceLowNotifyThreshold = v
 	}
-	balanceUnitName := locale.ResolveSettingText(settings, SettingKeyBalanceUnitName, "USD", locale.FromContext(ctx))
+	balanceUnitName := locale.ResolveSettingText(settings, settingscore.SettingKeyBalanceUnitName, "USD", locale.FromContext(ctx))
 	if balanceUnitName == "" {
 		balanceUnitName = "USD"
 	}
-	balanceUnitSymbol := strings.TrimSpace(settings[SettingKeyBalanceUnitSymbol])
+	balanceUnitSymbol := strings.TrimSpace(settings[settingscore.SettingKeyBalanceUnitSymbol])
 	if balanceUnitSymbol == "" {
 		balanceUnitSymbol = "$"
 	}
@@ -260,38 +232,38 @@ func (s *PublicService) GetPublicSettings(ctx context.Context) (*PublicSettings,
 		TextLanguages:                       textLanguages,
 		DefaultLocale:                       locale.Negotiate(settings[SettingKeyDefaultLocale], locale.Default()),
 		SiteTitle:                           settings["site_title"],
-		RegistrationEnabled:                 settings[SettingKeyRegistrationEnabled] == "true",
+		RegistrationEnabled:                 settings[settingscore.SettingKeyRegistrationEnabled] == "true",
 		EmailVerifyEnabled:                  emailVerifyEnabled,
-		ForceEmailOnThirdPartySignup:        settings[SettingKeyForceEmailOnThirdPartySignup] == "true",
+		ForceEmailOnThirdPartySignup:        settings[settingscore.SettingKeyForceEmailOnThirdPartySignup] == "true",
 		RegistrationEmailSuffixWhitelist:    registrationEmailSuffixWhitelist,
-		RegistrationEmailDomainQuotaEnabled: settings[SettingKeyRegistrationEmailDomainQuotaEnabled] == "true",
-		UserEmailChangeEnabled:              settings[SettingKeyUserEmailChangeEnabled] == "true",
-		PromoCodeEnabled:                    settings[SettingKeyPromoCodeEnabled] != "false", // Enabled by default.
+		RegistrationEmailDomainQuotaEnabled: settings[settingscore.SettingKeyRegistrationEmailDomainQuotaEnabled] == "true",
+		UserEmailChangeEnabled:              settings[settingscore.SettingKeyUserEmailChangeEnabled] == "true",
+		PromoCodeEnabled:                    settings[settingscore.SettingKeyPromoCodeEnabled] != "false", // Enabled by default.
 		PasswordResetEnabled:                passwordResetEnabled,
-		InvitationCodeEnabled:               settings[SettingKeyInvitationCodeEnabled] == "true",
+		InvitationCodeEnabled:               settings[settingscore.SettingKeyInvitationCodeEnabled] == "true",
 		// app's team converter combines runtime settings with deployment feature
 		// switches before this response exposes team and self-service availability to browser consumers.
 		TeamEnabled:                 input.Auth.Team,
 		TeamSelfServiceEnabled:      input.Auth.TeamSelfService,
-		CreativeEnabled:             settings[SettingKeyCreativeEnabled] != "false",
-		AffiliateEnabled:            settings[SettingKeyAffiliateEnabled] == "true",
-		TotpEnabled:                 settings[SettingKeyTotpEnabled] == "true",
+		CreativeEnabled:             settings[settingscore.SettingKeyCreativeEnabled] != "false",
+		AffiliateEnabled:            settings[settingscore.SettingKeyAffiliateEnabled] == "true",
+		TotpEnabled:                 settings[settingscore.SettingKeyTotpEnabled] == "true",
 		PasskeyEnabled:              input.Auth.Passkey,
 		LoginAgreementEnabled:       settings[SettingKeyLoginAgreementEnabled] == "true" && len(loginAgreementDocuments) > 0,
 		LoginAgreementMode:          NormalizeLoginAgreementMode(settings[SettingKeyLoginAgreementMode]),
 		LoginAgreementUpdatedAt:     loginAgreementUpdatedAt,
 		LoginAgreementRevision:      agreementRevision,
 		LoginAgreementDocuments:     loginAgreementDocuments,
-		TurnstileEnabled:            settings[SettingKeyTurnstileEnabled] == "true",
-		TurnstileSiteKey:            settings[SettingKeyTurnstileSiteKey],
-		TencentCaptchaEnabled:       settings[SettingKeyTencentCaptchaEnabled] == "true",
-		TencentCaptchaAppID:         settings[SettingKeyTencentCaptchaAppID],
+		TurnstileEnabled:            settings[settingscore.SettingKeyTurnstileEnabled] == "true",
+		TurnstileSiteKey:            settings[settingscore.SettingKeyTurnstileSiteKey],
+		TencentCaptchaEnabled:       settings[settingscore.SettingKeyTencentCaptchaEnabled] == "true",
+		TencentCaptchaAppID:         settings[settingscore.SettingKeyTencentCaptchaAppID],
 		TencentCaptchaRegion:        input.Auth.TencentRegion,
-		AliyunCaptchaEnabled:        settings[SettingKeyAliyunCaptchaEnabled] == "true",
-		AliyunCaptchaSceneID:        settings[SettingKeyAliyunCaptchaSceneID],
-		AliyunCaptchaPrefix:         settings[SettingKeyAliyunCaptchaPrefix],
+		AliyunCaptchaEnabled:        settings[settingscore.SettingKeyAliyunCaptchaEnabled] == "true",
+		AliyunCaptchaSceneID:        settings[settingscore.SettingKeyAliyunCaptchaSceneID],
+		AliyunCaptchaPrefix:         settings[settingscore.SettingKeyAliyunCaptchaPrefix],
 		AliyunCaptchaRegion:         input.Auth.AliyunRegion,
-		SiteName:                    s.getStringOrDefault(settings, SettingKeySiteName, "TokenRouter"),
+		SiteName:                    s.getStringOrDefault(settings, settingscore.SettingKeySiteName, settingscore.DefaultSiteName),
 		SiteLogo:                    settings[SettingKeySiteLogo],
 		SiteShareTitle:              settings["site_share_title"],
 		SiteShareDescription:        settings["site_share_description"],
@@ -299,7 +271,7 @@ func (s *PublicService) GetPublicSettings(ctx context.Context) (*PublicSettings,
 		SiteShareImageType:          cover.Type,
 		SiteShareImageWidth:         cover.Width,
 		SiteShareImageHeight:        cover.Height,
-		FrontendURL:                 settings[SettingKeyFrontendURL],
+		FrontendURL:                 settings[settingscore.SettingKeyFrontendURL],
 		SiteSubtitle:                settings[SettingKeySiteSubtitle],
 		APIBaseURL:                  settings[SettingKeyAPIBaseURL],
 		ContactInfo:                 settings[SettingKeyContactInfo],
@@ -327,8 +299,8 @@ func (s *PublicService) GetPublicSettings(ctx context.Context) (*PublicSettings,
 		WeChatOAuthOpenEnabled:      input.Auth.WeChatOpen,
 		WeChatOAuthMPEnabled:        input.Auth.WeChatMP,
 		WeChatOAuthMobileEnabled:    input.Auth.WeChatMobile,
-		BackendModeEnabled:          settings[SettingKeyBackendModeEnabled] == "true",
-		PaymentEnabled:              settings[SettingPaymentEnabled] == "true",
+		BackendModeEnabled:          settings[settingscore.SettingKeyBackendModeEnabled] == "true",
+		PaymentEnabled:              settings[settingscore.SettingKeyPaymentEnabled] == "true",
 		OIDCOAuthEnabled:            input.Auth.OIDC,
 		OIDCOAuthProviderName:       locale.ResolveSettingText(settings, "oidc_connect_provider_name", input.Auth.OIDCName, locale.FromContext(ctx)),
 		GitHubOAuthEnabled:          input.Auth.GitHub,
@@ -337,13 +309,13 @@ func (s *PublicService) GetPublicSettings(ctx context.Context) (*PublicSettings,
 		GoogleOAuthClientID:         input.Auth.GoogleClientID,
 		BalanceUnitName:             balanceUnitName,
 		BalanceUnitSymbol:           balanceUnitSymbol,
-		BalanceIconSVG:              strings.TrimSpace(settings[SettingKeyBalanceIconSVG]),
-		BalanceLowNotifyEnabled:     settings[SettingKeyBalanceLowNotifyEnabled] == "true",
-		ProviderQuotaNotifyEnabled:  settings[SettingKeyProviderQuotaNotifyEnabled] == "true",
-		RiskControlEnabled:          settings[SettingKeyRiskControlEnabled] == "true",
+		BalanceIconSVG:              strings.TrimSpace(settings[settingscore.SettingKeyBalanceIconSVG]),
+		BalanceLowNotifyEnabled:     settings[settingscore.SettingKeyBalanceLowNotifyEnabled] == "true",
+		ProviderQuotaNotifyEnabled:  settings[settingscore.SettingKeyProviderQuotaNotifyEnabled] == "true",
+		RiskControlEnabled:          settings[settingscore.SettingKeyRiskControlEnabled] == "true",
 		BalanceLowNotifyThreshold:   balanceLowNotifyThreshold,
-		BalanceLowNotifyRechargeURL: locale.ResolveSettingText(settings, SettingKeyBalanceLowNotifyRechargeURL, "", locale.FromContext(ctx)),
-		AllowUserViewErrorRequests:  settings[SettingKeyAllowUserViewErrorRequests] == "true",
+		BalanceLowNotifyRechargeURL: locale.ResolveSettingText(settings, settingscore.SettingKeyBalanceLowNotifyRechargeURL, "", locale.FromContext(ctx)),
+		AllowUserViewErrorRequests:  settings[settingscore.SettingKeyAllowUserViewErrorRequests] == "true",
 	}, nil
 }
 
@@ -373,8 +345,8 @@ func NormalizeLoginAgreementMode(raw string) string {
 // DefaultLoginAgreementDocuments returns a fresh list of the four built-in legal identifiers.
 // Each document starts with its source title and an empty Markdown body.
 // Callers can select localized labels or load content before presenting individual documents.
-func DefaultLoginAgreementDocuments() []LoginAgreementDocument {
-	return []LoginAgreementDocument{
+func DefaultLoginAgreementDocuments() []sitecontent.LoginAgreementDocument {
+	return []sitecontent.LoginAgreementDocument{
 		{
 			ID:        "terms",
 			Title:     "服务条款",
@@ -440,8 +412,8 @@ func NormalizeLoginAgreementDocumentID(raw string) string {
 // two, preserving source order while distinguishing entries that would otherwise
 // share a consent-document identity. Source content remains paired with its
 // existing localization object during this normalization.
-func NormalizeLoginAgreementDocuments(docs []LoginAgreementDocument) []LoginAgreementDocument {
-	normalized := make([]LoginAgreementDocument, 0, len(docs))
+func NormalizeLoginAgreementDocuments(docs []sitecontent.LoginAgreementDocument) []sitecontent.LoginAgreementDocument {
+	normalized := make([]sitecontent.LoginAgreementDocument, 0, len(docs))
 	seen := make(map[string]int, len(docs))
 	for i, doc := range docs {
 		title := strings.TrimSpace(doc.Title)
@@ -464,7 +436,7 @@ func NormalizeLoginAgreementDocuments(docs []LoginAgreementDocument) []LoginAgre
 			id = fmt.Sprintf("%s-%d", baseID, suffix)
 		}
 		seen[id]++
-		normalized = append(normalized, LoginAgreementDocument{
+		normalized = append(normalized, sitecontent.LoginAgreementDocument{
 			ID:           id,
 			Localization: doc.Localization,
 			Title:        title,
@@ -477,12 +449,12 @@ func NormalizeLoginAgreementDocuments(docs []LoginAgreementDocument) []LoginAgre
 // ParseLoginAgreementDocuments returns normalized stored agreements or the built-in legal list.
 // Blank input, malformed JSON, and lists with no nonblank normalized documents
 // select defaults. Valid entries retain source order and receive unique normalized IDs.
-func ParseLoginAgreementDocuments(raw string) []LoginAgreementDocument {
+func ParseLoginAgreementDocuments(raw string) []sitecontent.LoginAgreementDocument {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return DefaultLoginAgreementDocuments()
 	}
-	var docs []LoginAgreementDocument
+	var docs []sitecontent.LoginAgreementDocument
 	// Unreadable agreement JSON cannot supply a usable consent list. Return
 	// the built-in identifiers and titles so public and administrator readers share their default documents.
 	if err := json.Unmarshal([]byte(raw), &docs); err != nil {
@@ -500,7 +472,7 @@ func ParseLoginAgreementDocuments(raw string) []LoginAgreementDocument {
 // MarshalLoginAgreementDocuments serializes normalized source agreements for the settings write.
 // When every entry is blank, it serializes the built-in legal list. Retained
 // localization pointers are included by normalization, while resolution metadata is dropped.
-func MarshalLoginAgreementDocuments(docs []LoginAgreementDocument) (string, error) {
+func MarshalLoginAgreementDocuments(docs []sitecontent.LoginAgreementDocument) (string, error) {
 	normalized := NormalizeLoginAgreementDocuments(docs)
 	if len(normalized) == 0 {
 		// Empty normalized writes use the reader's built-in document list, keeping
@@ -523,7 +495,7 @@ func MarshalLoginAgreementDocuments(docs []LoginAgreementDocument) (string, erro
 // If payload marshaling fails, the digest uses the trimmed date alone. Callers
 // calculate this revision before resolving display copy, ensuring translated
 // title/body values do not replace source values in the consent calculation.
-func BuildLoginAgreementRevision(updatedAt string, docs []LoginAgreementDocument) string {
+func BuildLoginAgreementRevision(updatedAt string, docs []sitecontent.LoginAgreementDocument) string {
 	normalized := NormalizeLoginAgreementDocuments(docs)
 	for i := range normalized {
 		// Normalization allocated these outer records. Remove display/editor metadata
@@ -532,8 +504,8 @@ func BuildLoginAgreementRevision(updatedAt string, docs []LoginAgreementDocument
 		normalized[i].Resolution = nil
 	}
 	payload, err := json.Marshal(struct {
-		UpdatedAt string                   `json:"updated_at"` // trimmed consent date
-		Documents []LoginAgreementDocument `json:"documents"`  // normalized source copies
+		UpdatedAt string                               `json:"updated_at"` // trimmed consent date
+		Documents []sitecontent.LoginAgreementDocument `json:"documents"`  // normalized source copies
 	}{
 		UpdatedAt: strings.TrimSpace(updatedAt),
 		Documents: normalized,
@@ -551,7 +523,7 @@ func BuildLoginAgreementRevision(updatedAt string, docs []LoginAgreementDocument
 // GetLegalDocument returns the matching agreement from settings resolved for the request language.
 // Lookup compares the supplied ID exactly with normalized document IDs. A
 // missing ID returns ErrPageNotFound, while settings-source failures propagate to the caller.
-func (s *PublicService) GetLegalDocument(ctx context.Context, id string) (*LoginAgreementDocument, error) {
+func (s *PublicService) GetLegalDocument(ctx context.Context, id string) (*sitecontent.LoginAgreementDocument, error) {
 	settings, err := s.GetPublicSettings(ctx)
 	if err != nil {
 		return nil, err
@@ -587,84 +559,84 @@ func (s *PublicService) GetPublicSettingsForInjection(ctx context.Context) (any,
 
 	// JSON tags match the settings object consumed by the frontend.
 	return &struct {
-		RegistrationEnabled                 bool                         `json:"registration_enabled"`                    // registration entry switch
-		EmailVerifyEnabled                  bool                         `json:"email_verify_enabled"`                    // email verification switch
-		ForceEmailOnThirdPartySignup        bool                         `json:"force_email_on_third_party_signup"`       // third-party email requirement
-		RegistrationEmailSuffixWhitelist    []string                     `json:"registration_email_suffix_whitelist"`     // permitted registration domains
-		RegistrationEmailDomainQuotaEnabled bool                         `json:"registration_email_domain_quota_enabled"` // outside-domain quota switch
-		UserEmailChangeEnabled              bool                         `json:"user_email_change_enabled"`               // Allows users with an email address to replace their primary email.
-		PromoCodeEnabled                    bool                         `json:"promo_code_enabled"`                      // promo code availability
-		PasswordResetEnabled                bool                         `json:"password_reset_enabled"`                  // password reset availability
-		InvitationCodeEnabled               bool                         `json:"invitation_code_enabled"`                 // invitation code requirement
-		TotpEnabled                         bool                         `json:"totp_enabled"`                            // TOTP availability switch
-		PasskeyEnabled                      bool                         `json:"passkey_enabled"`                         // WebAuthn login availability
-		LoginAgreementEnabled               bool                         `json:"login_agreement_enabled"`                 // consent prompt availability
-		LoginAgreementMode                  string                       `json:"login_agreement_mode"`                    // consent presentation mode
-		LoginAgreementUpdatedAt             string                       `json:"login_agreement_updated_at"`              // agreement revision label
-		LoginAgreementRevision              string                       `json:"login_agreement_revision"`                // source consent fingerprint
-		LoginAgreementDocuments             []LoginAgreementDocument     `json:"login_agreement_documents"`               // selected legal summaries
-		TurnstileEnabled                    bool                         `json:"turnstile_enabled"`                       // Turnstile challenge switch
-		TurnstileSiteKey                    string                       `json:"turnstile_site_key,omitempty"`            // browser Turnstile identifier
-		TencentCaptchaEnabled               bool                         `json:"tencent_captcha_enabled"`                 // Tencent challenge switch
-		TencentCaptchaAppID                 string                       `json:"tencent_captcha_app_id,omitempty"`        // browser Tencent identifier
-		TencentCaptchaRegion                string                       `json:"tencent_captcha_region,omitempty"`        // Tencent SDK region
-		AliyunCaptchaEnabled                bool                         `json:"aliyun_captcha_enabled"`                  // Aliyun challenge switch
-		AliyunCaptchaSceneID                string                       `json:"aliyun_captcha_scene_id,omitempty"`       // Aliyun scene identifier
-		AliyunCaptchaPrefix                 string                       `json:"aliyun_captcha_prefix,omitempty"`         // Aliyun frontend prefix
-		AliyunCaptchaRegion                 string                       `json:"aliyun_captcha_region,omitempty"`         // Aliyun SDK region
-		Locale                              string                       `json:"locale"`                                  // selected request language
-		SiteTextOverrides                   []string                     `json:"site_text_overrides"`                     // configured text override keys
-		TextLanguages                       map[string]locale.Resolution `json:"text_languages"`                          // per-field language resolution
-		DefaultLocale                       string                       `json:"default_locale"`                          // configured default language
-		SiteTitle                           string                       `json:"site_title"`                              // resolved browser title
-		SiteName                            string                       `json:"site_name"`                               // resolved branding name
-		SiteLogo                            string                       `json:"site_logo,omitempty"`                     // branding image location
-		SiteShareTitle                      string                       `json:"site_share_title"`                        // resolved sharing title
-		SiteShareDescription                string                       `json:"site_share_description"`                  // resolved sharing description
-		SiteShareImageURL                   string                       `json:"site_share_image_url"`                    // public cover resource path
-		SiteShareImageType                  string                       `json:"site_share_image_type"`                   // validated cover MIME type
-		SiteShareImageWidth                 int                          `json:"site_share_image_width"`                  // cover width in pixels
-		SiteShareImageHeight                int                          `json:"site_share_image_height"`                 // cover height in pixels
-		FrontendURL                         string                       `json:"frontend_url"`                            // configured frontend base URL
-		SiteSubtitle                        string                       `json:"site_subtitle,omitempty"`                 // resolved branding subtitle
-		APIBaseURL                          string                       `json:"api_base_url,omitempty"`                  // advertised API base
-		ContactInfo                         string                       `json:"contact_info,omitempty"`                  // resolved contact details
-		DocURL                              string                       `json:"doc_url,omitempty"`                       // resolved documentation link
-		HomeContent                         string                       `json:"home_content,omitempty"`                  // resolved homepage content
-		HideCcsImportButton                 bool                         `json:"hide_ccs_import_button"`                  // hide import action
-		PurchaseSubscriptionEnabled         bool                         `json:"purchase_subscription_enabled"`           // subscription purchase switch
-		PurchaseSubscriptionURL             string                       `json:"purchase_subscription_url,omitempty"`     // resolved purchase destination
-		TableDefaultPageSize                int                          `json:"table_default_page_size"`                 // default rows per page
-		TablePageSizeOptions                []int                        `json:"table_page_size_options"`                 // selectable page row counts
-		UsageRankingLimit                   int                          `json:"usage_ranking_limit"`                     // ranking entry limit
-		UsageRankingEnabled                 bool                         `json:"usage_ranking_enabled"`                   // ranking display switch
-		UsageRankingSortBy                  string                       `json:"usage_ranking_sort_by"`                   // ranking sort metric
-		UsageRankingShowTotalTokens         bool                         `json:"usage_ranking_show_total_tokens"`         // display total tokens
-		UsageRankingShowRequests            bool                         `json:"usage_ranking_show_requests"`             // display request counts
-		UsageRankingShowActualCost          bool                         `json:"usage_ranking_show_actual_cost"`          // display charged cost
-		CustomMenuItems                     json.RawMessage              `json:"custom_menu_items"`                       // filtered menu JSON
-		CustomEndpoints                     json.RawMessage              `json:"custom_endpoints"`                        // resolved endpoint JSON
-		FooterLinks                         json.RawMessage              `json:"footer_links"`                            // resolved footer JSON
-		FooterText                          string                       `json:"footer_text,omitempty"`                   // resolved footer text
-		HomeFeaturedModels                  json.RawMessage              `json:"home_featured_models"`                    // featured model JSON
-		LinuxDoOAuthEnabled                 bool                         `json:"linuxdo_oauth_enabled"`                   // LinuxDo login availability
-		DingTalkOAuthEnabled                bool                         `json:"dingtalk_oauth_enabled"`                  // DingTalk login availability
-		WeChatOAuthEnabled                  bool                         `json:"wechat_oauth_enabled"`                    // WeChat login availability
-		WeChatOAuthOpenEnabled              bool                         `json:"wechat_oauth_open_enabled"`               // WeChat open-platform availability
-		WeChatOAuthMPEnabled                bool                         `json:"wechat_oauth_mp_enabled"`                 // WeChat public-account availability
-		WeChatOAuthMobileEnabled            bool                         `json:"wechat_oauth_mobile_enabled"`             // WeChat mobile-login availability
-		BackendModeEnabled                  bool                         `json:"backend_mode_enabled"`                    // backend mode switch
-		PaymentEnabled                      bool                         `json:"payment_enabled"`                         // payment entry switch
-		TeamEnabled                         bool                         `json:"team_enabled"`                            // team feature availability
-		TeamSelfServiceEnabled              bool                         `json:"team_self_service_enabled"`               // team self-service availability
-		CreativeEnabled                     bool                         `json:"creative_enabled"`                        // creative studio availability
-		OIDCOAuthEnabled                    bool                         `json:"oidc_oauth_enabled"`                      // OIDC login availability
-		OIDCOAuthProviderName               string                       `json:"oidc_oauth_provider_name"`                // resolved OIDC label
-		GitHubOAuthEnabled                  bool                         `json:"github_oauth_enabled"`                    // GitHub login availability
-		GoogleOAuthEnabled                  bool                         `json:"google_oauth_enabled"`                    // Google login availability
-		GoogleOneTapEnabled                 bool                         `json:"google_one_tap_enabled"`                  // One Tap availability
-		GoogleOAuthClientID                 string                       `json:"google_oauth_client_id"`                  // browser Google identifier
-		Version                             string                       `json:"version,omitempty"`                       // source build label
+		RegistrationEnabled                 bool                                 `json:"registration_enabled"`                    // registration entry switch
+		EmailVerifyEnabled                  bool                                 `json:"email_verify_enabled"`                    // email verification switch
+		ForceEmailOnThirdPartySignup        bool                                 `json:"force_email_on_third_party_signup"`       // third-party email requirement
+		RegistrationEmailSuffixWhitelist    []string                             `json:"registration_email_suffix_whitelist"`     // permitted registration domains
+		RegistrationEmailDomainQuotaEnabled bool                                 `json:"registration_email_domain_quota_enabled"` // outside-domain quota switch
+		UserEmailChangeEnabled              bool                                 `json:"user_email_change_enabled"`               // Allows users with an email address to replace their primary email.
+		PromoCodeEnabled                    bool                                 `json:"promo_code_enabled"`                      // promo code availability
+		PasswordResetEnabled                bool                                 `json:"password_reset_enabled"`                  // password reset availability
+		InvitationCodeEnabled               bool                                 `json:"invitation_code_enabled"`                 // invitation code requirement
+		TotpEnabled                         bool                                 `json:"totp_enabled"`                            // TOTP availability switch
+		PasskeyEnabled                      bool                                 `json:"passkey_enabled"`                         // WebAuthn login availability
+		LoginAgreementEnabled               bool                                 `json:"login_agreement_enabled"`                 // consent prompt availability
+		LoginAgreementMode                  string                               `json:"login_agreement_mode"`                    // consent presentation mode
+		LoginAgreementUpdatedAt             string                               `json:"login_agreement_updated_at"`              // agreement revision label
+		LoginAgreementRevision              string                               `json:"login_agreement_revision"`                // source consent fingerprint
+		LoginAgreementDocuments             []sitecontent.LoginAgreementDocument `json:"login_agreement_documents"`               // selected legal summaries
+		TurnstileEnabled                    bool                                 `json:"turnstile_enabled"`                       // Turnstile challenge switch
+		TurnstileSiteKey                    string                               `json:"turnstile_site_key,omitempty"`            // browser Turnstile identifier
+		TencentCaptchaEnabled               bool                                 `json:"tencent_captcha_enabled"`                 // Tencent challenge switch
+		TencentCaptchaAppID                 string                               `json:"tencent_captcha_app_id,omitempty"`        // browser Tencent identifier
+		TencentCaptchaRegion                string                               `json:"tencent_captcha_region,omitempty"`        // Tencent SDK region
+		AliyunCaptchaEnabled                bool                                 `json:"aliyun_captcha_enabled"`                  // Aliyun challenge switch
+		AliyunCaptchaSceneID                string                               `json:"aliyun_captcha_scene_id,omitempty"`       // Aliyun scene identifier
+		AliyunCaptchaPrefix                 string                               `json:"aliyun_captcha_prefix,omitempty"`         // Aliyun frontend prefix
+		AliyunCaptchaRegion                 string                               `json:"aliyun_captcha_region,omitempty"`         // Aliyun SDK region
+		Locale                              string                               `json:"locale"`                                  // selected request language
+		SiteTextOverrides                   []string                             `json:"site_text_overrides"`                     // configured text override keys
+		TextLanguages                       map[string]locale.Resolution         `json:"text_languages"`                          // per-field language resolution
+		DefaultLocale                       string                               `json:"default_locale"`                          // configured default language
+		SiteTitle                           string                               `json:"site_title"`                              // resolved browser title
+		SiteName                            string                               `json:"site_name"`                               // resolved branding name
+		SiteLogo                            string                               `json:"site_logo,omitempty"`                     // branding image location
+		SiteShareTitle                      string                               `json:"site_share_title"`                        // resolved sharing title
+		SiteShareDescription                string                               `json:"site_share_description"`                  // resolved sharing description
+		SiteShareImageURL                   string                               `json:"site_share_image_url"`                    // public cover resource path
+		SiteShareImageType                  string                               `json:"site_share_image_type"`                   // validated cover MIME type
+		SiteShareImageWidth                 int                                  `json:"site_share_image_width"`                  // cover width in pixels
+		SiteShareImageHeight                int                                  `json:"site_share_image_height"`                 // cover height in pixels
+		FrontendURL                         string                               `json:"frontend_url"`                            // configured frontend base URL
+		SiteSubtitle                        string                               `json:"site_subtitle,omitempty"`                 // resolved branding subtitle
+		APIBaseURL                          string                               `json:"api_base_url,omitempty"`                  // advertised API base
+		ContactInfo                         string                               `json:"contact_info,omitempty"`                  // resolved contact details
+		DocURL                              string                               `json:"doc_url,omitempty"`                       // resolved documentation link
+		HomeContent                         string                               `json:"home_content,omitempty"`                  // resolved homepage content
+		HideCcsImportButton                 bool                                 `json:"hide_ccs_import_button"`                  // hide import action
+		PurchaseSubscriptionEnabled         bool                                 `json:"purchase_subscription_enabled"`           // subscription purchase switch
+		PurchaseSubscriptionURL             string                               `json:"purchase_subscription_url,omitempty"`     // resolved purchase destination
+		TableDefaultPageSize                int                                  `json:"table_default_page_size"`                 // default rows per page
+		TablePageSizeOptions                []int                                `json:"table_page_size_options"`                 // selectable page row counts
+		UsageRankingLimit                   int                                  `json:"usage_ranking_limit"`                     // ranking entry limit
+		UsageRankingEnabled                 bool                                 `json:"usage_ranking_enabled"`                   // ranking display switch
+		UsageRankingSortBy                  string                               `json:"usage_ranking_sort_by"`                   // ranking sort metric
+		UsageRankingShowTotalTokens         bool                                 `json:"usage_ranking_show_total_tokens"`         // display total tokens
+		UsageRankingShowRequests            bool                                 `json:"usage_ranking_show_requests"`             // display request counts
+		UsageRankingShowActualCost          bool                                 `json:"usage_ranking_show_actual_cost"`          // display charged cost
+		CustomMenuItems                     json.RawMessage                      `json:"custom_menu_items"`                       // filtered menu JSON
+		CustomEndpoints                     json.RawMessage                      `json:"custom_endpoints"`                        // resolved endpoint JSON
+		FooterLinks                         json.RawMessage                      `json:"footer_links"`                            // resolved footer JSON
+		FooterText                          string                               `json:"footer_text,omitempty"`                   // resolved footer text
+		HomeFeaturedModels                  json.RawMessage                      `json:"home_featured_models"`                    // featured model JSON
+		LinuxDoOAuthEnabled                 bool                                 `json:"linuxdo_oauth_enabled"`                   // LinuxDo login availability
+		DingTalkOAuthEnabled                bool                                 `json:"dingtalk_oauth_enabled"`                  // DingTalk login availability
+		WeChatOAuthEnabled                  bool                                 `json:"wechat_oauth_enabled"`                    // WeChat login availability
+		WeChatOAuthOpenEnabled              bool                                 `json:"wechat_oauth_open_enabled"`               // WeChat open-platform availability
+		WeChatOAuthMPEnabled                bool                                 `json:"wechat_oauth_mp_enabled"`                 // WeChat public-account availability
+		WeChatOAuthMobileEnabled            bool                                 `json:"wechat_oauth_mobile_enabled"`             // WeChat mobile-login availability
+		BackendModeEnabled                  bool                                 `json:"backend_mode_enabled"`                    // backend mode switch
+		PaymentEnabled                      bool                                 `json:"payment_enabled"`                         // payment entry switch
+		TeamEnabled                         bool                                 `json:"team_enabled"`                            // team feature availability
+		TeamSelfServiceEnabled              bool                                 `json:"team_self_service_enabled"`               // team self-service availability
+		CreativeEnabled                     bool                                 `json:"creative_enabled"`                        // creative studio availability
+		OIDCOAuthEnabled                    bool                                 `json:"oidc_oauth_enabled"`                      // OIDC login availability
+		OIDCOAuthProviderName               string                               `json:"oidc_oauth_provider_name"`                // resolved OIDC label
+		GitHubOAuthEnabled                  bool                                 `json:"github_oauth_enabled"`                    // GitHub login availability
+		GoogleOAuthEnabled                  bool                                 `json:"google_oauth_enabled"`                    // Google login availability
+		GoogleOneTapEnabled                 bool                                 `json:"google_one_tap_enabled"`                  // One Tap availability
+		GoogleOAuthClientID                 string                               `json:"google_oauth_client_id"`                  // browser Google identifier
+		Version                             string                               `json:"version,omitempty"`                       // source build label
 		// ServerTimezone and ServerUTCOffset combine the configured label with the
 		// injected calendar's current offset. The offset is computed when building
 		// injection so daylight-saving changes can affect later HTML responses.
@@ -1000,61 +972,61 @@ func ParseTablePreferences(defaultPageSizeRaw, optionsRaw string) (int, []int) {
 func PublicValueKeys() []string {
 	return []string{
 		SettingKeySiteShareImageMeta,
-		SettingKeyFrontendURL,
+		settingscore.SettingKeyFrontendURL,
 		"balance_unit_name_localized",
 		"oidc_connect_provider_name_localized",
 		"balance_low_notify_recharge_url_localized",
-		SettingKeySiteTexts,
+		settingscore.SettingKeySiteTexts,
 		SettingKeyDefaultLocale,
 		SettingKeyAPIBaseURL,
-		SettingKeyProviderQuotaNotifyEnabled,
-		SettingKeyAffiliateEnabled,
-		SettingKeyAliyunCaptchaEnabled,
-		SettingKeyAliyunCaptchaPrefix,
-		SettingKeyAliyunCaptchaSceneID,
-		SettingKeyAllowUserViewErrorRequests,
-		SettingKeyBackendModeEnabled,
-		SettingKeyBalanceIconSVG,
-		SettingKeyBalanceLowNotifyEnabled,
-		SettingKeyBalanceLowNotifyRechargeURL,
-		SettingKeyBalanceLowNotifyThreshold,
-		SettingKeyBalanceUnitName,
-		SettingKeyBalanceUnitSymbol,
+		settingscore.SettingKeyProviderQuotaNotifyEnabled,
+		settingscore.SettingKeyAffiliateEnabled,
+		settingscore.SettingKeyAliyunCaptchaEnabled,
+		settingscore.SettingKeyAliyunCaptchaPrefix,
+		settingscore.SettingKeyAliyunCaptchaSceneID,
+		settingscore.SettingKeyAllowUserViewErrorRequests,
+		settingscore.SettingKeyBackendModeEnabled,
+		settingscore.SettingKeyBalanceIconSVG,
+		settingscore.SettingKeyBalanceLowNotifyEnabled,
+		settingscore.SettingKeyBalanceLowNotifyRechargeURL,
+		settingscore.SettingKeyBalanceLowNotifyThreshold,
+		settingscore.SettingKeyBalanceUnitName,
+		settingscore.SettingKeyBalanceUnitSymbol,
 		SettingKeyContactInfo,
-		SettingKeyCreativeEnabled,
+		settingscore.SettingKeyCreativeEnabled,
 		SettingKeyCustomEndpoints,
 		SettingKeyCustomMenuItems,
 		SettingKeyDocURL,
-		SettingKeyEmailVerifyEnabled,
+		settingscore.SettingKeyEmailVerifyEnabled,
 		SettingKeyFooterLinks,
 		SettingKeyFooterText,
-		SettingKeyForceEmailOnThirdPartySignup,
+		settingscore.SettingKeyForceEmailOnThirdPartySignup,
 		SettingKeyHideCcsImportButton,
 		SettingKeyHomeContent,
 		SettingKeyHomeFeaturedModels,
-		SettingKeyInvitationCodeEnabled,
+		settingscore.SettingKeyInvitationCodeEnabled,
 		SettingKeyLoginAgreementDocuments,
 		SettingKeyLoginAgreementEnabled,
 		SettingKeyLoginAgreementMode,
 		SettingKeyLoginAgreementUpdatedAt,
-		SettingKeyPasswordResetEnabled,
-		SettingKeyPromoCodeEnabled,
+		settingscore.SettingKeyPasswordResetEnabled,
+		settingscore.SettingKeyPromoCodeEnabled,
 		SettingKeyPurchaseSubscriptionEnabled,
 		SettingKeyPurchaseSubscriptionURL,
-		SettingKeyRegistrationEmailDomainQuotaEnabled,
-		SettingKeyRegistrationEnabled,
-		SettingKeyRiskControlEnabled,
+		settingscore.SettingKeyRegistrationEmailDomainQuotaEnabled,
+		settingscore.SettingKeyRegistrationEnabled,
+		settingscore.SettingKeyRiskControlEnabled,
 		SettingKeySiteLogo,
-		SettingKeySiteName,
+		settingscore.SettingKeySiteName,
 		SettingKeySiteSubtitle,
 		SettingKeyTableDefaultPageSize,
 		SettingKeyTablePageSizeOptions,
-		SettingKeyTencentCaptchaAppID,
-		SettingKeyTencentCaptchaEnabled,
-		SettingKeyTotpEnabled,
-		SettingKeyTurnstileEnabled,
-		SettingKeyTurnstileSiteKey,
-		SettingKeyUserEmailChangeEnabled,
-		SettingPaymentEnabled,
+		settingscore.SettingKeyTencentCaptchaAppID,
+		settingscore.SettingKeyTencentCaptchaEnabled,
+		settingscore.SettingKeyTotpEnabled,
+		settingscore.SettingKeyTurnstileEnabled,
+		settingscore.SettingKeyTurnstileSiteKey,
+		settingscore.SettingKeyUserEmailChangeEnabled,
+		settingscore.SettingKeyPaymentEnabled,
 	}
 }

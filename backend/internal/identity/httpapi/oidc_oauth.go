@@ -97,13 +97,13 @@ func (h *OIDCHandler) OIDCOAuthStart(c *gin.Context) {
 		redirectTo = OidcOAuthDefaultRedirectTo
 	}
 
-	browserSessionKey, err := GenerateOAuthPendingBrowserSession()
+	browserSessionKey, err := oauthpkce.Verifier()
 	if err != nil {
 		response.ErrorFrom(c, infraerrors.InternalServer("OAUTH_BROWSER_SESSION_GEN_FAILED", "failed to generate oauth browser session").WithCause(err))
 		return
 	}
 
-	secureCookie := IsRequestHTTPS(c)
+	secureCookie := response.IsRequestHTTPS(c)
 	// Publish issuer start context beside replacement browser proof before target,
 	// verifier, nonce, and URL preparation. A failure in those later stages leaves
 	// the earlier cookie headers while the prior pending token is expired.
@@ -114,7 +114,7 @@ func (h *OIDCHandler) OIDCOAuthStart(c *gin.Context) {
 	CaptureOAuthPromoCode(c, secureCookie)
 	SetOAuthPendingBrowserCookie(c, browserSessionKey, secureCookie)
 	ClearOAuthPendingSessionCookie(c, secureCookie)
-	if intent == OauthIntentBindCurrentUser {
+	if intent == identity.OAuthIntentBindCurrentUser {
 		bindCookieValue, err := h.binding.BuildOAuthBindUserCookieFromContext(c)
 		if err != nil {
 			response.ErrorFrom(c, err)
@@ -197,7 +197,7 @@ func (h *OIDCHandler) OIDCOAuthCallback(c *gin.Context) {
 		return
 	}
 
-	secureCookie := IsRequestHTTPS(c)
+	secureCookie := response.IsRequestHTTPS(c)
 	// Expire issuer state, verifier, nonce, intent, target, redirect, and
 	// promotion cookies on exits after code/state validation. Pending browser
 	// proof remains for any successful continuation draft.
@@ -395,14 +395,14 @@ func (h *OIDCHandler) OIDCOAuthCallback(c *gin.Context) {
 	if compatEmail != "" && !strings.EqualFold(strings.TrimSpace(compatEmail), strings.TrimSpace(email)) {
 		upstreamClaims["compat_email"] = compatEmail
 	}
-	if intent == OauthIntentBindCurrentUser {
+	if intent == identity.OAuthIntentBindCurrentUser {
 		targetUserID, err := h.binding.ReadOAuthBindUserIDFromCookie(c, OidcOAuthBindUserCookieName)
 		if err != nil {
 			RedirectOAuthError(c, frontendCallback, "invalid_state", "invalid oauth bind target", "")
 			return
 		}
-		if err := h.CreateOAuthPendingSession(c, OauthPendingSessionPayload{
-			Intent:                 OauthIntentBindCurrentUser,
+		if err := h.CreateOAuthPendingSession(c, identity.OAuthPendingDraft{
+			Intent:                 identity.OAuthIntentBindCurrentUser,
 			Identity:               identityRef,
 			TargetUserID:           &targetUserID,
 			ResolvedEmail:          email,
@@ -426,8 +426,8 @@ func (h *OIDCHandler) OIDCOAuthCallback(c *gin.Context) {
 		return
 	}
 	if existingIdentityUser != nil {
-		if err := h.CreateOAuthPendingSession(c, OauthPendingSessionPayload{
-			Intent:                 OauthIntentLogin,
+		if err := h.CreateOAuthPendingSession(c, identity.OAuthPendingDraft{
+			Intent:                 identity.OAuthIntentLogin,
 			Identity:               identityRef,
 			TargetUserID:           &existingIdentityUser.ID,
 			ResolvedEmail:          existingIdentityUser.Email,
@@ -611,8 +611,8 @@ func (h *OIDCHandler) TryOIDCVerifiedEmailFastPath(
 	}
 	if err := h.ensureBackendModeAllowsNewUserLogin(ctx); err != nil {
 		logging.LegacyPrintf("handler.oidc_oauth", "[OIDC OAuth] verified-email fast path blocked by backend mode: reason=%s", infraerrors.Reason(err))
-		ClearOAuthPendingSessionCookie(c, IsRequestHTTPS(c))
-		ClearOAuthPendingBrowserCookie(c, IsRequestHTTPS(c))
+		ClearOAuthPendingSessionCookie(c, response.IsRequestHTTPS(c))
+		ClearOAuthPendingBrowserCookie(c, response.IsRequestHTTPS(c))
 		RedirectOAuthError(c, frontendCallback, "login_blocked", infraerrors.Reason(err), infraerrors.Message(err))
 		return true
 	}
@@ -634,8 +634,8 @@ func (h *OIDCHandler) TryOIDCVerifiedEmailFastPath(
 	fragment.Set("expires_in", fmt.Sprintf("%d", tokenPair.ExpiresIn))
 	fragment.Set("token_type", "Bearer")
 	fragment.Set("redirect", redirectTo)
-	ClearOAuthPendingSessionCookie(c, IsRequestHTTPS(c))
-	ClearOAuthPendingBrowserCookie(c, IsRequestHTTPS(c))
+	ClearOAuthPendingSessionCookie(c, response.IsRequestHTTPS(c))
+	ClearOAuthPendingBrowserCookie(c, response.IsRequestHTTPS(c))
 	RedirectOAuthFragment(c, frontendCallback, fragment)
 	return true
 }

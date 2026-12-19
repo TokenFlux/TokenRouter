@@ -211,7 +211,7 @@ func TestAPIKeyRepository_UpdateLastUsedDeletedKey(t *testing.T) {
 	require.NoError(t, repo.Delete(ctx, key.ID))
 
 	err := repo.UpdateLastUsed(ctx, key.ID, time.Now().UTC())
-	require.ErrorIs(t, err, apikey.ErrAPIKeyNotFound)
+	require.ErrorIs(t, err, billing.ErrAPIKeyNotFound)
 }
 
 // TestAPIKeyRepository_UpdateLastUsedDBError closes the SQLite Ent client after

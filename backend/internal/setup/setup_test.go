@@ -33,7 +33,7 @@ func TestWriteConfigFileRuntimeDocument(t *testing.T) {
 				MigrationTimeoutSeconds: 99,
 			}
 			require.NoError(t, writeConfigFile(cfg))
-			data, err := os.ReadFile(GetConfigFilePath())
+			data, err := os.ReadFile(config.DefaultConfigFilePath())
 			require.NoError(t, err)
 			var restored SetupConfig
 			require.NoError(t, yaml.Unmarshal(data, &restored))
@@ -270,14 +270,14 @@ func TestWriteConfigFileUsesRuntimeDefaults(t *testing.T) {
 	t.Setenv("DATA_DIR", t.TempDir())
 	cfg := &SetupConfig{Server: ServerConfig{Host: "127.0.0.1", Port: 8080, Mode: "release"}, Database: DatabaseConfig{SSLMode: "prefer"}, JWT: JWTConfig{Secret: strings.Repeat("x", 32), ExpireHour: 24}}
 	require.NoError(t, writeConfigFile(cfg))
-	t.Setenv("CONFIG_FILE", GetConfigFilePath())
+	t.Setenv("CONFIG_FILE", config.DefaultConfigFilePath())
 	loaded, err := config.LoadForBootstrap()
 	require.NoError(t, err)
 	require.NoError(t, loaded.Validate())
 	require.Equal(t, config.CurrentConfigVersion, loaded.ConfigVersion)
 	require.Equal(t, 5, loaded.UserDefaults.Concurrency)
 	require.Equal(t, cfg.SecretEncryptionKey, loaded.Security.SecretEncryptionKey)
-	require.NoFileExists(t, GetConfigFilePath()+".v1.bak")
+	require.NoFileExists(t, config.DefaultConfigFilePath()+".v1.bak")
 }
 
 // TestWriteConfigFileEnvironmentReferences keeps supplied auto-setup secrets outside YAML.
@@ -291,13 +291,13 @@ func TestWriteConfigFileEnvironmentReferences(t *testing.T) {
 	}
 	cfg := &SetupConfig{environmentReferences: true, SecretEncryptionKey: values["TOTP_ENCRYPTION_KEY"], Server: ServerConfig{Host: "127.0.0.1", Port: 8080, Mode: "release"}, Database: DatabaseConfig{SSLMode: "prefer", Password: values["DATABASE_PASSWORD"]}, Redis: RedisConfig{Password: values["REDIS_PASSWORD"]}, JWT: JWTConfig{Secret: values["JWT_SECRET"], ExpireHour: 24}}
 	require.NoError(t, writeConfigFile(cfg))
-	raw, err := os.ReadFile(GetConfigFilePath())
+	raw, err := os.ReadFile(config.DefaultConfigFilePath())
 	require.NoError(t, err)
 	for name, value := range values {
 		require.Contains(t, string(raw), "${"+name+"}")
 		require.NotContains(t, string(raw), value)
 	}
-	t.Setenv("CONFIG_FILE", GetConfigFilePath())
+	t.Setenv("CONFIG_FILE", config.DefaultConfigFilePath())
 	loaded, err := config.LoadForBootstrap()
 	require.NoError(t, err)
 	require.NoError(t, loaded.Validate())
@@ -365,7 +365,7 @@ func TestWriteConfigFileIncludesRedisUsername(t *testing.T) {
 		t.Fatalf("writeConfigFile() error = %v", err)
 	}
 
-	data, err := os.ReadFile(GetConfigFilePath())
+	data, err := os.ReadFile(config.DefaultConfigFilePath())
 	if err != nil {
 		t.Fatalf("ReadFile() error = %v", err)
 	}

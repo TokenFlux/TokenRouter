@@ -6,7 +6,9 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/TokenFlux/TokenRouter/internal/identity/contact"
 	"github.com/TokenFlux/TokenRouter/internal/notification/contract"
+	settingscore "github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
 // balance_notifications.go selects balance and provider-quota alerts and
@@ -24,22 +26,6 @@ import (
 // snapshot on read failure. The injected background runner owns dispatch
 // timing; callback recovery logs sender panics, and notification delivery owns
 // transport and deduplication.
-
-const (
-	// Default alert branding is used when the stored site label is empty or
-	// unreadable, keeping rendered messages identified to recipients.
-	defaultSiteName = "TokenRouter"
-
-	// Alert setting keys locate provider recipient lists, global switches,
-	// balance thresholds, recharge links and site branding for post-charge
-	// notification decisions.
-	SettingKeyProviderQuotaNotifyEmails   = "provider_quota_notify_emails"
-	SettingKeyProviderQuotaNotifyEnabled  = "provider_quota_notify_enabled"
-	SettingKeyBalanceLowNotifyEnabled     = "balance_low_notify_enabled"
-	SettingKeyBalanceLowNotifyRechargeURL = "balance_low_notify_recharge_url"
-	SettingKeyBalanceLowNotifyThreshold   = "balance_low_notify_threshold"
-	SettingKeySiteName                    = "site_name"
-)
 
 // NotifySettings reads stored switches, thresholds and recipient text for
 // billing alerts.
@@ -272,15 +258,15 @@ func (s *BalanceNotifyService) AsyncSendQuotaAlert(adminEmails []string, provide
 // malformed threshold text becomes zero, and only the literal true enables the
 // switch.
 func (s *BalanceNotifyService) GetBalanceNotifyConfig(ctx context.Context) (enabled bool, threshold float64, rechargeURL string) {
-	keys := []string{SettingKeyBalanceLowNotifyEnabled, SettingKeyBalanceLowNotifyThreshold, SettingKeyBalanceLowNotifyRechargeURL}
+	keys := []string{settingscore.SettingKeyBalanceLowNotifyEnabled, settingscore.SettingKeyBalanceLowNotifyThreshold, settingscore.SettingKeyBalanceLowNotifyRechargeURL}
 	settings, err := s.settingRepo.GetMultiple(ctx, keys)
 	if err != nil {
 		// A failed settings snapshot cannot establish enabled alert rules, so this
 		// deduction suppresses delivery and returns an empty configuration.
 		return false, 0, ""
 	}
-	enabled = settings[SettingKeyBalanceLowNotifyEnabled] == "true"
-	if v := settings[SettingKeyBalanceLowNotifyThreshold]; v != "" {
+	enabled = settings[settingscore.SettingKeyBalanceLowNotifyEnabled] == "true"
+	if v := settings[settingscore.SettingKeyBalanceLowNotifyThreshold]; v != "" {
 		// Malformed thresholds leave zero, which the effective-threshold check
 		// suppresses; a stored switch alone therefore cannot enable a usable balance
 		// trigger.
@@ -288,7 +274,7 @@ func (s *BalanceNotifyService) GetBalanceNotifyConfig(ctx context.Context) (enab
 			threshold = f
 		}
 	}
-	rechargeURL = settings[SettingKeyBalanceLowNotifyRechargeURL]
+	rechargeURL = settings[settingscore.SettingKeyBalanceLowNotifyRechargeURL]
 	return
 }
 
@@ -296,7 +282,7 @@ func (s *BalanceNotifyService) GetBalanceNotifyConfig(ctx context.Context) (enab
 // required settings store. The literal true enables alerts; a missing,
 // different or unreadable value disables them for this observation.
 func (s *BalanceNotifyService) IsProviderQuotaNotifyEnabled(ctx context.Context) bool {
-	val, err := s.settingRepo.GetValue(ctx, SettingKeyProviderQuotaNotifyEnabled)
+	val, err := s.settingRepo.GetValue(ctx, settingscore.SettingKeyProviderQuotaNotifyEnabled)
 	if err != nil {
 		// An unreadable provider switch supplies no enabled configuration, so the
 		// completed increment produces no quota alert for this observation.
@@ -310,7 +296,7 @@ func (s *BalanceNotifyService) IsProviderQuotaNotifyEnabled(ctx context.Context)
 // saved contacts yields no recipients; verified enabled addresses are trimmed
 // and deduplicated case-insensitively.
 func (s *BalanceNotifyService) GetProviderQuotaNotifyEmails(ctx context.Context) []string {
-	raw, err := s.settingRepo.GetValue(ctx, SettingKeyProviderQuotaNotifyEmails)
+	raw, err := s.settingRepo.GetValue(ctx, settingscore.SettingKeyProviderQuotaNotifyEmails)
 	if err != nil || strings.TrimSpace(raw) == "" || raw == "[]" {
 		// Absent or unreadable recipient settings leave no verified administrator
 		// destinations; suppress quota delivery while keeping the committed funds
@@ -318,7 +304,7 @@ func (s *BalanceNotifyService) GetProviderQuotaNotifyEmails(ctx context.Context)
 		return nil
 	}
 
-	entries := ParseNotifyEmails(raw)
+	entries := contact.ParseNotifyEmails(raw)
 	if len(entries) == 0 {
 		return nil
 	}
@@ -330,11 +316,11 @@ func (s *BalanceNotifyService) GetProviderQuotaNotifyEmails(ctx context.Context)
 // store. Missing or unreadable text uses TokenRouter; a supplied nonempty
 // value is returned as stored, including surrounding whitespace.
 func (s *BalanceNotifyService) GetSiteName(ctx context.Context) string {
-	name, err := s.settingRepo.GetValue(ctx, SettingKeySiteName)
+	name, err := s.settingRepo.GetValue(ctx, settingscore.SettingKeySiteName)
 	if err != nil || name == "" {
 		// A missing or failed branding read still permits alert rendering; choose
 		// the built-in site name for the selected notification.
-		return defaultSiteName
+		return settingscore.DefaultSiteName
 	}
 	return name
 }
@@ -343,7 +329,7 @@ func (s *BalanceNotifyService) GetSiteName(ctx context.Context) string {
 // order. Addresses are trimmed and deduplicated case-insensitively, with the
 // first accepted spelling retained; input records remain available to the
 // caller unchanged.
-func FilterVerifiedEmails(entries []NotifyEmailSummary) []string {
+func FilterVerifiedEmails(entries []contact.Entry) []string {
 	var recipients []string
 	seen := make(map[string]bool)
 	for _, entry := range entries {

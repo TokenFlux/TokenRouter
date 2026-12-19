@@ -26,8 +26,8 @@ type balanceUserRepoStub struct {
 	// Fixture callers initialize this pointer before reads; apply returns
 	// missing-account error when it is absent.
 	*userRepoStub
-	adjustErr error                    // configured balance operation error
-	changes   []identity.BalanceChange // successful fixture balance-change observations
+	adjustErr error                   // configured balance operation error
+	changes   []billing.BalanceChange // successful fixture balance-change observations
 }
 
 // balanceRedeemRepoStub records adjustment-code creation while leaving other
@@ -256,7 +256,7 @@ type rpmUserRepoStub struct {
 // through apply. It ignores requested ID/context and returns configured or
 // candidate-state errors; the sequential fixture does not model SQL atomicity
 // or concurrent deductions.
-func (s *balanceUserRepoStub) AdjustBalance(ctx context.Context, id int64, delta float64) (identity.BalanceChange, error) {
+func (s *balanceUserRepoStub) AdjustBalance(ctx context.Context, id int64, delta float64) (billing.BalanceChange, error) {
 	return s.apply(func(current float64) float64 { return current + delta })
 }
 
@@ -264,7 +264,7 @@ func (s *balanceUserRepoStub) AdjustBalance(ctx context.Context, id int64, delta
 // apply. It ignores requested ID/context and preserves candidate rejection
 // without a successful change record; tests use it to identify primitive
 // delegation.
-func (s *balanceUserRepoStub) SetBalance(ctx context.Context, id int64, value float64) (identity.BalanceChange, error) {
+func (s *balanceUserRepoStub) SetBalance(ctx context.Context, id int64, value float64) (billing.BalanceChange, error) {
 	return s.apply(func(float64) float64 { return value })
 }
 
@@ -272,17 +272,17 @@ func (s *balanceUserRepoStub) SetBalance(ctx context.Context, id int64, value fl
 // balance. Configured error or missing account returns before mutation;
 // negative candidates return before/after observations with
 // ErrBalanceNegative, while success changes funds and records the result.
-func (s *balanceUserRepoStub) apply(next func(current float64) float64) (identity.BalanceChange, error) {
+func (s *balanceUserRepoStub) apply(next func(current float64) float64) (billing.BalanceChange, error) {
 	if s.adjustErr != nil {
-		return identity.BalanceChange{}, s.adjustErr
+		return billing.BalanceChange{}, s.adjustErr
 	}
 	if s.userRepoStub == nil || s.user == nil {
-		return identity.BalanceChange{}, identity.ErrUserNotFound
+		return billing.BalanceChange{}, billing.ErrUserNotFound
 	}
-	change := identity.BalanceChange{Old: s.user.Balance}
+	change := billing.BalanceChange{Old: s.user.Balance}
 	change.New = next(change.Old)
 	if change.New < 0 {
-		return change, identity.ErrBalanceNegative
+		return change, billing.ErrBalanceNegative
 	}
 	s.user.Balance = change.New
 	s.changes = append(s.changes, change)
@@ -346,14 +346,14 @@ func (s *authCacheInvalidatorStub) InvalidateAuthCacheByGroupID(ctx context.Cont
 // values, while the inherited full-row Update path would panic.
 func TestAdminService_UpdateUserBalance_UsesAtomicPrimitives(t *testing.T) {
 	tests := []struct {
-		name      string                 // administrator scenario description label
-		operation string                 // selected funding operation mode
-		amount    float64                // USD
-		want      identity.BalanceChange // expected fixture balance change
+		name      string                // administrator scenario description label
+		operation string                // selected funding operation mode
+		amount    float64               // USD
+		want      billing.BalanceChange // expected fixture balance change
 	}{
-		{name: "add", operation: "add", amount: 5, want: identity.BalanceChange{Old: 10, New: 15}},
-		{name: "subtract", operation: "subtract", amount: 4, want: identity.BalanceChange{Old: 10, New: 6}},
-		{name: "set", operation: "set", amount: 2, want: identity.BalanceChange{Old: 10, New: 2}},
+		{name: "add", operation: "add", amount: 5, want: billing.BalanceChange{Old: 10, New: 15}},
+		{name: "subtract", operation: "subtract", amount: 4, want: billing.BalanceChange{Old: 10, New: 6}},
+		{name: "set", operation: "set", amount: 2, want: billing.BalanceChange{Old: 10, New: 2}},
 	}
 
 	for _, tt := range tests {
@@ -363,7 +363,7 @@ func TestAdminService_UpdateUserBalance_UsesAtomicPrimitives(t *testing.T) {
 
 			user, err := svc.UpdateUserBalance(context.Background(), 7, tt.amount, tt.operation, "")
 			require.NoError(t, err)
-			require.Equal(t, []identity.BalanceChange{tt.want}, repo.changes)
+			require.Equal(t, []billing.BalanceChange{tt.want}, repo.changes)
 			require.Equal(t, tt.want.New, user.Balance)
 		})
 	}

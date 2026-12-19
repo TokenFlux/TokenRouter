@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+
+	"github.com/TokenFlux/TokenRouter/internal/identity"
 )
 
 // risk_status.go provides account locking and status changes within
@@ -47,7 +49,7 @@ func (p *RiskStatusParticipant) LockUser(ctx context.Context, id int64) (string,
 // value. The boolean reports a successful positive affected count; execution
 // errors propagate, while affected-count errors return false with nil error.
 func (p *RiskStatusParticipant) SetDisabled(ctx context.Context, id int64) (bool, error) {
-	result, err := p.tx.ExecContext(ctx, `UPDATE users SET status = $2, updated_at = NOW() WHERE id = $1 AND status <> $2`, id, "disabled")
+	result, err := p.tx.ExecContext(ctx, `UPDATE users SET status = $2, updated_at = NOW() WHERE id = $1 AND status <> $2`, id, identity.StatusDisabled)
 	if err != nil {
 		return false, err
 	}

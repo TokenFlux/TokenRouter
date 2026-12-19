@@ -62,11 +62,11 @@ type authCacheInvalidatorStub struct {
 // repository result to administrative binding. It checks the use case returns
 // that load failure remains the result for a requested positive target.
 func TestAdminService_AdminUpdateAPIKeyGroupID_KeyNotFound(t *testing.T) {
-	repo := &apiKeyRepoStubForGroupUpdate{getErr: apikey.ErrAPIKeyNotFound}
+	repo := &apiKeyRepoStubForGroupUpdate{getErr: billing.ErrAPIKeyNotFound}
 	svc := newKeyAdminForTest(repo, nil, nil, nil)
 
 	_, err := svc.UpdateManagedFields(context.Background(), 999, int64Ptr(1), false)
-	require.ErrorIs(t, err, apikey.ErrAPIKeyNotFound)
+	require.ErrorIs(t, err, billing.ErrAPIKeyNotFound)
 }
 
 // TestAdminService_AdminUpdateAPIKeyGroupID_NilGroupID_NoOp omits a binding
@@ -165,7 +165,7 @@ func TestAdminService_AdminUpdateAPIKeyGroupID_GroupNotFound(t *testing.T) {
 func TestAdminService_AdminUpdateAPIKeyGroupID_GroupNotActive(t *testing.T) {
 	existing := &apikey.APIKey{ID: 1, Key: "sk-test"}
 	apiKeyRepo := &apiKeyRepoStubForGroupUpdate{key: existing}
-	groupRepo := &groupRepoStubForGroupUpdate{group: &routing.Group{ID: 5, Status: billing.StatusDisabled}}
+	groupRepo := &groupRepoStubForGroupUpdate{group: &routing.Group{ID: 5, Status: routing.StatusDisabled}}
 	svc := newKeyAdminForTest(apiKeyRepo, groupRepo, nil, nil)
 
 	_, err := svc.UpdateManagedFields(context.Background(), 1, int64Ptr(5), false)
@@ -387,7 +387,7 @@ func (s *userRepoStubForGroupUpdate) GetByID(context.Context, int64) (*identity.
 		return nil, s.getErr
 	}
 	if s.user == nil {
-		return nil, identity.ErrUserNotFound
+		return nil, billing.ErrUserNotFound
 	}
 	clone := *s.user
 	if s.user.AllowedGroups != nil {
@@ -471,13 +471,13 @@ func (s *userRepoStubForGroupUpdate) DeductBalance(context.Context, int64, float
 
 // AdjustBalance panics when the administrator group fixture receives an
 // unsupported AdjustBalance call.
-func (s *userRepoStubForGroupUpdate) AdjustBalance(ctx context.Context, id int64, delta float64) (identity.BalanceChange, error) {
+func (s *userRepoStubForGroupUpdate) AdjustBalance(ctx context.Context, id int64, delta float64) (billing.BalanceChange, error) {
 	panic("unexpected AdjustBalance call")
 }
 
 // SetBalance panics when the administrator group fixture receives an
 // unsupported SetBalance call.
-func (s *userRepoStubForGroupUpdate) SetBalance(ctx context.Context, id int64, value float64) (identity.BalanceChange, error) {
+func (s *userRepoStubForGroupUpdate) SetBalance(ctx context.Context, id int64, value float64) (billing.BalanceChange, error) {
 	panic("unexpected SetBalance call")
 }
 
@@ -849,7 +849,7 @@ func newKeyAdminForTest(keys apikey.APIKeyRepository, groups *groupRepoStubForGr
 // error and gives supported mutable group configuration independent storage.
 func (p keyGroupsFixture) GetByID(ctx context.Context, id int64) (*routing.Group, error) {
 	value, err := p.source.GetByID(ctx, id)
-	return apikey.GroupFromRouting(value), err
+	return routing.CloneGroup(value), err
 }
 
 // InvalidateAuthCacheByKey records the supplied secret for later administrative

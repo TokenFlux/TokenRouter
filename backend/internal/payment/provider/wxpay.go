@@ -54,8 +54,6 @@ const (
 	wxpayCurrency = "CNY"
 	// H5 browser scene type.
 	wxpayH5Type = "Wap"
-	// default payment result path.
-	wxpayResultPath = "/payment/result"
 
 	// transaction application identity key.
 	wxpayMetadataAppID = "appid"
@@ -184,14 +182,6 @@ func (w *Wxpay) SupportedTypes() []payment.PaymentType {
 	return []payment.PaymentType{payment.TypeWxpay}
 }
 
-// ResolveWxpayJSAPIAppID delegates the trimmed mpAppId-before-appId rule
-// shared with checkout app validation. Nil or absent configuration returns
-// empty through that helper, leaving caller/provider configuration checks to
-// decide availability.
-func ResolveWxpayJSAPIAppID(config map[string]string) string {
-	return payment.ResolveWxpayJSAPIAppID(config)
-}
-
 // formatPEM trims key text and retains an existing BEGIN-prefixed PEM
 // independently of keyType. Other text is wrapped with the requested
 // header/footer; parsing/algorithm validation remains with the SDK key loader.
@@ -308,7 +298,7 @@ func (w *Wxpay) CreatePayment(ctx context.Context, req payment.CreatePaymentRequ
 func (w *Wxpay) prepayJSAPI(ctx context.Context, c *core.Client, req payment.CreatePaymentRequest, notifyURL string, totalFen int64) (*payment.CreatePaymentResponse, error) {
 	svc := jsapi.JsapiApiService{Client: c}
 	cur := wxpayCurrency
-	appID := ResolveWxpayJSAPIAppID(w.config)
+	appID := payment.ResolveWxpayJSAPIAppID(w.config)
 	prepayReq := jsapi.PrepayRequest{
 		Appid:       core.String(appID),
 		Mchid:       core.String(w.config["mchId"]),
@@ -480,7 +470,7 @@ func buildWxpayResultURL(returnURL string, req payment.CreatePaymentRequest) (st
 		values.Set("payment_type", paymentType)
 	}
 	if strings.TrimSpace(u.Path) == "" {
-		u.Path = wxpayResultPath
+		u.Path = payment.ResumePaymentResultReturnPath
 	}
 	// Serialize the retained decoded path after adding merchant/method query
 	// values, clearing alternate RawPath and fragment. The preceding checkout

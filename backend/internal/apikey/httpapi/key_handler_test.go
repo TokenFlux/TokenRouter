@@ -13,6 +13,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
+	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
@@ -256,7 +258,7 @@ func (r *rotationHTTPRepository) RotateCredential(_ context.Context, key *apikey
 func (s *apiKeyHandlerSecurityRepoStub) GetByID(ctx context.Context, id int64) (*apikey.APIKey, error) {
 	key, ok := s.keys[id]
 	if !ok {
-		return nil, apikey.ErrAPIKeyNotFound
+		return nil, billing.ErrAPIKeyNotFound
 	}
 	clone := *key
 	return &clone, nil
@@ -285,8 +287,8 @@ func newAPIKeyHandlerSecurityRouter(t *testing.T, repo *apiKeyHandlerSecurityRep
 }
 
 // GetByID returns one fresh ordinary user view for any requested identifier.
-func (availableGroupsUsers) GetByID(context.Context, int64) (*apikey.User, error) {
-	return &apikey.User{ID: 1}, nil
+func (availableGroupsUsers) GetByID(context.Context, int64) (*identity.User, error) {
+	return &identity.User{ID: 1}, nil
 }
 
 // ListActive returns fresh public and exclusive group candidates for access
@@ -322,7 +324,7 @@ func (r *forceClaudeCacheHTTPRepository) ExistsByKey(context.Context, string) (b
 // Mismatched or absent records return ErrAPIKeyNotFound.
 func (r *forceClaudeCacheHTTPRepository) GetByID(_ context.Context, id int64) (*apikey.APIKey, error) {
 	if r.stored == nil || r.stored.ID != id {
-		return nil, apikey.ErrAPIKeyNotFound
+		return nil, billing.ErrAPIKeyNotFound
 	}
 	clone := *r.stored
 	return &clone, nil

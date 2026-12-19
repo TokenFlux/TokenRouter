@@ -23,19 +23,6 @@ import (
 // own services, so each operation relies on the dependencies assembled for
 // its selected path.
 
-// These billing aliases identify invitation codes and their unused/used
-// states for authentication checks and later conditional invitation
-// redemption.
-const (
-	RedeemTypeInvitation = billing.RedeemTypeInvitation // invitation redemption code kind
-	StatusUnused         = billing.StatusUnused         // unclaimed redemption code state
-	StatusUsed           = billing.StatusUsed           // claimed redemption code state
-)
-
-// ErrRedeemCodeNotFound exposes missing invitation lookup as the billing
-// error recognized by authentication registration and completion callers.
-var ErrRedeemCodeNotFound = billing.ErrRedeemCodeNotFound
-
 // ProviderDefaultGrantSettings carries one provider's amounts, plan
 // selections and independent action switches.
 type ProviderDefaultGrantSettings struct {
@@ -50,7 +37,7 @@ type ProviderDefaultGrantSettings struct {
 	// Subscriptions supplies provider signup plan choices. An empty list retains
 	// global selections during grant merging; selected plan values are copied
 	// for the resulting grant.
-	Subscriptions []DefaultSubscriptionSetting
+	Subscriptions []billing.DefaultSubscriptionSetting
 	// GrantOnSignup and GrantOnFirstBind admit different grant actions for the
 	// same provider. ResolveAuthSourceGrantSettings chooses one switch from
 	// firstBind before provider values can override global defaults.
@@ -70,10 +57,6 @@ type AuthSourceDefaultSettings struct {
 	DingTalk                     ProviderDefaultGrantSettings // DingTalk authentication grant settings
 	ForceEmailOnThirdPartySignup bool                         // third-party local-email completion policy
 }
-
-// DefaultSubscriptionSetting is billing's plan selection value used by
-// authentication grant preparation.
-type DefaultSubscriptionSetting = billing.DefaultSubscriptionSetting
 
 // AuthOptions supplies startup authentication fallbacks and
 // token/release-mode configuration.
@@ -117,20 +100,6 @@ type DingTalkRegistrationPolicy struct {
 	Enabled, BypassRegistration bool
 	CorpRestrictionPolicy       string // configured corporation restriction mode
 }
-type (
-	// RedeemCode is billing's stored redemption value used for signup invitation
-	// checks.
-	RedeemCode = billing.RedeemCode
-	// RedeemCodeRepository is billing's invitation lookup and conditional
-	// redemption persistence interface.
-	RedeemCodeRepository = billing.RedeemCodeRepository
-	// AssignSubscriptionInput is billing's signup plan assignment request
-	// carrying its target account.
-	AssignSubscriptionInput = billing.AssignSubscriptionInput
-	// UserSubscription is billing's stored user entitlement returned after plan
-	// assignment.
-	UserSubscription = billing.UserSubscription
-)
 
 // AuthIdentity exposes stored provider identity observations with shared
 // optional values and metadata.
@@ -175,7 +144,7 @@ type AuthSettings interface {
 	// later assignment. Missing or unusable values supply no plans;
 	// authentication can retain these selections when an enabled provider
 	// supplies an empty plan list.
-	GetDefaultSubscriptions(ctx context.Context) []DefaultSubscriptionSetting
+	GetDefaultSubscriptions(ctx context.Context) []billing.DefaultSubscriptionSetting
 	// GetDefaultUserAPIKeyLimit reads the count limit snapshotted onto newly
 	// created accounts. RuntimeSettings selects DefaultUserAPIKeyLimit for
 	// unusable text, and changing this default leaves existing account limits unchanged.
@@ -301,7 +270,7 @@ type AuthDependencies struct {
 	// Redeem supplies invitation lookup and conditional use. Registration paths
 	// require it when the runtime invitation switch requests a code before
 	// account creation.
-	Redeem        RedeemCodeRepository
+	Redeem        billing.RedeemCodeRepository
 	RefreshTokens RefreshTokenCache // refresh credential/session-family cache
 	// Options supplies startup fallback values when nonnil. NewAuthService
 	// copies its JWT values into SessionService, while other authentication

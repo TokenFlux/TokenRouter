@@ -27,10 +27,12 @@ import (
 // These keys and labels identify stored completion/promotion values and the
 // frontend account-choice and login states interpreted by pending flow helpers.
 const (
-	OAuthCompletionResponseKey = "completion_response"            // stored browser completion payload
-	OAuthPromoCodeStateKey     = "promo_code"                     // stored signup promotion value
-	OAuthPendingChoiceStep     = "choose_account_action_required" // canonical account-choice frontend step
-	OAuthIntentLogin           = "login"                          // pending account login intent
+	OAuthCompletionResponseKey    = "completion_response"            // stored browser completion payload
+	OAuthPromoCodeStateKey        = "promo_code"                     // stored signup promotion value
+	OAuthPendingChoiceStep        = "choose_account_action_required" // canonical account-choice frontend step
+	OAuthIntentLogin              = "login"                          // pending account login intent
+	OAuthIntentBindCurrentUser    = "bind_current_user"              // authenticated account binding intent
+	OAuthIntentAdoptExistingEmail = "adopt_existing_user_by_email"   // existing-email account adoption intent
 )
 
 // PendingOAuthPromoCode returns the trimmed string promotion stored in local
@@ -333,7 +335,7 @@ func ShouldBindPendingOAuthIdentity(session *PendingAuthSession, decision *Ident
 		return false
 	}
 	switch strings.ToLower(strings.TrimSpace(session.Intent)) {
-	case "bind_current_user", "login", "adopt_existing_user_by_email":
+	case OAuthIntentBindCurrentUser, OAuthIntentLogin, OAuthIntentAdoptExistingEmail:
 		return true
 	default:
 		return decision.AdoptDisplayName || decision.AdoptAvatar

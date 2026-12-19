@@ -1,19 +1,15 @@
 package team
 
 import (
-	"github.com/TokenFlux/TokenRouter/internal/billing"
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 )
 
-// errors.go defines team rejection errors and shares the missing-membership
-// sentinel with billing.
+// errors.go defines team rejection errors.
 // Team rejection reasons distinguish process availability, acting membership,
-// ownership and invitation/transfer state. Missing-membership errors share
-// billing's sentinel value, allowing gateway checks and team use cases to
-// report the same domain identity.
+// ownership and invitation/transfer state.
 
 // These application errors carry stable team reasons/statuses for service and
-// HTTP callers, including billing's shared sentinel for missing membership.
+// HTTP callers.
 var (
 	// ErrTeamFeatureDisabled rejects team operations when the process team
 	// switch is disabled.
@@ -23,9 +19,6 @@ var (
 	ErrTeamSelfServiceDisabled = infraerrors.Forbidden("TEAM_SELF_SERVICE_DISABLED", "Team self-service creation is disabled")
 	// ErrTeamNotFound reports a missing undeleted team or a zero-row team write.
 	ErrTeamNotFound = infraerrors.NotFound("TEAM_NOT_FOUND", "Team not found")
-	// ErrTeamMembershipRequired shares billing's sentinel for a missing required
-	// team membership.
-	ErrTeamMembershipRequired = billing.ErrTeamMembershipRequired
 	// ErrTeamOwnerRequired rejects actions requiring the acting membership to
 	// own the team.
 	ErrTeamOwnerRequired = infraerrors.Forbidden("TEAM_OWNER_REQUIRED", "Only the team owner can perform this action")

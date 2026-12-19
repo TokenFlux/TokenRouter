@@ -8,6 +8,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
+	"github.com/TokenFlux/TokenRouter/internal/server/httpx"
 )
 
 // step_up.go checks session-specific TOTP grants before sensitive
@@ -78,30 +79,30 @@ func EnforceStepUp(c *gin.Context, grantChecker StepUpGrantChecker, userReader U
 	}
 
 	if principal, ok := authctx.GetPrincipal(c); ok && principal.CredentialKind == "mcp_token" && principal.SessionID == "" {
-		AbortWithError(c, 403, "STEP_UP_REQUIRED", "This operation requires browser confirmation with recent two-factor verification")
+		httpx.AbortWithError(c, 403, "STEP_UP_REQUIRED", "This operation requires browser confirmation with recent two-factor verification")
 		return false
 	}
 
 	subject, ok := authctx.GetAuthSubjectFromContext(c)
 	if !ok || subject.UserID <= 0 {
-		AbortWithError(c, 401, "UNAUTHORIZED", "Authorization required")
+		httpx.AbortWithError(c, 401, "UNAUTHORIZED", "Authorization required")
 		return false
 	}
 
 	user, err := userReader.GetByID(c.Request.Context(), subject.UserID)
 	if err != nil || user == nil {
-		AbortWithError(c, 500, "INTERNAL_ERROR", "Failed to load user")
+		httpx.AbortWithError(c, 500, "INTERNAL_ERROR", "Failed to load user")
 		return false
 	}
 	if !user.TotpEnabled {
-		AbortWithError(c, 403, "STEP_UP_TOTP_NOT_ENABLED",
+		httpx.AbortWithError(c, 403, "STEP_UP_TOTP_NOT_ENABLED",
 			"This operation requires two-factor authentication; please enable TOTP first")
 		return false
 	}
 
 	sessionKey := StepUpSessionKey(c, subject.UserID)
 	if sessionKey == "" {
-		AbortWithError(c, 403, "STEP_UP_REQUIRED",
+		httpx.AbortWithError(c, 403, "STEP_UP_REQUIRED",
 			"This operation requires recent two-factor verification")
 		return false
 	}
@@ -109,11 +110,11 @@ func EnforceStepUp(c *gin.Context, grantChecker StepUpGrantChecker, userReader U
 	if err != nil {
 		// An unavailable grant reader cannot establish recent verification, so
 		// callers retry after a 503 rather than continuing the sensitive operation.
-		AbortWithError(c, 503, "STEP_UP_UNAVAILABLE", "Step-up verification service unavailable")
+		httpx.AbortWithError(c, 503, "STEP_UP_UNAVAILABLE", "Step-up verification service unavailable")
 		return false
 	}
 	if !granted {
-		AbortWithError(c, 403, "STEP_UP_REQUIRED",
+		httpx.AbortWithError(c, 403, "STEP_UP_REQUIRED",
 			"This operation requires recent two-factor verification")
 		return false
 	}

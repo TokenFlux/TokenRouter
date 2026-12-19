@@ -13,6 +13,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
+	"github.com/TokenFlux/TokenRouter/internal/identity/authconfig"
 	identityhttp "github.com/TokenFlux/TokenRouter/internal/identity/httpapi"
 	identitypostgres "github.com/TokenFlux/TokenRouter/internal/identity/postgres"
 	identityadapter "github.com/TokenFlux/TokenRouter/internal/identity/provider"
@@ -21,6 +22,7 @@ import (
 	paymenthttp "github.com/TokenFlux/TokenRouter/internal/payment/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/promotion"
 	promotionhttp "github.com/TokenFlux/TokenRouter/internal/promotion/httpapi"
+	"github.com/TokenFlux/TokenRouter/internal/server/httpx"
 	"github.com/TokenFlux/TokenRouter/internal/server/middleware"
 	"github.com/TokenFlux/TokenRouter/internal/site"
 )
@@ -154,7 +156,7 @@ func (s identityHTTPSettings) WeChatFrontend(ctx context.Context) string {
 	}
 	// A failed or blank callback setting uses the flow's default frontend
 	// destination, allowing WeChat completion to return to the configured default page.
-	return identityhttp.WechatOAuthDefaultFrontendCB
+	return authconfig.DefaultWeChatConnectFrontendRedirect
 }
 
 // provideAuthenticationHTTP assembles session, pending, binding, and provider
@@ -180,7 +182,7 @@ func provideAuthenticationHTTP(
 	session := identityhttp.NewSessionHandler(g.Core, users, runtime, redeems, totp, flow, identityhttp.SessionHTTPOptions{
 		BackendMode: runtime.ReadBackendMode, AuditActor: middleware.SetAuditActor,
 		ClearPendingCookies: func(c *gin.Context) {
-			secure := identityhttp.IsRequestHTTPS(c)
+			secure := httpx.IsRequestHTTPS(c)
 			identityhttp.ClearOAuthPendingSessionCookie(c, secure)
 			identityhttp.ClearOAuthPendingBrowserCookie(c, secure)
 		},

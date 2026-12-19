@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"strings"
+
+	"github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
 // public_source.go loads public display values and module decisions from one
@@ -65,8 +67,8 @@ func (s *InputSource) LoadSitePublicInputs(ctx context.Context) (PublicInputs, e
 	}
 	// Database settings override deployment configuration. The fallback callback only
 	// runs for a blank stored address, keeping both sources on the existing precedence rule.
-	if strings.TrimSpace(values[SettingKeyFrontendURL]) == "" && s.options.FrontendURL != nil {
-		values[SettingKeyFrontendURL] = s.options.FrontendURL()
+	if strings.TrimSpace(values[settings.SettingKeyFrontendURL]) == "" && s.options.FrontendURL != nil {
+		values[settings.SettingKeyFrontendURL] = s.options.FrontendURL()
 	}
 	return PublicInputs{Values: values, Auth: s.options.Auth(raw), Usage: s.options.Usage(raw)}, nil
 }
@@ -81,9 +83,9 @@ func (s *InputSource) PublicVersion() string { return s.options.Version() }
 func PublicInputKeys() []string {
 	return []string{
 		SettingKeySiteShareImageMeta,
-		SettingKeyFrontendURL,
+		settings.SettingKeyFrontendURL,
 		"balance_unit_name_localized", "oidc_connect_provider_name_localized", "balance_low_notify_recharge_url_localized",
-		SettingKeySiteTexts,
+		settings.SettingKeySiteTexts,
 		SettingKeyDefaultLocale,
 		"site_title",
 		"registration_enabled",

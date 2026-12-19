@@ -8,6 +8,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	ip "github.com/TokenFlux/TokenRouter/internal/server/clientip"
+	"github.com/TokenFlux/TokenRouter/internal/server/httpx"
 )
 
 // session_binding.go attaches request binding observations and enforces
@@ -37,11 +38,11 @@ func SessionBindingContext(settings func() ForwardedIPSettings) gin.HandlerFunc 
 	return func(c *gin.Context) {
 		forwardedIPSettings := settings()
 		ip.SetForwardedIPSettings(c, forwardedIPSettings.TrustForwardedIP, forwardedIPSettings.Headers)
-		userAgent := normalizePersistentText(c.Request.UserAgent(), authctx.MaxPersistentUserAgentBytes)
+		userAgent := httpx.NormalizePersistentText(c.Request.UserAgent(), authctx.MaxPersistentUserAgentBytes)
 		var binding *identity.SessionBinding
 		if dispatch, ok := authctx.GetMCPDispatch(c.Request.Context()); ok {
 			if existing := identity.SessionBindingFromContext(c.Request.Context()); existing != nil && strings.TrimSpace(existing.IP) != "" {
-				ua := normalizePersistentText(existing.UserAgent, authctx.MaxPersistentUserAgentBytes)
+				ua := httpx.NormalizePersistentText(existing.UserAgent, authctx.MaxPersistentUserAgentBytes)
 				if ua == "" {
 					ua = userAgent
 				}
@@ -79,7 +80,7 @@ func RequestSessionBinding(c *gin.Context) *identity.SessionBinding {
 	// this binding's address.
 	return &identity.SessionBinding{
 		IP:        ip.GetTrustedClientIP(c),
-		UserAgent: normalizePersistentText(c.Request.UserAgent(), authctx.MaxPersistentUserAgentBytes),
+		UserAgent: httpx.NormalizePersistentText(c.Request.UserAgent(), authctx.MaxPersistentUserAgentBytes),
 	}
 }
 
@@ -140,8 +141,8 @@ func EnforceSessionBinding(
 		if path == "" {
 			path = c.Request.URL.Path
 		}
-		auditService.RecordBindingMismatch(c.Request.Context(), BindingMismatchEvent{UserID: uid, Email: claims.Email, Role: claims.Role, Method: c.Request.Method, Path: path, ClientIP: binding.IP, UserAgent: normalizePersistentText(c.Request.UserAgent(), authctx.MaxPersistentUserAgentBytes)})
+		auditService.RecordBindingMismatch(c.Request.Context(), BindingMismatchEvent{UserID: uid, Email: claims.Email, Role: claims.Role, Method: c.Request.Method, Path: path, ClientIP: binding.IP, UserAgent: httpx.NormalizePersistentText(c.Request.UserAgent(), authctx.MaxPersistentUserAgentBytes)})
 	}
-	AbortWithError(c, 401, "SESSION_BINDING_MISMATCH", "Session network fingerprint changed, please login again")
+	httpx.AbortWithError(c, 401, "SESSION_BINDING_MISMATCH", "Session network fingerprint changed, please login again")
 	return false
 }

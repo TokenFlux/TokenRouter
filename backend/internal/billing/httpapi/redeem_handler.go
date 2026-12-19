@@ -4,6 +4,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
+	billingdto "github.com/TokenFlux/TokenRouter/internal/billing/httpapi/dto"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	response "github.com/TokenFlux/TokenRouter/internal/server/httpx"
 )
@@ -62,7 +63,7 @@ func (h *RedeemHandler) Redeem(c *gin.Context) {
 		return
 	}
 
-	response.Success(c, RedeemCodeFromService(result))
+	response.Success(c, billingdto.RedeemCodeFromService(result))
 }
 
 // GetHistory returns the authenticated user's paginated redemption/adjustment
@@ -84,9 +85,9 @@ func (h *RedeemHandler) GetHistory(c *gin.Context) {
 		return
 	}
 
-	out := make([]RedeemCode, 0, len(codes))
+	out := make([]billingdto.RedeemCode, 0, len(codes))
 	for i := range codes {
-		out = append(out, *RedeemCodeFromService(&codes[i]))
+		out = append(out, *billingdto.RedeemCodeFromService(&codes[i]))
 	}
 	response.Paginated(c, out, total, page, pageSize)
 }

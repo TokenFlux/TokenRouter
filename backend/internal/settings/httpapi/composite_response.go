@@ -6,6 +6,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/payment"
 	"github.com/TokenFlux/TokenRouter/internal/settings/composite"
 	settingsdto "github.com/TokenFlux/TokenRouter/internal/settings/httpapi/dto"
+	"github.com/TokenFlux/TokenRouter/internal/site/content"
 	sitedto "github.com/TokenFlux/TokenRouter/internal/site/httpapi/dto"
 )
 
@@ -46,7 +47,7 @@ func buildSystemSettingsResponse(
 		LoginAgreementEnabled:                            settings.LoginAgreementEnabled,
 		LoginAgreementMode:                               settings.LoginAgreementMode,
 		LoginAgreementUpdatedAt:                          settings.LoginAgreementUpdatedAt,
-		LoginAgreementDocuments:                          loginAgreementDocumentsToDTO(settings.LoginAgreementDocuments),
+		LoginAgreementDocuments:                          append([]content.LoginAgreementDocument{}, settings.LoginAgreementDocuments...),
 		SMTPHost:                                         settings.SMTPHost,
 		SMTPPort:                                         settings.SMTPPort,
 		SMTPUsername:                                     settings.SMTPUsername,
@@ -162,9 +163,9 @@ func buildSystemSettingsResponse(
 		UsageRankingShowTotalTokens:                      settings.UsageRankingShowTotalTokens,
 		UsageRankingShowRequests:                         settings.UsageRankingShowRequests,
 		UsageRankingShowActualCost:                       settings.UsageRankingShowActualCost,
-		CustomMenuItems:                                  sitedto.ParseCustomMenuItems(settings.CustomMenuItems),
-		CustomEndpoints:                                  sitedto.ParseCustomEndpoints(settings.CustomEndpoints),
-		FooterLinks:                                      sitedto.ParseFooterLinks(settings.FooterLinks),
+		CustomMenuItems:                                  content.ParseMenus(settings.CustomMenuItems),
+		CustomEndpoints:                                  content.ParseEndpoints(settings.CustomEndpoints),
+		FooterLinks:                                      content.ParseFooterGroups(settings.FooterLinks),
 		FooterText:                                       settings.FooterText,
 		HomeFeaturedModels:                               sitedto.ParseHomeFeaturedModels(settings.HomeFeaturedModels),
 		DefaultConcurrency:                               settings.DefaultConcurrency,

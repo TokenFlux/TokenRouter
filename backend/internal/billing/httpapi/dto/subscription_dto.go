@@ -3,7 +3,7 @@ package dto
 import (
 	"time"
 
-	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/identity/contact"
 )
 
 // subscription_dto.go defines subscription plans, granted entitlements, and
@@ -174,9 +174,9 @@ type UserSummaryResponse struct {
 	// BalanceNotifyThreshold overrides the global alert amount when present. Its
 	// kind and cumulative recharge total determine amount conversion; nil retains
 	// the configured global threshold.
-	BalanceNotifyThreshold   *float64                     `json:"balance_notify_threshold"`    // optional user alert threshold
-	BalanceNotifyExtraEmails []billing.NotifyEmailSummary `json:"balance_notify_extra_emails"` // saved additional alert recipients
-	TotalRecharged           float64                      `json:"total_recharged"`             // cumulative credited balance amount
+	BalanceNotifyThreshold   *float64        `json:"balance_notify_threshold"`    // optional user alert threshold
+	BalanceNotifyExtraEmails []contact.Entry `json:"balance_notify_extra_emails"` // saved additional alert recipients
+	TotalRecharged           float64         `json:"total_recharged"`             // cumulative credited balance amount
 
 	// RPMLimit caps total user requests after scheduler group admission. Positive
 	// values apply independently of group ceilings, while zero disables this

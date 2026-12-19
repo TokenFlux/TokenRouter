@@ -15,8 +15,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/settings"
 	"github.com/TokenFlux/TokenRouter/internal/settings/composite"
-	"github.com/TokenFlux/TokenRouter/internal/site"
-	sitedto "github.com/TokenFlux/TokenRouter/internal/site/httpapi/dto"
+	settingsdto "github.com/TokenFlux/TokenRouter/internal/settings/httpapi/dto"
+	"github.com/TokenFlux/TokenRouter/internal/site/content"
 )
 
 // navigationSettingsSource supplies prior values and captures the handler's
@@ -245,9 +245,9 @@ func TestUpdateSettingsNavigationPreparedValues(t *testing.T) {
 				payload = map[string]any{"custom_menu_items": []any{}, "custom_endpoints": []any{}, "footer_links": []any{}}
 			case "populated":
 				payload = map[string]any{
-					"custom_menu_items": []sitedto.CustomMenuItem{{ID: "menu", Label: " Docs ", URL: " md:docs ", Visibility: "user"}, {Label: "API", URL: "https://example.com", Visibility: "admin"}},
-					"custom_endpoints":  []sitedto.CustomEndpoint{{Name: " API ", Endpoint: " https://example.com ", Description: " Description "}},
-					"footer_links":      []sitedto.FooterLinkGroup{{Title: " Links ", Links: []site.FooterLink{{Label: " Docs ", URL: " //example.com/docs "}, {Label: "API", URL: "https://example.com" + strings.Repeat(" ", 2048)}}}},
+					"custom_menu_items": []content.CustomMenuItem{{ID: "menu", Label: " Docs ", URL: " md:docs ", Visibility: "user"}, {Label: "API", URL: "https://example.com", Visibility: "admin"}},
+					"custom_endpoints":  []content.CustomEndpoint{{Name: " API ", Endpoint: " https://example.com ", Description: " Description "}},
+					"footer_links":      []content.FooterLinkGroup{{Title: " Links ", Links: []content.FooterLink{{Label: " Docs ", URL: " //example.com/docs "}, {Label: "API", URL: "https://example.com" + strings.Repeat(" ", 2048)}}}},
 				}
 			}
 			response, source := runNavigationSettingsUpdate(t, payload)
@@ -263,7 +263,7 @@ func TestUpdateSettingsNavigationPreparedValues(t *testing.T) {
 				require.Equal(t, "[]", source.prepared.CustomEndpoints)
 				require.Equal(t, "[]", source.prepared.FooterLinks)
 			case "populated":
-				var menus []sitedto.CustomMenuItem
+				var menus []content.CustomMenuItem
 				require.NoError(t, json.Unmarshal([]byte(source.prepared.CustomMenuItems), &menus))
 				require.Equal(t, "menu", menus[0].ID)
 				require.Equal(t, " Docs ", menus[0].Label)
@@ -283,12 +283,12 @@ func TestUpdateSettingsNavigationPreparedValues(t *testing.T) {
 // later entry fails validation. The original slice and shallow audit request
 // observe completed mutations while subsequent entries keep their submitted values.
 func TestPrepareCustomMenuItemsRetainsRequestAliases(t *testing.T) {
-	items := []sitedto.CustomMenuItem{
+	items := []content.CustomMenuItem{
 		{Label: " Docs ", URL: " md:docs ", Visibility: "user"},
 		{ID: " invalid id ", Label: "API", URL: " https://example.com ", Visibility: "invalid"},
 		{Label: "Later", URL: " md:later ", Visibility: "user"},
 	}
-	req := UpdateSettingsRequest{CustomMenuItems: &items}
+	req := settingsdto.UpdateSettingsRequest{CustomMenuItems: &items}
 	auditReq := SettingsAuditRequest(req)
 	writer := httptest.NewRecorder()
 	ctx, _ := gin.CreateTestContext(writer)
@@ -321,9 +321,9 @@ func TestPrepareCustomMenuItemsRetainsRequestAliases(t *testing.T) {
 // separately from slice contents. All three preparers retain absent input and
 // distinguish a supplied nil slice from a supplied empty slice when encoding JSON.
 func TestPrepareNavigationPreservesNilAndEmptySlices(t *testing.T) {
-	var menus []sitedto.CustomMenuItem
-	var endpoints []sitedto.CustomEndpoint
-	var footer []sitedto.FooterLinkGroup
+	var menus []content.CustomMenuItem
+	var endpoints []content.CustomEndpoint
+	var footer []content.FooterLinkGroup
 	cases := []struct {
 		name    string                                  // navigation collection under test
 		prepare func(*gin.Context, bool) (string, bool) // selected collection preparation call
@@ -358,9 +358,9 @@ func TestPrepareNavigationPreservesNilAndEmptySlices(t *testing.T) {
 			require.Equal(t, "null", value)
 		})
 	}
-	menus = []sitedto.CustomMenuItem{}
-	endpoints = []sitedto.CustomEndpoint{}
-	footer = []sitedto.FooterLinkGroup{}
+	menus = []content.CustomMenuItem{}
+	endpoints = []content.CustomEndpoint{}
+	footer = []content.FooterLinkGroup{}
 	for _, tc := range cases {
 		t.Run(tc.name+" empty", func(t *testing.T) {
 			ctx, _ := gin.CreateTestContext(httptest.NewRecorder())

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/pagination"
 )
 
@@ -290,7 +291,7 @@ func (s *UserAdmin) AdminAssignDefaultSubscriptions(ctx context.Context, userID 
 	// failures and continue, leaving transaction participation and any already
 	// completed grant to the assigner.
 	for _, item := range items {
-		if _, _, err := s.Subscriptions.AssignOrExtendSubscription(ctx, &AssignSubscriptionInput{
+		if _, _, err := s.Subscriptions.AssignOrExtendSubscription(ctx, &billing.AssignSubscriptionInput{
 			UserID: userID,
 			PlanID: item.PlanID,
 			Notes:  "auto assigned by default user subscriptions setting",
@@ -334,7 +335,7 @@ func (s *UserAdmin) UpdateUser(ctx context.Context, id int64, input *UpdateUserI
 		return nil, err
 	}
 
-	if user.Role == "admin" && input.Status == "disabled" {
+	if user.Role == RoleAdmin && input.Status == StatusDisabled {
 		return nil, errors.New("cannot disable admin user")
 	}
 
@@ -490,7 +491,7 @@ func (s *UserAdmin) UpdateUser(ctx context.Context, id int64, input *UpdateUserI
 	if concurrencyDiff != 0 {
 		// Express the concurrency difference as the numeric amount used by
 		// adjustment history.
-		if err := s.Records.RecordAdjustment(ctx, user.ID, AdjustmentTypeAdminConcurrency, float64(concurrencyDiff), ""); err != nil {
+		if err := s.Records.RecordAdjustment(ctx, user.ID, billing.AdjustmentTypeAdminConcurrency, float64(concurrencyDiff), ""); err != nil {
 			s.Observer.Printf("service.admin", "failed to create concurrency adjustment redeem code: %v", err)
 		}
 	}
@@ -667,7 +668,7 @@ func (s *UserAdmin) UpdateUserBalance(ctx context.Context, userID int64, balance
 	// transaction when the balance store exposes Within, so a failed adjustment
 	// write rolls back the balance change and a later readback error cannot skip
 	// recording it.
-	var change BalanceChange
+	var change billing.BalanceChange
 	apply := func(txCtx context.Context) error {
 		var err error
 		switch operation {
@@ -682,7 +683,7 @@ func (s *UserAdmin) UpdateUserBalance(ctx context.Context, userID int64, balance
 			return err
 		}
 		if balanceDiff := change.New - change.Old; balanceDiff != 0 && s.Records != nil {
-			if err := s.Records.RecordAdjustment(txCtx, userID, AdjustmentTypeAdminBalance, balanceDiff, notes); err != nil {
+			if err := s.Records.RecordAdjustment(txCtx, userID, billing.AdjustmentTypeAdminBalance, balanceDiff, notes); err != nil {
 				return fmt.Errorf("create balance adjustment redeem code: %w", err)
 			}
 		}
@@ -700,7 +701,7 @@ func (s *UserAdmin) UpdateUserBalance(ctx context.Context, userID int64, balance
 	// Report rejected balance observations at two-decimal USD display precision;
 	// the formatted error exposes companion amounts and does not wrap
 	// ErrBalanceNegative for errors.Is.
-	if errors.Is(err, ErrBalanceNegative) {
+	if errors.Is(err, billing.ErrBalanceNegative) {
 		return nil, fmt.Errorf("balance cannot be negative, current balance: %.2f, requested operation would result in: %.2f", change.Old, change.New)
 	}
 	if err != nil {
@@ -881,7 +882,7 @@ func (s *UserAdmin) GetUserUsageStats(ctx context.Context, userID int64, period 
 // Records with the supplied code type. It preserves returned records, counts,
 // aggregate amount and errors; this operation performs no account funding
 // mutation.
-func (s *UserAdmin) GetUserBalanceHistory(ctx context.Context, userID int64, page, pageSize int, codeType string) ([]RedeemCode, int64, float64, error) {
+func (s *UserAdmin) GetUserBalanceHistory(ctx context.Context, userID int64, page, pageSize int, codeType string) ([]billing.RedeemCode, int64, float64, error) {
 	return s.Records.GetUserBalanceHistory(ctx, userID, page, pageSize, codeType)
 }
 

@@ -5,7 +5,7 @@ import (
 
 	dbent "github.com/TokenFlux/TokenRouter/ent"
 	dbuser "github.com/TokenFlux/TokenRouter/ent/user"
-	identitycore "github.com/TokenFlux/TokenRouter/internal/identity"
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 )
 
 // concurrency.go persists direct and redemption-based changes to account
@@ -35,10 +35,10 @@ func (r *ConcurrencyStore) UpdateConcurrency(ctx context.Context, id int64, amou
 	client := clientFromContext(ctx, r.client)
 	n, err := client.User.Update().Where(dbuser.IDEQ(id)).AddConcurrency(amount).Save(ctx)
 	if err != nil {
-		return translatePersistenceError(err, identitycore.ErrUserNotFound, nil)
+		return translatePersistenceError(err, billing.ErrUserNotFound, nil)
 	}
 	if n == 0 {
-		return identitycore.ErrUserNotFound
+		return billing.ErrUserNotFound
 	}
 	return nil
 }
@@ -66,7 +66,7 @@ func (r *ConcurrencyStore) ApplyRedeemConcurrencyAdjustment(ctx context.Context,
 		return err
 	}
 	if affected == 0 {
-		return identitycore.ErrUserNotFound
+		return billing.ErrUserNotFound
 	}
 	return nil
 }

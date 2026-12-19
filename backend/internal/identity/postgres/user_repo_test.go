@@ -23,6 +23,7 @@ import (
 	dbent "github.com/TokenFlux/TokenRouter/ent"
 	"github.com/TokenFlux/TokenRouter/ent/enttest"
 	"github.com/TokenFlux/TokenRouter/ent/schema/mixins"
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/pagination"
 	"github.com/TokenFlux/TokenRouter/migrations"
@@ -459,7 +460,7 @@ func TestApplyRedeemAdjustment_MissingUser(t *testing.T) {
 		WillReturnResult(sqlmock.NewResult(0, 0))
 
 	err := repo.ApplyRedeemBalanceAdjustment(context.Background(), 404, -1)
-	require.ErrorIs(t, err, identity.ErrUserNotFound)
+	require.ErrorIs(t, err, billing.ErrUserNotFound)
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
@@ -579,7 +580,7 @@ func TestUserServiceGetByIDConsolidatesPostgresReadAndPreservesNullSlices(t *tes
 			WillReturnRows(sqlmock.NewRows(currentUserWithAvatarMockColumns))
 
 		_, err := svc.GetByID(context.Background(), 404)
-		require.ErrorIs(t, err, identity.ErrUserNotFound)
+		require.ErrorIs(t, err, billing.ErrUserNotFound)
 
 		// Missing user + user_avatars permission failure on combined SQL falls back
 		// to Ent users lookup so ErrUserNotFound still wins over relation error.
@@ -592,7 +593,7 @@ func TestUserServiceGetByIDConsolidatesPostgresReadAndPreservesNullSlices(t *tes
 			WillReturnRows(sqlmock.NewRows([]string{"id"}))
 
 		_, err = svc.GetByID(context.Background(), 405)
-		require.ErrorIs(t, err, identity.ErrUserNotFound)
+		require.ErrorIs(t, err, billing.ErrUserNotFound)
 
 		// Existing user + user_avatars permission failure on combined SQL falls back
 		// to Ent user read followed by GetUserAvatar so "get user avatar:" is preserved.
@@ -640,7 +641,7 @@ func TestUserServiceGetByIDConsolidatesPostgresReadAndPreservesNullSlices(t *tes
 			WillReturnRows(sqlmock.NewRows([]string{"id"}))
 
 		_, err = repo.GetByID(mixins.SkipSoftDelete(context.Background()), 99)
-		require.ErrorIs(t, err, identity.ErrUserNotFound)
+		require.ErrorIs(t, err, billing.ErrUserNotFound)
 
 		mock.ExpectBegin()
 		tx, err := repo.client.Tx(context.Background())
@@ -649,14 +650,14 @@ func TestUserServiceGetByIDConsolidatesPostgresReadAndPreservesNullSlices(t *tes
 			WithArgs(int64(99)).
 			WillReturnRows(sqlmock.NewRows([]string{"id"}))
 		_, err = repo.GetByID(dbent.NewTxContext(context.Background(), tx), 99)
-		require.ErrorIs(t, err, identity.ErrUserNotFound)
+		require.ErrorIs(t, err, billing.ErrUserNotFound)
 
 		txBoundRepo := NewUserStoreWithSQL(tx.Client(), tx)
 		mock.ExpectQuery(`SELECT .* FROM "users" WHERE "users"\."id" = \$1 AND "users"\."deleted_at" IS NULL`).
 			WithArgs(int64(99)).
 			WillReturnRows(sqlmock.NewRows([]string{"id"}))
 		_, err = txBoundRepo.GetByID(context.Background(), 99)
-		require.ErrorIs(t, err, identity.ErrUserNotFound)
+		require.ErrorIs(t, err, billing.ErrUserNotFound)
 
 		// NewUserStore(tx.Client(), nil) and typed-nil SQLExecutor inputs must keep
 		// r.sql nil so UserService.GetByID hydrates an existing user's avatar via the
@@ -708,7 +709,7 @@ func TestUserServiceGetByIDConsolidatesPostgresReadAndPreservesNullSlices(t *tes
 		require.NotPanics(t, func() {
 			_, err = rawTxRepo.GetByID(context.Background(), 100)
 		})
-		require.ErrorIs(t, err, identity.ErrUserNotFound)
+		require.ErrorIs(t, err, billing.ErrUserNotFound)
 
 		rawTxSvc := identity.NewUserService(rawTxRepo, nil, nil, nil, nil)
 		mock.ExpectQuery(`SELECT .* FROM "users" WHERE "users"\."id" = \$1 AND "users"\."deleted_at" IS NULL`).
@@ -811,7 +812,7 @@ func TestUserServiceGetByIDConsolidatesPostgresReadAndPreservesNullSlices(t *tes
 		require.Equal(t, "committed@example.com", outsideCommitted.Username)
 		require.Equal(t, "https://cdn.example.com/v1.png", outsideCommitted.AvatarURL)
 		_, err = poolSvc.GetByID(ctx, uncommittedEntity.ID)
-		require.ErrorIs(t, err, identity.ErrUserNotFound)
+		require.ErrorIs(t, err, billing.ErrUserNotFound)
 
 		// Transaction-bound service created via NewUserStore(tx.Client(), nil) reads
 		// both uncommitted user mutations and uncommitted avatar rows without panicking.
@@ -831,7 +832,7 @@ func TestUserServiceGetByIDConsolidatesPostgresReadAndPreservesNullSlices(t *tes
 		require.Equal(t, "committed@example.com", afterRollback.Username)
 		require.Equal(t, "https://cdn.example.com/v1.png", afterRollback.AvatarURL)
 		_, err = poolSvc.GetByID(ctx, uncommittedEntity.ID)
-		require.ErrorIs(t, err, identity.ErrUserNotFound)
+		require.ErrorIs(t, err, billing.ErrUserNotFound)
 	})
 }
 

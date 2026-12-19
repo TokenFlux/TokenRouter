@@ -10,6 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/TokenFlux/TokenRouter/internal/identity"
+	"github.com/TokenFlux/TokenRouter/internal/identity/authconfig"
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/oauthpkce"
 	response "github.com/TokenFlux/TokenRouter/internal/server/httpx"
@@ -44,12 +45,6 @@ const (
 	WechatOAuthModeCookieName     = "wechat_oauth_mode"         // selected WeChat channel mode
 	WechatOAuthBindUserCookieName = "wechat_oauth_bind_user"    // signed target account cookie
 	WechatOAuthDefaultRedirectTo  = "/dashboard"                // default local login destination
-	WechatOAuthDefaultFrontendCB  = "/auth/wechat/callback"     // default WeChat browser callback
-	WechatOAuthProviderKey        = "wechat-main"               // canonical WeChat identity namespace
-
-	WechatOAuthIntentLogin      = "login"                        // external account login intent
-	WechatOAuthIntentBind       = "bind_current_user"            // authenticated account binding intent
-	WechatOAuthIntentAdoptEmail = "adopt_existing_user_by_email" // existing-email account adoption intent
 )
 
 // WeChatHTTPOptions supplies mode configuration and the frontend callback
@@ -84,7 +79,7 @@ func (h *WeChatHandler) FrontendCallback(ctx context.Context) string {
 	if h.wechatOptions.FrontendCallback != nil {
 		return h.wechatOptions.FrontendCallback(ctx)
 	}
-	return WechatOAuthDefaultFrontendCB
+	return authconfig.DefaultWeChatConnectFrontendRedirect
 }
 
 // GetConfig validates and loads the selected open or mp mode, rejecting a
@@ -119,7 +114,7 @@ func (h *WeChatHandler) GetConfig(ctx context.Context, raw string, c *gin.Contex
 		strings.TrimSpace(cfg.RedirectURI),
 		ResolveWeChatOAuthAbsoluteURL(c, "/api/v1/auth/oauth/wechat/callback"),
 	)
-	cfg.FrontendCallback = identity.OAuthFirstNonEmpty(strings.TrimSpace(cfg.FrontendCallback), WechatOAuthDefaultFrontendCB)
+	cfg.FrontendCallback = identity.OAuthFirstNonEmpty(strings.TrimSpace(cfg.FrontendCallback), authconfig.DefaultWeChatConnectFrontendRedirect)
 	if mode == "mp" {
 		cfg.AuthorizeURL = "https://open.weixin.qq.com/connect/oauth2/authorize"
 	} else {
@@ -162,14 +157,14 @@ func (h *WeChatHandler) WeChatOAuthStart(c *gin.Context) {
 		redirectTo = WechatOAuthDefaultRedirectTo
 	}
 
-	browserSessionKey, err := GenerateOAuthPendingBrowserSession()
+	browserSessionKey, err := oauthpkce.Verifier()
 	if err != nil {
 		response.ErrorFrom(c, infraerrors.InternalServer("OAUTH_BROWSER_SESSION_GEN_FAILED", "failed to generate oauth browser session").WithCause(err))
 		return
 	}
 
 	intent := NormalizeWeChatOAuthIntent(c.Query("intent"))
-	secureCookie := IsRequestHTTPS(c)
+	secureCookie := response.IsRequestHTTPS(c)
 	// Retain WeChat mode and intent beside fresh browser proof before target and
 	// URL preparation. Later failure leaves these emitted headers after the
 	// earlier pending token cookie has been expired.
@@ -180,7 +175,7 @@ func (h *WeChatHandler) WeChatOAuthStart(c *gin.Context) {
 	CaptureOAuthPromoCode(c, secureCookie)
 	SetOAuthPendingBrowserCookie(c, browserSessionKey, secureCookie)
 	ClearOAuthPendingSessionCookie(c, secureCookie)
-	if intent == OauthIntentBindCurrentUser {
+	if intent == identity.OAuthIntentBindCurrentUser {
 		bindCookieValue, err := h.binding.BuildOAuthBindUserCookieFromContext(c)
 		if err != nil {
 			response.ErrorFrom(c, err)
@@ -227,7 +222,7 @@ func (h *WeChatHandler) WeChatOAuthCallback(c *gin.Context) {
 		return
 	}
 
-	secureCookie := IsRequestHTTPS(c)
+	secureCookie := response.IsRequestHTTPS(c)
 	// After code/state presence is established, expire WeChat state, return,
 	// mode, intent, target, and promotion cookies on later exits. Shared pending
 	// browser proof remains for the selected continuation.
@@ -319,12 +314,12 @@ func (h *WeChatHandler) WeChatOAuthCallback(c *gin.Context) {
 	}
 	identityRef := identity.PendingAuthIdentityKey{
 		ProviderType:    "wechat",
-		ProviderKey:     WechatOAuthProviderKey,
+		ProviderKey:     identity.WeChatOAuthProviderKey,
 		ProviderSubject: providerSubject,
 	}
 
 	normalizedIntent := NormalizeWeChatOAuthIntent(intent)
-	if normalizedIntent == WechatOAuthIntentBind {
+	if normalizedIntent == identity.OAuthIntentBindCurrentUser {
 		if err := h.CreateWeChatBindSession(c, cfg, providerSubject, openid, redirectTo, browserSessionKey, upstreamClaims); err != nil {
 			switch response.ErrorCode(err) {
 			case http.StatusConflict:
@@ -434,7 +429,7 @@ func (h *WeChatHandler) CreateWeChatBindSession(
 	}
 	return h.CreateWeChatSession(
 		c,
-		WechatOAuthIntentBind,
+		identity.OAuthIntentBindCurrentUser,
 		providerSubject,
 		currentUser.Email,
 		redirectTo,
@@ -480,13 +475,13 @@ func IsWeChatBrowserRequest(c *gin.Context) bool {
 func NormalizeWeChatOAuthIntent(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "", "login":
-		return WechatOAuthIntentLogin
+		return identity.OAuthIntentLogin
 	case "bind", "bind_current_user":
-		return WechatOAuthIntentBind
+		return identity.OAuthIntentBindCurrentUser
 	case "adopt", "adopt_existing_user_by_email":
-		return WechatOAuthIntentAdoptEmail
+		return identity.OAuthIntentAdoptExistingEmail
 	default:
-		return WechatOAuthIntentLogin
+		return identity.OAuthIntentLogin
 	}
 }
 

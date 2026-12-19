@@ -48,16 +48,13 @@ type limitedReadCloser struct {
 	maxBytes int64
 }
 
-// GoogleIDTokenClaims aliases the identity fields extracted from a verified Google credential.
-type GoogleIDTokenClaims = identity.GoogleIDTokenClaims
-
 // GoogleAPIIDTokenVerifier validates signed credentials through Google's ID-token library.
 type GoogleAPIIDTokenVerifier struct{}
 
 // Verify checks the signed credential with Google's validator using the supplied
 // audience, then applies local payload requirements with the current time. Library
 // or claim-validation errors stop before identity claims are returned.
-func (GoogleAPIIDTokenVerifier) Verify(ctx context.Context, credential string, audience string) (*GoogleIDTokenClaims, error) {
+func (GoogleAPIIDTokenVerifier) Verify(ctx context.Context, credential string, audience string) (*identity.GoogleIDTokenClaims, error) {
 	validator, err := getGoogleIDTokenValidator()
 	if err != nil {
 		return nil, err
@@ -138,7 +135,7 @@ func (r *limitedReadCloser) Close() error {
 // perform signature verification first; this helper checks issuer, trimmed
 // audience, expiry strictly after now, boolean true email verification, subject,
 // and email. Optional non-string profile claims become empty text.
-func ValidateGoogleIDTokenPayload(payload *idtoken.Payload, audience string, now time.Time) (*GoogleIDTokenClaims, error) {
+func ValidateGoogleIDTokenPayload(payload *idtoken.Payload, audience string, now time.Time) (*identity.GoogleIDTokenClaims, error) {
 	if payload == nil {
 		return nil, errors.New("google id token payload is missing")
 	}
@@ -157,7 +154,7 @@ func ValidateGoogleIDTokenPayload(payload *idtoken.Payload, audience string, now
 	if !ok || !verified {
 		return nil, errors.New("google verified email is missing")
 	}
-	claims := &GoogleIDTokenClaims{
+	claims := &identity.GoogleIDTokenClaims{
 		Subject:       strings.TrimSpace(payload.Subject),
 		Email:         strings.TrimSpace(GoogleIDTokenStringClaim(payload.Claims, "email")),
 		EmailVerified: true,

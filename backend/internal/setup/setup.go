@@ -121,24 +121,11 @@ func setupDefaultAdminConcurrency() int {
 	return defaultUserConcurrency
 }
 
-// GetDataDir returns the shared configuration data-directory selection.
-// DATA_DIR takes precedence; otherwise a writable container directory is selected
-// before the current directory. Configuration file selection can independently
-// use CONFIG_FILE or a discovered system location.
-func GetDataDir() string { return config.DataDir() }
-
-// GetConfigFilePath returns the shared destination for newly installed configuration.
-// An explicit CONFIG_FILE path wins even when absent. Otherwise the file lives
-// in the selected data directory, alongside the independent installation marker.
-func GetConfigFilePath() string {
-	return config.DefaultConfigFilePath()
-}
-
 // GetInstallLockPath returns the marker filename under the directory selected
-// by GetDataDir. Directory selection can perform its /app/data write probe, and
+// by config.DataDir. Directory selection can perform its /app/data write probe, and
 // the marker independently records completion of setup.
 func GetInstallLockPath() string {
-	return GetDataDir() + "/" + InstallLockFile
+	return config.DataDir() + "/" + InstallLockFile
 }
 
 // parseBoolEnv reports whether trimmed, case-insensitive text for key selects
@@ -422,7 +409,7 @@ func writeConfigFile(cfg *SetupConfig) error {
 	if err := encoder.Close(); err != nil {
 		return err
 	}
-	return config.WriteConfigFile(GetConfigFilePath(), data.Bytes())
+	return config.WriteConfigFile(config.DefaultConfigFilePath(), data.Bytes())
 }
 
 // escapeSetupLiterals preserves reference-looking installer input as literal text.
@@ -512,7 +499,7 @@ func getEnvIntOrDefault(key string, defaultValue int) int {
 // creation skip reasons determine the operator log messages.
 func AutoSetupFromEnv() error {
 	logging.LegacyPrintf("setup", "%s", "Auto setup enabled, configuring from environment variables...")
-	logging.LegacyPrintf("setup", "Data directory: %s", GetDataDir())
+	logging.LegacyPrintf("setup", "Data directory: %s", config.DataDir())
 
 	tz := getEnvOrDefault("TZ", "Asia/Shanghai")
 

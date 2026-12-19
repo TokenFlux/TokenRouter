@@ -22,17 +22,6 @@ import (
 // rules, while identity candidate construction stays with the injected model
 // resolver.
 
-// Pricing source labels distinguish a resolved catalog base from unavailable
-// model amounts so display and calculation can retain missing-price state.
-const (
-	PricingSourceCatalog  = purepricing.PricingSourceCatalog  // catalog base pricing is available
-	PricingSourceUnpriced = purepricing.PricingSourceUnpriced // usable base pricing is absent
-)
-
-// ResolvedPricing aliases the selected price card and catalog base calculation
-// data.
-type ResolvedPricing = purepricing.ResolvedPricing
-
 // PricingInput identifies the full billing model and optional shared
 // configuration group.
 type PricingInput struct {
@@ -47,7 +36,7 @@ type ConfigPrices interface {
 	// GetEffectiveConfigModelPricing returns the selected configured card or nil
 	// when no usable configuration matches. The source owns exact/wildcard
 	// selection and returned-card ownership for this group and model.
-	GetEffectiveConfigModelPricing(context.Context, int64, string) *ModelPricingEntry
+	GetEffectiveConfigModelPricing(context.Context, int64, string) *purepricing.ModelPricingEntry
 }
 
 // groupPricingSnapshotSource optionally binds effective billing settings and
@@ -60,7 +49,7 @@ type groupPricingSnapshotSource interface {
 	// ResolveGroupModelPricingSnapshot resolves the lookup identity, cloned price
 	// card, and updated BillingSettings (when snapshotID differs from knownID)
 	// from a single published configuration snapshot.
-	ResolveGroupModelPricingSnapshot(context.Context, int64, string, uint64) (string, *ModelPricingEntry, purepricing.BillingSettings, uint64, bool)
+	ResolveGroupModelPricingSnapshot(context.Context, int64, string, uint64) (string, *purepricing.ModelPricingEntry, purepricing.BillingSettings, uint64, bool)
 }
 
 // ModelIdentity carries ordered lookup candidates representing the same full
@@ -124,7 +113,7 @@ func NewPriceResolver(pricingConfigs ConfigPrices, calculator *Calculator, looku
 // resolver combines these inputs and retains an unavailable base as unpriced
 // data.
 // @project-doc docs/domains/routing_and_billing.md#group_model_pricing
-func (r *PriceResolver) Resolve(ctx context.Context, input PricingInput) *ResolvedPricing {
+func (r *PriceResolver) Resolve(ctx context.Context, input PricingInput) *purepricing.ResolvedPricing {
 	if r != nil && input.GroupID != nil {
 		if source, ok := r.pricingConfigs.(groupPricingSnapshotSource); ok {
 			lookupModel, configPricing, settings, _, _ := source.ResolveGroupModelPricingSnapshot(ctx, *input.GroupID, input.Model, 0)
@@ -141,15 +130,15 @@ func (r *PriceResolver) ResolveWithBillingSettings(
 	ctx context.Context,
 	input PricingInput,
 	settings purepricing.BillingSettings,
-) *ResolvedPricing {
-	var configPricing *ModelPricingEntry
+) *purepricing.ResolvedPricing {
+	var configPricing *purepricing.ModelPricingEntry
 	lookupModel := input.Model
 	if input.GroupID != nil && r.pricingConfigs != nil {
 		if source, ok := r.pricingConfigs.(interface {
 			// ResolveModelPricing selects a reference target and card from one profile.
 			// It retains the input model when no reference applies and returns an
 			// empty model for an invalid reference chain.
-			ResolveModelPricing(context.Context, int64, string) (string, *ModelPricingEntry)
+			ResolveModelPricing(context.Context, int64, string) (string, *purepricing.ModelPricingEntry)
 		}); ok {
 			lookupModel, configPricing = source.ResolveModelPricing(ctx, *input.GroupID, input.Model)
 		} else {
@@ -163,11 +152,11 @@ func (r *PriceResolver) ResolveWithBillingSettings(
 // effective billing settings with any required catalog base pricing.
 func (r *PriceResolver) resolveFromSelectedCard(
 	requestedModel, lookupModel string,
-	configPricing *ModelPricingEntry,
+	configPricing *purepricing.ModelPricingEntry,
 	settings purepricing.BillingSettings,
-) *ResolvedPricing {
-	var base *ModelPricing
-	source := PricingSourceUnpriced
+) *purepricing.ResolvedPricing {
+	var base *purepricing.ModelPricing
+	source := purepricing.PricingSourceUnpriced
 	if purepricing.PriceCardNeedsBase(configPricing) {
 		base, source = r.ResolveBasePricing(lookupModel)
 	}
@@ -183,16 +172,16 @@ func (r *PriceResolver) resolveFromSelectedCard(
 // model. Calculator errors are observed and converted to nil with
 // PricingSourceUnpriced, while successful lookup returns PricingSourceCatalog
 // for the pure card resolver.
-func (r *PriceResolver) ResolveBasePricing(model string) (*ModelPricing, string) {
+func (r *PriceResolver) ResolveBasePricing(model string) (*purepricing.ModelPricing, string) {
 	pricing, err := r.calculator.GetModelPricing(model)
 	if err != nil {
 		// A failed base lookup leaves the model unpriced for subsequent card
 		// resolution; report its diagnostic while retaining the request's configured
 		// selection.
 		r.observe(model, err)
-		return nil, PricingSourceUnpriced
+		return nil, purepricing.PricingSourceUnpriced
 	}
-	return pricing, PricingSourceCatalog
+	return pricing, purepricing.PricingSourceCatalog
 }
 
 // LookupConfigPricingNormalized queries requested-name configuration before
@@ -200,11 +189,11 @@ func (r *PriceResolver) ResolveBasePricing(model string) (*ModelPricing, string)
 // yields nil; lookup matching is owned by GetEffectiveConfigModelPricing, so a
 // manual full-name card can price an uncataloged model.
 // @project-doc docs/interfaces/model_catalog_and_marketplace.md#model_catalog_metadata_lookup
-func (r *PriceResolver) LookupConfigPricingNormalized(ctx context.Context, groupID int64, model string) *ModelPricingEntry {
+func (r *PriceResolver) LookupConfigPricingNormalized(ctx context.Context, groupID int64, model string) *purepricing.ModelPricingEntry {
 	if r == nil || r.pricingConfigs == nil {
 		return nil
 	}
-	return LookupPricingForModel(model, func(candidate string) *ModelPricingEntry {
+	return LookupPricingForModel(model, func(candidate string) *purepricing.ModelPricingEntry {
 		return r.pricingConfigs.GetEffectiveConfigModelPricing(ctx, groupID, candidate)
 	}, r.lookup)
 }
@@ -218,7 +207,7 @@ func (r *PriceResolver) LookupConfigPricingNormalized(ctx context.Context, group
 // the requested model. Candidates equal to its trimmed spelling ignoring case
 // are skipped after the original lookup, so the requested-name result retains
 // precedence over protocol-resource alternatives for that same identity.
-func LookupPricingForModel(model string, lookup func(string) *ModelPricingEntry, identities ModelCandidates) *ModelPricingEntry {
+func LookupPricingForModel(model string, lookup func(string) *purepricing.ModelPricingEntry, identities ModelCandidates) *purepricing.ModelPricingEntry {
 	if pricing := lookup(model); pricing != nil {
 		return pricing
 	}

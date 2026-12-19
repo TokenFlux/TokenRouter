@@ -7,9 +7,9 @@ import (
 
 	dbent "github.com/TokenFlux/TokenRouter/ent"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/identity/contact"
 	postgresinfra "github.com/TokenFlux/TokenRouter/internal/infra/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
-	"github.com/TokenFlux/TokenRouter/internal/pkg/pagination"
 )
 
 // entity_helpers.go selects billing persistence clients, translates database
@@ -128,19 +128,7 @@ func userSummaryFromEntity(u *dbent.User) *billing.UserSummary {
 		DeletedAt:                  u.DeletedAt, RPMLimit: u.RpmLimit,
 	}
 	if u.BalanceNotifyExtraEmails != "" && u.BalanceNotifyExtraEmails != "[]" {
-		out.BalanceNotifyExtraEmails = billing.ParseNotifyEmails(u.BalanceNotifyExtraEmails)
+		out.BalanceNotifyExtraEmails = contact.ParseNotifyEmails(u.BalanceNotifyExtraEmails)
 	}
 	return out
-}
-
-// paginationResultFromTotal delegates page metadata construction using the
-// supplied count and parameters.
-func paginationResultFromTotal(total int64, params pagination.PaginationParams) *pagination.PaginationResult {
-	return pagination.ResultFromTotal(total, params)
-}
-
-// isUniqueConstraintViolation delegates recognition of PostgreSQL uniqueness
-// failures for billing error mapping.
-func isUniqueConstraintViolation(err error) bool {
-	return postgresinfra.IsUniqueConstraintViolation(err)
 }

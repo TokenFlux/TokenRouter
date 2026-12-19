@@ -2,6 +2,8 @@ package httpapi
 
 import (
 	"github.com/gin-gonic/gin"
+
+	"github.com/TokenFlux/TokenRouter/internal/server/httpx"
 )
 
 // logout_cookies.go expires pending-login, current-user binding, and provider
@@ -14,7 +16,7 @@ import (
 // IsRequestHTTPS; provider helpers determine each cookie path and emit
 // deletion headers.
 func ClearOAuthLoginCookies(c *gin.Context) {
-	secureCookie := IsRequestHTTPS(c)
+	secureCookie := httpx.IsRequestHTTPS(c)
 
 	ClearOAuthPendingSessionCookie(c, secureCookie)
 	ClearOAuthPendingBrowserCookie(c, secureCookie)

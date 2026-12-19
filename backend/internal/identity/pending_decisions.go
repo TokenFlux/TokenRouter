@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 )
 
@@ -54,7 +55,7 @@ func (f *PendingFlow) EmailShouldCreatePendingRegistration(ctx context.Context, 
 		return false, nil
 	}
 	if _, err := f.Database.FindUserByNormalizedEmail(ctx, email); err != nil {
-		if errors.Is(err, ErrUserNotFound) {
+		if errors.Is(err, billing.ErrUserNotFound) {
 			return true, nil
 		}
 		return false, err

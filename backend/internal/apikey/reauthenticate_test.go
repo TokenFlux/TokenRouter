@@ -62,7 +62,7 @@ func TestReauthenticate(t *testing.T) {
 			switch name {
 			case "deleted":
 				repo.key = nil
-				repo.err = ErrAPIKeyNotFound
+				repo.err = billing.ErrAPIKeyNotFound
 			case "lookup_error":
 				repo.err = errors.New("database unavailable")
 			case "replacement_key":
@@ -119,7 +119,7 @@ func (c staleReauthenticationCache) GetAuthCache(context.Context, string) (*APIK
 func TestReauthenticateBypassesPositiveCache(t *testing.T) {
 	ctx := context.Background()
 	previous := &APIKey{ID: 1, UserID: 2, Key: "sk-cached", Status: "active", User: &identity.User{ID: 2, Status: "active"}}
-	repo := &reauthenticationKeys{err: ErrAPIKeyNotFound}
+	repo := &reauthenticationKeys{err: billing.ErrAPIKeyNotFound}
 	service := &APIKeyService{apiKeyRepo: repo, authCfg: KeyNewAPIKeyAuthCacheConfig(&Options{APIKeyAuth: APIKeyAuthCacheConfig{L2TTLSeconds: 60}})}
 	service.cache = staleReauthenticationCache{entry: &APIKeyAuthCacheEntry{Snapshot: service.KeySnapshotFromAPIKey(ctx, previous)}}
 	cached, err := service.GetByKey(ctx, previous.Key)
@@ -127,6 +127,6 @@ func TestReauthenticateBypassesPositiveCache(t *testing.T) {
 	require.Equal(t, previous.ID, cached.ID)
 	require.Zero(t, repo.reads)
 	_, err = service.Reauthenticate(ctx, previous, AuthenticationInput{})
-	require.ErrorIs(t, err, ErrAPIKeyNotFound)
+	require.ErrorIs(t, err, billing.ErrAPIKeyNotFound)
 	require.Equal(t, 1, repo.reads)
 }

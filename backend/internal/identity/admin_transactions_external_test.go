@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	identitypostgres "github.com/TokenFlux/TokenRouter/internal/identity/postgres"
 )
@@ -96,11 +97,11 @@ func (s *deleteUserKeysStub) DeleteWithAudit(_ context.Context, id int64) error 
 // to return ErrUserNotFound. It requires that error and verifies no account
 // deletion call was attempted.
 func TestAdminService_DeleteUser_NotFound(t *testing.T) {
-	repo := &userRepoStub{getErr: identity.ErrUserNotFound}
+	repo := &userRepoStub{getErr: billing.ErrUserNotFound}
 	svc := newDeleteUserAdminForTest(repo, nil, nil)
 
 	err := svc.DeleteUser(context.Background(), 404)
-	require.ErrorIs(t, err, identity.ErrUserNotFound)
+	require.ErrorIs(t, err, billing.ErrUserNotFound)
 	require.Empty(t, repo.deletedIDs)
 }
 

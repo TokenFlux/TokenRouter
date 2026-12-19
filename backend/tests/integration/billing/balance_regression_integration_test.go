@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/identity/postgres"
 )
@@ -46,8 +47,8 @@ func TestSetBalanceReturnsLockedOldValue(t *testing.T) {
 	// outcome carries the completed balance replacement result from the
 	// competing connection.
 	type outcome struct {
-		change identity.BalanceChange // returned old and new balance values
-		err    error                  // competing setter operation error
+		change billing.BalanceChange // returned old and new balance values
+		err    error                 // competing setter operation error
 	}
 	// Buffer the setter result so it can finish after lock release even
 	// before the test receives the value used by its final balance

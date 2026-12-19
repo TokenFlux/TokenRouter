@@ -274,7 +274,7 @@ type Public struct {
 // CreativePricingSnapshot records selected pricing mode, base unit/estimated
 // hold amount, source multipliers, and estimated user cost at task creation.
 type CreativePricingSnapshot struct {
-	ImageUsage                 *billing.ImageUsage // Frozen quality and source prices.
+	ImageUsage                 *pricing.ImageUsage // Frozen quality and source prices.
 	PricingMode                string              // image, per_request, or token
 	BillingModel               string              // resolved pricing model identity
 	BaseUnitPrice              float64             // USD per image/request, or estimated token base USD
@@ -693,7 +693,7 @@ func (s *Public) ResolveCreativePricing(ctx context.Context, userID int64, valid
 	mode := NormalizeCreativePricingMode(quote.Mode)
 	baseUnitPrice := 0.0
 	estimatedCost := 0.0
-	var image *billing.ImageUsage
+	var image *pricing.ImageUsage
 
 	switch mode {
 	case CreativePricingModeToken:

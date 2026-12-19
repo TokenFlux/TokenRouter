@@ -7,6 +7,15 @@ package contract
 // observed usage, and the renderer displays remaining quota and either a
 // currency or percentage threshold.
 
+// Canonical provider quota dimension labels shared by provider quota tracking
+// and notification alert rendering.
+const (
+	QuotaDimDaily   = "daily"   // daily quota window
+	QuotaDimWeekly  = "weekly"  // weekly quota window
+	QuotaDimMonthly = "monthly" // monthly quota window
+	QuotaDimTotal   = "total"   // cumulative quota total
+)
+
 // QuotaDimension records the configured dimension and usage observations supplied by quota callers.
 type QuotaDimension struct {
 	Name string // quota dimension name

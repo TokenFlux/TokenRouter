@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"golang.org/x/sync/singleflight"
+
+	settingscore "github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
 // quota_settings_cache.go caches OpenAI quota pause defaults and refreshes
@@ -28,10 +30,6 @@ import (
 // The settings key, cache lifetimes, database budget, and refresh key control
 // how the OpenAI quota cache reads and republishes Ops thresholds.
 const (
-	// SettingKeyOpsAdvancedSettings identifies the shared Ops settings read by
-	// the provider cache.
-	SettingKeyOpsAdvancedSettings = "ops_advanced_settings"
-
 	openAIQuotaAutoPauseSettingsCacheTTL  = 60 * time.Second // ordinary observation lifetime
 	openAIQuotaAutoPauseSettingsErrorTTL  = 5 * time.Second  // storage failure retry delay
 	openAIQuotaAutoPauseSettingsDBTimeout = 5 * time.Second  // detached storage read budget
@@ -156,7 +154,7 @@ func (s *QuotaSettingsCache) refreshOpenAIQuotaAutoPauseSettings(ctx context.Con
 
 	settings := QuotaAutoPauseSettings{}
 	ttl := openAIQuotaAutoPauseSettingsCacheTTL
-	raw, err := s.settingRepo.GetValue(dbCtx, SettingKeyOpsAdvancedSettings)
+	raw, err := s.settingRepo.GetValue(dbCtx, settingscore.SettingKeyOpsAdvancedSettings)
 	if err == nil {
 		settings = s.decode(raw)
 	} else if !errors.Is(err, s.notFound) {

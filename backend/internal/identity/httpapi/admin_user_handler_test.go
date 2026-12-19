@@ -802,7 +802,7 @@ func (s *adminUserFixture) BindUserAuthIdentity(ctx context.Context, userID int6
 // route smoke tests.
 func newAdminUserFixture() *adminUserFixture {
 	now := time.Now().UTC()
-	return &adminUserFixture{users: []identity.User{{ID: 1, Email: "user@example.com", Role: identity.RoleUser, Status: identity.StatusActive, CreatedAt: now, UpdatedAt: now}}, apiKeys: []apikey.APIKey{{ID: 10, UserID: 1, Key: "sk-test", Name: "test", Status: apikey.StatusActive, CreatedAt: now, UpdatedAt: now}}}
+	return &adminUserFixture{users: []identity.User{{ID: 1, Email: "user@example.com", Role: identity.RoleUser, Status: identity.StatusActive, CreatedAt: now, UpdatedAt: now}}, apiKeys: []apikey.APIKey{{ID: 10, UserID: 1, Key: "sk-test", Name: "test", Status: apikey.StatusAPIKeyActive, CreatedAt: now, UpdatedAt: now}}}
 }
 
 // setupAdminRouter installs local administrator account routes with controlled
@@ -820,7 +820,7 @@ func setupAdminRouter() (*gin.Engine, *adminUserFixture) {
 		}
 		out := make([]keydto.APIKey[routingdto.Group], 0, len(keys))
 		for i := range keys {
-			out = append(out, *keydto.APIKeyFromKey(apikey.CopyAPIKey(&keys[i]), func(g *routing.Group) *routingdto.Group { return routingdto.GroupFromRouting(apikey.RoutingGroup(g)) }))
+			out = append(out, *keydto.APIKeyFromKey(apikey.CopyAPIKey(&keys[i]), func(g *routing.Group) *routingdto.Group { return routingdto.GroupFromRouting(routing.CloneGroup(g)) }))
 		}
 		return out, total, nil
 	}
@@ -952,7 +952,7 @@ func pointerTo(value int) *int {
 // include-deleted switch fixture. Ordinary detail calls therefore receive
 // missing-account behavior independently of any stored deleted-row state.
 func (s *getByIDAdminStub) GetUser(_ context.Context, _ int64) (*identity.User, error) {
-	return nil, identity.ErrUserNotFound
+	return nil, billing.ErrUserNotFound
 }
 
 // GetUserIncludeDeleted returns a prepared account with the requested ID and

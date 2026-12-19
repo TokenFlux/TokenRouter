@@ -12,6 +12,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -137,7 +138,7 @@ func SupportsFastMode(ctx context.Context, resolver *billing.PriceResolver, mode
 // resolveFastModePricing reads the effective price for the admitted group and
 // ingress model. An absent context, group ID, or price resolver leaves pricing
 // unavailable for forced acceleration.
-func resolveFastModePricing(ctx context.Context, resolver *billing.PriceResolver, model string) *billing.ResolvedPricing {
+func resolveFastModePricing(ctx context.Context, resolver *billing.PriceResolver, model string) *pricing.ResolvedPricing {
 	if ctx == nil || resolver == nil {
 		return nil
 	}

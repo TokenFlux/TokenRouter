@@ -11,7 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 
-	"github.com/TokenFlux/TokenRouter/internal/apikey"
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/pagination"
@@ -138,7 +138,7 @@ func (s *dailyUsageRepoStub) GetUsageTrendWithFilters(
 func (s *dailyUsageAPIKeyRepoStub) GetByID(ctx context.Context, id int64) (*ports.KeyReference, error) {
 	key, ok := s.keys[id]
 	if !ok {
-		return nil, apikey.ErrAPIKeyNotFound
+		return nil, billing.ErrAPIKeyNotFound
 	}
 	clone := *key
 	return &clone, nil

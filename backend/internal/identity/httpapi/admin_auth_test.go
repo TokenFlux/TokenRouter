@@ -54,7 +54,7 @@ func TestAdminAuthJWTValidatesTokenVersion(t *testing.T) {
 	userRepo := &stubUserRepo{
 		getByID: func(ctx context.Context, id int64) (*identity.User, error) {
 			if id != admin.ID {
-				return nil, identity.ErrUserNotFound
+				return nil, billing.ErrUserNotFound
 			}
 			clone := *admin
 			return &clone, nil
@@ -295,14 +295,14 @@ func (s *stubUserRepo) DeductBalance(ctx context.Context, id int64, amount float
 // AdjustBalance panics when authentication reaches this unsupported repository
 // operation in the fixture. The tests configure current-user ID lookup and
 // absent avatar data, so this call exposes an unexpected dependency.
-func (s *stubUserRepo) AdjustBalance(ctx context.Context, id int64, delta float64) (identity.BalanceChange, error) {
+func (s *stubUserRepo) AdjustBalance(ctx context.Context, id int64, delta float64) (billing.BalanceChange, error) {
 	panic("unexpected AdjustBalance call")
 }
 
 // SetBalance panics when authentication reaches this unsupported repository
 // operation in the fixture. The tests configure current-user ID lookup and
 // absent avatar data, so this call exposes an unexpected dependency.
-func (s *stubUserRepo) SetBalance(ctx context.Context, id int64, value float64) (identity.BalanceChange, error) {
+func (s *stubUserRepo) SetBalance(ctx context.Context, id int64, value float64) (billing.BalanceChange, error) {
 	panic("unexpected SetBalance call")
 }
 

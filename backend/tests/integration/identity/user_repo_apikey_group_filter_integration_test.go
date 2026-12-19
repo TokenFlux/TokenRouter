@@ -200,7 +200,7 @@ func (s *UserRepoAPIKeyGroupFilterSuite) TestAPIKeyGroupAndStatusFilter() {
 	// This user matches the group but is excluded by the active-status filter.
 	disabled := s.mustCreateUser("disabled-hit@test.com")
 	s.mustCreateAPIKey(disabled.ID, "sk-disabled", "K2", &g.ID)
-	_, err := s.client.User.UpdateOneID(disabled.ID).SetStatus(billing.StatusDisabled).Save(s.ctx)
+	_, err := s.client.User.UpdateOneID(disabled.ID).SetStatus(identity.StatusDisabled).Save(s.ctx)
 	s.Require().NoError(err, "disable user")
 
 	// This active user is excluded by the group filter.

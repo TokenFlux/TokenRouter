@@ -29,9 +29,10 @@ import (
 // These role and status labels drive account predicates and authorization
 // callers; active status and administrator role are checked independently.
 const (
-	RoleAdmin    = "admin"  // global administration role
-	RoleUser     = "user"   // ordinary account role
-	StatusActive = "active" // enabled account status
+	RoleAdmin      = "admin"    // global administration role
+	RoleUser       = "user"     // ordinary account role
+	StatusActive   = "active"   // enabled account status
+	StatusDisabled = "disabled" // disabled account status
 
 	// Account Key count defaults retain a finite allowance, while the maximum
 	// matches the supported database integer range validated by user operations.
@@ -45,10 +46,6 @@ const (
 	WeChatConnectSyntheticEmailDomain   = "@wechat-connect.invalid"
 	DingTalkConnectSyntheticEmailDomain = "@dingtalk-connect.invalid"
 )
-
-// ErrUserNotFound identifies a missing current account for identity and billing
-// lookups.
-var ErrUserNotFound = billing.ErrUserNotFound
 
 // User holds stored account state and loader-specific authentication or profile
 // observations. Collections and pointers can be shared by shallow copies; each
@@ -136,8 +133,8 @@ type User struct {
 	// participates in billing's threshold selection, where a nonpositive selected
 	// amount disables alerting.
 	BalanceNotifyThreshold   *float64
-	BalanceNotifyExtraEmails []NotifyEmailEntry // saved additional notification recipients
-	TotalRecharged           float64            // cumulative recharge amount in USD
+	BalanceNotifyExtraEmails []contact.Entry // saved additional notification recipients
+	TotalRecharged           float64         // cumulative recharge amount in USD
 
 	// RPMLimit is the per-user requests-per-minute limit; zero means unlimited. It
 	// applies when the group has no rpm_limit and the user/group pair has no
@@ -154,10 +151,6 @@ type User struct {
 	// on each request.
 	UserGroupRPMOverride *int
 }
-
-// NotifyEmailEntry is a saved notification recipient with verification and
-// delivery eligibility flags.
-type NotifyEmailEntry = contact.Entry
 
 // Principal describes the verified caller and the credential used by HTTP
 // authorization.
@@ -216,19 +209,6 @@ func (u *User) CheckPassword(password string) bool {
 	// Bcrypt errors include ordinary mismatch and invalid hash format; reduce both
 	// to the rejected password decision expected by authentication callers.
 	return bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(password)) == nil
-}
-
-// ParseNotifyEmails decodes saved notification recipients through the contact
-// parser. Record input retains flags, while legacy strings become enabled,
-// unverified recipients; malformed input returns no usable entries for delivery
-// selection.
-func ParseNotifyEmails(raw string) []NotifyEmailEntry { return contact.ParseNotifyEmails(raw) }
-
-// MarshalNotifyEmails encodes recipient records through the shared contact
-// serializer. Empty input becomes an empty JSON array, preserving the stored
-// list shape; serializer fallback also supplies that shape when encoding fails.
-func MarshalNotifyEmails(entries []NotifyEmailEntry) string {
-	return contact.MarshalNotifyEmails(entries)
 }
 
 // IsReservedEmail reports whether trimmed lowercase text ends in a reserved

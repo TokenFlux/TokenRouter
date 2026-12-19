@@ -21,6 +21,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/payment"
 	paymenttestkit "github.com/TokenFlux/TokenRouter/internal/payment/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
+	"github.com/TokenFlux/TokenRouter/internal/settings"
 	sqlitetest "github.com/TokenFlux/TokenRouter/internal/testutil/sqlite"
 )
 
@@ -1496,7 +1497,7 @@ func TestParsePaymentConfig(t *testing.T) {
 	t.Run("all values populated", func(t *testing.T) {
 		t.Parallel()
 		vals := map[string]string{
-			payment.SettingPaymentEnabled:      "true",
+			settings.SettingKeyPaymentEnabled:  "true",
 			payment.SettingMinRechargeAmount:   "5.00",
 			payment.SettingMaxRechargeAmount:   "1000.00",
 			payment.SettingDailyRechargeLimit:  "5000.00",
@@ -1835,8 +1836,8 @@ func TestUpdatePaymentConfig_OmittedVisibleMethodRoutingIsPreserved(t *testing.T
 			t.Fatalf("visible method setting %q = %q, want preserved value %q", key, repo.values[key], wantVisibleMethods[key])
 		}
 	}
-	if repo.updates[payment.SettingPaymentEnabled] != "true" {
-		t.Fatalf("payment enabled update = %q, want true", repo.updates[payment.SettingPaymentEnabled])
+	if repo.updates[settings.SettingKeyPaymentEnabled] != "true" {
+		t.Fatalf("payment enabled update = %q, want true", repo.updates[settings.SettingKeyPaymentEnabled])
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 
 	identitypg "github.com/TokenFlux/TokenRouter/internal/identity/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/moderation"
+	"github.com/TokenFlux/TokenRouter/internal/moderation/contract"
 	moderationpg "github.com/TokenFlux/TokenRouter/internal/moderation/postgres"
 )
 
@@ -30,7 +31,7 @@ func TestModerationTransaction(t *testing.T) {
 	u, e := f.client.User.Create().SetEmail("test-fixture@example.test").SetPasswordHash("fixture").Save(ctx)
 	require.NoError(t, e)
 	t.Run("ban-and-warning-commit", func(t *testing.T) {
-		w := &moderation.ContentModerationCyberWarning{RequestID: "test-success", UserID: &u.ID, WarningText: "cyber_policy", Media: []moderation.ContentModerationMedia{{Source: "user", MIMEType: "image/png", ByteSize: 5, SnapshotStatus: "ready", Content: []byte("image")}}}
+		w := &moderation.ContentModerationCyberWarning{RequestID: "test-success", UserID: &u.ID, WarningText: "cyber_policy", Media: []contract.ContentModerationMedia{{Source: "user", MIMEType: "image/png", ByteSize: 5, SnapshotStatus: "ready", Content: []byte("image")}}}
 		banned, e := repo.CreateCyberWarningAndApplyUserBan(ctx, w, moderation.ContentModerationCyberWarningPolicy{AutoBanEnabled: true, BanThreshold: 1, WindowHours: 24})
 		require.NoError(t, e)
 		require.True(t, banned)
@@ -50,7 +51,7 @@ func TestModerationTransaction(t *testing.T) {
 		// This exposes whether user status and inserted warning media roll back with that failure.
 		_, e = f.db.ExecContext(ctx, `CREATE FUNCTION test_reject_warning_update() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.request_id='test-rollback' THEN RAISE EXCEPTION 'fixture'; END IF; RETURN NEW; END $$; CREATE TRIGGER test_reject_warning_update BEFORE UPDATE ON content_moderation_cyber_warnings FOR EACH ROW EXECUTE FUNCTION test_reject_warning_update();`)
 		require.NoError(t, e)
-		w := &moderation.ContentModerationCyberWarning{RequestID: "test-rollback", UserID: &u.ID, WarningText: "cyber_policy", Media: []moderation.ContentModerationMedia{{Source: "user", MIMEType: "image/png", ByteSize: 5, SnapshotStatus: "ready", Content: []byte("image")}}}
+		w := &moderation.ContentModerationCyberWarning{RequestID: "test-rollback", UserID: &u.ID, WarningText: "cyber_policy", Media: []contract.ContentModerationMedia{{Source: "user", MIMEType: "image/png", ByteSize: 5, SnapshotStatus: "ready", Content: []byte("image")}}}
 		_, e = repo.CreateCyberWarningAndApplyUserBan(ctx, w, moderation.ContentModerationCyberWarningPolicy{AutoBanEnabled: true, BanThreshold: 1, WindowHours: 24})
 		require.Error(t, e)
 		var status string

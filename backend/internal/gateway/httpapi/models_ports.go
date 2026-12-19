@@ -90,7 +90,7 @@ func (p ModelsPorts) ResolveSelected(ctx context.Context, id *int64, platform st
 // billing-context storage.
 func (p ModelsPorts) PreferredSubscription(c *gin.Context) (*billing.UserSubscription, bool) {
 	value, ok := p.ReadBilling(c)
-	if !ok || value == nil || value.Mode != apikey.APIKeyBillingModeSubscription || value.Subscription == nil {
+	if !ok || value == nil || value.Mode != billing.APIKeyBillingModeSubscription || value.Subscription == nil {
 		return nil, false
 	}
 	return value.Subscription, true

@@ -2,6 +2,8 @@ package identity
 
 import (
 	"context"
+
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 )
 
 // auth_storage.go defines the persistence and grant-participation contract used
@@ -58,7 +60,7 @@ type AuthStorage interface {
 	// for account completion. The production adapter joins an existing transaction
 	// when available; database-free fixtures use the injected redeem repository
 	// and retain its lookup result.
-	AuthLoadOAuthRegistrationInvitation(ctx context.Context, invitationCode string) (*RedeemCode, error)
+	AuthLoadOAuthRegistrationInvitation(ctx context.Context, invitationCode string) (*billing.RedeemCode, error)
 	// AuthRestoreOAuthRegistrationInvitation restores a used invitation owned by
 	// the supplied user. Disabled invitations, blank codes, invalid users, missing
 	// records or mismatching ownership are no-ops; storage failures remain errors

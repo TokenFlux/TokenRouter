@@ -7,9 +7,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/config"
+	"github.com/TokenFlux/TokenRouter/internal/settings"
 	"github.com/TokenFlux/TokenRouter/internal/settings/composite"
 	settingskit "github.com/TokenFlux/TokenRouter/internal/settings/testkit"
-	"github.com/TokenFlux/TokenRouter/internal/usage"
 )
 
 // The user error-request visibility flag needs to enter the composite settings
@@ -31,7 +31,7 @@ func TestAllowUserViewErrorRequests_PersistsToDB(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	val, ok := repo.updates[usage.SettingKeyAllowUserViewErrorRequests]
+	val, ok := repo.updates[settings.SettingKeyAllowUserViewErrorRequests]
 	require.True(t, ok, "updates map 中应包含 SettingKeyAllowUserViewErrorRequests，但未找到（bug：buildSystemSettingsUpdates 漏写）")
 	require.Equal(t, "true", val)
 }

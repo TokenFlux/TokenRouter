@@ -475,7 +475,7 @@ func TestAuthServiceBindEmailIdentity_RejectsNewAliasWhenAnotherUserSharesCurren
 		},
 	}
 	svc, _, client := newAuthServiceForEmailBind(t, map[string]string{
-		identity.SettingKeyUserEmailChangeEnabled: "true",
+		settingscore.SettingKeyUserEmailChangeEnabled: "true",
 	}, cache, nil)
 
 	ctx := context.Background()
@@ -610,7 +610,7 @@ func TestAuthServiceBindEmailIdentity_ReplacesBoundEmailAndSkipsFirstBindDefault
 		identity.SettingKeyAuthSourceDefaultEmailConcurrency:      "4",
 		identity.SettingKeyAuthSourceDefaultEmailSubscriptions:    `[{"plan_id":11}]`,
 		identity.SettingKeyAuthSourceDefaultEmailGrantOnFirstBind: "true",
-		identity.SettingKeyUserEmailChangeEnabled:                 "true",
+		settingscore.SettingKeyUserEmailChangeEnabled:             "true",
 	}, cache, assigner)
 
 	ctx := context.Background()
@@ -687,7 +687,7 @@ func TestAuthServiceBindEmailIdentity_RejectsWrongCurrentPasswordForBoundEmail(t
 		},
 	}
 	svc, _, client := newAuthServiceForEmailBind(t, map[string]string{
-		identity.SettingKeyUserEmailChangeEnabled: "true",
+		settingscore.SettingKeyUserEmailChangeEnabled: "true",
 	}, cache, nil)
 
 	ctx := context.Background()
@@ -1310,7 +1310,7 @@ func (s *emailBindUserRepoStub) GetByID(_ context.Context, id int64) (*identity.
 	defer s.mu.Unlock()
 	user, ok := s.usersByID[id]
 	if !ok {
-		return nil, identity.ErrUserNotFound
+		return nil, billing.ErrUserNotFound
 	}
 	return cloneEmailBindUser(user), nil
 }
@@ -1323,7 +1323,7 @@ func (s *emailBindUserRepoStub) GetByEmail(_ context.Context, email string) (*id
 	defer s.mu.Unlock()
 	user, ok := s.usersByEmail[email]
 	if !ok {
-		return nil, identity.ErrUserNotFound
+		return nil, billing.ErrUserNotFound
 	}
 	return cloneEmailBindUser(user), nil
 }
@@ -1342,7 +1342,7 @@ func (s *emailBindUserRepoStub) Update(_ context.Context, user *identity.User, _
 	defer s.mu.Unlock()
 	existing, ok := s.usersByID[user.ID]
 	if !ok {
-		return identity.ErrUserNotFound
+		return billing.ErrUserNotFound
 	}
 	// After credentials change, the former address would otherwise still
 	// resolve to the outdated stored account. Remove that exact lookup
@@ -1426,7 +1426,7 @@ func (s *emailBindUserRepoStub) AddBalance(_ context.Context, id int64, amount f
 	defer s.mu.Unlock()
 	user, ok := s.usersByID[id]
 	if !ok {
-		return identity.ErrUserNotFound
+		return billing.ErrUserNotFound
 	}
 	user.Balance += amount
 	return nil
@@ -1492,14 +1492,14 @@ func (s *emailBindUserRepoStub) ExistsByNormalizedEmail(_ context.Context, norma
 // AdjustBalance panics for adjustments requiring a BalanceChange result.
 // AddBalance supplies the fixture's delta mutation, while this method exposes
 // an unsupported accounting call before the stored account can change.
-func (s *emailBindUserRepoStub) AdjustBalance(ctx context.Context, id int64, delta float64) (identity.BalanceChange, error) {
+func (s *emailBindUserRepoStub) AdjustBalance(ctx context.Context, id int64, delta float64) (billing.BalanceChange, error) {
 	panic("unexpected AdjustBalance call")
 }
 
 // SetBalance panics for absolute balance writes requiring a BalanceChange
 // result. AddBalance and UpdateBalance both apply deltas in this fixture, so
 // callers cannot use them as absolute replacement operations.
-func (s *emailBindUserRepoStub) SetBalance(ctx context.Context, id int64, value float64) (identity.BalanceChange, error) {
+func (s *emailBindUserRepoStub) SetBalance(ctx context.Context, id int64, value float64) (billing.BalanceChange, error) {
 	panic("unexpected SetBalance call")
 }
 

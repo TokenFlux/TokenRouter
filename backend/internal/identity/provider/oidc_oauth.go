@@ -36,13 +36,6 @@ import (
 // EC curve membership are checked at public-key construction; unsupported types
 // and curves fail before token signature verification.
 
-type (
-	// OidcTokenResponse aliases credentials and lifetime fields returned to identity flows.
-	OidcTokenResponse = identity.OIDCTokenResponse
-	// OidcTokenExchangeError aliases provider response details retained when grant exchange fails.
-	OidcTokenExchangeError = identity.OIDCTokenExchangeError
-)
-
 // OidcIDTokenClaims represents signed identity and JWT claims used for OIDC verification.
 type OidcIDTokenClaims struct {
 	Email string `json:"email,omitempty"` // suggested provider email address
@@ -59,9 +52,6 @@ type OidcIDTokenClaims struct {
 	Azp                  string `json:"azp,omitempty"`
 	jwt.RegisteredClaims        // standard issuer, subject, audience, and time claims
 }
-
-// OidcUserInfoClaims aliases identity profile suggestions returned from optional OIDC userinfo.
-type OidcUserInfoClaims = identity.OIDCUserInfoClaims
 
 // OidcJWKSet holds the provider's ordered candidates for ID-token signature verification.
 type OidcJWKSet struct {
@@ -100,9 +90,6 @@ type OidcJWK struct {
 // the configured signing algorithms.
 type OIDCClient struct{}
 
-// OIDCOptions aliases the resolved OIDC authorization and validation settings from identity.
-type OIDCOptions = identity.OIDCOAuthOptions
-
 // OidcExchangeCode exchanges an authorization code with the supplied callback
 // and optional PKCE verifier using a thirty-second request budget. Empty token
 // authentication method uses client_secret_post; basic and none select the other
@@ -110,11 +97,11 @@ type OIDCOptions = identity.OIDCOAuthOptions
 // an ID token, or both.
 func OidcExchangeCode(
 	ctx context.Context,
-	cfg OIDCOptions,
+	cfg identity.OIDCOAuthOptions,
 	code string,
 	redirectURI string,
 	codeVerifier string,
-) (*OidcTokenResponse, error) {
+) (*identity.OIDCTokenResponse, error) {
 	form := url.Values{}
 	form.Set("grant_type", "authorization_code")
 	form.Set("client_id", cfg.ClientID)
@@ -144,7 +131,7 @@ func OidcExchangeCode(
 	body := strings.TrimSpace(string(bodyBytes))
 	if statusCode < http.StatusOK || statusCode >= http.StatusMultipleChoices {
 		providerErr, providerDesc := ParseOAuthProviderError(body)
-		return nil, &OidcTokenExchangeError{
+		return nil, &identity.OIDCTokenExchangeError{
 			StatusCode:          statusCode,
 			ProviderError:       providerErr,
 			ProviderDescription: providerDesc,
@@ -154,7 +141,7 @@ func OidcExchangeCode(
 
 	tokenResp, ok := OidcParseTokenResponse(body)
 	if !ok {
-		return nil, &OidcTokenExchangeError{StatusCode: statusCode, Body: body}
+		return nil, &identity.OIDCTokenExchangeError{StatusCode: statusCode, Body: body}
 	}
 	if strings.TrimSpace(tokenResp.TokenType) == "" {
 		// An omitted type selects the Bearer scheme accepted by the userinfo helper,
@@ -162,7 +149,7 @@ func OidcExchangeCode(
 		tokenResp.TokenType = "Bearer"
 	}
 	if strings.TrimSpace(tokenResp.AccessToken) == "" && strings.TrimSpace(tokenResp.IDToken) == "" {
-		return nil, &OidcTokenExchangeError{StatusCode: statusCode, Body: body}
+		return nil, &identity.OIDCTokenExchangeError{StatusCode: statusCode, Body: body}
 	}
 	return tokenResp, nil
 }
@@ -177,7 +164,7 @@ func OidcExchangeCode(
 // leaves zero alongside an otherwise accepted credential. JSON lifetime uses
 // gjson's integer conversion, and each accepted result retains both token fields
 // for its caller to apply configured validation.
-func OidcParseTokenResponse(body string) (*OidcTokenResponse, bool) {
+func OidcParseTokenResponse(body string) (*identity.OIDCTokenResponse, bool) {
 	body = strings.TrimSpace(body)
 	if body == "" {
 		return nil, false
@@ -191,7 +178,7 @@ func OidcParseTokenResponse(body string) (*OidcTokenResponse, bool) {
 			refreshToken := strings.TrimSpace(lookupOAuthJSONString(doc, "refresh_token"))
 			scope := strings.TrimSpace(lookupOAuthJSONString(doc, "scope"))
 			expiresIn := lookupOAuthJSONInt64(doc, "expires_in")
-			return &OidcTokenResponse{
+			return &identity.OIDCTokenResponse{
 				AccessToken:  accessToken,
 				TokenType:    tokenType,
 				ExpiresIn:    expiresIn,
@@ -221,7 +208,7 @@ func OidcParseTokenResponse(body string) (*OidcTokenResponse, bool) {
 			expiresIn = v
 		}
 	}
-	return &OidcTokenResponse{
+	return &identity.OIDCTokenResponse{
 		AccessToken:  accessToken,
 		TokenType:    strings.TrimSpace(values.Get("token_type")),
 		ExpiresIn:    expiresIn,
@@ -237,13 +224,13 @@ func OidcParseTokenResponse(body string) (*OidcTokenResponse, bool) {
 // requires a nonempty access token and successful HTTP status.
 func OidcFetchUserInfo(
 	ctx context.Context,
-	cfg OIDCOptions,
-	token *OidcTokenResponse,
-) (*OidcUserInfoClaims, error) {
+	cfg identity.OIDCOAuthOptions,
+	token *identity.OIDCTokenResponse,
+) (*identity.OIDCUserInfoClaims, error) {
 	if strings.TrimSpace(cfg.UserInfoURL) == "" {
 		// Skip optional userinfo before requiring an access token so a configured
 		// ID-token-only flow can still reconcile an empty profile with signed identity claims.
-		return &OidcUserInfoClaims{}, nil
+		return &identity.OIDCUserInfoClaims{}, nil
 	}
 	if token == nil || strings.TrimSpace(token.AccessToken) == "" {
 		return nil, errors.New("missing access_token for userinfo request")
@@ -274,8 +261,8 @@ func OidcFetchUserInfo(
 // HTTP reconciliation, while an omitted flag leaves that other claim available.
 // Display and avatar suggestions are selected independently from the subject
 // fields, and accepted text values are trimmed before returning the profile.
-func OidcParseUserInfo(body string, cfg OIDCOptions) *OidcUserInfoClaims {
-	claims := &OidcUserInfoClaims{}
+func OidcParseUserInfo(body string, cfg identity.OIDCOAuthOptions) *identity.OIDCUserInfoClaims {
+	claims := &identity.OIDCUserInfoClaims{}
 	doc, ok := decodeOAuthJSONObject(body)
 	if !ok {
 		return claims
@@ -345,7 +332,7 @@ func OidcParseUserInfo(body string, cfg OIDCOptions) *OidcUserInfoClaims {
 // first decodable metadata match, while the JWT signing method checks key-type
 // compatibility afterward. The returned claims keep provider text for the HTTP
 // flow to reconcile with userinfo and select the issuer/subject identity.
-func OidcParseAndValidateIDToken(ctx context.Context, cfg OIDCOptions, idToken string, expectedNonce string) (*OidcIDTokenClaims, error) {
+func OidcParseAndValidateIDToken(ctx context.Context, cfg identity.OIDCOAuthOptions, idToken string, expectedNonce string) (*OidcIDTokenClaims, error) {
 	idToken = strings.TrimSpace(idToken)
 	if idToken == "" {
 		return nil, errors.New("missing id_token")
@@ -601,14 +588,14 @@ func ContainsString(values []string, target string) bool {
 // ExchangeCode delegates OIDC grant exchange with the caller's callback and
 // optional PKCE verifier. Successful results retain access and ID tokens independently,
 // so the configured flow can decide which validation and userinfo steps to perform.
-func (OIDCClient) ExchangeCode(ctx context.Context, c OIDCOptions, code, redirect, verifier string) (*OidcTokenResponse, error) {
+func (OIDCClient) ExchangeCode(ctx context.Context, c identity.OIDCOAuthOptions, code, redirect, verifier string) (*identity.OIDCTokenResponse, error) {
 	return OidcExchangeCode(ctx, c, code, redirect, verifier)
 }
 
 // FetchUserInfo delegates the optional OIDC userinfo request with the supplied
 // configuration and token. An absent endpoint returns empty claims; a configured
 // endpoint requires an access token and a supported bearer header.
-func (OIDCClient) FetchUserInfo(ctx context.Context, c OIDCOptions, t *OidcTokenResponse) (*OidcUserInfoClaims, error) {
+func (OIDCClient) FetchUserInfo(ctx context.Context, c identity.OIDCOAuthOptions, t *identity.OIDCTokenResponse) (*identity.OIDCUserInfoClaims, error) {
 	return OidcFetchUserInfo(ctx, c, t)
 }
 
@@ -616,7 +603,7 @@ func (OIDCClient) FetchUserInfo(ctx context.Context, c OIDCOptions, t *OidcToken
 // identity HTTP flows. It retains issuer, subject, profile suggestions, and the
 // optional email-verification pointer from the validated claims for userinfo
 // reconciliation and account decisions.
-func (OIDCClient) ValidateIDToken(ctx context.Context, c OIDCOptions, token, nonce string) (*identity.OIDCVerifiedClaims, error) {
+func (OIDCClient) ValidateIDToken(ctx context.Context, c identity.OIDCOAuthOptions, token, nonce string) (*identity.OIDCVerifiedClaims, error) {
 	v, e := OidcParseAndValidateIDToken(ctx, c, token, nonce)
 	if v == nil {
 		return nil, e

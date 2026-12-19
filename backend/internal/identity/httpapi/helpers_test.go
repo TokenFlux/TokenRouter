@@ -78,8 +78,8 @@ func newOAuthCaptchaTestHandler(enabled bool) (*AuthenticationHandler, *oauthCap
 	values := map[string]string{}
 	if enabled {
 		values = map[string]string{
-			identity.SettingKeyTencentCaptchaEnabled:        "true",
-			identity.SettingKeyTencentCaptchaAppID:          "123456789",
+			settingscore.SettingKeyTencentCaptchaEnabled:    "true",
+			settingscore.SettingKeyTencentCaptchaAppID:      "123456789",
 			identity.SettingKeyTencentCaptchaAppSecretKey:   "app-secret",
 			identity.SettingKeyTencentCaptchaCloudSecretID:  "cloud-secret-id",
 			identity.SettingKeyTencentCaptchaCloudSecretKey: "cloud-secret-key",

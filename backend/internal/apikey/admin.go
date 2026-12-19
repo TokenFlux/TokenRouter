@@ -6,6 +6,7 @@ import (
 
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/pagination"
+	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
 
 // admin.go applies administrative Key group-binding edits and spending-window
@@ -115,7 +116,7 @@ func (s *Admin) updateManagedFields(ctx context.Context, id int64, gid *int64, r
 			if err != nil {
 				return nil, err
 			}
-			if group.Status != StatusActive {
+			if group.Status != routing.StatusActive {
 				return nil, infraerrors.BadRequest("GROUP_NOT_ACTIVE", "target group is not active")
 			}
 			if !group.IsExclusive {

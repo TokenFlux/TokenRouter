@@ -7,6 +7,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
+	"github.com/TokenFlux/TokenRouter/internal/server/httpx"
 )
 
 // mcp_auth.go admits server-created MCP dispatches through the ordinary
@@ -26,16 +27,16 @@ func MCPAdminAuth(tokens *identity.MCPTokenService, normal gin.HandlerFunc) gin.
 			return
 		}
 		if dispatch.Route != c.FullPath() || dispatch.Method != c.Request.Method {
-			AbortWithError(c, 403, "MCP_ROUTE_MISMATCH", "Operation does not match the selected route")
+			httpx.AbortWithError(c, 403, "MCP_ROUTE_MISMATCH", "Operation does not match the selected route")
 			return
 		}
 		token, user, err := tokens.AuthorizeReference(c.Request.Context(), dispatch.Source, dispatch.TokenID, dispatch.Credential)
 		if err != nil || !token.Allows(dispatch.OperationID) {
-			AbortWithError(c, 403, "MCP_OPERATION_FORBIDDEN", "Operation is not authorized")
+			httpx.AbortWithError(c, 403, "MCP_OPERATION_FORBIDDEN", "Operation is not authorized")
 			return
 		}
 		if dispatch.TokenVersion != "" && token.UpdatedAt.UTC().Format(time.RFC3339Nano) != dispatch.TokenVersion {
-			AbortWithError(c, 403, "MCP_APPROVAL_STALE", "Token settings changed before execution")
+			httpx.AbortWithError(c, 403, "MCP_APPROVAL_STALE", "Token settings changed before execution")
 			return
 		}
 		authctx.SetPrincipal(c, identity.Principal{UserID: user.ID, Role: user.Role, CredentialKind: "mcp_token", SessionID: dispatch.SessionID}, user.Concurrency, user.Email)

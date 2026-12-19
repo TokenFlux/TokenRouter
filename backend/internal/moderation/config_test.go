@@ -10,6 +10,9 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/egress"
+	settingscore "github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
 // TestContentModerationUpdateConfigPersistsKeyMetadataAndAuditScope updates two
@@ -88,7 +91,7 @@ func TestContentModerationUpdateConfigAddsKeyWithPriorityAndNote(t *testing.T) {
 // proxy.
 func TestContentModerationUpdateConfigProxyIDSemantics(t *testing.T) {
 	settingRepo := &contentModerationTestSettingRepo{values: map[string]string{}}
-	proxyRepo := &contentModerationTestProxyRepo{proxies: map[int64]*Proxy{
+	proxyRepo := &contentModerationTestProxyRepo{proxies: map[int64]*egress.Proxy{
 		5: {ID: 5, Name: "p", Protocol: "http", Host: "127.0.0.1", Port: 8080, Status: StatusActive},
 	}}
 	svc := newTestModeration(settingRepo, nil, nil, nil, nil, nil, nil)
@@ -135,8 +138,8 @@ func TestContentModerationUpdateConfigProxyIDSemantics(t *testing.T) {
 // checks.
 func TestContentModerationRuntimeSnapshotCachesSettings(t *testing.T) {
 	repo := &contentModerationRuntimeSettingRepo{values: map[string]string{
-		SettingKeyRiskControlEnabled:      "true",
-		SettingKeyContentModerationConfig: runtimeCacheTestConfig(t, "blocked"),
+		settingscore.SettingKeyRiskControlEnabled: "true",
+		SettingKeyContentModerationConfig:         runtimeCacheTestConfig(t, "blocked"),
 	}}
 	svc := runtimeCacheTestService(repo, time.Hour)
 
@@ -156,8 +159,8 @@ func TestContentModerationRuntimeSnapshotCachesSettings(t *testing.T) {
 // the new block and reuse of the initial batch settings read count.
 func TestContentModerationRuntimeSnapshotUpdateConfigIsImmediate(t *testing.T) {
 	repo := &contentModerationRuntimeSettingRepo{values: map[string]string{
-		SettingKeyRiskControlEnabled:      "true",
-		SettingKeyContentModerationConfig: runtimeCacheTestConfig(t, "old-keyword"),
+		settingscore.SettingKeyRiskControlEnabled: "true",
+		SettingKeyContentModerationConfig:         runtimeCacheTestConfig(t, "old-keyword"),
 	}}
 	svc := runtimeCacheTestService(repo, time.Hour)
 
@@ -185,8 +188,8 @@ func TestContentModerationRuntimeSnapshotUpdateConfigIsImmediate(t *testing.T) {
 // new keywords block while old keywords allow.
 func TestContentModerationRuntimeSnapshotUpdateWinsOverInitialLoad(t *testing.T) {
 	repo := &contentModerationRuntimeSettingRepo{values: map[string]string{
-		SettingKeyRiskControlEnabled:      "true",
-		SettingKeyContentModerationConfig: runtimeCacheTestConfig(t, "old-keyword"),
+		settingscore.SettingKeyRiskControlEnabled: "true",
+		SettingKeyContentModerationConfig:         runtimeCacheTestConfig(t, "old-keyword"),
 	}}
 	svc := runtimeCacheTestService(repo, time.Hour)
 
@@ -263,8 +266,8 @@ func TestContentModerationRuntimeSnapshotUpdateWinsOverInitialLoad(t *testing.T)
 // attempted.
 func TestContentModerationRuntimeSnapshotRefreshFailureKeepsStaleConfig(t *testing.T) {
 	repo := &contentModerationRuntimeSettingRepo{values: map[string]string{
-		SettingKeyRiskControlEnabled:      "true",
-		SettingKeyContentModerationConfig: runtimeCacheTestConfig(t, "blocked"),
+		settingscore.SettingKeyRiskControlEnabled: "true",
+		SettingKeyContentModerationConfig:         runtimeCacheTestConfig(t, "blocked"),
 	}}
 	svc := runtimeCacheTestService(repo, time.Nanosecond)
 	input := runtimeCacheTestInput("blocked")
@@ -289,8 +292,8 @@ func TestContentModerationRuntimeSnapshotRefreshFailureKeepsStaleConfig(t *testi
 // remains two; it does not join the reload callback before that loop.
 func TestContentModerationRuntimeSnapshotRefreshFailureBacksOff(t *testing.T) {
 	repo := &contentModerationRuntimeSettingRepo{values: map[string]string{
-		SettingKeyRiskControlEnabled:      "true",
-		SettingKeyContentModerationConfig: runtimeCacheTestConfig(t, "blocked"),
+		settingscore.SettingKeyRiskControlEnabled: "true",
+		SettingKeyContentModerationConfig:         runtimeCacheTestConfig(t, "blocked"),
 	}}
 	svc := runtimeCacheTestService(repo, time.Minute)
 	input := runtimeCacheTestInput("blocked")
@@ -331,8 +334,8 @@ func TestContentModerationRuntimeSnapshotRefreshFailureBacksOff(t *testing.T) {
 // read.
 func TestContentModerationRuntimeSnapshotRefreshReusesUnchangedMatcher(t *testing.T) {
 	repo := &contentModerationRuntimeSettingRepo{values: map[string]string{
-		SettingKeyRiskControlEnabled:      "true",
-		SettingKeyContentModerationConfig: runtimeCacheTestConfig(t, "blocked"),
+		settingscore.SettingKeyRiskControlEnabled: "true",
+		SettingKeyContentModerationConfig:         runtimeCacheTestConfig(t, "blocked"),
 	}}
 	svc := runtimeCacheTestService(repo, time.Minute)
 	input := runtimeCacheTestInput("blocked")
@@ -370,8 +373,8 @@ func TestContentModerationRuntimeSnapshotRefreshReusesUnchangedMatcher(t *testin
 // policy wins after the gate is released.
 func TestContentModerationRuntimeSnapshotUpdateWinsOverInFlightRefresh(t *testing.T) {
 	repo := &contentModerationRuntimeSettingRepo{values: map[string]string{
-		SettingKeyRiskControlEnabled:      "true",
-		SettingKeyContentModerationConfig: runtimeCacheTestConfig(t, "old-keyword"),
+		settingscore.SettingKeyRiskControlEnabled: "true",
+		SettingKeyContentModerationConfig:         runtimeCacheTestConfig(t, "old-keyword"),
 	}}
 	svc := runtimeCacheTestService(repo, time.Minute)
 
@@ -440,8 +443,8 @@ func TestContentModerationRuntimeSnapshotUpdateWinsOverInFlightRefresh(t *testin
 // blocking decision was returned.
 func TestContentModerationRuntimeSnapshotConcurrentReadAndReplace(t *testing.T) {
 	repo := &contentModerationRuntimeSettingRepo{values: map[string]string{
-		SettingKeyRiskControlEnabled:      "true",
-		SettingKeyContentModerationConfig: runtimeCacheTestConfig(t, "blocked-0"),
+		settingscore.SettingKeyRiskControlEnabled: "true",
+		SettingKeyContentModerationConfig:         runtimeCacheTestConfig(t, "blocked-0"),
 	}}
 	svc := runtimeCacheTestService(repo, time.Hour)
 	_, err := svc.Check(context.Background(), runtimeCacheTestInput("clean prompt"))
@@ -667,8 +670,8 @@ func TestContentModerationUpdateConfig_SavesCustomThresholds(t *testing.T) {
 func TestTriggerRuntimeSnapshotRefreshReleasesMutexWhenBackgroundRejected(t *testing.T) {
 	settings := &contentModerationRuntimeSettingRepo{
 		values: map[string]string{
-			SettingKeyRiskControlEnabled:      "true",
-			SettingKeyContentModerationConfig: runtimeCacheTestConfig(t, "blocked"),
+			settingscore.SettingKeyRiskControlEnabled: "true",
+			SettingKeyContentModerationConfig:         runtimeCacheTestConfig(t, "blocked"),
 		},
 	}
 	repo := &contentModerationTestRepo{}

@@ -5,6 +5,8 @@ import (
 	"math"
 	"strconv"
 	"strings"
+
+	"github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
 // runtime_settings.go reads live promotion policy from saved settings and
@@ -19,8 +21,6 @@ import (
 const (
 	// administrator recharge rebate switch key.
 	SettingKeyAffiliateAdminRechargeEnabled = "affiliate_admin_recharge_enabled"
-	// invite rebate enablement key.
-	SettingKeyAffiliateEnabled = "affiliate_enabled"
 	// invitee eligible lifetime key.
 	SettingKeyAffiliateRebateDurationDays = "affiliate_rebate_duration_days"
 	// new rebate freeze period key.
@@ -29,10 +29,6 @@ const (
 	SettingKeyAffiliateRebatePerInviteeCap = "affiliate_rebate_per_invitee_cap"
 	// global rebate percentage key.
 	SettingKeyAffiliateRebateRate = "affiliate_rebate_rate"
-	// signup invitation requirement key.
-	SettingKeyInvitationCodeEnabled = "invitation_code_enabled"
-	// signup Promo enablement key.
-	SettingKeyPromoCodeEnabled = "promo_code_enabled"
 )
 
 // RuntimeSettingsStore retrieves saved promotion text through the caller's
@@ -68,7 +64,7 @@ func NewRuntimeSettings(repo RuntimeSettingsStore) *RuntimeSettings {
 // Only exact false disables the feature; failed reads select enabled so
 // signup previews remain available.
 func (s *RuntimeSettings) IsPromoCodeEnabled(ctx context.Context) bool {
-	value, err := s.settingRepo.GetValue(ctx, SettingKeyPromoCodeEnabled)
+	value, err := s.settingRepo.GetValue(ctx, settings.SettingKeyPromoCodeEnabled)
 	if err != nil {
 		// Signup promotion policy remains available when the saved switch cannot be
 		// read, including a reader-reported context cancellation.
@@ -83,7 +79,7 @@ func (s *RuntimeSettings) IsPromoCodeEnabled(ctx context.Context) bool {
 // Only exact true enables the requirement; failed reads select disabled and
 // allow the signup caller to proceed.
 func (s *RuntimeSettings) IsInvitationCodeEnabled(ctx context.Context) bool {
-	value, err := s.settingRepo.GetValue(ctx, SettingKeyInvitationCodeEnabled)
+	value, err := s.settingRepo.GetValue(ctx, settings.SettingKeyInvitationCodeEnabled)
 	if err != nil {
 		// A failed switch read removes the invitation requirement for this
 		// decision, allowing the registration caller's default admission path.
@@ -98,7 +94,7 @@ func (s *RuntimeSettings) IsInvitationCodeEnabled(ctx context.Context) bool {
 // Only exact true enables the feature; failed reads use the disabled
 // affiliate default.
 func (s *RuntimeSettings) IsAffiliateEnabled(ctx context.Context) bool {
-	value, err := s.settingRepo.GetValue(ctx, SettingKeyAffiliateEnabled)
+	value, err := s.settingRepo.GetValue(ctx, settings.SettingKeyAffiliateEnabled)
 	if err != nil {
 		// Failed policy reads select disabled so a missing switch cannot start new
 		// inviter binding or rebate accrual.

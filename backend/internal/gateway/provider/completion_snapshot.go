@@ -10,6 +10,7 @@ import (
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelidentity"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
+	"github.com/TokenFlux/TokenRouter/internal/identity/contact"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
@@ -289,7 +290,7 @@ func completionUserSummary(u *identity.User) *billing.UserSummary {
 		DeletedAt:                  u.DeletedAt,
 	}
 	if u.BalanceNotifyExtraEmails != nil {
-		out.BalanceNotifyExtraEmails = make([]billing.NotifyEmailSummary, len(u.BalanceNotifyExtraEmails))
+		out.BalanceNotifyExtraEmails = make([]contact.Entry, len(u.BalanceNotifyExtraEmails))
 		copy(out.BalanceNotifyExtraEmails, u.BalanceNotifyExtraEmails)
 	}
 	return out
@@ -328,7 +329,7 @@ func ImagesForwardResult(result upstream.AttemptResult, parsed *upstream.ImageRe
 }
 
 // completionImageUsage captures scalar evidence before the forwarding result is reused.
-func completionImageUsage(v *gatewayexecution.Observation) *billing.ImageUsage {
+func completionImageUsage(v *gatewayexecution.Observation) *pricing.ImageUsage {
 	if v.ImageOperation == "" || v.ImageCount <= 0 {
 		return nil
 	}

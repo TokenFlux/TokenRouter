@@ -17,17 +17,6 @@ import (
 // assembly retains shared dependencies and callbacks across those separate
 // account, billing and cache effects.
 
-// These billing aliases identify administrator adjustment history entries,
-// separating balance deltas from concurrent-request limit differences
-// recorded after account mutations.
-const (
-	// AdjustmentTypeAdminConcurrency identifies account concurrent-request
-	// deltas recorded as administrator adjustment history after the account
-	// mutation.
-	AdjustmentTypeAdminConcurrency = billing.AdjustmentTypeAdminConcurrency
-	AdjustmentTypeAdminBalance     = billing.AdjustmentTypeAdminBalance // USD account balance adjustment kind
-)
-
 // ErrRPMStatusUnavailable reports an unavailable administrator RPM display
 // when the assembled service lacks its current-minute usage cache reader.
 var ErrRPMStatusUnavailable = infraerrors.New(501, "RPM_STATUS_UNAVAILABLE", "RPM cache not available")
@@ -307,7 +296,7 @@ type AdminUserSettings interface {
 	// administrator-created account grants. Creation invokes the assigner after
 	// account persistence and diagnoses individual plan failures; changing this
 	// default leaves existing grants to their own lifecycle.
-	GetDefaultSubscriptions(context.Context) []DefaultSubscriptionSetting
+	GetDefaultSubscriptions(context.Context) []billing.DefaultSubscriptionSetting
 	// IsAffiliateAdminRechargeEnabled reports whether positive administrator add
 	// operations request affiliate rebate accrual.
 	IsAffiliateAdminRechargeEnabled(context.Context) bool

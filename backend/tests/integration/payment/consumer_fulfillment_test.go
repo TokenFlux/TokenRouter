@@ -569,7 +569,7 @@ func TestExecuteBalanceFulfillmentRecoversAfterRedeemWithoutCreditingAgain(t *te
 		},
 	}
 	settingSvc := promotion.NewRuntimeSettings(&paymentFulfillmentSettingRepoStub{values: map[string]string{
-		promotion.SettingKeyAffiliateEnabled:    "true",
+		settings.SettingKeyAffiliateEnabled:     "true",
 		promotion.SettingKeyAffiliateRebateRate: "20",
 	}})
 	svc := paymenttestkit.Fulfillment(client,
@@ -794,7 +794,7 @@ func TestExecuteSubscriptionFulfillmentAppliesAffiliateRebateFromPurchasedPoints
 		},
 	}
 	settingSvc := promotion.NewRuntimeSettings(&paymentFulfillmentSettingRepoStub{values: map[string]string{
-		promotion.SettingKeyAffiliateEnabled:           "true",
+		settings.SettingKeyAffiliateEnabled:            "true",
 		promotion.SettingKeyAffiliateRebateRate:        "20",
 		promotion.SettingKeyAffiliateRebateFreezeHours: "0",
 	}})
@@ -855,7 +855,7 @@ func TestAccrueInviteRebateCapsPurchasedPoints(t *testing.T) {
 		accruedRebate: 175,
 	}
 	settingSvc := promotion.NewRuntimeSettings(&paymentFulfillmentSettingRepoStub{values: map[string]string{
-		promotion.SettingKeyAffiliateEnabled:             "true",
+		settings.SettingKeyAffiliateEnabled:              "true",
 		promotion.SettingKeyAffiliateRebateRate:          "20",
 		promotion.SettingKeyAffiliateRebatePerInviteeCap: "250",
 	}})
@@ -938,7 +938,7 @@ func TestExecuteSubscriptionFulfillmentDoesNotDuplicateWorkAfterLegacySuccessAud
 		},
 	}
 	settingSvc := promotion.NewRuntimeSettings(&paymentFulfillmentSettingRepoStub{values: map[string]string{
-		promotion.SettingKeyAffiliateEnabled:    "true",
+		settings.SettingKeyAffiliateEnabled:     "true",
 		promotion.SettingKeyAffiliateRebateRate: "20",
 	}})
 	subRepo := billingtestkit.NewSubscriptionRepository()

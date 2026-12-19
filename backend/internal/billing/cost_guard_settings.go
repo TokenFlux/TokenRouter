@@ -132,7 +132,7 @@ func ParseChatCostGuardSettings(values map[string]string) ChatCostGuardSettings 
 	if len(values) == 0 {
 		return cfg
 	}
-	cfg.BalanceUnitName = locale.ResolveSettingText(values, SettingKeyBalanceUnitName, "", "en")
+	cfg.BalanceUnitName = locale.ResolveSettingText(values, settingvalues.SettingKeyBalanceUnitName, "", "en")
 	if raw, ok := values[SettingKeyChatCostGuardEnabled]; ok {
 		cfg.Enabled = !settingvalues.IsExplicitFalse(raw)
 	}
@@ -158,8 +158,8 @@ func ParseChatCostGuardSettings(values map[string]string) ChatCostGuardSettings 
 // a single snapshot so rejections require no extra settings reads.
 func ChatCostGuardSettingKeys() []string {
 	return []string{
-		SettingKeyBalanceUnitName,
-		locale.TextSettingKey(SettingKeyBalanceUnitName),
+		settingvalues.SettingKeyBalanceUnitName,
+		locale.TextSettingKey(settingvalues.SettingKeyBalanceUnitName),
 		SettingKeyChatCostGuardEnabled,
 		SettingKeyChatCostGuardMaxRequestCost,
 		SettingKeyChatCostGuardOverdraftTolerance,

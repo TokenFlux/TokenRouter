@@ -9,7 +9,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 
-	"github.com/TokenFlux/TokenRouter/internal/notification"
+	"github.com/TokenFlux/TokenRouter/internal/notification/contract"
 )
 
 // TestTestSMTPRequestUseTLSOmissionFallsBackToSavedSetting binds an empty connection request against a saved true TLS flag.
@@ -19,7 +19,7 @@ func TestTestSMTPRequestUseTLSOmissionFallsBackToSavedSetting(t *testing.T) {
 	req := bindSMTPRequest[TestSMTPRequest](t, `{}`)
 
 	require.Nil(t, req.SMTPUseTLS)
-	require.True(t, ResolveSMTPUseTLS(req.SMTPUseTLS, &notification.SMTPConfig{UseTLS: true}))
+	require.True(t, ResolveSMTPUseTLS(req.SMTPUseTLS, &contract.SMTPConfig{UseTLS: true}))
 }
 
 // TestTestSMTPRequestExplicitFalseOverridesSavedUseTLS binds an explicit false TLS value while stored configuration enables it.
@@ -29,7 +29,7 @@ func TestTestSMTPRequestExplicitFalseOverridesSavedUseTLS(t *testing.T) {
 	req := bindSMTPRequest[TestSMTPRequest](t, `{"smtp_use_tls":false}`)
 
 	require.NotNil(t, req.SMTPUseTLS)
-	require.False(t, ResolveSMTPUseTLS(req.SMTPUseTLS, &notification.SMTPConfig{UseTLS: true}))
+	require.False(t, ResolveSMTPUseTLS(req.SMTPUseTLS, &contract.SMTPConfig{UseTLS: true}))
 }
 
 // TestTestSMTPRequestExplicitTrueOverridesMissingSavedUseTLS binds a requested true TLS value with no saved configuration.
@@ -48,7 +48,7 @@ func TestTestSMTPRequestExplicitTrueOverridesMissingSavedUseTLS(t *testing.T) {
 func TestSendTestEmailRequestPreservesUseTLSOmissionSemantics(t *testing.T) {
 	omitted := bindSMTPRequest[SendTestEmailRequest](t, `{"email":"admin@example.com"}`)
 	explicitFalse := bindSMTPRequest[SendTestEmailRequest](t, `{"email":"admin@example.com","smtp_use_tls":false}`)
-	saved := &notification.SMTPConfig{UseTLS: true}
+	saved := &contract.SMTPConfig{UseTLS: true}
 
 	require.True(t, ResolveSMTPUseTLS(omitted.SMTPUseTLS, saved))
 	require.False(t, ResolveSMTPUseTLS(explicitFalse.SMTPUseTLS, saved))

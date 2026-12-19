@@ -5,6 +5,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	billinghttpapi "github.com/TokenFlux/TokenRouter/internal/billing/httpapi"
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/usage"
 )
 
@@ -182,7 +183,7 @@ func FromUsageAdmin(l *usage.UsageLog) *AdminUsageLog {
 // anomaly metadata for a usage record. Pre-upgrade historical rows whose TTL
 // buckets were omitted or disagreed with CacheCreationTokens are normalized on
 // read so user responses never expose untagged cache-write counts.
-func resolveDTOCacheWrite(l *usage.UsageLog) (int, int, int, *int, *int, *billing.CacheWriteAnomaly) {
+func resolveDTOCacheWrite(l *usage.UsageLog) (int, int, int, *int, *int, *pricing.CacheWriteAnomaly) {
 	anomaly := usage.CloneCacheWriteAnomaly(l.CacheWriteAnomaly)
 	if l.CacheCreationTokens == 0 && l.CacheCreation5mTokens == 0 && l.CacheCreation1hTokens == 0 &&
 		l.CacheCreation30mTokens == nil && l.CacheCreation12hTokens == nil {
@@ -199,7 +200,7 @@ func resolveDTOCacheWrite(l *usage.UsageLog) (int, int, int, *int, *int, *billin
 		l.CacheCreation5mTokens == 0 && l.CacheCreation1hTokens == 0 {
 		return l.CacheCreationTokens, 0, 0, new(*l.CacheCreation30mTokens), new(*l.CacheCreation12hTokens), anomaly
 	}
-	settled := billing.SettleCacheWrite(billing.CacheWriteRates{}, billing.UsageTokens{
+	settled := pricing.SettleCacheWrite(pricing.CacheWriteRates{}, pricing.UsageTokens{
 		CacheCreationTokens:    l.CacheCreationTokens,
 		CacheCreation5mTokens:  l.CacheCreation5mTokens,
 		CacheCreation1hTokens:  l.CacheCreation1hTokens,
@@ -214,20 +215,20 @@ func resolveDTOCacheWrite(l *usage.UsageLog) (int, int, int, *int, *int, *billin
 
 // defaultDTOCacheWriteFamily infers the default TTL family for historical usage
 // rows that recorded only an untagged aggregate cache-creation count.
-func defaultDTOCacheWriteFamily(l *usage.UsageLog) billing.CacheWriteFamily {
+func defaultDTOCacheWriteFamily(l *usage.UsageLog) pricing.CacheWriteFamily {
 	switch strings.ToLower(strings.TrimSpace(l.Platform)) {
 	case "openai", "grok":
-		return billing.CacheWriteFamilyOpenAI
+		return pricing.CacheWriteFamilyOpenAI
 	}
 	for _, candidate := range []string{l.Model, l.RequestedModel} {
 		normalized := strings.ToLower(strings.TrimSpace(candidate))
 		for _, prefix := range []string{"gpt-", "chatgpt-", "o1", "o3", "o4", "codex"} {
 			if strings.HasPrefix(normalized, prefix) {
-				return billing.CacheWriteFamilyOpenAI
+				return pricing.CacheWriteFamilyOpenAI
 			}
 		}
 	}
-	return billing.CacheWriteFamilyClaude
+	return pricing.CacheWriteFamilyClaude
 }
 
 // CleanupFromUsage builds a cleanup-task response, returning nil for a nil

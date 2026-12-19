@@ -74,9 +74,6 @@ type UserUpdateFields struct {
 	DisabledPublicGroups     bool // selected public group exclusion list
 }
 
-// BalanceChange is the billing result type exposed to identity callers.
-type BalanceChange = billing.BalanceChange
-
 // UserRepository supplies account persistence, profile relationships and
 // atomic funding operations to identity callers.
 type UserRepository interface {
@@ -215,12 +212,12 @@ type UserRepository interface {
 	// balances on success. A negative result returns ErrBalanceNegative; failure
 	// companion observations can come from a later read, so callers use
 	// successful results for administrative accounting.
-	AdjustBalance(ctx context.Context, id int64, delta float64) (BalanceChange, error)
+	AdjustBalance(ctx context.Context, id int64, delta float64) (billing.BalanceChange, error)
 	// SetBalance atomically replaces stored balance with a nonnegative USD value
 	// and returns before/after values on success. Invalid negative input or
 	// storage failure remains an error; callers publish funding changes after a
 	// successful write.
-	SetBalance(ctx context.Context, id int64, value float64) (BalanceChange, error)
+	SetBalance(ctx context.Context, id int64, value float64) (billing.BalanceChange, error)
 	// UpdateConcurrency adds the supplied delta to the stored concurrent-request
 	// limit. It does not select an absolute limit; callers use the batch set
 	// operation for replacement and perform applicable authentication-cache

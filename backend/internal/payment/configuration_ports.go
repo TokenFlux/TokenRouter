@@ -15,27 +15,22 @@ import (
 // encrypted configurations still require the caller's stable key bytes when
 // they are read.
 
-type (
-	// SubscriptionPlan is the billing plan value used by checkout configuration
-	// readers.
-	SubscriptionPlan = billing.SubscriptionPlan
-	// ConfigurationSettings reads and persists the string values interpreted by
-	// payment configuration.
-	ConfigurationSettings interface {
-		// GetValue reads one named payment setting for visible-source selection. The
-		// reader uses settings.ErrSettingNotFound as an absent value while
-		// propagating other errors to its payment caller.
-		GetValue(context.Context, string) (string, error)
-		// GetMultiple returns the requested setting values in a batch.
-		// GetPaymentConfig requires that batch to succeed before parsing defaults,
-		// localization, or fee settings for the response.
-		GetMultiple(context.Context, []string) (map[string]string, error)
-		// SetMultiple persists the prepared supplied setting keys as one update
-		// batch. Omitted keys remain outside that batch; standalone payment updates
-		// delegate commit and notification policy to the settings implementation.
-		SetMultiple(context.Context, map[string]string) error
-	}
-)
+// ConfigurationSettings reads and persists the string values interpreted by
+// payment configuration.
+type ConfigurationSettings interface {
+	// GetValue reads one named payment setting for visible-source selection. The
+	// reader uses settings.ErrSettingNotFound as an absent value while
+	// propagating other errors to its payment caller.
+	GetValue(context.Context, string) (string, error)
+	// GetMultiple returns the requested setting values in a batch.
+	// GetPaymentConfig requires that batch to succeed before parsing defaults,
+	// localization, or fee settings for the response.
+	GetMultiple(context.Context, []string) (map[string]string, error)
+	// SetMultiple persists the prepared supplied setting keys as one update
+	// batch. Omitted keys remain outside that batch; standalone payment updates
+	// delegate commit and notification policy to the settings implementation.
+	SetMultiple(context.Context, map[string]string) error
+}
 
 // ConfigurationPlans supplies billing plan reads for subscription checkout
 // validation.

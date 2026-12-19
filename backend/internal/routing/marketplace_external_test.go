@@ -823,8 +823,8 @@ func TestModelMarketplaceGroupCanDisableBuiltInLongContextDisplay(t *testing.T) 
 // returns an empty group list despite valid currency settings.
 func TestModelMarketplaceDoesNotInventModelsWithoutCandidates(t *testing.T) {
 	settingRepo := &marketplaceSettingRepoStub{settings: map[string]string{
-		billing.SettingKeyReasoningPointRMBUnitPrice: "1",
-		billing.SettingKeyUSDExchangeRate:            "7",
+		settingscore.SettingKeyReasoningPointRMBUnitPrice: "1",
+		settingscore.SettingKeyUSDExchangeRate:            "7",
 	}}
 	svc := newMarketplaceFixture(
 		&marketplaceGroupRepoStub{groups: []routing.Group{{

@@ -292,7 +292,7 @@ func (s *APIKeyRepoSuite) TestUpdate() {
 	s.Require().NoError(s.repo.Create(s.ctx, key))
 
 	key.Name = "Renamed"
-	key.Status = billing.StatusDisabled
+	key.Status = apikey.StatusAPIKeyDisabled
 	err := s.repo.Update(s.ctx, key, apikey.APIKeyUpdateFields{Name: true, Status: true})
 	s.Require().NoError(err, "Update")
 
@@ -301,7 +301,7 @@ func (s *APIKeyRepoSuite) TestUpdate() {
 	s.Require().Equal("sk-update", got.Key, "Update should not change key")
 	s.Require().Equal(user.ID, got.UserID, "Update should not change user_id")
 	s.Require().Equal("Renamed", got.Name)
-	s.Require().Equal(billing.StatusDisabled, got.Status)
+	s.Require().Equal(apikey.StatusAPIKeyDisabled, got.Status)
 }
 
 // TestUpdate_ClearGroupID sets a loaded key group to nil and selects GroupID in
@@ -544,7 +544,7 @@ func (s *APIKeyRepoSuite) TestCRUD_Search_ClearGroupID() {
 	s.Require().Equal(group.ID, got.Group.ID)
 
 	key.Name = "Renamed"
-	key.Status = billing.StatusDisabled
+	key.Status = apikey.StatusAPIKeyDisabled
 	key.GroupID = nil
 	s.Require().NoError(s.repo.Update(s.ctx, key, apikey.APIKeyUpdateFields{Name: true, Status: true, GroupID: true}), "Update")
 
@@ -553,7 +553,7 @@ func (s *APIKeyRepoSuite) TestCRUD_Search_ClearGroupID() {
 	s.Require().Equal("sk-test-1", got2.Key, "Update should not change key")
 	s.Require().Equal(user.ID, got2.UserID, "Update should not change user_id")
 	s.Require().Equal("Renamed", got2.Name)
-	s.Require().Equal(billing.StatusDisabled, got2.Status)
+	s.Require().Equal(apikey.StatusAPIKeyDisabled, got2.Status)
 	s.Require().Nil(got2.GroupID)
 
 	keys, page, err := s.repo.ListByUserID(s.ctx, user.ID, pagination.PaginationParams{Page: 1, PageSize: 10}, apikey.APIKeyListFilters{})
@@ -651,5 +651,5 @@ func (s *APIKeyRepoSuite) TestDeleteWithAudit_RepeatIsIdempotent() {
 // storage record.
 func (s *APIKeyRepoSuite) TestDeleteWithAudit_NotFound() {
 	err := s.repo.DeleteWithAudit(s.ctx, 999999)
-	s.Require().ErrorIs(err, apikey.ErrAPIKeyNotFound)
+	s.Require().ErrorIs(err, billing.ErrAPIKeyNotFound)
 }

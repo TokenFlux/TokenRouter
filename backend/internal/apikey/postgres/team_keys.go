@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/TokenFlux/TokenRouter/internal/apikey"
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	postgresinfra "github.com/TokenFlux/TokenRouter/internal/infra/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/team"
 )
@@ -115,7 +115,7 @@ func (r *TeamKeys) DisableTeamKey(ctx context.Context, teamID, keyID int64, acto
 	// No row matches this team and optional creator filter. Use the domain
 	// missing-Key identity before the caller can notify caches for a successful mutation.
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", apikey.ErrAPIKeyNotFound
+		return "", billing.ErrAPIKeyNotFound
 	}
 	return key, err
 }
@@ -135,7 +135,7 @@ func (r *TeamKeys) EnableTeamKey(ctx context.Context, teamID, keyID int64, actor
 	// No row matches this team and optional creator filter. Use the domain
 	// missing-Key identity before the caller can notify caches for a successful mutation.
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", apikey.ErrAPIKeyNotFound
+		return "", billing.ErrAPIKeyNotFound
 	}
 	return key, err
 }
@@ -165,7 +165,7 @@ func (r *TeamKeys) DeleteTeamKey(ctx context.Context, teamID, keyID int64, actor
 	// No row matches this team and optional creator filter. Use the domain
 	// missing-Key identity before the caller can notify caches for a successful mutation.
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", apikey.ErrAPIKeyNotFound
+		return "", billing.ErrAPIKeyNotFound
 	}
 	if err != nil {
 		return "", err

@@ -19,6 +19,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/creative"
 	creativepostgres "github.com/TokenFlux/TokenRouter/internal/creative/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
+	"github.com/TokenFlux/TokenRouter/internal/identity/contact"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	schedulerpostgres "github.com/TokenFlux/TokenRouter/internal/scheduler/postgres"
@@ -113,7 +114,7 @@ func billingUserForContract(u *identity.User) *billing.UserSummary {
 	// entries cannot modify the source user; other pointer and slice fields
 	// remain shared.
 	if u.BalanceNotifyExtraEmails != nil {
-		out.BalanceNotifyExtraEmails = make([]billing.NotifyEmailSummary, len(u.BalanceNotifyExtraEmails))
+		out.BalanceNotifyExtraEmails = make([]contact.Entry, len(u.BalanceNotifyExtraEmails))
 		copy(out.BalanceNotifyExtraEmails, u.BalanceNotifyExtraEmails)
 	}
 	return out

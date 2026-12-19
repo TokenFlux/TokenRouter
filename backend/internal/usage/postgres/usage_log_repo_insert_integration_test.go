@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
-	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
@@ -57,8 +57,8 @@ func TestResponseModelBatchRoundTrip(t *testing.T) {
 			log.UpstreamResponseModel = &value
 			log.UpstreamModelMismatch = &mismatch
 			if mismatch {
-				log.ImageUsage = &billing.ImageUsage{Operation: "edit", Resolution: "1.5K", Inputs: 2, Quality: "medium", Source: "estimated"}
-				log.CacheWriteAnomaly = &billing.CacheWriteAnomaly{
+				log.ImageUsage = &pricing.ImageUsage{Operation: "edit", Resolution: "1.5K", Inputs: 2, Quality: "medium", Source: "estimated"}
+				log.CacheWriteAnomaly = &pricing.CacheWriteAnomaly{
 					Kind:          "partial_breakdown",
 					ReportedTotal: 311,
 					Reported5m:    211,
@@ -87,8 +87,8 @@ func TestResponseModelBatchRoundTrip(t *testing.T) {
 		require.Equal(t, want[len(want)-8], nullString(log.UpstreamResponseModel))
 		require.Equal(t, want[len(want)-7], log.UpstreamModelMismatch)
 		if log.UpstreamModelMismatch != nil && *log.UpstreamModelMismatch {
-			require.Equal(t, &billing.ImageUsage{Operation: "edit", Resolution: "1.5K", Inputs: 2, Quality: "medium", Source: "estimated"}, log.ImageUsage)
-			require.Equal(t, &billing.CacheWriteAnomaly{
+			require.Equal(t, &pricing.ImageUsage{Operation: "edit", Resolution: "1.5K", Inputs: 2, Quality: "medium", Source: "estimated"}, log.ImageUsage)
+			require.Equal(t, &pricing.CacheWriteAnomaly{
 				Kind:          "partial_breakdown",
 				ReportedTotal: 311,
 				Reported5m:    211,
@@ -110,7 +110,7 @@ func TestResponseModelBatchRoundTrip(t *testing.T) {
 	// evidence, then compare their raw readback to the same supplied diagnostics.
 	for _, path := range []string{"best-effort", "fallback"} {
 		model, mismatch := "runtime-version", true
-		anomaly := &billing.CacheWriteAnomaly{
+		anomaly := &pricing.CacheWriteAnomaly{
 			Kind:          "exceeds_total",
 			ReportedTotal: 10,
 			Reported5m:    10,

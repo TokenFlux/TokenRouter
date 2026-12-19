@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/creative"
 )
 
@@ -30,7 +31,7 @@ func TestEnsureCreativeManagedKey(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, key.ManagedBy)
 	require.Equal(t, creative.CreativeManagedBy, *key.ManagedBy)
-	require.Equal(t, apikey.APIKeyBillingModeAuto, key.BillingMode)
+	require.Equal(t, billing.APIKeyBillingModeAuto, key.BillingMode)
 	require.Equal(t, int64(12), *key.GroupID)
 	require.Equal(t, "creative-studio:12", key.Name)
 
@@ -50,7 +51,7 @@ func (r *creativeFakeManagedKeyRepo) GetManagedKeyByUserAndGroup(ctx context.Con
 	if r.key != nil {
 		return r.key, nil
 	}
-	return nil, apikey.ErrAPIKeyNotFound
+	return nil, billing.ErrAPIKeyNotFound
 }
 
 // CreateManagedKey records the supplied pointer and counts the fixture creation

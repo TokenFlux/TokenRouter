@@ -88,7 +88,7 @@ func provideIdentityAdminHTTP(admin *identity.UserAdmin, keys *apikey.Admin, con
 		result := make([]keydto.APIKey[routingdto.Group], 0, len(rows))
 		for i := range rows {
 			result = append(result, *keydto.APIKeyFromKey(&rows[i], func(group *routing.Group) *routingdto.Group {
-				return routingdto.GroupFromRouting(apikey.RoutingGroup(group))
+				return routingdto.GroupFromRouting(routing.CloneGroup(group))
 			}))
 		}
 		return result, total, nil

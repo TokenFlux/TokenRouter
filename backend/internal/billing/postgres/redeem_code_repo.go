@@ -15,6 +15,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/ent/redeemcodeusage"
 	"github.com/TokenFlux/TokenRouter/ent/user"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
+	postgresinfra "github.com/TokenFlux/TokenRouter/internal/infra/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/pagination"
 )
 
@@ -437,7 +438,7 @@ func (r *RedeemStore) useInTx(ctx context.Context, id, userID int64) error {
 		// A concurrent or repeated per-user usage insert can violate uniqueness.
 		// Convert that recognized persistence class into the same used-code result
 		// as the earlier read.
-		if isUniqueConstraintViolation(err) {
+		if postgresinfra.IsUniqueConstraintViolation(err) {
 			return billing.ErrRedeemCodeUsed
 		}
 		return err
@@ -547,7 +548,7 @@ func (r *RedeemStore) ListWithFilters(ctx context.Context, params pagination.Pag
 		return nil, nil, err
 	}
 
-	return redeemCodeEntitiesToService(models), paginationResultFromTotal(int64(total), params), nil
+	return redeemCodeEntitiesToService(models), pagination.ResultFromTotal(int64(total), params), nil
 }
 
 // redeemCodeEffectiveStatusPredicate builds a selector predicate for one
@@ -756,7 +757,7 @@ func (r *RedeemStore) ListByUserPaginated(ctx context.Context, userID int64, par
 		return nil, nil, err
 	}
 
-	return redeemCodeHistoryFromUsageEntities(usages), paginationResultFromTotal(int64(total), params), nil
+	return redeemCodeHistoryFromUsageEntities(usages), pagination.ResultFromTotal(int64(total), params), nil
 }
 
 // SumPositiveBalanceByUser sums current positive balance or

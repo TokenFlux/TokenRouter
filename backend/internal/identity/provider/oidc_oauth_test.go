@@ -14,6 +14,8 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/identity"
 )
 
 // TestOIDCParseAndValidateIDToken signs a multiple-audience token with matching
@@ -50,7 +52,7 @@ func TestOIDCParseAndValidateIDToken(t *testing.T) {
 	signed, err := tok.SignedString(priv)
 	require.NoError(t, err)
 
-	cfg := OIDCOptions{
+	cfg := identity.OIDCOAuthOptions{
 		ClientID:           "client-1",
 		IssuerURL:          "https://issuer.example.com",
 		JWKSURL:            srv.URL,
@@ -71,7 +73,7 @@ func TestOIDCParseAndValidateIDToken(t *testing.T) {
 // identity, display, avatar, and verification fields. Assertions check subject,
 // username, display name, and avatar, plus a present, true email-verification flag.
 func TestOIDCParseUserInfoIncludesSuggestedProfile(t *testing.T) {
-	cfg := OIDCOptions{}
+	cfg := identity.OIDCOAuthOptions{}
 
 	claims := OidcParseUserInfo(`{
 		"sub":"subject-1",

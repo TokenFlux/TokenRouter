@@ -32,18 +32,18 @@ type PublicQuoteInput struct {
 // quoting for a single group to one shared BillingSettings snapshot.
 type GroupPublicQuoteSession struct {
 	// QuoteModel quotes one model using the group's shared BillingSettings snapshot.
-	QuoteModel func(context.Context, PublicQuoteInput) ModelDisplayPricing
+	QuoteModel func(context.Context, PublicQuoteInput) pricing.ModelDisplayPricing
 	// QuoteDeepSeekTool quotes one standalone DeepSeek tool using the same
 	// BillingSettings snapshot captured for the group's models.
-	QuoteDeepSeekTool func(context.Context, string, float64) ModelDisplayPricing
+	QuoteDeepSeekTool func(context.Context, string, float64) pricing.ModelDisplayPricing
 }
 
 // PublicQuote resolves model prices and returns display amounts scaled by the
 // requested rate multiplier. Call with a resolver that has a calculator; a
 // non-nil ServiceTiers filter removes unsupported token service tiers from a
 // copied resolution before display formatting.
-func (r *PriceResolver) PublicQuote(ctx context.Context, input PublicQuoteInput) ModelDisplayPricing {
-	var resolved *ResolvedPricing
+func (r *PriceResolver) PublicQuote(ctx context.Context, input PublicQuoteInput) pricing.ModelDisplayPricing {
+	var resolved *pricing.ResolvedPricing
 	if input.BillingSettings != nil {
 		resolved = r.ResolveWithBillingSettings(ctx, input.PricingInput, *input.BillingSettings)
 	} else {
@@ -73,7 +73,7 @@ func (r *PriceResolver) NewGroupPublicQuoteSession(
 			var mu sync.Mutex
 			cachedSettings, cachedSnapshotID := source.GroupBillingSettingsSnapshot(ctx, groupID)
 			return GroupPublicQuoteSession{
-				QuoteModel: func(callCtx context.Context, input PublicQuoteInput) ModelDisplayPricing {
+				QuoteModel: func(callCtx context.Context, input PublicQuoteInput) pricing.ModelDisplayPricing {
 					if input.BillingSettings != nil || input.GroupID == nil || *input.GroupID != groupID {
 						return r.PublicQuote(callCtx, input)
 					}
@@ -99,9 +99,9 @@ func (r *PriceResolver) NewGroupPublicQuoteSession(
 					}
 					return r.calculator.DisplayPricingWithResolvedMultipliers(input.Model, input.RateMultiplier, resolved)
 				},
-				QuoteDeepSeekTool: func(callCtx context.Context, tool string, rateMultiplier float64) ModelDisplayPricing {
+				QuoteDeepSeekTool: func(callCtx context.Context, tool string, rateMultiplier float64) pricing.ModelDisplayPricing {
 					if r.calculator == nil {
-						return unknownDisplayPricing()
+						return pricing.UnknownDisplayPricing()
 					}
 					mu.Lock()
 					settings := cachedSettings
@@ -128,10 +128,10 @@ func (r *PriceResolver) NewGroupPublicQuoteSession(
 	// Custom price sources without snapshot identifiers may mutate settings
 	// independently; resolve fresh BillingSettings per call via PublicQuote.
 	return GroupPublicQuoteSession{
-		QuoteModel: func(callCtx context.Context, input PublicQuoteInput) ModelDisplayPricing {
+		QuoteModel: func(callCtx context.Context, input PublicQuoteInput) pricing.ModelDisplayPricing {
 			return r.PublicQuote(callCtx, input)
 		},
-		QuoteDeepSeekTool: func(callCtx context.Context, tool string, rateMultiplier float64) ModelDisplayPricing {
+		QuoteDeepSeekTool: func(callCtx context.Context, tool string, rateMultiplier float64) pricing.ModelDisplayPricing {
 			return r.PublicDeepSeekToolQuote(callCtx, groupID, tool, rateMultiplier)
 		},
 	}
@@ -141,9 +141,9 @@ func (r *PriceResolver) NewGroupPublicQuoteSession(
 // standalone DeepSeek tool using the group's effective billing settings and
 // catalog defaults scaled by rateMultiplier. Nil receivers, missing calculators,
 // or unpriced/nonfinite rates return unknownDisplayPricing.
-func (r *PriceResolver) PublicDeepSeekToolQuote(ctx context.Context, groupID int64, tool string, rateMultiplier float64) ModelDisplayPricing {
+func (r *PriceResolver) PublicDeepSeekToolQuote(ctx context.Context, groupID int64, tool string, rateMultiplier float64) pricing.ModelDisplayPricing {
 	if r == nil || r.calculator == nil {
-		return unknownDisplayPricing()
+		return pricing.UnknownDisplayPricing()
 	}
 	settings := r.BillingSettings(ctx, &groupID)
 	return r.calculator.DeepSeekToolDisplayPricing(tool, settings, rateMultiplier)

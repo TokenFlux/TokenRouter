@@ -28,7 +28,7 @@ func TestWeChatScopeDefaults(t *testing.T) {
 		{"unknown", "snsapi_login"},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
-			require.Equal(t, tc.want, identity.SettingsDefaultWeChatConnectScopeForMode(tc.mode))
+			require.Equal(t, tc.want, authconfig.DefaultWeChatConnectScopesForMode(tc.mode))
 			require.Equal(t, tc.want, identity.SettingsDefaultWeChatConnectScopesForMode(tc.mode))
 		})
 	}

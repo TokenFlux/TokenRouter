@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/identity"
 )
 
 // TestDingTalkClient_ExchangeCodeForUserToken_Success checks the POST endpoint for
@@ -114,7 +116,7 @@ func TestDingTalkClient_GetUserIdByUnionId_60011(t *testing.T) {
 
 	_, err := cli.GetUserIdByUnionId(context.Background(), "UID_AAA")
 	require.Error(t, err)
-	apiErr, ok := err.(*DingTalkAPIError)
+	apiErr, ok := err.(*identity.DingTalkAPIError)
 	require.True(t, ok)
 	require.Equal(t, "60011", apiErr.Code)
 }
@@ -171,7 +173,7 @@ func TestDingTalkClient_GetDeptInfo_ErrCode60003(t *testing.T) {
 
 	_, err := cli.GetDeptInfo(context.Background(), 999)
 	require.Error(t, err)
-	apiErr, ok := err.(*DingTalkAPIError)
+	apiErr, ok := err.(*identity.DingTalkAPIError)
 	require.True(t, ok)
 	require.Equal(t, "60003", apiErr.Code)
 }

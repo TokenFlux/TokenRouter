@@ -7,7 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/config"
-	"github.com/TokenFlux/TokenRouter/internal/gateway"
+	"github.com/TokenFlux/TokenRouter/internal/settings"
 	"github.com/TokenFlux/TokenRouter/internal/settings/composite"
 	settingskit "github.com/TokenFlux/TokenRouter/internal/settings/testkit"
 )
@@ -23,7 +23,7 @@ import (
 func TestUpdateSettings_InvalidatesBackendModeCache(t *testing.T) {
 	repo := &bmUpdateRepoStub{
 		getValueFn: func(ctx context.Context, key string) (string, error) {
-			require.Equal(t, gateway.SettingKeyBackendModeEnabled, key)
+			require.Equal(t, settings.SettingKeyBackendModeEnabled, key)
 			return "true", nil
 		},
 	}
@@ -34,6 +34,6 @@ func TestUpdateSettings_InvalidatesBackendModeCache(t *testing.T) {
 		BackendModeEnabled: false,
 	})
 	require.NoError(t, err)
-	require.Equal(t, "false", repo.updates[gateway.SettingKeyBackendModeEnabled])
+	require.Equal(t, "false", repo.updates[settings.SettingKeyBackendModeEnabled])
 	require.False(t, svc.Backend.Enabled(context.Background()))
 }

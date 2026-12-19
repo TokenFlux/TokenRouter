@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	groupdto "github.com/TokenFlux/TokenRouter/internal/routing/httpapi/dto"
@@ -272,7 +273,7 @@ func TestAdminAPIKeyHandler_UpdateGroup_NegativeGroupID(t *testing.T) {
 // production middleware so tests isolate request decoding and response mapping.
 func setupAPIKeyHandler(adminSvc KeyAdministration) *gin.Engine {
 	router := gin.New()
-	h := NewAdminAPIKeyHandler(adminSvc, func(g *routing.Group) *groupdto.Group { return groupdto.GroupFromRouting(apikey.RoutingGroup(g)) })
+	h := NewAdminAPIKeyHandler(adminSvc, func(g *routing.Group) *groupdto.Group { return groupdto.GroupFromRouting(routing.CloneGroup(g)) })
 	router.PUT("/api/v1/admin/api-keys/:id", h.UpdateGroup)
 	return router
 }
@@ -299,7 +300,7 @@ func (s *adminUpdateFixture) AdminResetAPIKeyRateLimitUsage(ctx context.Context,
 			return &k, nil
 		}
 	}
-	return nil, apikey.ErrAPIKeyNotFound
+	return nil, billing.ErrAPIKeyNotFound
 }
 
 // AdminUpdateAPIKeyGroupID returns a shallow record copy with the requested
@@ -320,7 +321,7 @@ func (s *adminUpdateFixture) AdminUpdateAPIKeyGroupID(ctx context.Context, keyID
 			return &apikey.AdminUpdateAPIKeyGroupIDResult{APIKey: &k}, nil
 		}
 	}
-	return nil, apikey.ErrAPIKeyNotFound
+	return nil, billing.ErrAPIKeyNotFound
 }
 
 // UpdateManagedFields combines the fixture binding result with optional
@@ -346,5 +347,5 @@ func (s *adminUpdateFixture) UpdateManagedFields(ctx context.Context, id int64, 
 // timestamps for HTTP administration tests.
 func newAdminUpdateFixture() *adminUpdateFixture {
 	now := time.Now().UTC()
-	return &adminUpdateFixture{apiKeys: []apikey.APIKey{{ID: 10, UserID: 1, Key: "sk-test", Name: "test", Status: apikey.StatusActive, CreatedAt: now, UpdatedAt: now}}}
+	return &adminUpdateFixture{apiKeys: []apikey.APIKey{{ID: 10, UserID: 1, Key: "sk-test", Name: "test", Status: apikey.StatusAPIKeyActive, CreatedAt: now, UpdatedAt: now}}}
 }

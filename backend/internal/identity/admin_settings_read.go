@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/TokenFlux/TokenRouter/internal/identity/authconfig"
+	settingscore "github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
 // admin_settings_read.go builds privileged authentication settings views from
@@ -73,32 +74,32 @@ type AdminReadSettings struct {
 // can retain its raw representation. No store query, provider discovery or
 // persistence occurs in this conversion.
 func (s *OAuthSettings) ReadAdminSettings(settings map[string]string, defaultConcurrency func() int) *AdminReadSettings {
-	emailVerifyEnabled := settings[SettingKeyEmailVerifyEnabled] == "true"
+	emailVerifyEnabled := settings[settingscore.SettingKeyEmailVerifyEnabled] == "true"
 	result := &AdminReadSettings{}
-	result.RegistrationEnabled = settings[SettingKeyRegistrationEnabled] == "true"
+	result.RegistrationEnabled = settings[settingscore.SettingKeyRegistrationEnabled] == "true"
 	result.EmailVerifyEnabled = emailVerifyEnabled
 	result.RegistrationEmailSuffixWhitelist = ParseRegistrationEmailSuffixWhitelist(settings[SettingKeyRegistrationEmailSuffixWhitelist])
 	result.RegistrationEmailNormalization = settings[SettingKeyRegistrationEmailNormalization] == "true"
-	result.RegistrationEmailDomainQuotaEnabled = settings[SettingKeyRegistrationEmailDomainQuotaEnabled] == "true"
-	result.UserEmailChangeEnabled = settings[SettingKeyUserEmailChangeEnabled] == "true"
-	result.PasswordResetEnabled = emailVerifyEnabled && settings[SettingKeyPasswordResetEnabled] == "true"
-	result.TotpEnabled = settings[SettingKeyTotpEnabled] == "true"
+	result.RegistrationEmailDomainQuotaEnabled = settings[settingscore.SettingKeyRegistrationEmailDomainQuotaEnabled] == "true"
+	result.UserEmailChangeEnabled = settings[settingscore.SettingKeyUserEmailChangeEnabled] == "true"
+	result.PasswordResetEnabled = emailVerifyEnabled && settings[settingscore.SettingKeyPasswordResetEnabled] == "true"
+	result.TotpEnabled = settings[settingscore.SettingKeyTotpEnabled] == "true"
 	result.SessionBindingEnabled = settings[SettingKeySessionBindingEnabled] == "true"
 	result.StepUpEnabled = settings[SettingKeyStepUpEnabled] == "true"
-	result.TurnstileEnabled = settings[SettingKeyTurnstileEnabled] == "true"
-	result.TurnstileSiteKey = settings[SettingKeyTurnstileSiteKey]
+	result.TurnstileEnabled = settings[settingscore.SettingKeyTurnstileEnabled] == "true"
+	result.TurnstileSiteKey = settings[settingscore.SettingKeyTurnstileSiteKey]
 	result.TurnstileSecretKeyConfigured = settings[SettingKeyTurnstileSecretKey] != ""
-	result.TencentCaptchaEnabled = settings[SettingKeyTencentCaptchaEnabled] == "true"
-	result.TencentCaptchaAppID = settings[SettingKeyTencentCaptchaAppID]
+	result.TencentCaptchaEnabled = settings[settingscore.SettingKeyTencentCaptchaEnabled] == "true"
+	result.TencentCaptchaAppID = settings[settingscore.SettingKeyTencentCaptchaAppID]
 	result.TencentCaptchaAppSecretKeyConfigured = settings[SettingKeyTencentCaptchaAppSecretKey] != ""
 	result.TencentCaptchaCloudSecretIDConfigured = settings[SettingKeyTencentCaptchaCloudSecretID] != ""
 	result.TencentCaptchaCloudSecretKeyConfigured = settings[SettingKeyTencentCaptchaCloudSecretKey] != ""
 	result.TencentCaptchaRegion = NormalizeTencentCaptchaRegion(settings[SettingKeyTencentCaptchaRegion])
-	result.AliyunCaptchaEnabled = settings[SettingKeyAliyunCaptchaEnabled] == "true"
+	result.AliyunCaptchaEnabled = settings[settingscore.SettingKeyAliyunCaptchaEnabled] == "true"
 	result.AliyunCaptchaAccessKeyID = settings[SettingKeyAliyunCaptchaAccessKeyID]
 	result.AliyunCaptchaAccessKeySecretConfigured = settings[SettingKeyAliyunCaptchaAccessKeySecret] != ""
-	result.AliyunCaptchaSceneID = settings[SettingKeyAliyunCaptchaSceneID]
-	result.AliyunCaptchaPrefix = settings[SettingKeyAliyunCaptchaPrefix]
+	result.AliyunCaptchaSceneID = settings[settingscore.SettingKeyAliyunCaptchaSceneID]
+	result.AliyunCaptchaPrefix = settings[settingscore.SettingKeyAliyunCaptchaPrefix]
 	result.AliyunCaptchaRegion = NormalizeAliyunCaptchaRegion(settings[SettingKeyAliyunCaptchaRegion])
 	result.DefaultUserAPIKeyLimit = DefaultUserAPIKeyLimit
 	// Unparseable concurrency selects the supplied default callback; a

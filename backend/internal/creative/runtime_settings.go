@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"strconv"
 	"strings"
+
+	"github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
 // runtime_settings.go reads creative feature settings and parses model
@@ -73,7 +75,7 @@ func (s *RuntimeSettings) IsCreativeEnabled(ctx context.Context) bool {
 	if s == nil || s.settingRepo == nil {
 		return true
 	}
-	value, err := s.settingRepo.GetValue(ctx, SettingKeyCreativeEnabled)
+	value, err := s.settingRepo.GetValue(ctx, settings.SettingKeyCreativeEnabled)
 	if err != nil {
 		// Feature reads use the enabled default on storage failure,
 		// while the separate

@@ -6,6 +6,8 @@ import (
 	"errors"
 	"strings"
 	"time"
+
+	"github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
 // settings.go reads, validates, and saves Ops notification, alert, capture,
@@ -43,7 +45,6 @@ const (
 	SettingKeyOpsRuntimeLogConfig          = "ops_runtime_log_config"          // runtime logger override storage
 	SettingKeyOpsAlertRuntimeSettings      = "ops_alert_runtime_settings"      // evaluator cadence/silence/lease storage
 	SettingKeyOpsEmailNotificationConfig   = "ops_email_notification_config"   // alert and report preference storage
-	SettingKeyOpsAdvancedSettings          = "ops_advanced_settings"           // capture/quota/cleanup/display preference storage
 	SettingKeyOpsMetricsIntervalSeconds    = "ops_metrics_interval_seconds"    // system collector cadence storage
 )
 
@@ -727,7 +728,7 @@ func (s *OpsService) UpdateOpsAdvancedSettings(ctx context.Context, cfg *OpsAdva
 	// Persist before publishing the snapshot and invoking consumers. A write
 	// failure leaves runtime publication untouched even though normalization has
 	// already mutated caller input.
-	if err := s.settingRepo.Set(ctx, SettingKeyOpsAdvancedSettings, string(raw)); err != nil {
+	if err := s.settingRepo.Set(ctx, settings.SettingKeyOpsAdvancedSettings, string(raw)); err != nil {
 		return nil, err
 	}
 	s.storeAdvancedSettingsSnapshot(cfg)

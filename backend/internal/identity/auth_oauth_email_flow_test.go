@@ -11,7 +11,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/pagination"
-	"github.com/TokenFlux/TokenRouter/internal/promotion"
+	"github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
 // redeemCodeRepoStub models invitation reads, claim mutation and restoration
@@ -206,9 +206,9 @@ func TestRegisterOAuthEmailAccountRollsBackCreatedUserWhenTokenPairGenerationFai
 		redeemRepo,
 		nil,
 		map[string]string{
-			identity.SettingKeyRegistrationEnabled:    "true",
-			promotion.SettingKeyInvitationCodeEnabled: "true",
-			identity.SettingKeyEmailVerifyEnabled:     "true",
+			settings.SettingKeyRegistrationEnabled:   "true",
+			settings.SettingKeyInvitationCodeEnabled: "true",
+			settings.SettingKeyEmailVerifyEnabled:    "true",
 		},
 		emailCache,
 	)
@@ -243,9 +243,9 @@ func TestRegisterOAuthEmailAccountRejectsExhaustedNonWhitelistDomain(t *testing.
 		&redeemCodeRepoStub{},
 		&refreshTokenCacheStub{},
 		map[string]string{
-			identity.SettingKeyRegistrationEnabled:                 "true",
+			settings.SettingKeyRegistrationEnabled:                 "true",
 			identity.SettingKeyRegistrationEmailSuffixWhitelist:    `["@example.com"]`,
-			identity.SettingKeyRegistrationEmailDomainQuotaEnabled: "true",
+			settings.SettingKeyRegistrationEmailDomainQuotaEnabled: "true",
 		},
 		&emailCacheStub{data: &identity.VerificationCodeData{
 			Code:      "246810",
@@ -277,9 +277,9 @@ func TestSendPendingOAuthVerifyCodeRejectsExhaustedNonWhitelistDomain(t *testing
 		nil,
 		nil,
 		map[string]string{
-			identity.SettingKeyRegistrationEnabled:                 "true",
+			settings.SettingKeyRegistrationEnabled:                 "true",
 			identity.SettingKeyRegistrationEmailSuffixWhitelist:    `["@example.com"]`,
-			identity.SettingKeyRegistrationEmailDomainQuotaEnabled: "true",
+			settings.SettingKeyRegistrationEmailDomainQuotaEnabled: "true",
 		},
 		&emailCacheStub{},
 	)
@@ -299,7 +299,7 @@ func TestSendPendingOAuthVerifyCodeRejectsNonWhitelistDomainWhenQuotaDisabled(t 
 		nil,
 		nil,
 		map[string]string{
-			identity.SettingKeyRegistrationEnabled:              "true",
+			settings.SettingKeyRegistrationEnabled:              "true",
 			identity.SettingKeyRegistrationEmailSuffixWhitelist: `["@example.com"]`,
 		},
 		&emailCacheStub{},
@@ -340,9 +340,9 @@ func TestRegisterOAuthEmailAccountRejectsExpiredInvitation(t *testing.T) {
 		redeemRepo,
 		&refreshTokenCacheStub{},
 		map[string]string{
-			identity.SettingKeyRegistrationEnabled:    "true",
-			promotion.SettingKeyInvitationCodeEnabled: "true",
-			identity.SettingKeyEmailVerifyEnabled:     "true",
+			settings.SettingKeyRegistrationEnabled:   "true",
+			settings.SettingKeyInvitationCodeEnabled: "true",
+			settings.SettingKeyEmailVerifyEnabled:    "true",
 		},
 		emailCache,
 	)
@@ -381,8 +381,8 @@ func TestRegisterOAuthEmailAccountSetsNormalizedSignupSourceOnCreatedUser(t *tes
 		&redeemCodeRepoStub{},
 		&refreshTokenCacheStub{},
 		map[string]string{
-			identity.SettingKeyRegistrationEnabled: "true",
-			identity.SettingKeyEmailVerifyEnabled:  "true",
+			settings.SettingKeyRegistrationEnabled: "true",
+			settings.SettingKeyEmailVerifyEnabled:  "true",
 		},
 		emailCache,
 	)
@@ -444,8 +444,8 @@ func TestRegisterOAuthEmailAccountKeepsGitHubAndGoogleSignupSource(t *testing.T)
 				&redeemCodeRepoStub{},
 				&refreshTokenCacheStub{},
 				map[string]string{
-					identity.SettingKeyRegistrationEnabled: "true",
-					identity.SettingKeyEmailVerifyEnabled:  "true",
+					settings.SettingKeyRegistrationEnabled: "true",
+					settings.SettingKeyEmailVerifyEnabled:  "true",
 				},
 				emailCache,
 			)
@@ -486,8 +486,8 @@ func TestRegisterOAuthEmailAccountFallsBackUnknownSignupSourceToEmail(t *testing
 		&redeemCodeRepoStub{},
 		&refreshTokenCacheStub{},
 		map[string]string{
-			identity.SettingKeyRegistrationEnabled: "true",
-			identity.SettingKeyEmailVerifyEnabled:  "true",
+			settings.SettingKeyRegistrationEnabled: "true",
+			settings.SettingKeyEmailVerifyEnabled:  "true",
 		},
 		emailCache,
 	)
@@ -537,8 +537,8 @@ func TestRollbackOAuthEmailAccountCreationRestoresInvitationUsage(t *testing.T) 
 		redeemRepo,
 		&refreshTokenCacheStub{},
 		map[string]string{
-			identity.SettingKeyRegistrationEnabled:    "true",
-			promotion.SettingKeyInvitationCodeEnabled: "true",
+			settings.SettingKeyRegistrationEnabled:   "true",
+			settings.SettingKeyInvitationCodeEnabled: "true",
 		},
 		&emailCacheStub{},
 	)
@@ -563,7 +563,7 @@ func TestRollbackOAuthEmailAccountCreationPropagatesDeleteError(t *testing.T) {
 		&redeemCodeRepoStub{},
 		&refreshTokenCacheStub{},
 		map[string]string{
-			identity.SettingKeyRegistrationEnabled: "true",
+			settings.SettingKeyRegistrationEnabled: "true",
 		},
 		&emailCacheStub{},
 	)

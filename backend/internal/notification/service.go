@@ -39,11 +39,6 @@ import (
 // while current preference and delivery identities also read legacy keys.
 
 const (
-	// Branding values identify current site copy and link bases used by
-	// rendering and unsubscribe URLs, with a built-in site name for missing copy.
-	defaultSiteName       = "TokenRouter"
-	SettingKeyFrontendURL = "frontend_url"
-
 	// Event identifiers select templates, placeholder rules, preference
 	// eligibility, and source-backed delivery identities for the supported business notices.
 	NotificationEmailEventAuthVerifyCode              = "auth.verify_code"                    // identity verification credential
@@ -80,11 +75,6 @@ const (
 )
 
 var (
-	// ErrSettingNotFound identifies absent notification configuration or markers.
-	// Readers use this shared error to distinguish a missing key from other
-	// storage failures before selecting another persisted or built-in value.
-	ErrSettingNotFound = settings.ErrSettingNotFound
-
 	// notificationEmailPlaceholderPattern recognizes named substitutions used
 	// by both validation and rendering when checking each event's allowed variable names.
 	notificationEmailPlaceholderPattern = regexp.MustCompile(`{{\s*([a-zA-Z][a-zA-Z0-9_]*)\s*}}`)
@@ -555,9 +545,6 @@ var (
 	}
 )
 
-// SettingRepository reads and persists templates, preferences, markers, and notification configuration.
-type SettingRepository = settings.Repository
-
 type (
 	// NotificationEmailSendInput is the event, recipient, identity, and rendering input for delivery.
 	NotificationEmailSendInput = SendRequest
@@ -579,9 +566,9 @@ type NotificationEmailService struct {
 	// language fallbacks. Configure it before concurrent lookups because this field
 	// assignment and its readers are unsynchronized.
 	recipientLocale func(context.Context, int64, string) string
-	locks           keyCoordinator    // instance-local keyed coordination
-	settingRepo     SettingRepository // persisted notification settings
-	emailService    Sender            // rendered-message transport sender
+	locks           keyCoordinator      // instance-local keyed coordination
+	settingRepo     settings.Repository // persisted notification settings
+	emailService    Sender              // rendered-message transport sender
 }
 
 // NotificationEmailEventInfo describes an editable event and its admitted template variable names.
@@ -746,7 +733,7 @@ func (e notificationEmailDeliveryError) Unwrap() error {
 // When the sender implements SetNotificationEmailService, construction binds the
 // new service back to it. Assemble shared dependencies before concurrent calls;
 // construction performs no settings reads or SMTP operations.
-func NewNotificationEmailService(settingRepo SettingRepository, emailService Sender) *NotificationEmailService {
+func NewNotificationEmailService(settingRepo settings.Repository, emailService Sender) *NotificationEmailService {
 	svc := &NotificationEmailService{settingRepo: settingRepo, emailService: emailService}
 	if emailService != nil {
 		if binder, ok := emailService.(interface {
@@ -888,7 +875,7 @@ func (s *NotificationEmailService) GetTemplate(ctx context.Context, event, local
 	// the selected built-in body, including read failures caused by a canceled context.
 	raw, err := s.settingRepo.GetValue(ctx, notificationEmailTemplateKey(normalizedEvent, normalizedLocale))
 	if err != nil {
-		if errors.Is(err, ErrSettingNotFound) {
+		if errors.Is(err, settings.ErrSettingNotFound) {
 			return tmpl, nil
 		}
 		return tmpl, nil
@@ -956,7 +943,7 @@ func (s *NotificationEmailService) RestoreOfficialTemplate(ctx context.Context, 
 	normalizedLocale := normalizeNotificationLocale(locale)
 	// Missing override rows are already restored. Accept that deletion result
 	// before the normal getter selects built-in content; other failures stop this settings mutation.
-	if err := s.settingRepo.Delete(ctx, notificationEmailTemplateKey(normalizedEvent, normalizedLocale)); err != nil && !errors.Is(err, ErrSettingNotFound) {
+	if err := s.settingRepo.Delete(ctx, notificationEmailTemplateKey(normalizedEvent, normalizedLocale)); err != nil && !errors.Is(err, settings.ErrSettingNotFound) {
 		return NotificationEmailTemplate{}, err
 	}
 	return s.GetTemplate(ctx, normalizedEvent, normalizedLocale)
@@ -1167,7 +1154,7 @@ func (s *NotificationEmailService) IsUnsubscribed(ctx context.Context, email, ev
 		if err == nil {
 			return strings.EqualFold(strings.TrimSpace(value), "unsubscribed"), nil
 		}
-		if !errors.Is(err, ErrSettingNotFound) {
+		if !errors.Is(err, settings.ErrSettingNotFound) {
 			return false, err
 		}
 	}
@@ -1319,7 +1306,7 @@ func (s *NotificationEmailService) runtimeVariables(ctx context.Context, event, 
 // malformed group data permits the legacy site_name value, then TokenRouter
 // when that legacy value is empty or unavailable.
 func (s *NotificationEmailService) siteName(ctx context.Context) string {
-	return locale.ReadGroupedText(ctx, s.settingRepo, "site_texts", "site_name", defaultSiteName)
+	return locale.ReadGroupedText(ctx, s.settingRepo, settings.SettingKeySiteTexts, settings.SettingKeySiteName, settings.DefaultSiteName)
 }
 
 // @project-doc docs/interfaces/configuration.md#site_link_addresses
@@ -1337,7 +1324,7 @@ func (s *NotificationEmailService) frontendBaseURL(ctx context.Context) string {
 	if s.settingRepo == nil {
 		return ""
 	}
-	value, err := s.settingRepo.GetValue(ctx, SettingKeyFrontendURL)
+	value, err := s.settingRepo.GetValue(ctx, settings.SettingKeyFrontendURL)
 	// Standalone mailers have no deployment reader. A failed stored-address read
 	// retains relative links without substituting the unrelated client API endpoint.
 	if err != nil {
@@ -1453,7 +1440,7 @@ func (s *NotificationEmailService) unsubscribeSecret(ctx context.Context) (strin
 	if err == nil && strings.TrimSpace(secret) != "" {
 		return strings.TrimSpace(secret), nil
 	}
-	if err != nil && !errors.Is(err, ErrSettingNotFound) {
+	if err != nil && !errors.Is(err, settings.ErrSettingNotFound) {
 		return "", err
 	}
 	// Thirty-two random bytes supply 256 bits of secret entropy.
@@ -1482,7 +1469,7 @@ func (s *NotificationEmailService) deliveryExists(ctx context.Context, keys ...s
 		if err == nil {
 			return true, nil
 		}
-		if !errors.Is(err, ErrSettingNotFound) {
+		if !errors.Is(err, settings.ErrSettingNotFound) {
 			return false, err
 		}
 	}
@@ -1811,7 +1798,7 @@ func isSafeNotificationEmailURL(raw string) bool {
 func notificationEmailSampleVariables(locale string) map[string]string {
 	if normalizeNotificationLocale(locale) == notificationEmailLocaleChinese {
 		variables := map[string]string{
-			"site_name":           defaultSiteName,
+			"site_name":           settings.DefaultSiteName,
 			"recipient_name":      "张三",
 			"recipient_email":     "user@example.com",
 			"verification_code":   "123456",
@@ -1866,7 +1853,7 @@ func notificationEmailSampleVariables(locale string) map[string]string {
 		return variables
 	}
 	variables := map[string]string{
-		"site_name":           defaultSiteName,
+		"site_name":           settings.DefaultSiteName,
 		"recipient_name":      "Alex",
 		"recipient_email":     "user@example.com",
 		"verification_code":   "123456",

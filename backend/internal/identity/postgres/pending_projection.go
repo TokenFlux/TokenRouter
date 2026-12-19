@@ -32,7 +32,7 @@ func NewPendingRepository(client *dbent.Client, clocks ...func() time.Time) *Pen
 // CreatePendingSession stores prepared pending input and maps the resulting
 // entity to identity state. Empty tokens and zero expiry use the underlying
 // service defaults; returned pointer and map fields remain shared.
-func (s *PendingRepository) CreatePendingSession(ctx context.Context, input CreatePendingAuthSessionInput) (*identity.PendingAuthSession, error) {
+func (s *PendingRepository) CreatePendingSession(ctx context.Context, input identity.CreatePendingAuthSessionInput) (*identity.PendingAuthSession, error) {
 	v, err := s.store.CreatePendingSession(ctx, input)
 	return PendingAuthSessionFromEntity(v), err
 }
@@ -40,7 +40,7 @@ func (s *PendingRepository) CreatePendingSession(ctx context.Context, input Crea
 // IssueCompletionCode delegates creation of a one-time code for a stored
 // pending session. Nonpositive TTL selects the service default; the returned
 // plaintext code belongs to the caller for browser delivery.
-func (s *PendingRepository) IssueCompletionCode(ctx context.Context, input IssuePendingAuthCompletionCodeInput) (*IssuePendingAuthCompletionCodeResult, error) {
+func (s *PendingRepository) IssueCompletionCode(ctx context.Context, input identity.IssuePendingAuthCompletionCodeInput) (*identity.IssuePendingAuthCompletionCodeResult, error) {
 	return s.store.IssueCompletionCode(ctx, input)
 }
 
@@ -72,7 +72,7 @@ func (s *PendingRepository) GetBrowserSession(ctx context.Context, sessionToken,
 // the decision entity. The storage service owns its transaction and lock
 // participation; optional IdentityID remains shared in the returned mapped
 // value.
-func (s *PendingRepository) UpsertAdoptionDecision(ctx context.Context, input PendingIdentityAdoptionDecisionInput) (*identity.IdentityAdoptionDecision, error) {
+func (s *PendingRepository) UpsertAdoptionDecision(ctx context.Context, input identity.PendingIdentityAdoptionDecisionInput) (*identity.IdentityAdoptionDecision, error) {
 	v, err := s.store.UpsertAdoptionDecision(ctx, input)
 	return IdentityAdoptionDecisionFromEntity(v), err
 }

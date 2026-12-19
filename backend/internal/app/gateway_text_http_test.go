@@ -56,6 +56,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
+	"github.com/TokenFlux/TokenRouter/internal/settings"
 	xai "github.com/TokenFlux/TokenRouter/internal/upstream/grok"
 )
 
@@ -1608,7 +1609,7 @@ func TestOpenAIRecordCyberWarning_RecordsStructuredResponseBody(t *testing.T) {
 	require.NoError(t, err)
 	repo := &contentModerationHandlerTestRepo{}
 	settingRepo := &contentModerationHandlerSettingRepo{values: map[string]string{
-		moderation.SettingKeyRiskControlEnabled:      "true",
+		settings.SettingKeyRiskControlEnabled:        "true",
 		moderation.SettingKeyContentModerationConfig: string(rawCfg),
 	}}
 	moderationSvc := newHTTPModeration(t, settingRepo, repo)
@@ -1665,7 +1666,7 @@ func TestOpenAIRecordCyberWarning_UsesExplicitPromptExcerpt(t *testing.T) {
 	require.NoError(t, err)
 	repo := &contentModerationHandlerTestRepo{}
 	settingRepo := &contentModerationHandlerSettingRepo{values: map[string]string{
-		moderation.SettingKeyRiskControlEnabled:      "true",
+		settings.SettingKeyRiskControlEnabled:        "true",
 		moderation.SettingKeyContentModerationConfig: string(rawCfg),
 	}}
 	moderationSvc := newHTTPModeration(t, settingRepo, repo)
@@ -1710,7 +1711,7 @@ func TestOpenAIRecordCyberWarning_RequestSnapshotUsesCurrentToolOutput(t *testin
 	require.NoError(t, err)
 	repo := &contentModerationHandlerTestRepo{}
 	settingRepo := &contentModerationHandlerSettingRepo{values: map[string]string{
-		moderation.SettingKeyRiskControlEnabled:      "true",
+		settings.SettingKeyRiskControlEnabled:        "true",
 		moderation.SettingKeyContentModerationConfig: string(rawCfg),
 	}}
 	moderationSvc := newHTTPModeration(t, settingRepo, repo)
@@ -1766,7 +1767,7 @@ func TestOpenAIRecordCyberPolicyIfMarked_SkipsSideEffectsOutOfScope(t *testing.T
 	require.NoError(t, err)
 	repo := &contentModerationHandlerTestRepo{}
 	settingRepo := &contentModerationHandlerSettingRepo{values: map[string]string{
-		moderation.SettingKeyRiskControlEnabled:      "true",
+		settings.SettingKeyRiskControlEnabled:        "true",
 		moderation.SettingKeyContentModerationConfig: string(rawCfg),
 	}}
 	moderationSvc := newHTTPModeration(t, settingRepo, repo)
@@ -1812,7 +1813,7 @@ func TestOpenAIRejectCyberSessionBlocked_OnlyChecksRiskControlGroups(t *testing.
 	rawCfg, err := json.Marshal(cfg)
 	require.NoError(t, err)
 	settingRepo := &contentModerationHandlerSettingRepo{values: map[string]string{
-		moderation.SettingKeyRiskControlEnabled:          "true",
+		settings.SettingKeyRiskControlEnabled:            "true",
 		moderation.SettingKeyContentModerationConfig:     string(rawCfg),
 		moderation.SettingKeyCyberSessionBlockEnabled:    "true",
 		moderation.SettingKeyCyberSessionBlockTTLSeconds: "3600",

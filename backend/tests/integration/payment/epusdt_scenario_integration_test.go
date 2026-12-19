@@ -20,6 +20,7 @@ import (
 	paymentadapter "github.com/TokenFlux/TokenRouter/internal/payment/provider"
 	paymenttestkit "github.com/TokenFlux/TokenRouter/internal/payment/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
+	"github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
 // epusdt_scenario_integration_test.go applies verified EPay payment observations
@@ -85,7 +86,7 @@ func TestEPUSDTCreationFailureLifecycle(t *testing.T) {
 				Save(ctx)
 			require.NoError(t, err)
 			config := paymenttestkit.Configuration(client, &paymentFulfillmentSettingRepoStub{values: map[string]string{
-				payment.SettingPaymentEnabled: "true", payment.SettingEnabledPaymentTypes: payment.TypeEPUSDT,
+				settings.SettingKeyPaymentEnabled: "true", payment.SettingEnabledPaymentTypes: payment.TypeEPUSDT,
 			}}, nil)
 			provider := &epusdtCreateErrorProvider{failure: tc.failure}
 			checkout := payment.NewCheckout(paymentpostgres.NewOrderStore(client), config,

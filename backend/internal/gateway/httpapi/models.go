@@ -239,7 +239,7 @@ func (h *ModelsHandler) AntigravityModels(c *gin.Context) {
 // subscription mode requires a present nonnil backend subscription before
 // bindings can be displayed.
 func (h *ModelsHandler) CompositePreferredSubscription(c *gin.Context, apiKey *apikey.APIKey) (*billing.UserSubscription, bool) {
-	if apikey.APIKeyEffectiveBillingMode(apiKey) != apikey.APIKeyBillingModeSubscription {
+	if apikey.APIKeyEffectiveBillingMode(apiKey) != billing.APIKeyBillingModeSubscription {
 		return nil, true
 	}
 	subscription, ok := h.backend.PreferredSubscription(c)
@@ -257,7 +257,7 @@ func CompositeGroupAvailableToUser(apiKey *apikey.APIKey, preferredSubscription 
 	if apiKey == nil || apiKey.User == nil || group == nil || !group.IsActive() {
 		return false
 	}
-	if apikey.APIKeyEffectiveBillingMode(apiKey) == apikey.APIKeyBillingModeSubscription && !billing.SubscriptionAllowsGroup(preferredSubscription, group.ID) {
+	if apikey.APIKeyEffectiveBillingMode(apiKey) == billing.APIKeyBillingModeSubscription && !billing.SubscriptionAllowsGroup(preferredSubscription, group.ID) {
 		return false
 	}
 	return apiKey.User.CanBindGroup(group.ID, group.IsExclusive)

@@ -22,7 +22,7 @@ func TestPerRequestContextPricingIgnoresModelName(t *testing.T) {
 				// Each case also supplies one thousand cache tokens, so interval selection
 				// uses more context than the table's text input alone.
 				boundary := 128000
-				card := &ModelPricingEntry{
+				card := &pricing.ModelPricingEntry{
 					Models: []string{model}, BillingMode: pricing.BillingModePerRequest,
 					Intervals: []pricing.PricingInterval{
 						{MinTokens: 0, MaxTokens: &boundary, PerRequestPrice: &shortPrice},
@@ -45,7 +45,7 @@ func TestPerRequestContextPricingIgnoresModelName(t *testing.T) {
 					before := append([]pricing.PricingInterval(nil), resolved.RequestTiers...)
 					cost, err := calculator.CalculateCostUnified(CostInput{
 						Ctx: context.Background(), Model: model, GroupID: &groupID,
-						Tokens:       UsageTokens{InputTokens: tc.input, CacheReadTokens: 500, CacheCreationTokens: 500},
+						Tokens:       pricing.UsageTokens{InputTokens: tc.input, CacheReadTokens: 500, CacheCreationTokens: 500},
 						RequestCount: 2, RateMultiplier: 1.5, Resolver: resolver, Resolved: resolved,
 					})
 					require.NoError(t, err)
@@ -70,7 +70,7 @@ func TestPerRequestContextPricingIgnoresModelName(t *testing.T) {
 // before context and default selection for the supplied requests.
 func TestPerRequestLabelStillPrecedesContext(t *testing.T) {
 	labelPrice, contextPrice, defaultPrice := 0.07, 0.10, 0.05
-	card := &ModelPricingEntry{
+	card := &pricing.ModelPricingEntry{
 		BillingMode: pricing.BillingModePerRequest, PerRequestPrice: &defaultPrice,
 		Intervals: []pricing.PricingInterval{
 			{TierLabel: "HD", PerRequestPrice: &labelPrice, MinTokens: 300000},
@@ -89,7 +89,7 @@ func TestPerRequestLabelStillPrecedesContext(t *testing.T) {
 	} {
 		cost, err := calculator.CalculateCostUnified(CostInput{
 			Ctx: context.Background(), Model: "custom-image-analyzer", GroupID: &groupID,
-			Tokens: UsageTokens{InputTokens: tc.tokens}, SizeTier: tc.size,
+			Tokens: pricing.UsageTokens{InputTokens: tc.tokens}, SizeTier: tc.size,
 			RequestCount: 1, RateMultiplier: 1, Resolver: resolver,
 		})
 		require.NoError(t, err)

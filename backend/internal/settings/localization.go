@@ -27,8 +27,8 @@ import (
 // LocalizedTextFields maps administrator text names to the source-setting keys
 // used to derive each field's localized JSON storage key.
 var LocalizedTextFields = map[string]string{
-	"balance_unit_name":               "balance_unit_name",
-	"balance_low_notify_recharge_url": "balance_low_notify_recharge_url",
+	"balance_unit_name":               SettingKeyBalanceUnitName,
+	"balance_low_notify_recharge_url": SettingKeyBalanceLowNotifyRechargeURL,
 	"oidc_connect_provider_name":      "oidc_connect_provider_name",
 	"payment_help_text":               "PAYMENT_HELP_TEXT",
 	"payment_help_image_url":          "PAYMENT_HELP_IMAGE_URL",
@@ -36,9 +36,6 @@ var LocalizedTextFields = map[string]string{
 	"payment_product_name_suffix":     "PRODUCT_NAME_SUFFIX",
 	"smtp_from_name":                  "smtp_from_name",
 }
-
-// LocalizedTexts aliases the content and review instructions for administrator text updates.
-type LocalizedTexts = locale.TextUpdates
 
 // ReadLocalizedTexts builds editor content from supplied source and localized
 // settings. Empty balance-unit text starts as USD; legacy content has an unknown
@@ -49,8 +46,8 @@ type LocalizedTexts = locale.TextUpdates
 // map: composite reads provide all settings, while the registered localized
 // participant receives its declared localized records and uses source defaults
 // when those records are absent.
-func ReadLocalizedTexts(values map[string]string) LocalizedTexts {
-	result := LocalizedTexts{}
+func ReadLocalizedTexts(values map[string]string) locale.TextUpdates {
+	result := locale.TextUpdates{}
 	for field, key := range LocalizedTextFields {
 		value := values[key]
 		if field == "balance_unit_name" && value == "" {
@@ -83,7 +80,7 @@ func LocalizationParticipant() Participant {
 		keys = append(keys, locale.TextSettingKey(key))
 	}
 	return Participant{Module: "localized-texts", Fields: []string{"localized_settings"}, Keys: keys, Prepare: func(_ context.Context, input Fields, current map[string]string) (PreparedChange, error) {
-		var fields LocalizedTexts
+		var fields locale.TextUpdates
 		if raw, exists := input["localized_settings"]; exists {
 			if err := json.Unmarshal(raw, &fields); err != nil {
 				return PreparedChange{}, err

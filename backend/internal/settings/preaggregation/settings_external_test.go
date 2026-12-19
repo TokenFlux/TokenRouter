@@ -7,7 +7,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/settings"
 	"github.com/TokenFlux/TokenRouter/internal/settings/preaggregation"
 )
@@ -24,7 +23,7 @@ type preaggregationFixture struct {
 // the deployment-derived usage cadence and enabled task switches.
 func TestPreAggregationSettingsDefaultsFromDeployment(t *testing.T) {
 	repo := newPreaggregationFixture()
-	repo.values[ops.SettingKeyOpsAdvancedSettings] = `{"aggregation":{"aggregation_enabled":false}}`
+	repo.values[settings.SettingKeyOpsAdvancedSettings] = `{"aggregation":{"aggregation_enabled":false}}`
 	repo.values["ops_query_mode_default"] = "raw"
 	cfg := &preaggregation.Options{Usage: preaggregation.UsageOptions{Enabled: true, IntervalSeconds: 120}, OpsEnabled: true, OpsAggregationEnabled: true}
 

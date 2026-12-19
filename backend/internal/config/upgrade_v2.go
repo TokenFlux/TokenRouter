@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/TokenFlux/TokenRouter/internal/identity/authconfig"
 )
 
 // upgrade_v2.go translates the complete version 1 configuration into version 2.
@@ -718,7 +720,7 @@ func transformV1WeChat(root *yaml.Node, lookup func(string) (string, bool)) erro
 	// The legacy normalizer replaced explicit blank callback destinations. Keep
 	// that behavior in migration while current files use registered defaults for omission.
 	if node := configPath(root, "wechat_connect.frontend_redirect_url"); node != nil && node.Kind == yaml.ScalarNode && strings.TrimSpace(node.Value) == "" {
-		node.Value = defaultWeChatConnectFrontendRedirect
+		node.Value = authconfig.DefaultWeChatConnectFrontendRedirect
 		node.Tag = "!!str"
 	}
 

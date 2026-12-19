@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/moderation"
+	"github.com/TokenFlux/TokenRouter/internal/moderation/contract"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/pagination"
 )
 
@@ -316,7 +317,7 @@ LIMIT $`+fmt.Sprint(len(queryArgs)-1)+` OFFSET $`+fmt.Sprint(len(queryArgs)),
 	if err := rows.Err(); err != nil {
 		return nil, nil, fmt.Errorf("iterate content moderation logs: %w", err)
 	}
-	return items, paginationResultFromTotal(total, params), nil
+	return items, pagination.ResultFromTotal(total, params), nil
 }
 
 // GetLog loads full ordinary review material and separately queries media
@@ -762,7 +763,7 @@ LIMIT $`+fmt.Sprint(len(queryArgs)-1)+` OFFSET $`+fmt.Sprint(len(queryArgs)),
 	if err := rows.Err(); err != nil {
 		return nil, nil, fmt.Errorf("iterate content moderation cyber warnings: %w", err)
 	}
-	return items, paginationResultFromTotal(total, params), nil
+	return items, pagination.ResultFromTotal(total, params), nil
 }
 
 // GetCyberWarning loads raw warning review data with current user status and
@@ -834,7 +835,7 @@ WHERE w.id = $1
 // caller-owned transaction, assigning ID and CreatedAt. Nil media is a no-op;
 // ownership pointers are serialized as supplied, and the schema requires
 // exactly one log or warning owner.
-func insertContentModerationMedia(ctx context.Context, q sqlQueryRower, media *moderation.ContentModerationMedia) error {
+func insertContentModerationMedia(ctx context.Context, q sqlQueryRower, media *contract.ContentModerationMedia) error {
 	if media == nil {
 		return nil
 	}
@@ -864,7 +865,7 @@ RETURNING id, created_at
 // and ID for one owner. Only log_id and cyber_warning_id are accepted column
 // selectors; binary content and owner pointers are omitted from the returned
 // entries.
-func (r *Store) listContentModerationMedia(ctx context.Context, ownerColumn string, ownerID int64) ([]moderation.ContentModerationMedia, error) {
+func (r *Store) listContentModerationMedia(ctx context.Context, ownerColumn string, ownerID int64) ([]contract.ContentModerationMedia, error) {
 	if ownerColumn != "log_id" && ownerColumn != "cyber_warning_id" {
 		return nil, errors.New("invalid content moderation media owner")
 	}
@@ -880,9 +881,9 @@ ORDER BY source_index ASC, id ASC
 	// Release the query rows after scanning or any early failure; close errors
 	// do not replace the earlier query, scan, or iteration result returned here.
 	defer func() { _ = rows.Close() }()
-	items := make([]moderation.ContentModerationMedia, 0)
+	items := make([]contract.ContentModerationMedia, 0)
 	for rows.Next() {
-		var item moderation.ContentModerationMedia
+		var item contract.ContentModerationMedia
 		if err := rows.Scan(&item.ID, &item.SourceIndex, &item.Source, &item.MIMEType, &item.SHA256, &item.ByteSize, &item.OriginalRef, &item.SnapshotStatus, &item.SnapshotError, &item.CreatedAt); err != nil {
 			return nil, fmt.Errorf("scan content moderation media: %w", err)
 		}
@@ -897,8 +898,8 @@ ORDER BY source_index ASC, id ASC
 // GetMediaContent loads the stored binary snapshot and retrieval metadata for a
 // media ID. The caller enforces administrator authorization, and the service
 // separately checks ready status and nonempty content before HTTP delivery.
-func (r *Store) GetMediaContent(ctx context.Context, id int64) (*moderation.ContentModerationMedia, error) {
-	var item moderation.ContentModerationMedia
+func (r *Store) GetMediaContent(ctx context.Context, id int64) (*contract.ContentModerationMedia, error) {
+	var item contract.ContentModerationMedia
 	err := r.db.QueryRowContext(ctx, `
 SELECT id, source_index, source, mime_type, sha256, byte_size, original_ref, snapshot_status, snapshot_error, content, created_at
 FROM content_moderation_media
@@ -1208,10 +1209,4 @@ func buildContentModerationCyberWhere(filter moderation.ContentModerationCyberWa
 		add("w.created_at <= $%d", *filter.To)
 	}
 	return where, args
-}
-
-// paginationResultFromTotal delegates total/page metadata construction to the
-// shared pagination helper for repository lists.
-func paginationResultFromTotal(total int64, params pagination.PaginationParams) *pagination.PaginationResult {
-	return pagination.ResultFromTotal(total, params)
 }

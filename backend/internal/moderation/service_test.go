@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
 // TestContentModerationAuditScopeLimitsUpstreamButStoresFullInput sends mixed
@@ -44,8 +46,8 @@ func TestContentModerationAuditScopeLimitsUpstreamButStoresFullInput(t *testing.
 	repo := &contentModerationTestRepo{}
 	svc := newTestModeration(
 		&contentModerationTestSettingRepo{values: map[string]string{
-			SettingKeyRiskControlEnabled:      "true",
-			SettingKeyContentModerationConfig: string(rawCfg),
+			settings.SettingKeyRiskControlEnabled: "true",
+			SettingKeyContentModerationConfig:     string(rawCfg),
 		}},
 		repo,
 		&contentModerationTestHashCache{},
@@ -252,8 +254,8 @@ func TestContentModerationCheck_PreBlockKeywordHitSkipsUpstreamCall(t *testing.T
 	repo := &contentModerationTestRepo{}
 	svc := newTestModeration(
 		&contentModerationTestSettingRepo{values: map[string]string{
-			SettingKeyRiskControlEnabled:      "true",
-			SettingKeyContentModerationConfig: string(rawCfg),
+			settings.SettingKeyRiskControlEnabled: "true",
+			SettingKeyContentModerationConfig:     string(rawCfg),
 		}},
 		repo,
 		&contentModerationTestHashCache{},
@@ -309,8 +311,8 @@ func TestContentModerationCheck_KeywordsIgnoredInObserveMode(t *testing.T) {
 	repo := &contentModerationTestRepo{}
 	svc := newTestModeration(
 		&contentModerationTestSettingRepo{values: map[string]string{
-			SettingKeyRiskControlEnabled:      "true",
-			SettingKeyContentModerationConfig: string(rawCfg),
+			settings.SettingKeyRiskControlEnabled: "true",
+			SettingKeyContentModerationConfig:     string(rawCfg),
 		}},
 		repo,
 		&contentModerationTestHashCache{},
@@ -362,8 +364,8 @@ func TestContentModerationCheck_KeywordOnlyStrategySkipsAPIOnMiss(t *testing.T) 
 	repo := &contentModerationTestRepo{}
 	svc := newTestModeration(
 		&contentModerationTestSettingRepo{values: map[string]string{
-			SettingKeyRiskControlEnabled:      "true",
-			SettingKeyContentModerationConfig: string(rawCfg),
+			settings.SettingKeyRiskControlEnabled: "true",
+			SettingKeyContentModerationConfig:     string(rawCfg),
 		}},
 		repo,
 		&contentModerationTestHashCache{},
@@ -416,8 +418,8 @@ func TestContentModerationCheck_APIOnlyStrategyIgnoresKeywordList(t *testing.T) 
 	repo := &contentModerationTestRepo{}
 	svc := newTestModeration(
 		&contentModerationTestSettingRepo{values: map[string]string{
-			SettingKeyRiskControlEnabled:      "true",
-			SettingKeyContentModerationConfig: string(rawCfg),
+			settings.SettingKeyRiskControlEnabled: "true",
+			SettingKeyContentModerationConfig:     string(rawCfg),
 		}},
 		repo,
 		&contentModerationTestHashCache{},
@@ -579,8 +581,8 @@ func TestContentModerationCheck_OpenAIResponsesRecordsNonHitForCodexPayload(t *t
 	repo := &contentModerationTestRepo{}
 	svc := newTestModeration(
 		&contentModerationTestSettingRepo{values: map[string]string{
-			SettingKeyRiskControlEnabled:      "true",
-			SettingKeyContentModerationConfig: string(rawCfg),
+			settings.SettingKeyRiskControlEnabled: "true",
+			SettingKeyContentModerationConfig:     string(rawCfg),
 		}},
 		repo,
 		&contentModerationTestHashCache{},
@@ -651,8 +653,8 @@ func TestContentModerationCheck_PreBlockBlocksCodexResponsesLatestUserInput(t *t
 	repo := &contentModerationTestRepo{}
 	svc := newTestModeration(
 		&contentModerationTestSettingRepo{values: map[string]string{
-			SettingKeyRiskControlEnabled:      "true",
-			SettingKeyContentModerationConfig: string(rawCfg),
+			settings.SettingKeyRiskControlEnabled: "true",
+			SettingKeyContentModerationConfig:     string(rawCfg),
 		}},
 		repo,
 		&contentModerationTestHashCache{},
@@ -719,8 +721,8 @@ func TestContentModerationCheck_PreHashUsesRedisHashCache(t *testing.T) {
 	userRepo := &contentModerationTestUserRepo{user: &User{ID: 1001, Status: StatusActive}}
 	svc := newTestModeration(
 		&contentModerationTestSettingRepo{values: map[string]string{
-			SettingKeyRiskControlEnabled:      "true",
-			SettingKeyContentModerationConfig: string(rawCfg),
+			settings.SettingKeyRiskControlEnabled: "true",
+			SettingKeyContentModerationConfig:     string(rawCfg),
 		}},
 		repo,
 		hashCache,
@@ -794,8 +796,8 @@ func TestContentModerationCheck_HashBlockLogsDoNotIncreaseNextViolationCount(t *
 
 	svc := newTestModeration(
 		&contentModerationTestSettingRepo{values: map[string]string{
-			SettingKeyRiskControlEnabled:      "true",
-			SettingKeyContentModerationConfig: string(rawCfg),
+			settings.SettingKeyRiskControlEnabled: "true",
+			SettingKeyContentModerationConfig:     string(rawCfg),
 		}},
 		repo,
 		&contentModerationTestHashCache{},
@@ -982,8 +984,8 @@ func TestContentModerationCheck_PreBlockFlaggedWritesRedisHashCache(t *testing.T
 	hashCache := &contentModerationTestHashCache{}
 	svc := newTestModeration(
 		&contentModerationTestSettingRepo{values: map[string]string{
-			SettingKeyRiskControlEnabled:      "true",
-			SettingKeyContentModerationConfig: string(rawCfg),
+			settings.SettingKeyRiskControlEnabled: "true",
+			SettingKeyContentModerationConfig:     string(rawCfg),
 		}},
 		repo,
 		hashCache,
@@ -1063,8 +1065,8 @@ func TestContentModerationClearFlaggedInputHashesAndStatusCount(t *testing.T) {
 	svc := &ContentModerationService{
 		runtime: testModerationRuntime(),
 		settingRepo: &contentModerationTestSettingRepo{values: map[string]string{
-			SettingKeyRiskControlEnabled:      "true",
-			SettingKeyContentModerationConfig: string(rawCfg),
+			settings.SettingKeyRiskControlEnabled: "true",
+			SettingKeyContentModerationConfig:     string(rawCfg),
 		}},
 		hashCache: hashCache,
 		keyHealth: make(map[string]*contentModerationKeyHealth),
@@ -1112,8 +1114,8 @@ func TestContentModerationCheck_AsyncFlaggedWritesRedisHashCache(t *testing.T) {
 	hashCache := &contentModerationTestHashCache{}
 	svc := newTestModeration(
 		&contentModerationTestSettingRepo{values: map[string]string{
-			SettingKeyRiskControlEnabled:      "true",
-			SettingKeyContentModerationConfig: string(rawCfg),
+			settings.SettingKeyRiskControlEnabled: "true",
+			SettingKeyContentModerationConfig:     string(rawCfg),
 		}},
 		repo,
 		hashCache,

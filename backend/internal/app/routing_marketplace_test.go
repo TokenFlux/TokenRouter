@@ -62,7 +62,7 @@ type availableGroupsRepoStub struct {
 // countedBillingSettingsPrices is an unversioned PricingSource that counts
 // GetEffectiveBillingSettings calls while serving mutable model cards and settings.
 type countedBillingSettingsPrices struct {
-	card          *billing.ModelPricingEntry // optional active model price card
+	card          *pricing.ModelPricingEntry // optional active model price card
 	settings      pricing.BillingSettings    // custom settings returned when hasSettings is true
 	hasSettings   bool                       // selects settings instead of DefaultBillingSettings
 	settingsCalls int                        // observed GetEffectiveBillingSettings call count
@@ -72,7 +72,7 @@ type countedBillingSettingsPrices struct {
 // so tests verify single-snapshot BillingSettings reuse within a group.
 type countedSnapshotPrices struct {
 	snapshotID            uint64                     // monotonic non-zero pricing snapshot identifier
-	card                  *billing.ModelPricingEntry // optional active model price card
+	card                  *pricing.ModelPricingEntry // optional active model price card
 	settings              pricing.BillingSettings    // custom settings returned when hasSettings is true
 	hasSettings           bool                       // selects settings instead of DefaultBillingSettings
 	snapshotSettingsCalls int                        // observed GroupBillingSettingsSnapshot call count
@@ -179,8 +179,8 @@ func (r *availableGroupsAttrRepo) ForGroup(_ context.Context, id int64) (*routin
 }
 
 // GetByID returns one active ordinary user snapshot.
-func (availableGroupsUserStub) GetByID(context.Context, int64) (*apikey.User, error) {
-	return &apikey.User{ID: 1, Status: "active"}, nil
+func (availableGroupsUserStub) GetByID(context.Context, int64) (*identity.User, error) {
+	return &identity.User{ID: 1, Status: "active"}, nil
 }
 
 // ListActive returns a copy of the fixture's ordered active groups.
@@ -303,7 +303,7 @@ func TestProvideKeyHTTPAvailableGroupsBatchesAttributesAndFallsBackPerGroup(t *t
 
 // GetEffectiveConfigModelPricing returns the configured price card or nil so
 // catalog base prices apply.
-func (c *countedBillingSettingsPrices) GetEffectiveConfigModelPricing(context.Context, int64, string) *billing.ModelPricingEntry {
+func (c *countedBillingSettingsPrices) GetEffectiveConfigModelPricing(context.Context, int64, string) *pricing.ModelPricingEntry {
 	return c.card
 }
 
@@ -326,7 +326,7 @@ func (c *countedSnapshotPrices) effectiveSettings() pricing.BillingSettings {
 }
 
 // GetEffectiveConfigModelPricing returns the configured card for non-snapshot callers.
-func (c *countedSnapshotPrices) GetEffectiveConfigModelPricing(context.Context, int64, string) *billing.ModelPricingEntry {
+func (c *countedSnapshotPrices) GetEffectiveConfigModelPricing(context.Context, int64, string) *pricing.ModelPricingEntry {
 	return c.card
 }
 
@@ -350,7 +350,7 @@ func (c *countedSnapshotPrices) ResolveGroupModelPricingSnapshot(
 	_ int64,
 	model string,
 	knownID uint64,
-) (string, *billing.ModelPricingEntry, pricing.BillingSettings, uint64, bool) {
+) (string, *pricing.ModelPricingEntry, pricing.BillingSettings, uint64, bool) {
 	c.snapshotResolveCalls++
 	if knownID != 0 && knownID == c.snapshotID {
 		return model, c.card, pricing.BillingSettings{}, c.snapshotID, false
@@ -399,7 +399,7 @@ func TestMarketplaceGroupQuoterReusesBillingSettingsPerGroup(t *testing.T) {
 	unversionedSource := &countedBillingSettingsPrices{
 		hasSettings: true,
 		settings:    pricing.BillingSettings{LongContextPricingEnabled: true},
-		card: &billing.ModelPricingEntry{
+		card: &pricing.ModelPricingEntry{
 			BillingMode: pricing.BillingModeToken,
 			Models:      []string{"claude-sonnet-4-6"},
 			InputPrice:  &v1In,
@@ -431,7 +431,7 @@ func TestMarketplaceGroupQuoterReusesBillingSettingsPerGroup(t *testing.T) {
 	// Mutate both unit price and billing settings on the unversioned source and
 	// verify the existing GroupQuoter closure reflects both updates immediately.
 	v2In, v2Out := 4e-6, 8e-6
-	unversionedSource.card = &billing.ModelPricingEntry{
+	unversionedSource.card = &pricing.ModelPricingEntry{
 		BillingMode: pricing.BillingModeToken,
 		Models:      []string{"claude-sonnet-4-6"},
 		InputPrice:  &v2In,

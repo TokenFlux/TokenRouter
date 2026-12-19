@@ -61,7 +61,7 @@ type InputAccounting = protocol.InputAccounting
 // Result contains observed usage and metadata needed for completion processing.
 type Result struct {
 	UsageState protocol.UsageState // raw validity survives asynchronous capture
-	ImageUsage *billing.ImageUsage // Optional per-image quality and source evidence.
+	ImageUsage *pricing.ImageUsage // Optional per-image quality and source evidence.
 	// Timings owns the frozen observations of the exchange producing this usage.
 	// Completion clones it before asynchronous processing and never mutates its values.
 	Timings *timing.Performance

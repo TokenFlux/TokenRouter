@@ -13,6 +13,8 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 	"golang.org/x/crypto/bcrypt"
+
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 )
 
 // session_service.go issues and validates access credentials, rotates refresh
@@ -437,7 +439,7 @@ func (s *SessionService) RefreshTokenPair(ctx context.Context, refreshToken stri
 	// Load current user state before consuming the credential.
 	user, err := s.userRepo.GetByID(ctx, data.UserID)
 	if err != nil {
-		if errors.Is(err, ErrUserNotFound) {
+		if errors.Is(err, billing.ErrUserNotFound) {
 			// A missing account makes this family ineligible for renewal. Attempt its
 			// indexed cleanup while retaining the invalid-credential outcome if deletion
 			// fails.

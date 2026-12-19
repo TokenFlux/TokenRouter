@@ -24,7 +24,7 @@ type creativeRuntimeSettingsFixture struct {
 // then an absent value. The first disables creative and the second returns the
 // enabled default through the map reader.
 func TestSettingService_IsCreativeEnabled(t *testing.T) {
-	repo := &creativeRuntimeSettingsFixture{values: map[string]string{SettingKeyCreativeEnabled: "false"}}
+	repo := &creativeRuntimeSettingsFixture{values: map[string]string{settings.SettingKeyCreativeEnabled: "false"}}
 	svc := NewRuntimeSettings(repo, settings.ErrSettingNotFound)
 	require.False(t, svc.IsCreativeEnabled(context.Background()))
 

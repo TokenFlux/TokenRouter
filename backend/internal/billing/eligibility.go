@@ -80,7 +80,7 @@ var (
 	// quotas, unavailable preferred grants and insufficient balance. Adapters and
 	// prechecks return these domain values for shared HTTP classification.
 	ErrAPIKeyNotFound                    = apperror.NotFound("API_KEY_NOT_FOUND", "api key not found")
-	ErrAPIKeyQuotaExhausted              = apperror.TooManyRequests("API_KEY_QUOTA_EXHAUSTED", "api key quota exhausted")
+	ErrAPIKeyQuotaExhausted              = apperror.TooManyRequests("API_KEY_QUOTA_EXHAUSTED", "The API key quota has been exhausted.")
 	ErrAPIKeyRateLimit1dExceeded         = apperror.TooManyRequests("API_KEY_RATE_1D_EXCEEDED", "The API key daily limit has been reached")
 	ErrAPIKeyRateLimit5hExceeded         = apperror.TooManyRequests("API_KEY_RATE_5H_EXCEEDED", "The API key five-hour limit has been reached")
 	ErrAPIKeyRateLimit7dExceeded         = apperror.TooManyRequests("API_KEY_RATE_7D_EXCEEDED", "The API key seven-day limit has been reached")

@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/identity/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/pagination"
@@ -84,7 +85,7 @@ func TestUserRepo_GetByIDIncludeDeleted(t *testing.T) {
 
 	// GetByID applies the soft-delete filter.
 	_, err = repo.GetByID(ctx, u.ID)
-	require.ErrorIs(t, err, identity.ErrUserNotFound)
+	require.ErrorIs(t, err, billing.ErrUserNotFound)
 
 	// GetByIDIncludeDeleted returns the row and its deletion timestamp.
 	got, err := repo.GetByIDIncludeDeleted(ctx, u.ID)

@@ -42,9 +42,9 @@ func SettingsParticipant(validatePlans ...func(context.Context, []DefaultSubscri
 		"chat_cost_guard_enabled", "chat_cost_guard_max_request_cost", "chat_cost_guard_overdraft_tolerance", "chat_cost_guard_estimate_multiplier",
 	}
 	keys := []string{
-		SettingKeyBalanceIconSVG, SettingKeyBalanceLowNotifyEnabled, SettingKeyBalanceLowNotifyRechargeURL, SettingKeyBalanceLowNotifyThreshold,
-		SettingKeyBalanceUnitName, SettingKeyBalanceUnitSymbol, SettingKeyDefaultBalance, SettingKeyDefaultSubscriptions,
-		SettingKeyReasoningPointRMBUnitPrice, SettingKeySubscriptionExpiryNotifyEnabled, SettingKeyUSDExchangeRate,
+		settings.SettingKeyBalanceIconSVG, settings.SettingKeyBalanceLowNotifyEnabled, settings.SettingKeyBalanceLowNotifyRechargeURL, settings.SettingKeyBalanceLowNotifyThreshold,
+		settings.SettingKeyBalanceUnitName, settings.SettingKeyBalanceUnitSymbol, SettingKeyDefaultBalance, SettingKeyDefaultSubscriptions,
+		settings.SettingKeyReasoningPointRMBUnitPrice, SettingKeySubscriptionExpiryNotifyEnabled, settings.SettingKeyUSDExchangeRate,
 		SettingKeyChatCostGuardEnabled, SettingKeyChatCostGuardMaxRequestCost, SettingKeyChatCostGuardOverdraftTolerance, SettingKeyChatCostGuardEstimateMultiplier,
 	}
 	return settings.Participant{Module: "billing", Fields: fields, Keys: keys, Prepare: func(ctx context.Context, input settings.Fields, _ map[string]string) (settings.PreparedChange, error) {

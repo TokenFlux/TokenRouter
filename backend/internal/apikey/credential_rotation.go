@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"time"
+
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 )
 
 // credential_rotation.go replaces the secret on an existing Key for subsequent
@@ -35,7 +37,7 @@ func (s *APIKeyService) RotateCredential(ctx context.Context, id, userID int64) 
 		return nil, fmt.Errorf("get api key: %w", err)
 	}
 	if key == nil || key.ManagedBy != nil || key.UserID != userID {
-		return nil, ErrAPIKeyNotFound
+		return nil, billing.ErrAPIKeyNotFound
 	}
 	if key.TeamID != nil {
 		key, err = s.KeyHydrateTeamAPIKey(ctx, key, nil)

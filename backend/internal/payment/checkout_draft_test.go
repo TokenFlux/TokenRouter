@@ -49,7 +49,7 @@ func TestBuildCheckoutDraftCapturesSubscriptionPriceCurrency(t *testing.T) {
 		{"non-CNY direct price", "NZD", "CNY", nil, "NZD", 7, "NZD", "NZD"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			plan := &SubscriptionPlan{ID: 1, Name: "Plan", Price: 10, Currency: tc.planCurrency, ValidityDays: 30}
+			plan := &billing.SubscriptionPlan{ID: 1, Name: "Plan", Price: 10, Currency: tc.planCurrency, ValidityDays: 30}
 			draft := BuildCheckoutDraft(
 				CreateOrderRequest{OrderType: OrderTypeSubscription, PaymentType: TypeStripe, Locale: "en"},
 				&Buyer{ID: 1}, plan, &PaymentConfig{

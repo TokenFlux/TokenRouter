@@ -20,7 +20,7 @@ import (
 // daily schedule at at. Nil prices or absent time rules retain the input
 // pointer. The loader's returned location governs matching even alongside an
 // error; a nil location selects the unit factor.
-func (s *Calculator) applyCatalogTimePricing(price *ModelPricing, at time.Time) *ModelPricing {
+func (s *Calculator) applyCatalogTimePricing(price *pricing.ModelPricing, at time.Time) *pricing.ModelPricing {
 	if price == nil || price.TimePricing == nil {
 		return price
 	}
@@ -70,8 +70,8 @@ func operationPrice(operation string, configured, catalog *float64) *float64 {
 // absent amount from catalog defaults. Mode matching ignores case but retains
 // whitespace; other fields and supplied amount pointers remain shared, and
 // unknown modes leave the copied record unchanged.
-func (s *Calculator) audioPrices(mode string, configured *audioPriceConfig) *audioPriceConfig {
-	var result audioPriceConfig
+func (s *Calculator) audioPrices(mode string, configured *pricing.AudioPriceConfig) *pricing.AudioPriceConfig {
+	var result pricing.AudioPriceConfig
 	if configured != nil {
 		result = *configured
 	}

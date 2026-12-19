@@ -579,7 +579,7 @@ func TestGatewayModelsCompositeKeyFiltersPreferredSubscriptionMappings(t *testin
 	context.Request = httptest.NewRequest(http.MethodGet, "/v1/models", nil)
 	context.Set(string(keyhttp.ContextKeyAPIKey), &apikey.APIKey{
 		IsComposite: true,
-		BillingMode: apikey.APIKeyBillingModeSubscription,
+		BillingMode: billing.APIKeyBillingModeSubscription,
 		User: &identity.User{
 			Status:        billing.StatusActive,
 			AllowedGroups: []int64{allowedGroupID, blockedGroupID},
@@ -590,7 +590,7 @@ func TestGatewayModelsCompositeKeyFiltersPreferredSubscriptionMappings(t *testin
 		},
 	})
 	context.Set(string(gatewayhttp.ContextKeyAPIKeyBilling), &billing.APIKeyBillingContext{
-		Mode:      apikey.APIKeyBillingModeSubscription,
+		Mode:      billing.APIKeyBillingModeSubscription,
 		Source:    "subscription",
 		Available: true,
 		Subscription: &billing.UserSubscription{Plan: &billing.SubscriptionPlan{

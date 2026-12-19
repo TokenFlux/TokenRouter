@@ -30,6 +30,7 @@ import (
 	paymentadapter "github.com/TokenFlux/TokenRouter/internal/payment/provider"
 	paymenttestkit "github.com/TokenFlux/TokenRouter/internal/payment/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
+	settingscore "github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
 // recharge_multiplier_scenario_integration_test.go exercises checkout.go,
@@ -87,7 +88,7 @@ func TestPersonalRechargeRateCheckoutAndSettlement(t *testing.T) {
 				require.NoError(t, client.PaymentProviderInstance.DeleteOneID(instance.ID).Exec(context.Background()))
 			})
 			settings := &paymentFulfillmentSettingRepoStub{values: map[string]string{
-				payment.SettingPaymentEnabled: "true", payment.SettingBalanceRechargeMult: "10",
+				settingscore.SettingKeyPaymentEnabled: "true", payment.SettingBalanceRechargeMult: "10",
 			}}
 			cfg := paymenttestkit.Configuration(client, settings, nil)
 			instances := paymentpostgres.NewInstanceStore(client)

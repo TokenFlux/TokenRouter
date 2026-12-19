@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/ipmatch"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
@@ -26,11 +27,11 @@ func TestAPIKeyService_Authenticate_CopiesForceClaude1hCache(t *testing.T) {
 					ID:                 21,
 					UserID:             3,
 					Key:                key,
-					Status:             StatusActive,
+					Status:             StatusAPIKeyActive,
 					ForceClaude1hCache: enabled,
-					User: &User{
+					User: &identity.User{
 						ID:     3,
-						Status: StatusActive,
+						Status: identity.StatusActive,
 					},
 				}, nil
 			},
@@ -60,14 +61,14 @@ func TestGetByKeyCompilesIPRulesOncePerRequestWithPrivatePointers(t *testing.T) 
 				ID:          77,
 				UserID:      5,
 				Key:         key,
-				Status:      StatusActive,
+				Status:      StatusAPIKeyActive,
 				GroupID:     &groupID,
-				Group:       &routing.Group{ID: groupID, Status: StatusActive},
+				Group:       &routing.Group{ID: groupID, Status: routing.StatusActive},
 				IPWhitelist: []string{"198.51.100.0/24", "2001:db8::/32"},
 				IPBlacklist: []string{"198.51.100.99"},
-				User: &User{
+				User: &identity.User{
 					ID:                      5,
-					Status:                  StatusActive,
+					Status:                  identity.StatusActive,
 					GroupRestrictionsLoaded: true,
 				},
 			}, nil
@@ -131,9 +132,9 @@ func TestGetByKeyCompilesIPRulesOncePerRequestWithPrivatePointers(t *testing.T) 
 				ID:          78,
 				UserID:      5,
 				Key:         key,
-				Status:      StatusActive,
+				Status:      StatusAPIKeyActive,
 				IPWhitelist: []string{"not-an-ip"},
-				User:        &User{ID: 5, Status: StatusActive, GroupRestrictionsLoaded: true},
+				User:        &identity.User{ID: 5, Status: identity.StatusActive, GroupRestrictionsLoaded: true},
 			}, nil
 		},
 	}
@@ -153,10 +154,10 @@ func BenchmarkGetByKeyL1HitWithIPRules(b *testing.B) {
 				ID:          99,
 				UserID:      5,
 				Key:         key,
-				Status:      StatusActive,
+				Status:      StatusAPIKeyActive,
 				IPWhitelist: []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "198.51.100.42"},
 				IPBlacklist: []string{"10.9.8.7", "192.168.1.250", "2001:db8::/32", "203.0.113.0/24"},
-				User:        &User{ID: 5, Status: StatusActive, GroupRestrictionsLoaded: true},
+				User:        &identity.User{ID: 5, Status: identity.StatusActive, GroupRestrictionsLoaded: true},
 			}, nil
 		},
 	}
@@ -201,8 +202,8 @@ func TestAccessSnapshot_ClientIPAndScopedIdentityHash(t *testing.T) {
 				ID:     88,
 				UserID: 42,
 				Key:    key,
-				Status: StatusActive,
-				User:   &User{ID: 42, Status: StatusActive},
+				Status: StatusAPIKeyActive,
+				User:   &identity.User{ID: 42, Status: identity.StatusActive},
 			}, nil
 		},
 	}

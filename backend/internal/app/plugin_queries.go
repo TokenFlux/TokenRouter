@@ -395,7 +395,7 @@ func pluginDecimal(value float64) string {
 
 // pluginUserReadError preserves known account absence under the stable plugin error reason.
 func pluginUserReadError(err error) error {
-	if errors.Is(err, identity.ErrUserNotFound) {
+	if errors.Is(err, billing.ErrUserNotFound) {
 		return plugin.ErrHostUserNotFound
 	}
 	return err

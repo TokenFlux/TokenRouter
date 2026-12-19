@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/identity"
 )
 
 // access_context_test.go verifies request-context storage and copy-on-write
@@ -49,7 +51,7 @@ func TestAccessSnapshotForceClaude1hCacheContextRoundTrip(t *testing.T) {
 
 	runtimeCtx := WithRuntimeAPIKey(baseCtx, &APIKey{
 		ID:   42,
-		User: &User{ID: 99},
+		User: &identity.User{ID: 99},
 	})
 	runtimeSnapshot, ok := AccessSnapshotFromContext(runtimeCtx)
 	require.True(t, ok)

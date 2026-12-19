@@ -369,13 +369,13 @@ func (s *userHandlerRepoStub) BatchSetConcurrency(context.Context, []int64, int)
 
 // AdjustBalance rejects unsupported financial mutation in this profile-only
 // user fixture.
-func (s *userHandlerRepoStub) AdjustBalance(ctx context.Context, id int64, delta float64) (identitycore.BalanceChange, error) {
+func (s *userHandlerRepoStub) AdjustBalance(ctx context.Context, id int64, delta float64) (billing.BalanceChange, error) {
 	panic("unexpected AdjustBalance call")
 }
 
 // SetBalance rejects unsupported balance replacement in the profile-only user
 // fixture.
-func (s *userHandlerRepoStub) SetBalance(ctx context.Context, id int64, value float64) (identitycore.BalanceChange, error) {
+func (s *userHandlerRepoStub) SetBalance(ctx context.Context, id int64, value float64) (billing.BalanceChange, error) {
 	panic("unexpected SetBalance call")
 }
 
@@ -1179,7 +1179,7 @@ func TestUserHandlerBindEmailIdentityRejectsWrongCurrentPasswordForBoundEmail(t 
 	emailService := identitycore.NewEmailChallenges(emailCache, nil)
 	// Enable user_email_change_enabled to reach password validation; a disabled setting returns 403 first.
 	settingService := newUserBindingSettings(&userHandlerSettingRepoStub{values: map[string]string{
-		identitycore.SettingKeyUserEmailChangeEnabled: "true",
+		settings.SettingKeyUserEmailChangeEnabled: "true",
 	}}, cfg)
 	authService := newUserBindingAuth(repo, nil, cfg, settingService, emailService)
 	handler := identityhttp.NewUserHandler(newUserProfileCore(t, repo), authService, nil, nil)

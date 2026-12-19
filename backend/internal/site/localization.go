@@ -10,6 +10,8 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/locale"
+	"github.com/TokenFlux/TokenRouter/internal/settings"
+	sitecontent "github.com/TokenFlux/TokenRouter/internal/site/content"
 )
 
 // localization.go prepares and resolves localized site text and revisioned
@@ -26,12 +28,9 @@ import (
 // supplied copies before replacing that state, while consent revision calculation
 // elsewhere excludes translation metadata and responds to source changes.
 
-// Localization keys separate per-field site content from the default language
-// used by public readers when a request does not select another language.
-const (
-	SettingKeySiteTexts     = "site_texts"
-	SettingKeyDefaultLocale = "default_locale"
-)
+// SettingKeyDefaultLocale identifies the default language used by public
+// readers when a request does not select another language.
+const SettingKeyDefaultLocale = "default_locale"
 
 // siteTextKeys lists the source fields initialized for the editor when saved
 // localized content does not yet define an editable block for those keys.
@@ -48,9 +47,6 @@ var siteTextKeys = []string{
 	"footer_text",
 }
 
-// LocalizedTexts stores site text by field so each field can resolve translations independently.
-type LocalizedTexts = locale.TextUpdates
-
 // ParseLocalizedTexts returns editable content from saved groups and legacy source values.
 // Each missing siteTextKeys field receives an original content block, with
 // TokenRouter used for an empty legacy site_name. Saved blocks remain present,
@@ -60,13 +56,13 @@ type LocalizedTexts = locale.TextUpdates
 // Filling the editor map does not persist those generated blocks. Their initial
 // revision is used by PrepareLocalizedTexts to distinguish an unchanged absent
 // field from an administrator's submitted content or review update.
-func ParseLocalizedTexts(values map[string]string) LocalizedTexts {
+func ParseLocalizedTexts(values map[string]string) locale.TextUpdates {
 	result := ConfiguredSiteTexts(values)
 	for _, key := range siteTextKeys {
 		if _, exists := result[key]; !exists {
 			value := values[key]
-			if key == "site_name" && value == "" {
-				value = "TokenRouter"
+			if key == settings.SettingKeySiteName && value == "" {
+				value = settings.DefaultSiteName
 			}
 			result[key] = locale.Update[string]{Content: locale.Original(value)}
 		}
@@ -83,7 +79,7 @@ func ParseLocalizedTexts(values map[string]string) LocalizedTexts {
 // Link fields accept relative, HTTP, and HTTPS destinations; homepage HTML uses
 // a separate larger text limit. Saved empty optional text remains distinguishable
 // from absence, while a changed site_name must contain a nonblank name.
-func PrepareLocalizedTexts(values map[string]string, input LocalizedTexts) (LocalizedTexts, error) {
+func PrepareLocalizedTexts(values map[string]string, input locale.TextUpdates) (locale.TextUpdates, error) {
 	previous := ParseLocalizedTexts(values)
 	result := ConfiguredSiteTexts(values)
 	for key, update := range input {
@@ -147,12 +143,12 @@ func ResolveSiteTexts(values map[string]string, code string) map[string]string {
 // copy requires a nonblank title, a body of at most one mebibyte, and a nonblank
 // body when the submitted source body is nonblank. Preparation updates each
 // returned document's source fields; it performs no persistence.
-func PrepareLegalDocuments(raw string, input []LoginAgreementDocument) ([]LoginAgreementDocument, error) {
-	current := map[string]LoginAgreementDocument{}
+func PrepareLegalDocuments(raw string, input []sitecontent.LoginAgreementDocument) ([]sitecontent.LoginAgreementDocument, error) {
+	current := map[string]sitecontent.LoginAgreementDocument{}
 	for _, doc := range ParseLoginAgreementDocuments(raw) {
 		current[doc.ID] = doc
 	}
-	result := append([]LoginAgreementDocument(nil), input...)
+	result := append([]sitecontent.LoginAgreementDocument(nil), input...)
 	for i := range result {
 		doc := &result[i]
 		if doc.Localization == nil {
@@ -163,7 +159,7 @@ func PrepareLegalDocuments(raw string, input []LoginAgreementDocument) ([]LoginA
 			continue
 		}
 		previous := current[doc.ID]
-		original := locale.Original(LoginAgreementCopy{Title: previous.Title, ContentMD: previous.ContentMD})
+		original := locale.Original(sitecontent.LoginAgreementCopy{Title: previous.Title, ContentMD: previous.ContentMD})
 		if previous.Localization != nil {
 			original = previous.Localization.Content
 		}
@@ -171,7 +167,7 @@ func PrepareLegalDocuments(raw string, input []LoginAgreementDocument) ([]LoginA
 			doc.Title, doc.ContentMD = original.Source.Title, original.Source.ContentMD
 			continue
 		}
-		next, err := locale.Prepare(original, *doc.Localization, func(copy LoginAgreementCopy) error {
+		next, err := locale.Prepare(original, *doc.Localization, func(copy sitecontent.LoginAgreementCopy) error {
 			if strings.TrimSpace(copy.Title) == "" {
 				return apperror.BadRequest("LEGAL_TITLE_REQUIRED", "Document title is required.")
 			}
@@ -187,7 +183,7 @@ func PrepareLegalDocuments(raw string, input []LoginAgreementDocument) ([]LoginA
 		if err != nil {
 			return nil, err
 		}
-		doc.Localization = &locale.Update[LoginAgreementCopy]{Content: next}
+		doc.Localization = &locale.Update[sitecontent.LoginAgreementCopy]{Content: next}
 		doc.Title, doc.ContentMD = next.Source.Title, next.Source.ContentMD
 	}
 	return result, nil
@@ -197,13 +193,13 @@ func PrepareLegalDocuments(raw string, input []LoginAgreementDocument) ([]LoginA
 // Decoder errors are discarded, retaining any populated entries; nil decoded
 // maps become empty maps. Missing fields remain absent instead of acquiring
 // editor defaults, so callers can identify deliberately configured empty text.
-func ConfiguredSiteTexts(values map[string]string) LocalizedTexts {
-	result := LocalizedTexts{}
+func ConfiguredSiteTexts(values map[string]string) locale.TextUpdates {
+	result := locale.TextUpdates{}
 	// Public override reporting depends on the saved group's actual keys. Keep
 	// decoder-populated entries and leave default insertion to the editor-specific parsing function.
-	_ = json.Unmarshal([]byte(values[SettingKeySiteTexts]), &result)
+	_ = json.Unmarshal([]byte(values[settings.SettingKeySiteTexts]), &result)
 	if result == nil {
-		return LocalizedTexts{}
+		return locale.TextUpdates{}
 	}
 	return result
 }

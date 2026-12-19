@@ -12,6 +12,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
+	billingdto "github.com/TokenFlux/TokenRouter/internal/billing/httpapi/dto"
 	idempotencyhttp "github.com/TokenFlux/TokenRouter/internal/idempotency/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	response "github.com/TokenFlux/TokenRouter/internal/server/httpx"
@@ -247,9 +248,9 @@ func (h *AdminRedeemHandler) List(c *gin.Context) {
 		return
 	}
 
-	out := make([]AdminRedeemCode, 0, len(codes))
+	out := make([]billingdto.AdminRedeemCode, 0, len(codes))
 	for i := range codes {
-		out = append(out, *RedeemCodeFromServiceAdmin(&codes[i]))
+		out = append(out, *billingdto.RedeemCodeFromServiceAdmin(&codes[i]))
 	}
 	response.Paginated(c, out, total, page, pageSize)
 }
@@ -292,7 +293,7 @@ func (h *AdminRedeemHandler) GetByID(c *gin.Context) {
 		return
 	}
 
-	response.Success(c, RedeemCodeFromServiceAdmin(code))
+	response.Success(c, billingdto.RedeemCodeFromServiceAdmin(code))
 }
 
 // Update applies optional single-code terms while retaining the difference
@@ -341,7 +342,7 @@ func (h *AdminRedeemHandler) Update(c *gin.Context) {
 		return
 	}
 
-	response.Success(c, RedeemCodeFromServiceAdmin(code))
+	response.Success(c, billingdto.RedeemCodeFromServiceAdmin(code))
 }
 
 // Generate binds bounded count and category, trims custom code text and
@@ -378,9 +379,9 @@ func (h *AdminRedeemHandler) Generate(c *gin.Context) {
 			return nil, execErr
 		}
 
-		out := make([]AdminRedeemCode, 0, len(codes))
+		out := make([]billingdto.AdminRedeemCode, 0, len(codes))
 		for i := range codes {
-			out = append(out, *RedeemCodeFromServiceAdmin(&codes[i]))
+			out = append(out, *billingdto.RedeemCodeFromServiceAdmin(&codes[i]))
 		}
 		return out, nil
 	})
@@ -442,7 +443,7 @@ func (h *AdminRedeemHandler) CreateAndRedeem(c *gin.Context) {
 		if err != nil {
 			return nil, err
 		}
-		return gin.H{"redeem_code": RedeemCodeFromServiceAdmin(redeemed)}, nil
+		return gin.H{"redeem_code": billingdto.RedeemCodeFromServiceAdmin(redeemed)}, nil
 	})
 }
 
@@ -502,7 +503,7 @@ func (h *AdminRedeemHandler) BatchUpdate(c *gin.Context) {
 		return
 	}
 
-	var req BatchUpdateRedeemCodesRequest
+	var req billingdto.BatchUpdateRedeemCodesRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.BadRequest(c, "Invalid request: "+err.Error())
 		return
@@ -533,7 +534,7 @@ func (h *AdminRedeemHandler) BatchUpdate(c *gin.Context) {
 // keep them unchanged while the service consumes the returned fields. This
 // conversion performs no entitlement validation, so the service decides which
 // batch fields are supported.
-func RedeemBatchUpdateFieldsFromDTO(in BatchUpdateRedeemCodeFields) billing.RedeemCodeBatchUpdateFields {
+func RedeemBatchUpdateFieldsFromDTO(in billingdto.BatchUpdateRedeemCodeFields) billing.RedeemCodeBatchUpdateFields {
 	out := billing.RedeemCodeBatchUpdateFields{
 		Status:  in.Status,
 		Notes:   in.Notes,
@@ -565,7 +566,7 @@ func (h *AdminRedeemHandler) Expire(c *gin.Context) {
 		return
 	}
 
-	response.Success(c, RedeemCodeFromServiceAdmin(code))
+	response.Success(c, billingdto.RedeemCodeFromServiceAdmin(code))
 }
 
 // Export returns the first ten thousand matching credentials as CSV using the

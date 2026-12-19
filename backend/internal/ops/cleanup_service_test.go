@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"testing"
 	"time"
+
+	"github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
 // makeOverlayService constructs an exclusively owned unstarted cleanup fixture
@@ -31,7 +33,7 @@ func writeAdvancedSettings(t *testing.T, repo *runtimeSettingRepoStub, dr OpsDat
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
 	}
-	if err := repo.Set(context.Background(), SettingKeyOpsAdvancedSettings, string(raw)); err != nil {
+	if err := repo.Set(context.Background(), settings.SettingKeyOpsAdvancedSettings, string(raw)); err != nil {
 		t.Fatalf("set: %v", err)
 	}
 }
@@ -213,7 +215,7 @@ func TestComputeEffective_NegativeRetentionFallsBackToCfg(t *testing.T) {
 // base, including enabled state and already supplied pacing values.
 func TestComputeEffective_BadJSONFallsBackToCfg(t *testing.T) {
 	repo := newRuntimeSettingRepoStub()
-	if err := repo.Set(context.Background(), SettingKeyOpsAdvancedSettings, "{not json"); err != nil {
+	if err := repo.Set(context.Background(), settings.SettingKeyOpsAdvancedSettings, "{not json"); err != nil {
 		t.Fatalf("set: %v", err)
 	}
 	base := CleanupOptions{

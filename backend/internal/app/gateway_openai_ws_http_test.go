@@ -48,6 +48,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	routingtestkit "github.com/TokenFlux/TokenRouter/internal/routing/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
+	"github.com/TokenFlux/TokenRouter/internal/settings"
 	"github.com/TokenFlux/TokenRouter/internal/testutil"
 	"github.com/TokenFlux/TokenRouter/internal/usage"
 )
@@ -627,7 +628,7 @@ func TestOpenAIResponsesWebSocket_ContentModerationBlocksFirstFrame(t *testing.T
 
 	repo := &contentModerationHandlerTestRepo{}
 	settingRepo := &contentModerationHandlerSettingRepo{values: map[string]string{
-		moderation.SettingKeyRiskControlEnabled:      "true",
+		settings.SettingKeyRiskControlEnabled:        "true",
 		moderation.SettingKeyContentModerationConfig: string(rawCfg),
 	}}
 	moderationSvc := newHTTPModeration(t, settingRepo,
@@ -721,7 +722,7 @@ func TestOpenAIRecordForwardResultCyberWarning_RecordsWSV2TerminalWarning(t *tes
 	require.NoError(t, err)
 	repo := &contentModerationHandlerTestRepo{}
 	settingRepo := &contentModerationHandlerSettingRepo{values: map[string]string{
-		moderation.SettingKeyRiskControlEnabled:      "true",
+		settings.SettingKeyRiskControlEnabled:        "true",
 		moderation.SettingKeyContentModerationConfig: string(rawCfg),
 	}}
 	moderationSvc := newHTTPModeration(t, settingRepo, repo)
@@ -774,7 +775,7 @@ func TestOpenAIRecordForwardErrorCyberWarning_RecordsWSV2TerminalWarning(t *test
 	require.NoError(t, err)
 	repo := &contentModerationHandlerTestRepo{}
 	settingRepo := &contentModerationHandlerSettingRepo{values: map[string]string{
-		moderation.SettingKeyRiskControlEnabled:      "true",
+		settings.SettingKeyRiskControlEnabled:        "true",
 		moderation.SettingKeyContentModerationConfig: string(rawCfg),
 	}}
 	moderationSvc := newHTTPModeration(t, settingRepo, repo)
@@ -1679,7 +1680,7 @@ func (r *wsTurnKeys) GetByKeyForAuth(context.Context, string) (*apikey.APIKey, e
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.key == nil {
-		return nil, apikey.ErrAPIKeyNotFound
+		return nil, billing.ErrAPIKeyNotFound
 	}
 	return apikey.CopyAPIKey(r.key), nil
 }
@@ -1743,7 +1744,7 @@ func newOpenAIWSPassthroughHandlerHarness(t *testing.T, upstreamURL string) *ope
 	gatewayCache := testutil.NewRedisGatewayCache(t)
 
 	settingRepo := &contentModerationHandlerSettingRepo{values: map[string]string{
-		moderation.SettingKeyRiskControlEnabled:          "true",
+		settings.SettingKeyRiskControlEnabled:            "true",
 		moderation.SettingKeyCyberSessionBlockEnabled:    "true",
 		moderation.SettingKeyCyberSessionBlockTTLSeconds: "60",
 		moderation.SettingKeyContentModerationConfig:     `{"enabled":true,"mode":"observe","cyber_warning_enabled":true,"all_groups":true}`,

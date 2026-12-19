@@ -220,7 +220,7 @@ func TestAPIKeyAuthorizationParityAndVideoReadBypass(t *testing.T) {
 		repo := &authTestKeyRepo{key: &apikey.APIKey{
 			ID:     1,
 			Key:    "sk-unbound",
-			Status: apikey.StatusActive,
+			Status: apikey.StatusAPIKeyActive,
 			UserID: 10,
 			User:   &identity.User{ID: 10, Status: identity.StatusActive, Balance: 100, Role: "user"},
 		}}
@@ -257,7 +257,7 @@ func TestAPIKeyAuthorizationParityAndVideoReadBypass(t *testing.T) {
 		repo := &authTestKeyRepo{key: &apikey.APIKey{
 			ID:                      2,
 			Key:                     "sk-sub",
-			Status:                  apikey.StatusActive,
+			Status:                  apikey.StatusAPIKeyActive,
 			UserID:                  11,
 			GroupID:                 &groupID,
 			Group:                   &routing.Group{ID: groupID, Status: routing.StatusActive, Hydrated: true},
@@ -306,7 +306,7 @@ func TestAPIKeyAuthorizationParityAndVideoReadBypass(t *testing.T) {
 			repo := &authTestKeyRepo{key: &apikey.APIKey{
 				ID:        3,
 				Key:       "sk-expired",
-				Status:    apikey.StatusActive,
+				Status:    apikey.StatusAPIKeyActive,
 				UserID:    12,
 				GroupID:   &groupID,
 				Group:     &routing.Group{ID: groupID, Status: routing.StatusActive, Hydrated: true},

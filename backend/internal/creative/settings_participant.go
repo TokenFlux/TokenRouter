@@ -27,8 +27,6 @@ import (
 // These persisted keys store the feature switch, worker pool target, and exact
 // group/model allowlist prepared by the creative administrator settings participant.
 const (
-	// runtime feature enable switch.
-	SettingKeyCreativeEnabled = "creative_enabled"
 	// desired worker pool size.
 	SettingKeyCreativeWorkerCount = "creative_worker_count"
 	// configured group model allowlist.
@@ -49,7 +47,7 @@ type AdminSettings struct {
 // INVALID_CREATIVE_MODEL_SETTINGS before any write occurs.
 func PrepareAdminSettings(value AdminSettings) (AdminSettings, map[string]string, error) {
 	values := map[string]string{}
-	values[SettingKeyCreativeEnabled] = strconv.FormatBool(value.CreativeEnabled)
+	values[settings.SettingKeyCreativeEnabled] = strconv.FormatBool(value.CreativeEnabled)
 	raw, normalized, err := MarshalCreativeModelSettings(value.CreativeModelSettings)
 	if err != nil {
 		return value, nil, apperror.BadRequest("INVALID_CREATIVE_MODEL_SETTINGS", err.Error())
@@ -76,7 +74,7 @@ func PrepareAdminSettings(value AdminSettings) (AdminSettings, map[string]string
 // its typed representation is false or empty.
 func SettingsParticipant() settings.Participant {
 	fields := []string{"creative_enabled", "creative_worker_count", "creative_model_settings"}
-	keys := []string{SettingKeyCreativeEnabled, SettingKeyCreativeWorkerCount, SettingKeyCreativeModelSettings}
+	keys := []string{settings.SettingKeyCreativeEnabled, SettingKeyCreativeWorkerCount, SettingKeyCreativeModelSettings}
 	return settings.Participant{Module: "creative", Fields: fields, Keys: keys, Prepare: func(_ context.Context, input settings.Fields, _ map[string]string) (settings.PreparedChange, error) {
 		if len(input) == 0 {
 			return settings.PreparedChange{}, nil
@@ -113,6 +111,6 @@ func ReadAdminSettings(values map[string]string) *AdminSettings {
 	result := &AdminSettings{}
 	result.CreativeModelSettings = ParseCreativeModelSettings(values[SettingKeyCreativeModelSettings])
 	result.CreativeWorkerCount = ParseCreativeWorkerCount(values[SettingKeyCreativeWorkerCount])
-	result.CreativeEnabled = values[SettingKeyCreativeEnabled] != "false"
+	result.CreativeEnabled = values[settings.SettingKeyCreativeEnabled] != "false"
 	return result
 }

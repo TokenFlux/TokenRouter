@@ -14,6 +14,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/infra/lease"
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
+	"github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
 // cleanup_service.go schedules retention cleanup and coordinates cron
@@ -430,7 +431,7 @@ func (s *OpsCleanupService) computeEffectiveLocked(ctx context.Context) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	raw, err := s.settingRepo.GetValue(ctx, SettingKeyOpsAdvancedSettings)
+	raw, err := s.settingRepo.GetValue(ctx, settings.SettingKeyOpsAdvancedSettings)
 	if err != nil {
 		if !errors.Is(err, ErrSettingNotFound) {
 			reportOptions(s.cfg,

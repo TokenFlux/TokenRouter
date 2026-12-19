@@ -20,6 +20,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
+	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
@@ -127,7 +128,7 @@ func TestSystemOneConsumesOneRPM(t *testing.T) {
 		called++
 		return upstream.AttemptResult{Served: true, HasUsage: true}, nil
 	}}})
-	key := &apikey.APIKey{ID: 1, User: &apikey.User{ID: 1, RPMLimit: 1}}
+	key := &apikey.APIKey{ID: 1, User: &identity.User{ID: 1, RPMLimit: 1}}
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/systemone", nil)
 	c.Set(string(keyhttp.ContextKeyAPIKey), key)

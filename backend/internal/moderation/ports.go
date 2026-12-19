@@ -6,7 +6,6 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/moderation/contract"
 	notice "github.com/TokenFlux/TokenRouter/internal/notification/contract"
-	"github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
 // ports.go defines moderation dependencies for settings, account actions,
@@ -24,21 +23,6 @@ const (
 	StatusDisabled = "disabled"
 	// serialized moderation policy settings.
 	SettingKeyContentModerationConfig = "content_moderation_config"
-	// risk center master switch.
-	SettingKeyRiskControlEnabled = "risk_control_enabled"
-)
-
-// ErrSettingNotFound identifies absent settings so loadConfig can choose a
-// normalized default moderation policy.
-var ErrSettingNotFound = settings.ErrSettingNotFound
-
-type (
-	// ContentModerationMedia shares the image snapshot representation used by media
-	// retrieval, persistence, and administrator review across moderation adapters.
-	ContentModerationMedia = contract.ContentModerationMedia
-	// SettingRepository is the settings storage capability used by moderation
-	// configuration reads, batch runtime loads, and dedicated configuration writes.
-	SettingRepository = settings.Repository
 )
 
 // UserSnapshot contains identity data consulted by ordinary ban and
@@ -140,7 +124,7 @@ type Runtime struct {
 	// SnapshotMediaWithProxy fetches retained review images using an optional
 	// proxy resolver. When cfg.ProxyID is configured, the service requires this
 	// callback and fails closed when absent or when proxy resolution fails.
-	SnapshotMediaWithProxy func(context.Context, []ContentModerationMedia, func() (string, error)) []ContentModerationMedia
+	SnapshotMediaWithProxy func(context.Context, []contract.ContentModerationMedia, func() (string, error)) []contract.ContentModerationMedia
 	// Background launches snapshot refresh work while its caller holds
 	// runtimeRefreshMu and reports whether the task was accepted. When it returns
 	// false, the caller releases runtimeRefreshMu immediately.

@@ -5,6 +5,7 @@ import (
 	"strconv"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/identity/contact"
 )
 
 // subscription_mappers.go converts billing subscriptions and hydrated plan or
@@ -213,13 +214,13 @@ func UserSummaryFromBilling(u *billing.UserSummary) *UserSummaryResponse {
 // input slice shape. Nil stays nil, and an allocated empty input yields an
 // allocated empty result, preserving the corresponding JSON null versus empty
 // array.
-func CloneNotifyEmailEntries(v []billing.NotifyEmailSummary) []billing.NotifyEmailSummary {
+func CloneNotifyEmailEntries(v []contact.Entry) []contact.Entry {
 	// A nil contact list encodes differently from an allocated empty list; retain
 	// this distinction when copying the user's response data.
 	if v == nil {
 		return nil
 	}
-	out := make([]billing.NotifyEmailSummary, len(v))
+	out := make([]contact.Entry, len(v))
 	copy(out, v)
 	return out
 }

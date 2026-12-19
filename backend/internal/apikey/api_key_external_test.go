@@ -26,56 +26,56 @@ func TestIsWindowExpired(t *testing.T) {
 		{
 			name:     "nil window start (treated as expired)",
 			start:    nil,
-			duration: apikey.RateLimitWindow5h,
+			duration: billing.RateLimitWindow5h,
 			want:     true,
 		},
 		{
 			name:     "active window (started 1h ago, 5h window)",
 			start:    rateLimitTimePtr(now.Add(-1 * time.Hour)),
-			duration: apikey.RateLimitWindow5h,
+			duration: billing.RateLimitWindow5h,
 			want:     false,
 		},
 		{
 			name:     "expired window (started 6h ago, 5h window)",
 			start:    rateLimitTimePtr(now.Add(-6 * time.Hour)),
-			duration: apikey.RateLimitWindow5h,
+			duration: billing.RateLimitWindow5h,
 			want:     true,
 		},
 		{
 			name:     "exactly at boundary (started 5h ago, 5h window)",
 			start:    rateLimitTimePtr(now.Add(-5 * time.Hour)),
-			duration: apikey.RateLimitWindow5h,
+			duration: billing.RateLimitWindow5h,
 			want:     true,
 		},
 		{
 			name:     "active 1d window (started 12h ago)",
 			start:    rateLimitTimePtr(now.Add(-12 * time.Hour)),
-			duration: apikey.RateLimitWindow1d,
+			duration: billing.RateLimitWindow1d,
 			want:     false,
 		},
 		{
 			name:     "expired 1d window (started 25h ago)",
 			start:    rateLimitTimePtr(now.Add(-25 * time.Hour)),
-			duration: apikey.RateLimitWindow1d,
+			duration: billing.RateLimitWindow1d,
 			want:     true,
 		},
 		{
 			name:     "active 7d window (started 3d ago)",
 			start:    rateLimitTimePtr(now.Add(-3 * 24 * time.Hour)),
-			duration: apikey.RateLimitWindow7d,
+			duration: billing.RateLimitWindow7d,
 			want:     false,
 		},
 		{
 			name:     "expired 7d window (started 8d ago)",
 			start:    rateLimitTimePtr(now.Add(-8 * 24 * time.Hour)),
-			duration: apikey.RateLimitWindow7d,
+			duration: billing.RateLimitWindow7d,
 			want:     true,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := apikey.IsWindowExpired(tt.start, tt.duration)
+			got := billing.IsWindowExpired(tt.start, tt.duration)
 			if got != tt.want {
 				t.Errorf("IsWindowExpired() = %v, want %v", got, tt.want)
 			}

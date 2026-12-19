@@ -116,7 +116,7 @@ func KeyApiKeyFastModePolicyForPersistence(value string) string {
 // the shared validator accepts it. Empty input selects auto; unsupported text
 // passes through unchanged so this helper supplies no independent rejection.
 func KeyApiKeyBillingModeForPersistence(value string) string {
-	mode, ok := keycore.NormalizeAPIKeyBillingMode(value)
+	mode, ok := billing.NormalizeAPIKeyBillingMode(value)
 	if ok {
 		return mode
 	}
@@ -220,16 +220,16 @@ func (r *KeyStore) KeyLockAPIKeyOwnerAndCount(ctx context.Context, sqlq SQLExecu
 	}
 
 	var limit int
-	if err := scanSingleRow(ctx, sqlq, lockQuery, []any{userID}, &limit); err != nil {
+	if err := postgresinfra.ScanSingleRow(ctx, sqlq, lockQuery, []any{userID}, &limit); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return 0, 0, keycore.ErrUserNotFound
+			return 0, 0, billing.ErrUserNotFound
 		}
 		return 0, 0, err
 	}
 
 	var current int64
 	const countQuery = `SELECT COUNT(*) FROM api_keys WHERE user_id = $1 AND deleted_at IS NULL`
-	if err := scanSingleRow(ctx, sqlq, countQuery, []any{userID}, &current); err != nil {
+	if err := postgresinfra.ScanSingleRow(ctx, sqlq, countQuery, []any{userID}, &current); err != nil {
 		return 0, 0, err
 	}
 	return current, limit, nil
@@ -345,7 +345,7 @@ func (r *KeyStore) GetByID(ctx context.Context, id int64) (*keycore.APIKey, erro
 		Only(ctx)
 	if err != nil {
 		if dbent.IsNotFound(err) {
-			return nil, keycore.ErrAPIKeyNotFound
+			return nil, billing.ErrAPIKeyNotFound
 		}
 		return nil, err
 	}
@@ -367,7 +367,7 @@ func (r *KeyStore) GetManagedKeyByUserAndGroup(ctx context.Context, userID, grou
 		Only(ctx)
 	if err != nil {
 		if dbent.IsNotFound(err) {
-			return nil, keycore.ErrAPIKeyNotFound
+			return nil, billing.ErrAPIKeyNotFound
 		}
 		return nil, err
 	}
@@ -391,7 +391,7 @@ func (r *KeyStore) GetKeyAndOwnerID(ctx context.Context, id int64) (string, int6
 		Only(ctx)
 	if err != nil {
 		if dbent.IsNotFound(err) {
-			return "", 0, keycore.ErrAPIKeyNotFound
+			return "", 0, billing.ErrAPIKeyNotFound
 		}
 		return "", 0, err
 	}
@@ -414,7 +414,7 @@ func (r *KeyStore) GetByKey(ctx context.Context, key string) (*keycore.APIKey, e
 		Only(ctx)
 	if err != nil {
 		if dbent.IsNotFound(err) {
-			return nil, keycore.ErrAPIKeyNotFound
+			return nil, billing.ErrAPIKeyNotFound
 		}
 		return nil, err
 	}
@@ -491,7 +491,7 @@ func (r *KeyStore) GetByKeyForAuth(ctx context.Context, key string) (*keycore.AP
 		Only(ctx)
 	if err != nil {
 		if dbent.IsNotFound(err) {
-			return nil, keycore.ErrAPIKeyNotFound
+			return nil, billing.ErrAPIKeyNotFound
 		}
 		return nil, err
 	}
@@ -624,7 +624,7 @@ func (r *KeyStore) Update(ctx context.Context, key *keycore.APIKey, fields keyco
 	}
 	if affected == 0 {
 		// The update predicate found no current nondeleted credential record.
-		return keycore.ErrAPIKeyNotFound
+		return billing.ErrAPIKeyNotFound
 	}
 	if fields.CompositeConfiguration {
 		if err := KeyReplaceCompositeGroupRecords(ctx, client, key.ID, key.CompositeGroups); err != nil {
@@ -682,7 +682,7 @@ func (r *KeyStore) Delete(ctx context.Context, id int64) error {
 		Save(ctx)
 	if err != nil {
 		if dbent.IsNotFound(err) {
-			return keycore.ErrAPIKeyNotFound
+			return billing.ErrAPIKeyNotFound
 		}
 		return err
 	}
@@ -696,7 +696,7 @@ func (r *KeyStore) Delete(ctx context.Context, id int64) error {
 		if exists {
 			return nil
 		}
-		return keycore.ErrAPIKeyNotFound
+		return billing.ErrAPIKeyNotFound
 	}
 	return nil
 }
@@ -766,7 +766,7 @@ func (r *KeyStore) KeyDeleteWithTombstone(ctx context.Context, exec *dbent.Clien
 		if exists {
 			return nil
 		}
-		return keycore.ErrAPIKeyNotFound
+		return billing.ErrAPIKeyNotFound
 	}
 	return nil
 }
@@ -1249,7 +1249,7 @@ func (r *KeyStore) UpdateLastUsed(ctx context.Context, id int64, usedAt time.Tim
 		return err
 	}
 	if affected == 0 {
-		return keycore.ErrAPIKeyNotFound
+		return billing.ErrAPIKeyNotFound
 	}
 	return nil
 }
@@ -1411,23 +1411,9 @@ func translatePersistenceError(err error, notFound, conflict *infraerrors.Applic
 
 	// Use the caller-supplied conflict identity for recognized unique failures,
 	// retaining their cause so higher-level error matching and diagnostics remain usable.
-	if conflict != nil && isUniqueConstraintViolation(err) {
+	if conflict != nil && postgresinfra.IsUniqueConstraintViolation(err) {
 		return conflict.WithCause(err)
 	}
 
 	return err
-}
-
-// isUniqueConstraintViolation delegates PostgreSQL unique-constraint error
-// classification to the shared storage helper.
-func isUniqueConstraintViolation(err error) bool {
-	return postgresinfra.IsUniqueConstraintViolation(err)
-}
-
-// scanSingleRow delegates first-row scanning and result closure to the shared
-// SQL helper. Callers supply destination pointers and arguments; a failed query
-// returns directly before row cleanup is registered. After query success,
-// deferred Close errors are joined with any scan, no-row or iteration error.
-func scanSingleRow(ctx context.Context, q SQLExecutor, query string, args []any, dest ...any) error {
-	return postgresinfra.ScanSingleRow(ctx, q, query, args, dest...)
 }

@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
 // TestContentModerationEmptyAuditScopeSkipsObserveQueue disables tool and image
@@ -27,8 +29,8 @@ func TestContentModerationEmptyAuditScopeSkipsObserveQueue(t *testing.T) {
 	svc := &ContentModerationService{
 		runtime: testModerationRuntime(),
 		settingRepo: &contentModerationTestSettingRepo{values: map[string]string{
-			SettingKeyRiskControlEnabled:      "true",
-			SettingKeyContentModerationConfig: string(rawCfg),
+			settings.SettingKeyRiskControlEnabled: "true",
+			SettingKeyContentModerationConfig:     string(rawCfg),
 		}},
 		repo:       repo,
 		asyncQueue: make(chan contentModerationTask, 1),
@@ -102,8 +104,8 @@ func TestContentModerationObserveQueueOverflowDropsWithoutInlinePersist(t *testi
 	svc := &ContentModerationService{
 		runtime: testModerationRuntime(),
 		settingRepo: &contentModerationTestSettingRepo{values: map[string]string{
-			SettingKeyRiskControlEnabled:      "true",
-			SettingKeyContentModerationConfig: string(rawCfg),
+			settings.SettingKeyRiskControlEnabled: "true",
+			SettingKeyContentModerationConfig:     string(rawCfg),
 		}},
 		repo:       repo,
 		asyncQueue: make(chan contentModerationTask, 1),
@@ -158,8 +160,8 @@ func TestContentModerationStatusTracksPreBlockSyncMetrics(t *testing.T) {
 
 	svc := newTestModeration(
 		&contentModerationTestSettingRepo{values: map[string]string{
-			SettingKeyRiskControlEnabled:      "true",
-			SettingKeyContentModerationConfig: string(rawCfg),
+			settings.SettingKeyRiskControlEnabled: "true",
+			SettingKeyContentModerationConfig:     string(rawCfg),
 		}},
 		&contentModerationTestRepo{},
 		&contentModerationTestHashCache{},
@@ -216,8 +218,8 @@ func TestContentModerationStatusTracksPreBlockAPIKeyLoad(t *testing.T) {
 
 	svc := newTestModeration(
 		&contentModerationTestSettingRepo{values: map[string]string{
-			SettingKeyRiskControlEnabled:      "true",
-			SettingKeyContentModerationConfig: string(rawCfg),
+			settings.SettingKeyRiskControlEnabled: "true",
+			SettingKeyContentModerationConfig:     string(rawCfg),
 		}},
 		&contentModerationTestRepo{},
 		&contentModerationTestHashCache{},
@@ -265,8 +267,8 @@ func TestContentModerationStatusTracksPreBlockLocalBlocks(t *testing.T) {
 
 	svc := newTestModeration(
 		&contentModerationTestSettingRepo{values: map[string]string{
-			SettingKeyRiskControlEnabled:      "true",
-			SettingKeyContentModerationConfig: string(rawCfg),
+			settings.SettingKeyRiskControlEnabled: "true",
+			SettingKeyContentModerationConfig:     string(rawCfg),
 		}},
 		&contentModerationTestRepo{},
 		&contentModerationTestHashCache{},

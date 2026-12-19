@@ -58,7 +58,7 @@ func (s *APIKeyRepoSuite) TestRotateCredentialPreservesConcurrentChanges() {
 	before.UpdatedAt = got.UpdatedAt
 	s.Require().Equal(before, got, "轮换只允许改变凭据和更新时间")
 	_, err = s.repo.GetByKeyForAuth(s.ctx, oldCredential)
-	s.Require().ErrorIs(err, apikey.ErrAPIKeyNotFound)
+	s.Require().ErrorIs(err, billing.ErrAPIKeyNotFound)
 	authKey, err := s.repo.GetByKeyForAuth(s.ctx, got.Key)
 	s.Require().NoError(err)
 	s.Require().Equal(key.ID, authKey.ID)

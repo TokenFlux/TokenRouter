@@ -14,10 +14,12 @@ import "strings"
 // consent scope cannot survive selection of a different channel.
 
 const (
-	// DefaultWeChatConnectMode and DefaultWeChatConnectScopes supply the Open
-	// channel defaults used by startup loading and runtime settings readback.
-	DefaultWeChatConnectMode   = "open"
-	DefaultWeChatConnectScopes = "snsapi_login"
+	// DefaultWeChatConnectMode, DefaultWeChatConnectScopes, and
+	// DefaultWeChatConnectFrontendRedirect supply WeChat channel defaults shared
+	// by startup config, runtime settings readback, and OAuth HTTP callbacks.
+	DefaultWeChatConnectMode             = "open"
+	DefaultWeChatConnectScopes           = "snsapi_login"
+	DefaultWeChatConnectFrontendRedirect = "/auth/wechat/callback"
 )
 
 // NormalizeWeChatConnectStoredMode selects a display mode consistent with the

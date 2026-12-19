@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 )
 
 // managed_key.go provisions and reuses server-managed execution credentials by
@@ -56,7 +58,7 @@ func (s ManagedKeys) Ensure(ctx context.Context, userID, groupID int64) (*APIKey
 	if err == nil && existing != nil {
 		return existing, nil
 	}
-	if err != nil && !errors.Is(err, ErrAPIKeyNotFound) {
+	if err != nil && !errors.Is(err, billing.ErrAPIKeyNotFound) {
 		return nil, err
 	}
 	prefix := strings.TrimSpace(s.Prefix)
@@ -73,8 +75,8 @@ func (s ManagedKeys) Ensure(ctx context.Context, userID, groupID int64) (*APIKey
 		Key:                          keyString,
 		Name:                         fmt.Sprintf("%s:%d", s.NamePrefix, groupID),
 		GroupID:                      &groupID,
-		Status:                       StatusActive,
-		BillingMode:                  APIKeyBillingModeAuto,
+		Status:                       StatusAPIKeyActive,
+		BillingMode:                  billing.APIKeyBillingModeAuto,
 		ManagedBy:                    &managedBy,
 		FastModePolicy:               "follow_request",
 		ForceClaude1hCache:           false,

@@ -6,7 +6,9 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/TokenFlux/TokenRouter/internal/identity/authconfig"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
+	settingscore "github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
 // admin_settings.go normalizes administrator authentication settings into flat
@@ -28,12 +30,10 @@ import (
 // signup concurrency and the labels attached to provider-synchronized
 // attribute destinations.
 const (
-	SettingKeyAliyunCaptchaPrefix                    = "aliyun_captcha_prefix"
 	SettingKeyDefaultConcurrency                     = "default_concurrency"
 	SettingKeyDingTalkConnectSyncCorpEmailAttrName   = "dingtalk_connect_sync_corp_email_attr_name"
 	SettingKeyDingTalkConnectSyncDeptAttrName        = "dingtalk_connect_sync_dept_attr_name"
 	SettingKeyDingTalkConnectSyncDisplayNameAttrName = "dingtalk_connect_sync_display_name_attr_name"
-	SettingKeyTurnstileSiteKey                       = "turnstile_site_key"
 )
 
 // AdminSettings carries administrator authentication input and effective
@@ -361,48 +361,48 @@ func PrepareAdminSettings(settings *AdminSettings) (map[string]string, error) {
 	// Select stored mode from current channel capabilities before normalizing
 	// scope; scope follows that selected channel so incompatible
 	// mobile/open/official-account text is not carried through preparation.
-	settings.WeChatConnectMode = SettingsNormalizeWeChatConnectStoredMode(
+	settings.WeChatConnectMode = authconfig.NormalizeWeChatConnectStoredMode(
 		settings.WeChatConnectOpenEnabled,
 		settings.WeChatConnectMPEnabled,
 		settings.WeChatConnectMobileEnabled,
 		settings.WeChatConnectMode,
 	)
-	settings.WeChatConnectScopes = SettingsNormalizeWeChatConnectScopeSetting(settings.WeChatConnectScopes, settings.WeChatConnectMode)
+	settings.WeChatConnectScopes = authconfig.NormalizeWeChatConnectScopes(settings.WeChatConnectScopes, settings.WeChatConnectMode)
 	settings.WeChatConnectRedirectURL = strings.TrimSpace(settings.WeChatConnectRedirectURL)
 	settings.WeChatConnectFrontendRedirectURL = strings.TrimSpace(settings.WeChatConnectFrontendRedirectURL)
 	if settings.WeChatConnectFrontendRedirectURL == "" {
-		settings.WeChatConnectFrontendRedirectURL = OAuthDefaultWeChatConnectFrontend
+		settings.WeChatConnectFrontendRedirectURL = authconfig.DefaultWeChatConnectFrontendRedirect
 	}
 	settings.GitHubOAuthClientID = strings.TrimSpace(settings.GitHubOAuthClientID)
 	settings.GitHubOAuthClientSecret = strings.TrimSpace(settings.GitHubOAuthClientSecret)
 	settings.GitHubOAuthRedirectURL = strings.TrimSpace(settings.GitHubOAuthRedirectURL)
 	settings.GitHubOAuthFrontendRedirectURL = strings.TrimSpace(settings.GitHubOAuthFrontendRedirectURL)
 	if settings.GitHubOAuthFrontendRedirectURL == "" {
-		settings.GitHubOAuthFrontendRedirectURL = OAuthDefaultGitHubOAuthFrontend
+		settings.GitHubOAuthFrontendRedirectURL = OAuthDefaultEmailOAuthFrontend
 	}
 	settings.GoogleOAuthClientID = strings.TrimSpace(settings.GoogleOAuthClientID)
 	settings.GoogleOAuthClientSecret = strings.TrimSpace(settings.GoogleOAuthClientSecret)
 	settings.GoogleOAuthRedirectURL = strings.TrimSpace(settings.GoogleOAuthRedirectURL)
 	settings.GoogleOAuthFrontendRedirectURL = strings.TrimSpace(settings.GoogleOAuthFrontendRedirectURL)
 	if settings.GoogleOAuthFrontendRedirectURL == "" {
-		settings.GoogleOAuthFrontendRedirectURL = OAuthDefaultGoogleOAuthFrontend
+		settings.GoogleOAuthFrontendRedirectURL = OAuthDefaultEmailOAuthFrontend
 	}
-	updates[SettingKeyRegistrationEnabled] = strconv.FormatBool(settings.RegistrationEnabled)
-	updates[SettingKeyEmailVerifyEnabled] = strconv.FormatBool(settings.EmailVerifyEnabled)
+	updates[settingscore.SettingKeyRegistrationEnabled] = strconv.FormatBool(settings.RegistrationEnabled)
+	updates[settingscore.SettingKeyEmailVerifyEnabled] = strconv.FormatBool(settings.EmailVerifyEnabled)
 	updates[SettingKeyRegistrationEmailNormalization] = strconv.FormatBool(settings.RegistrationEmailNormalization)
-	updates[SettingKeyRegistrationEmailDomainQuotaEnabled] = strconv.FormatBool(settings.RegistrationEmailDomainQuotaEnabled)
-	updates[SettingKeyUserEmailChangeEnabled] = strconv.FormatBool(settings.UserEmailChangeEnabled)
+	updates[settingscore.SettingKeyRegistrationEmailDomainQuotaEnabled] = strconv.FormatBool(settings.RegistrationEmailDomainQuotaEnabled)
+	updates[settingscore.SettingKeyUserEmailChangeEnabled] = strconv.FormatBool(settings.UserEmailChangeEnabled)
 	registrationEmailSuffixWhitelistJSON, err := json.Marshal(settings.RegistrationEmailSuffixWhitelist)
 	if err != nil {
 		return nil, fmt.Errorf("marshal registration email suffix whitelist: %w", err)
 	}
 	updates[SettingKeyRegistrationEmailSuffixWhitelist] = string(registrationEmailSuffixWhitelistJSON)
-	updates[SettingKeyPasswordResetEnabled] = strconv.FormatBool(settings.PasswordResetEnabled)
-	updates[SettingKeyTotpEnabled] = strconv.FormatBool(settings.TotpEnabled)
+	updates[settingscore.SettingKeyPasswordResetEnabled] = strconv.FormatBool(settings.PasswordResetEnabled)
+	updates[settingscore.SettingKeyTotpEnabled] = strconv.FormatBool(settings.TotpEnabled)
 	updates[SettingKeySessionBindingEnabled] = strconv.FormatBool(settings.SessionBindingEnabled)
 	updates[SettingKeyStepUpEnabled] = strconv.FormatBool(settings.StepUpEnabled)
-	updates[SettingKeyTurnstileEnabled] = strconv.FormatBool(settings.TurnstileEnabled)
-	updates[SettingKeyTurnstileSiteKey] = settings.TurnstileSiteKey
+	updates[settingscore.SettingKeyTurnstileEnabled] = strconv.FormatBool(settings.TurnstileEnabled)
+	updates[settingscore.SettingKeyTurnstileSiteKey] = settings.TurnstileSiteKey
 	// Turnstile, Tencent application/cloud, Aliyun, LinuxDo, DingTalk and OIDC
 	// credential writes omit exactly empty raw values to retain saved secrets.
 	// GitHub/Google/WeChat use their separately prepared trimmed values;
@@ -410,8 +410,8 @@ func PrepareAdminSettings(settings *AdminSettings) (map[string]string, error) {
 	if settings.TurnstileSecretKey != "" {
 		updates[SettingKeyTurnstileSecretKey] = settings.TurnstileSecretKey
 	}
-	updates[SettingKeyTencentCaptchaEnabled] = strconv.FormatBool(settings.TencentCaptchaEnabled)
-	updates[SettingKeyTencentCaptchaAppID] = settings.TencentCaptchaAppID
+	updates[settingscore.SettingKeyTencentCaptchaEnabled] = strconv.FormatBool(settings.TencentCaptchaEnabled)
+	updates[settingscore.SettingKeyTencentCaptchaAppID] = settings.TencentCaptchaAppID
 	if settings.TencentCaptchaAppSecretKey != "" {
 		updates[SettingKeyTencentCaptchaAppSecretKey] = settings.TencentCaptchaAppSecretKey
 	}
@@ -425,13 +425,13 @@ func PrepareAdminSettings(settings *AdminSettings) (map[string]string, error) {
 	// that site and other text takes the same CN interpretation used by runtime
 	// verification.
 	updates[SettingKeyTencentCaptchaRegion] = NormalizeTencentCaptchaRegion(settings.TencentCaptchaRegion)
-	updates[SettingKeyAliyunCaptchaEnabled] = strconv.FormatBool(settings.AliyunCaptchaEnabled)
+	updates[settingscore.SettingKeyAliyunCaptchaEnabled] = strconv.FormatBool(settings.AliyunCaptchaEnabled)
 	updates[SettingKeyAliyunCaptchaAccessKeyID] = settings.AliyunCaptchaAccessKeyID
 	if settings.AliyunCaptchaAccessKeySecret != "" {
 		updates[SettingKeyAliyunCaptchaAccessKeySecret] = settings.AliyunCaptchaAccessKeySecret
 	}
-	updates[SettingKeyAliyunCaptchaSceneID] = settings.AliyunCaptchaSceneID
-	updates[SettingKeyAliyunCaptchaPrefix] = settings.AliyunCaptchaPrefix
+	updates[settingscore.SettingKeyAliyunCaptchaSceneID] = settings.AliyunCaptchaSceneID
+	updates[settingscore.SettingKeyAliyunCaptchaPrefix] = settings.AliyunCaptchaPrefix
 	// Use Aliyun's shared region selector before saving the label; exact sgp
 	// chooses that site and other input retains the runtime verifier's CN
 	// interpretation.

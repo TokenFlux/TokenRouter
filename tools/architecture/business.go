@@ -18,7 +18,7 @@ const (
 	// Only explicitly published value packages are shared. DTOs and arbitrary
 	// children of these packages remain private.
 	sharedContracts = `billing/pricing egress/urlpolicy identity/contact moderation/contract notification/contract
-		provider/modelrules routing/accessview routing/capability routing/modelmap scheduler/policy search/contract`
+		provider/modelrules routing/accessview routing/capability routing/modelmap scheduler/policy search/contract site/content`
 
 	gatewayFormats = "protocol protocol/anthropic protocol/convert protocol/ir protocol/openai protocol/wirejson upstream"
 	gatewayWire    = gatewayFormats + ` protocol/codec/generatecontent protocol/codec/images protocol/gemini protocol/google protocol/sse protocol/systemone
@@ -80,8 +80,8 @@ var (
 	// APIs is scoped to the source role. Test-only access never flows back.
 	packageImports = map[string]dependencySet{
 		"apikey":                {Production: "protocol", Tests: "config creative scheduler"},
-		"apikey/httpapi":        {Production: "idempotency/httpapi identity routing", Tests: "routing/httpapi/dto"},
-		"apikey/postgres":       {Production: "billing routing team"},
+		"apikey/httpapi":        {Production: "billing idempotency/httpapi identity routing team", Tests: "routing/httpapi/dto"},
+		"apikey/postgres":       {Production: "billing identity routing team"},
 		"apikey/testkit":        {Production: "billing config identity routing"},
 		"audit/httpapi":         {Production: "identity/httpapi"},
 		"backup":                {Tests: "infra/postgres"},
@@ -96,7 +96,7 @@ var (
 		"egress":                {Tests: "billing"},
 		"egress/httpapi":        {Production: "idempotency/httpapi provider/transfer", Tests: "billing"},
 		"identity":              {Tests: "billing/postgres config notification notification/smtp promotion scheduler site"},
-		"identity/httpapi":      {Production: "billing/httpapi/dto idempotency/httpapi", Tests: "apikey apikey/httpapi/dto billing config gateway gateway/admission routing routing/httpapi/dto settings"},
+		"identity/httpapi":      {Production: "billing billing/httpapi/dto idempotency/httpapi", Tests: "apikey apikey/httpapi/dto config gateway gateway/admission routing routing/httpapi/dto settings"},
 		"identity/postgres":     {Production: "billing team"},
 		"identity/testkit":      {Production: "config gateway/admission promotion settings site"},
 		"mcp/httpapi":           {Production: "audit identity identity/httpapi identity/provider", Tests: "infra/crypto testutil/postgrescontainer"},
@@ -109,12 +109,13 @@ var (
 		"ops/postgres":          {Production: "idempotency", Tests: "testutil/rediscontainer"},
 		"ops/provider":          {Tests: "settings"},
 		"payment/httpapi":       {Production: "billing billing/httpapi idempotency/httpapi identity identity/httpapi"},
-		"payment/postgres":      {Tests: "billing billing/postgres testutil/sqlite"},
+		"payment/postgres":      {Tests: "billing billing/postgres settings testutil/sqlite"},
+		"payment/provider":      {Tests: "billing"},
 		"payment/testkit":       {Production: "billing billing/postgres promotion"},
 		"plugin":                {Tests: "infra/crypto"},
 		"plugin/httpapi":        {Tests: "identity"},
 		"promotion/httpapi":     {Production: "idempotency/httpapi identity identity/httpapi/dto"},
-		"promotion/postgres":    {Production: "identity"},
+		"promotion/postgres":    {Production: "billing identity"},
 		"provider": {
 			Production: "infra/lease protocol protocol/anthropic protocol/gemini protocol/google protocol/grok protocol/openai upstream/usageview",
 			Tests:      "config infra/timingwheel modelcatalog ops routing server/httpx upstream/antigravity upstream/grok upstream/openai",
@@ -163,6 +164,7 @@ var (
 		},
 		"gateway/testkit": {Production: `billing billing/testkit identity infra/timingwheel modelcatalog/testkit moderation ops provider provider/provider provider/qodermodel
 		routing search settings upstream/antigravity upstream/grok upstream/qoder usage`},
+		"gateway/admission":     {Tests: "identity"},
 		"gateway/completion":    {Tests: "billing/testkit identity modelcatalog/provider routing/testkit"},
 		"gateway/conversation":  {Production: "protocol/sse"},
 		"gateway/session":       {Tests: "protocol/sse"},

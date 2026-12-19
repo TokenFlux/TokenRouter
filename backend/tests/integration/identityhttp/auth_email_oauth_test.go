@@ -19,8 +19,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	identityhttp "github.com/TokenFlux/TokenRouter/internal/identity/httpapi"
 	identitypostgres "github.com/TokenFlux/TokenRouter/internal/identity/postgres"
-	identityprovider "github.com/TokenFlux/TokenRouter/internal/identity/provider"
-	"github.com/TokenFlux/TokenRouter/internal/promotion"
+	"github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
 // Email-backed OAuth callbacks can send a new profile to password and
@@ -53,7 +52,7 @@ func TestEmailOAuthCallbackRequiresPendingRegistrationWhenInvitationEnabled(t *t
 	req.AddCookie(&http.Cookie{Name: identityhttp.EmailOAuthProviderCookie, Value: identityhttp.EncodeCookieValue("github")})
 	c.Request = req
 
-	profile := &identityprovider.EmailOAuthProfile{
+	profile := &identity.EmailOAuthProfile{
 		Subject:       "github-123",
 		Email:         "fresh@example.com",
 		EmailVerified: true,
@@ -90,7 +89,7 @@ func TestEmailOAuthCallbackRequiresPendingRegistrationWhenInvitationEnabled(t *t
 	require.Equal(t, "/dashboard", session.RedirectTo)
 	require.Nil(t, session.TargetUserID)
 
-	completion, ok := identityhttp.ReadCompletionResponse(session.LocalFlowState)
+	completion, ok := identity.ReadCompletionResponse(session.LocalFlowState)
 	require.True(t, ok)
 	require.Equal(t, identity.OAuthPendingChoiceStep, completion["step"])
 	require.Equal(t, "invitation_required", completion["error"])
@@ -130,7 +129,7 @@ func TestEmailOAuthCallbackExistingEmailLogsInWhenInvitationEnabled(t *testing.T
 		ClientSecret:        "google-secret",
 		RedirectURL:         "https://app.example/api/v1/auth/oauth/google/callback",
 		FrontendRedirectURL: "/auth/oauth/callback",
-	}, "/auth/oauth/callback", "/dashboard", &identityprovider.EmailOAuthProfile{
+	}, "/auth/oauth/callback", "/dashboard", &identity.EmailOAuthProfile{
 		Subject:       "google-123",
 		Email:         "existing@example.com",
 		EmailVerified: true,
@@ -175,7 +174,7 @@ func TestEmailOAuthCallbackCreatesPasswordRegistrationSessionWithAffiliateCode(t
 		ClientSecret:        "github-secret",
 		RedirectURL:         "https://app.example/api/v1/auth/oauth/github/callback",
 		FrontendRedirectURL: "/auth/oauth/callback",
-	}, "/auth/oauth/callback", "/dashboard", &identityprovider.EmailOAuthProfile{
+	}, "/auth/oauth/callback", "/dashboard", &identity.EmailOAuthProfile{
 		Subject:       "github-ref-user",
 		Email:         "ref-user@example.com",
 		EmailVerified: true,
@@ -192,9 +191,9 @@ func TestEmailOAuthCallbackCreatesPasswordRegistrationSessionWithAffiliateCode(t
 	session, err := client.PendingAuthSession.Query().Only(ctx)
 	require.NoError(t, err)
 	require.Equal(t, "ref-user@example.com", session.ResolvedEmail)
-	require.Equal(t, "AFF123", identityhttp.PendingSessionStringValue(session.UpstreamIdentityClaims, "aff_code"))
+	require.Equal(t, "AFF123", identity.PendingSessionStringValue(session.UpstreamIdentityClaims, "aff_code"))
 
-	completion, ok := identityhttp.ReadCompletionResponse(session.LocalFlowState)
+	completion, ok := identity.ReadCompletionResponse(session.LocalFlowState)
 	require.True(t, ok)
 	require.Equal(t, identity.OAuthPendingChoiceStep, completion["step"])
 	require.Equal(t, "registration_completion_required", completion["error"])
@@ -268,7 +267,7 @@ func TestEmailOAuthStartPreservesPromoCodeInPendingSession(t *testing.T) {
 		ClientSecret:        "github-secret",
 		RedirectURL:         "https://api.example/api/v1/auth/oauth/github/callback",
 		FrontendRedirectURL: "/auth/oauth/callback",
-	}, "/auth/oauth/callback", "/dashboard", &identityprovider.EmailOAuthProfile{
+	}, "/auth/oauth/callback", "/dashboard", &identity.EmailOAuthProfile{
 		Subject:       "github-promo-user",
 		Email:         "promo-user@example.com",
 		EmailVerified: true,
@@ -278,7 +277,7 @@ func TestEmailOAuthStartPreservesPromoCodeInPendingSession(t *testing.T) {
 	require.Equal(t, http.StatusFound, callbackRecorder.Code)
 	session, err := client.PendingAuthSession.Query().Only(ctx)
 	require.NoError(t, err)
-	require.Equal(t, "WELCOME2024", identityhttp.PendingOAuthPromoCode(identitypostgres.PendingAuthSessionFromEntity(session)))
+	require.Equal(t, "WELCOME2024", identity.PendingOAuthPromoCode(identitypostgres.PendingAuthSessionFromEntity(session)))
 }
 
 // TestCompleteEmailOAuthRegistrationUsesAffiliateCodeFromPendingSession
@@ -290,7 +289,7 @@ func TestCompleteEmailOAuthRegistrationUsesAffiliateCodeFromPendingSession(t *te
 	handler, client := newOAuthPendingFlowTestHandlerWithDependencies(t, oauthPendingFlowTestHandlerOptions{
 		invitationEnabled: true,
 		settingValues: map[string]string{
-			promotion.SettingKeyAffiliateEnabled: "true",
+			settings.SettingKeyAffiliateEnabled: "true",
 		},
 		affiliateRepo: affiliateRepo,
 	})
@@ -314,7 +313,7 @@ func TestCompleteEmailOAuthRegistrationUsesAffiliateCodeFromPendingSession(t *te
 
 	session, err := client.PendingAuthSession.Create().
 		SetSessionToken("email-oauth-ref-session-token").
-		SetIntent(identityhttp.OauthIntentLogin).
+		SetIntent(identity.OAuthIntentLogin).
 		SetProviderType("google").
 		SetProviderKey("google").
 		SetProviderSubject("google-ref-user").
@@ -376,7 +375,7 @@ func TestCompleteEmailOAuthRegistrationRequiresPassword(t *testing.T) {
 
 	session, err := client.PendingAuthSession.Create().
 		SetSessionToken("email-oauth-password-session-token").
-		SetIntent(identityhttp.OauthIntentLogin).
+		SetIntent(identity.OAuthIntentLogin).
 		SetProviderType("github").
 		SetProviderKey("github").
 		SetProviderSubject("github-password-user").

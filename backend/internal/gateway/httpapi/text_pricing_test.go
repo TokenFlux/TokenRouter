@@ -192,7 +192,7 @@ func TestAutoReviewConfiguredPriceForwardsAndBills(t *testing.T) {
 	require.NotNil(t, transport.lastReq)
 	require.NotNil(t, result)
 	calculator := billing.NewCalculator(nil, billing.CalculatorOptions{})
-	cost, err := calculator.CalculateCostUnified(billing.CostInput{Ctx: context.Background(), GroupID: testkit.GroupID(), Model: "codex-auto-review", Resolver: prices.Resolver, RateMultiplier: 1, Tokens: billing.UsageTokens{InputTokens: result.Usage.InputTokens - result.Usage.CacheReadInputTokens, OutputTokens: result.Usage.OutputTokens, CacheReadTokens: result.Usage.CacheReadInputTokens}})
+	cost, err := calculator.CalculateCostUnified(billing.CostInput{Ctx: context.Background(), GroupID: testkit.GroupID(), Model: "codex-auto-review", Resolver: prices.Resolver, RateMultiplier: 1, Tokens: pricing.UsageTokens{InputTokens: result.Usage.InputTokens - result.Usage.CacheReadInputTokens, OutputTokens: result.Usage.OutputTokens, CacheReadTokens: result.Usage.CacheReadInputTokens}})
 	require.NoError(t, err)
 	require.InDelta(t, 0.00238536, cost.TotalCost, 1e-12)
 }
@@ -640,7 +640,7 @@ func TestCompositeAndOrdinaryKeyPricingPreflightAndBillingConsistency(t *testing
 				Model:          finalBillingModel,
 				Resolver:       prices.Resolver,
 				RateMultiplier: 1,
-				Tokens: billing.UsageTokens{
+				Tokens: pricing.UsageTokens{
 					InputTokens:  result.Usage.InputTokens,
 					OutputTokens: result.Usage.OutputTokens,
 				},

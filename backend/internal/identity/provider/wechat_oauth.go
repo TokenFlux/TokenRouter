@@ -37,13 +37,6 @@ type WeChatOptions struct {
 	AppID, AppSecret, TokenURL, UserInfoURL string
 }
 
-type (
-	// WechatOAuthTokenResponse aliases the identity credential and channel-ID response.
-	WechatOAuthTokenResponse = identity.WeChatOAuthTokenResponse
-	// WechatOAuthUserInfoResponse aliases the WeChat profile values used for local identity.
-	WechatOAuthUserInfoResponse = identity.WeChatOAuthUserInfoResponse
-)
-
 // WeChatClient performs channel code exchange and userinfo reads through configured endpoints.
 type WeChatClient struct {
 	// TokenURL and UserInfoURL are copied into each FetchIdentity request's options.
@@ -56,7 +49,7 @@ type WeChatClient struct {
 // FetchWeChatOAuthIdentity exchanges the supplied authorization code before
 // fetching userinfo with the resulting token and openid. It returns both responses
 // after success; a userinfo failure stops the flow even after token exchange succeeded.
-func FetchWeChatOAuthIdentity(ctx context.Context, cfg WeChatOptions, code string) (*WechatOAuthTokenResponse, *WechatOAuthUserInfoResponse, error) {
+func FetchWeChatOAuthIdentity(ctx context.Context, cfg WeChatOptions, code string) (*identity.WeChatOAuthTokenResponse, *identity.WeChatOAuthUserInfoResponse, error) {
 	tokenResp, err := ExchangeWeChatOAuthCode(ctx, cfg, code)
 	if err != nil {
 		return nil, nil, err
@@ -72,7 +65,7 @@ func FetchWeChatOAuthIdentity(ctx context.Context, cfg WeChatOptions, code strin
 // and the trimmed authorization code. The request has a thirty-second budget;
 // non-success status, provider errcode, malformed JSON, or an absent access token
 // prevents returning a credential.
-func ExchangeWeChatOAuthCode(ctx context.Context, cfg WeChatOptions, code string) (*WechatOAuthTokenResponse, error) {
+func ExchangeWeChatOAuthCode(ctx context.Context, cfg WeChatOptions, code string) (*identity.WeChatOAuthTokenResponse, error) {
 	endpoint, err := url.Parse(cfg.TokenURL)
 	if err != nil {
 		return nil, fmt.Errorf("parse wechat access token url: %w", err)
@@ -108,7 +101,7 @@ func ExchangeWeChatOAuthCode(ctx context.Context, cfg WeChatOptions, code string
 		return nil, fmt.Errorf("wechat access token status=%d", resp.StatusCode)
 	}
 
-	var tokenResp WechatOAuthTokenResponse
+	var tokenResp identity.WeChatOAuthTokenResponse
 	if err := json.Unmarshal(body, &tokenResp); err != nil {
 		return nil, fmt.Errorf("decode wechat access token response: %w", err)
 	}
@@ -124,7 +117,7 @@ func ExchangeWeChatOAuthCode(ctx context.Context, cfg WeChatOptions, code string
 // FetchWeChatUserInfo requests the Chinese-language profile using a nonnil token
 // response's access token and openid. It requires successful HTTP status, decoded
 // JSON, and zero provider errcode; subject completeness is checked by the identity flow.
-func FetchWeChatUserInfo(ctx context.Context, userInfoURL string, tokenResp *WechatOAuthTokenResponse) (*WechatOAuthUserInfoResponse, error) {
+func FetchWeChatUserInfo(ctx context.Context, userInfoURL string, tokenResp *identity.WeChatOAuthTokenResponse) (*identity.WeChatOAuthUserInfoResponse, error) {
 	if tokenResp == nil {
 		return nil, fmt.Errorf("wechat token response is nil")
 	}
@@ -162,7 +155,7 @@ func FetchWeChatUserInfo(ctx context.Context, userInfoURL string, tokenResp *Wec
 		return nil, fmt.Errorf("wechat userinfo status=%d", resp.StatusCode)
 	}
 
-	var userInfo WechatOAuthUserInfoResponse
+	var userInfo identity.WeChatOAuthUserInfoResponse
 	if err := json.Unmarshal(body, &userInfo); err != nil {
 		return nil, fmt.Errorf("decode wechat userinfo response: %w", err)
 	}
@@ -175,6 +168,6 @@ func FetchWeChatUserInfo(ctx context.Context, userInfoURL string, tokenResp *Wec
 // FetchIdentity resolves request options from the supplied channel credentials
 // and this client's configured endpoints. It performs code exchange followed by
 // userinfo retrieval, returning both provider responses after the two requests succeed.
-func (c WeChatClient) FetchIdentity(ctx context.Context, o identity.WeChatOAuthOptions, code string) (*WechatOAuthTokenResponse, *WechatOAuthUserInfoResponse, error) {
+func (c WeChatClient) FetchIdentity(ctx context.Context, o identity.WeChatOAuthOptions, code string) (*identity.WeChatOAuthTokenResponse, *identity.WeChatOAuthUserInfoResponse, error) {
 	return FetchWeChatOAuthIdentity(ctx, WeChatOptions{AppID: o.AppID, AppSecret: o.AppSecret, TokenURL: c.TokenURL, UserInfoURL: c.UserInfoURL}, code)
 }

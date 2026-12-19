@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	notice "github.com/TokenFlux/TokenRouter/internal/notification/contract"
+	"github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
 // runtime_settings_test.go verifies unified moderation cache invalidation,
@@ -24,7 +25,7 @@ import (
 // initialization, incomplete audit classification, and nil-UserID email safety.
 
 type subscribableSettingRepo struct {
-	SettingRepository
+	settings.Repository
 	mu           sync.Mutex
 	values       map[string]string
 	getMulti     int
@@ -48,7 +49,7 @@ func (r *subscribableSettingRepo) GetValue(_ context.Context, key string) (strin
 	r.getValue++
 	v, ok := r.values[key]
 	if !ok {
-		return "", ErrSettingNotFound
+		return "", settings.ErrSettingNotFound
 	}
 	return v, nil
 }
@@ -153,12 +154,12 @@ func TestModerationRuntimeCacheUnifiedInvalidation(t *testing.T) {
 	require.NoError(t, err)
 
 	store := &subscribableSettingRepo{values: map[string]string{
-		SettingKeyRiskControlEnabled:          "true",
+		settings.SettingKeyRiskControlEnabled: "true",
 		SettingKeyContentModerationConfig:     string(rawCfg),
 		SettingKeyCyberSessionBlockEnabled:    "true",
 		SettingKeyCyberSessionBlockTTLSeconds: "900",
 	}}
-	rs := NewRuntimeSettings(store, ErrSettingNotFound)
+	rs := NewRuntimeSettings(store, settings.ErrSettingNotFound)
 	defer rs.Close()
 	svc := newTestModeration(store, &contentModerationTestRepo{}, nil, nil, nil, nil, nil)
 	svc.runtimeCacheTTL = time.Hour
@@ -186,7 +187,7 @@ func TestModerationRuntimeCacheUnifiedInvalidation(t *testing.T) {
 	// Flip settings and notify: both caches must invalidate immediately.
 	store.mu.Lock()
 	store.values[SettingKeyCyberSessionBlockEnabled] = "false"
-	store.values[SettingKeyRiskControlEnabled] = "false"
+	store.values[settings.SettingKeyRiskControlEnabled] = "false"
 	store.mu.Unlock()
 	store.notify()
 
@@ -236,8 +237,8 @@ func TestModerationLazyQueueAndWorkersNotAllocatedWhenDisabled(t *testing.T) {
 	require.NoError(t, err)
 	svc := newTestModeration(
 		&contentModerationTestSettingRepo{values: map[string]string{
-			SettingKeyRiskControlEnabled:      "false",
-			SettingKeyContentModerationConfig: string(rawCfg),
+			settings.SettingKeyRiskControlEnabled: "false",
+			SettingKeyContentModerationConfig:     string(rawCfg),
 		}},
 		&contentModerationTestRepo{},
 		nil, nil, nil, nil, nil,

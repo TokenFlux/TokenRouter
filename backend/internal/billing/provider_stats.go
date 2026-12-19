@@ -66,8 +66,8 @@ type ProviderStatsCostInput struct {
 	// client, and group-mapped identities. ProviderStatsRuleModels
 	// selects their rule lookup order, while the default catalog path
 	// receives the upstream model directly.
-	UpstreamModel, RequestedModel, MappedModel string      // UpstreamModel: execution model name; RequestedModel: client model name; MappedModel: group-mapped model name
-	Tokens                                     UsageTokens // observed token category counts
+	UpstreamModel, RequestedModel, MappedModel string                  // UpstreamModel: execution model name; RequestedModel: client model name; MappedModel: group-mapped model name
+	Tokens                                     purepricing.UsageTokens // observed token category counts
 	// RequestCount is forwarded to custom statistics cards when UsageUnits is
 	// nonpositive. Catalog token fallback computes token buckets directly through
 	// modelFileStatsCostAtWithCatalogTime, so operation count does not affect it.
@@ -81,7 +81,7 @@ type ProviderStatsCostInput struct {
 	SizeTier string // requested price tier label
 	// DefaultCacheWriteFamily supplies the protocol fallback cache-write TTL pair
 	// for both custom statistics cards and catalog token fallback.
-	DefaultCacheWriteFamily CacheWriteFamily // protocol fallback cache-write TTL family
+	DefaultCacheWriteFamily purepricing.CacheWriteFamily // protocol fallback cache-write TTL family
 	// ServiceTier and ReasoningEffort describe the final forwarded
 	// modifiers used by catalog cost calculation. Direct custom statistics cards
 	// use their own independent prices, while time-pricing-only cards inherit
@@ -209,9 +209,9 @@ func (r *PriceResolver) ResolveProviderStatsWithMode(ctx context.Context, input 
 // user-facing charge.
 func (s *Calculator) modelFileStatsCostAtWithCatalogTime(
 	model string,
-	tokens UsageTokens,
+	tokens purepricing.UsageTokens,
 	serviceTier, effort string,
-	defaultFamily CacheWriteFamily,
+	defaultFamily purepricing.CacheWriteFamily,
 	at time.Time,
 	applyCatalogTime bool,
 ) *float64 {
@@ -242,7 +242,7 @@ func (s *Calculator) modelFileStatsCostAtWithCatalogTime(
 	if breakdown == nil {
 		return nil
 	}
-	applyCostBreakdownMultiplier(breakdown, maxReasoningEffortBillingMultiplier(model, effort, price))
+	purepricing.ApplyCostBreakdownMultiplier(breakdown, purepricing.MaxReasoningEffortBillingMultiplier(model, effort, price))
 	if math.IsNaN(breakdown.TotalCost) || math.IsInf(breakdown.TotalCost, 0) || breakdown.TotalCost < 0 {
 		return nil
 	}

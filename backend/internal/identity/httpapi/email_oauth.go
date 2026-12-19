@@ -36,14 +36,13 @@ import (
 // retain provider and signup context across browser authorization and callback
 // requests.
 const (
-	EmailOAuthCookiePath        = "/api/v1/auth/oauth"   // shared email OAuth cookie path
-	EmailOAuthStateCookieName   = "email_oauth_state"    // authorization state cookie name
-	EmailOAuthRedirectCookie    = "email_oauth_redirect" // local return path cookie
-	EmailOAuthProviderCookie    = "email_oauth_provider" // selected login provider cookie
-	EmailOAuthAffCookie         = "email_oauth_aff"      // signup affiliate cookie name
-	EmailOAuthCookieMaxAgeSec   = 10 * 60                // seconds
-	EmailOAuthDefaultRedirect   = "/dashboard"           // default local login destination
-	EmailOAuthDefaultFrontendCB = "/auth/oauth/callback" // default pending browser callback
+	EmailOAuthCookiePath      = "/api/v1/auth/oauth"   // shared email OAuth cookie path
+	EmailOAuthStateCookieName = "email_oauth_state"    // authorization state cookie name
+	EmailOAuthRedirectCookie  = "email_oauth_redirect" // local return path cookie
+	EmailOAuthProviderCookie  = "email_oauth_provider" // selected login provider cookie
+	EmailOAuthAffCookie       = "email_oauth_aff"      // signup affiliate cookie name
+	EmailOAuthCookieMaxAgeSec = 10 * 60                // seconds
+	EmailOAuthDefaultRedirect = "/dashboard"           // default local login destination
 )
 
 // EmailOAuthHandler shares verified-email authorization handling between
@@ -126,7 +125,7 @@ func (h *EmailOAuthHandler) EmailOAuthStart(c *gin.Context, provider string) {
 		redirectTo = EmailOAuthDefaultRedirect
 	}
 
-	secureCookie := IsRequestHTTPS(c)
+	secureCookie := response.IsRequestHTTPS(c)
 	// Publish state, provider, and return cookies for callback comparisons before
 	// building the authorize URL. Later errors leave the ten-minute cookies in
 	// the response headers.
@@ -169,7 +168,7 @@ func (h *EmailOAuthHandler) EmailOAuthCallback(c *gin.Context, provider string) 
 	}
 	frontendCallback := strings.TrimSpace(cfg.FrontendRedirectURL)
 	if frontendCallback == "" {
-		frontendCallback = EmailOAuthDefaultFrontendCB
+		frontendCallback = identity.OAuthDefaultEmailOAuthFrontend
 	}
 	if providerErr := strings.TrimSpace(c.Query("error")); providerErr != "" {
 		RedirectOAuthError(c, frontendCallback, "provider_error", providerErr, c.Query("error_description"))
@@ -182,7 +181,7 @@ func (h *EmailOAuthHandler) EmailOAuthCallback(c *gin.Context, provider string) 
 		return
 	}
 
-	secureCookie := IsRequestHTTPS(c)
+	secureCookie := response.IsRequestHTTPS(c)
 	// Expire email OAuth state, selected provider, redirect, affiliate, and
 	// promotion cookies after this callback reaches code/state validation.
 	// Earlier input/configuration exits retain those values until expiry.
@@ -329,7 +328,7 @@ func (h *EmailOAuthHandler) CompleteEmailOAuthRegistration(c *gin.Context, provi
 		response.ErrorFrom(c, err)
 		return
 	}
-	if err := EnsurePendingOAuthCompleteRegistrationSession(session); err != nil {
+	if err := identity.EnsurePendingOAuthCompleteRegistrationSession(session); err != nil {
 		response.ErrorFrom(c, err)
 		return
 	}
@@ -344,7 +343,7 @@ func (h *EmailOAuthHandler) CompleteEmailOAuthRegistration(c *gin.Context, provi
 
 	affCode := strings.TrimSpace(req.AffCode)
 	if affCode == "" {
-		affCode = strings.TrimSpace(PendingSessionStringValue(session.UpstreamIdentityClaims, "aff_code"))
+		affCode = strings.TrimSpace(identity.PendingSessionStringValue(session.UpstreamIdentityClaims, "aff_code"))
 	}
 
 	tokenPair, user, err := h.authService.RegisterVerifiedOAuthEmailAccount(
@@ -380,7 +379,7 @@ func (h *EmailOAuthHandler) CompleteEmailOAuthRegistration(c *gin.Context, provi
 		return
 	}
 
-	h.authService.ApplyOAuthSignupPromoCode(c.Request.Context(), user.ID, PendingOAuthPromoCode(session))
+	h.authService.ApplyOAuthSignupPromoCode(c.Request.Context(), user.ID, identity.PendingOAuthPromoCode(session))
 	h.authService.RecordSuccessfulLogin(c.Request.Context(), user.ID)
 	clearCookies()
 	WriteOAuthTokenPairResponse(c, tokenPair)

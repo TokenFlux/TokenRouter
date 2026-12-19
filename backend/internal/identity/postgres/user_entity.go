@@ -6,7 +6,7 @@ import (
 
 	dbent "github.com/TokenFlux/TokenRouter/ent"
 	identitycore "github.com/TokenFlux/TokenRouter/internal/identity"
-	postgresinfra "github.com/TokenFlux/TokenRouter/internal/infra/postgres"
+	"github.com/TokenFlux/TokenRouter/internal/identity/contact"
 )
 
 // user_entity.go converts stored account entities into identity values and
@@ -28,10 +28,6 @@ type SQLExecutor interface {
 	// iteration errors before using results.
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 }
-
-// sqlQueryer names the shared infrastructure row-query interface used by
-// account single-row scans.
-type sqlQueryer = postgresinfra.Queryer
 
 // UserFromEntity maps a stored account to an identity value, returning nil for
 // nil input. Optional account pointers remain shared; nonempty notification
@@ -74,7 +70,7 @@ func UserFromEntity(u *dbent.User) *identitycore.User {
 	// entries. The shared parser accepts those representations before account
 	// consumers inspect delivery and verification flags.
 	if u.BalanceNotifyExtraEmails != "" && u.BalanceNotifyExtraEmails != "[]" {
-		out.BalanceNotifyExtraEmails = identitycore.ParseNotifyEmails(u.BalanceNotifyExtraEmails)
+		out.BalanceNotifyExtraEmails = contact.ParseNotifyEmails(u.BalanceNotifyExtraEmails)
 	}
 	return out
 }

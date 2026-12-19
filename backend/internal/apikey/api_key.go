@@ -7,6 +7,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/ipmatch"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/team"
 )
 
 // api_key.go defines credential views and evaluates their lifecycle, quota,
@@ -37,17 +38,6 @@ const (
 	APIKeyFastModePolicyForceOn        = "force_on"        // force the provider's Fast mode
 	APIKeyFastModePolicyForceUltrafast = "force_ultrafast" // force OpenAI Ultrafast mode
 	APIKeyFastModePolicyForceOff       = "force_off"       // remove accelerated modes
-
-	// Funding modes let admission and settlement select subscriptions, wallet
-	// balance, or automatic allocation using the Key's selected subscription ID.
-	APIKeyBillingModeAuto         = "auto"         // subscription then wallet
-	APIKeyBillingModeSubscription = "subscription" // selected subscription funding
-
-	// Spending window durations define how long each saved start and cost
-	// remain current for admission and the displayed reset time.
-	RateLimitWindow5h = 5 * time.Hour      // five-hour spending duration
-	RateLimitWindow1d = 24 * time.Hour     // one-day spending duration
-	RateLimitWindow7d = 7 * 24 * time.Hour // seven-day spending duration
 )
 
 // APIKey is a persisted credential with request identity and admission views.
@@ -100,13 +90,13 @@ type APIKey struct {
 	UpdatedAt time.Time // latest persisted Key mutation
 	// User supplies the hydrated payer's permissions and funding data. Team
 	// authentication replaces the creator view with the current team owner.
-	User *User
+	User *identity.User
 	// ActorUser identifies the member assigned to a team credential. Personal
 	// snapshot reconstruction uses the same user pointer as User when absent.
-	ActorUser      *User
-	Team           *Team           // hydrated team identity and state
-	TeamMembership *TeamMembership // assigned member lifecycle and usage
-	Group          *routing.Group  // effective request group configuration
+	ActorUser      *identity.User
+	Team           *team.Team           // hydrated team identity and state
+	TeamMembership *team.TeamMembership // assigned member lifecycle and usage
+	Group          *routing.Group       // effective request group configuration
 	// FallbackWhenGroupUnavailable enables selection of the bound group's saved
 	// unavailable target. The target still requires scope and payer permission.
 	FallbackWhenGroupUnavailable bool
@@ -186,39 +176,25 @@ func NormalizeAPIKeyFastModePolicy(value string) (string, bool) {
 	}
 }
 
-// NormalizeAPIKeyBillingMode delegates funding-mode normalization and
-// validation to billing. The normalizer trims and lowercases text, accepts an
-// omitted value as auto, and reports false for unsupported modes.
-func NormalizeAPIKeyBillingMode(value string) (string, bool) {
-	return billing.NormalizeAPIKeyBillingMode(value)
-}
-
 // APIKeyEffectiveBillingMode returns the normalized funding mode of key for
 // request processing. Nil keys and missing or invalid values select auto, so
-// callers needing validation use NormalizeAPIKeyBillingMode directly.
+// callers needing validation use billing.NormalizeAPIKeyBillingMode directly.
 func APIKeyEffectiveBillingMode(key *APIKey) string {
 	if key == nil {
-		return APIKeyBillingModeAuto
+		return billing.APIKeyBillingModeAuto
 	}
-	mode, ok := NormalizeAPIKeyBillingMode(key.BillingMode)
+	mode, ok := billing.NormalizeAPIKeyBillingMode(key.BillingMode)
 	if !ok {
-		return APIKeyBillingModeAuto
+		return billing.APIKeyBillingModeAuto
 	}
 	return mode
-}
-
-// IsWindowExpired reports whether start is absent or the elapsed wall-clock
-// duration has reached window. The delegated billing helper samples time.Since
-// at the call, so equality expires a present window.
-func IsWindowExpired(start *time.Time, window time.Duration) bool {
-	return billing.IsWindowExpired(start, window)
 }
 
 // IsActive reports whether the stored active state permits this credential's
 // identity check. A team owner lock returns false even with active status;
 // callers perform expiry and quota admission separately.
 func (k *APIKey) IsActive() bool {
-	return k.Status == StatusActive && !k.TeamOwnerDisabled
+	return k.Status == StatusAPIKeyActive && !k.TeamOwnerDisabled
 }
 
 // HasRateLimits reports whether any positive spending window allowance is
@@ -281,7 +257,7 @@ func (k *APIKey) GetDaysUntilExpiry() int {
 // remains current. A missing or expired window returns zero; the stored counter
 // is retained for persistence and later accounting.
 func (k *APIKey) EffectiveUsage5h() float64 {
-	if IsWindowExpired(k.Window5hStart, RateLimitWindow5h) {
+	if billing.IsWindowExpired(k.Window5hStart, billing.RateLimitWindow5h) {
 		return 0
 	}
 	return k.Usage5h
@@ -291,7 +267,7 @@ func (k *APIKey) EffectiveUsage5h() float64 {
 // current. A missing or expired window returns zero; this display decision
 // leaves the Key's persisted counter and start unchanged.
 func (k *APIKey) EffectiveUsage1d() float64 {
-	if IsWindowExpired(k.Window1dStart, RateLimitWindow1d) {
+	if billing.IsWindowExpired(k.Window1dStart, billing.RateLimitWindow1d) {
 		return 0
 	}
 	return k.Usage1d
@@ -301,7 +277,7 @@ func (k *APIKey) EffectiveUsage1d() float64 {
 // remains current. A missing or expired window returns zero, allowing callers
 // to present current usage separately from the saved counter.
 func (k *APIKey) EffectiveUsage7d() float64 {
-	if IsWindowExpired(k.Window7dStart, RateLimitWindow7d) {
+	if billing.IsWindowExpired(k.Window7dStart, billing.RateLimitWindow7d) {
 		return 0
 	}
 	return k.Usage7d
@@ -351,18 +327,4 @@ func CopyCompositeGroups(values []APIKeyCompositeGroup) []APIKeyCompositeGroup {
 		out[i] = CopyCompositeGroup(value)
 	}
 	return out
-}
-
-// GroupFromRouting returns a cloned group configuration for authentication and
-// management. Nil input remains nil; the routing copier isolates its supported
-// mutable configuration fields before callers change that view.
-func GroupFromRouting(group *routing.Group) *routing.Group {
-	return routing.CloneGroup(group)
-}
-
-// RoutingGroup returns a cloned group configuration for callers presenting
-// routing data. Nil input remains nil, and the routing copier allocates its
-// supported maps, slices, and scalar configuration pointers.
-func RoutingGroup(group *routing.Group) *routing.Group {
-	return routing.CloneGroup(group)
 }

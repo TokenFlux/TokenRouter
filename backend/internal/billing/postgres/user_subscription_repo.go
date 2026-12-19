@@ -407,7 +407,7 @@ func (r *SubscriptionStore) ListByPlanID(ctx context.Context, planID int64, para
 		return nil, nil, err
 	}
 
-	return userSubscriptionEntitiesToService(subs), paginationResultFromTotal(int64(total), params), nil
+	return userSubscriptionEntitiesToService(subs), pagination.ResultFromTotal(int64(total), params), nil
 }
 
 // List returns a counted page of grants selected by optional owner, plan and
@@ -516,7 +516,7 @@ func (r *SubscriptionStore) List(ctx context.Context, params pagination.Paginati
 		}
 	}
 
-	return result, paginationResultFromTotal(int64(total), params), nil
+	return result, pagination.ResultFromTotal(int64(total), params), nil
 }
 
 // ListBySourceOrderID returns exact source-order matches with plans, ordered

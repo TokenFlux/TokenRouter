@@ -24,6 +24,7 @@ import (
 	paymentadapter "github.com/TokenFlux/TokenRouter/internal/payment/provider"
 	paymenttestkit "github.com/TokenFlux/TokenRouter/internal/payment/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
+	"github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
 // infini_scenario_integration_test.go exercises Infini Acquiring v2 checkout
@@ -119,7 +120,7 @@ func TestInfiniCreationFailureLifecycle(t *testing.T) {
 			require.NoError(t, err)
 
 			config := paymenttestkit.Configuration(client, &paymentFulfillmentSettingRepoStub{values: map[string]string{
-				payment.SettingPaymentEnabled:       "true",
+				settings.SettingKeyPaymentEnabled:   "true",
 				payment.SettingEnabledPaymentTypes:  payment.TypeInfini,
 				payment.SettingPaymentBaseCurrency:  "CNY",
 				payment.SettingPaymentExchangeRates: `{"USD":7.25}`,
@@ -349,7 +350,7 @@ func TestInfiniCrossCurrencyCheckoutAndFulfillment(t *testing.T) {
 	require.NoError(t, err)
 
 	settingValues := map[string]string{
-		payment.SettingPaymentEnabled:      "true",
+		settings.SettingKeyPaymentEnabled:  "true",
 		payment.SettingEnabledPaymentTypes: payment.TypeInfini,
 		payment.SettingPaymentBaseCurrency: "CNY",
 		payment.SettingBalanceRechargeMult: "2",

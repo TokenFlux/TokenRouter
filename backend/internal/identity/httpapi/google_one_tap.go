@@ -35,9 +35,6 @@ import (
 // defaults and status labels select the browser continuation and response
 // shape.
 const (
-	emailOAuthDefaultRedirect   = "/dashboard"           // default local login destination
-	emailOAuthDefaultFrontendCB = "/auth/oauth/callback" // default pending browser callback
-
 	GoogleOneTapCredentialMaxBytes  = 16 * 1024               // bytes
 	GoogleOneTapContextMaxBytes     = 256                     // bytes
 	GoogleOneTapRequestMaxBytes     = 24 * 1024               // bytes
@@ -176,11 +173,11 @@ func (h *GoogleOneTapHandler) GoogleOneTap(c *gin.Context) {
 	input := identity.EmailOAuthIdentityFromProfile("google", profile)
 	redirectTo := SanitizeFrontendRedirectPath(req.Redirect)
 	if redirectTo == "" {
-		redirectTo = emailOAuthDefaultRedirect
+		redirectTo = EmailOAuthDefaultRedirect
 	}
 	frontendCallback := strings.TrimSpace(cfg.FrontendRedirectURL)
 	if frontendCallback == "" {
-		frontendCallback = emailOAuthDefaultFrontendCB
+		frontendCallback = identity.OAuthDefaultEmailOAuthFrontend
 	}
 
 	createPending := func() error {

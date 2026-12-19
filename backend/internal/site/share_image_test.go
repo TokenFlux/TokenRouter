@@ -93,7 +93,7 @@ func TestShareMetadataLocalization(t *testing.T) {
 	require.NoError(t, err)
 	metadata, err := json.Marshal(cover.Metadata)
 	require.NoError(t, err)
-	values := homeTextSource{SettingKeySiteTexts: string(localized), SettingKeySiteShareImageMeta: string(metadata)}
+	values := homeTextSource{settings.SettingKeySiteTexts: string(localized), SettingKeySiteShareImageMeta: string(metadata)}
 	service := NewPublicService(values, timezone.NewCalendar(time.UTC), "UTC")
 	ctx := locale.WithLanguage(context.Background(), "zh-Hans")
 	public, err := service.GetPublicSettings(ctx)

@@ -35,7 +35,7 @@ func (s *bmRepoStub) GetValue(ctx context.Context, key string) (string, error) {
 func TestIsBackendModeEnabled_ReturnsTrue(t *testing.T) {
 	repo := &bmRepoStub{
 		getValueFn: func(ctx context.Context, key string) (string, error) {
-			require.Equal(t, BackendModeKey, key)
+			require.Equal(t, settings.SettingKeyBackendModeEnabled, key)
 			return "true", nil
 		},
 	}
@@ -51,7 +51,7 @@ func TestIsBackendModeEnabled_ReturnsTrue(t *testing.T) {
 func TestIsBackendModeEnabled_ReturnsFalse(t *testing.T) {
 	repo := &bmRepoStub{
 		getValueFn: func(ctx context.Context, key string) (string, error) {
-			require.Equal(t, BackendModeKey, key)
+			require.Equal(t, settings.SettingKeyBackendModeEnabled, key)
 			return "false", nil
 		},
 	}
@@ -67,7 +67,7 @@ func TestIsBackendModeEnabled_ReturnsFalse(t *testing.T) {
 func TestIsBackendModeEnabled_ReturnsFalseOnNotFound(t *testing.T) {
 	repo := &bmRepoStub{
 		getValueFn: func(ctx context.Context, key string) (string, error) {
-			require.Equal(t, BackendModeKey, key)
+			require.Equal(t, settings.SettingKeyBackendModeEnabled, key)
 			return "", settings.ErrSettingNotFound
 		},
 	}
@@ -83,7 +83,7 @@ func TestIsBackendModeEnabled_ReturnsFalseOnNotFound(t *testing.T) {
 func TestIsBackendModeEnabled_ReturnsFalseOnDBError(t *testing.T) {
 	repo := &bmRepoStub{
 		getValueFn: func(ctx context.Context, key string) (string, error) {
-			require.Equal(t, BackendModeKey, key)
+			require.Equal(t, settings.SettingKeyBackendModeEnabled, key)
 			return "", errors.New("db down")
 		},
 	}
@@ -99,7 +99,7 @@ func TestIsBackendModeEnabled_ReturnsFalseOnDBError(t *testing.T) {
 func TestIsBackendModeEnabled_CachesResult(t *testing.T) {
 	repo := &bmRepoStub{
 		getValueFn: func(ctx context.Context, key string) (string, error) {
-			require.Equal(t, BackendModeKey, key)
+			require.Equal(t, settings.SettingKeyBackendModeEnabled, key)
 			return "true", nil
 		},
 	}

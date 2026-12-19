@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"strconv"
+
+	"github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
 // runtime_settings.go reads authentication switches and account defaults.
@@ -18,31 +20,20 @@ import (
 
 // These keys name persistent identity switches, credentials and account limits.
 const (
-	SettingKeyAliyunCaptchaAccessKeyID            = "aliyun_captcha_access_key_id"
-	SettingKeyAliyunCaptchaAccessKeySecret        = "aliyun_captcha_access_key_secret"
-	SettingKeyAliyunCaptchaEnabled                = "aliyun_captcha_enabled"
-	SettingKeyAliyunCaptchaRegion                 = "aliyun_captcha_region"
-	SettingKeyAliyunCaptchaSceneID                = "aliyun_captcha_scene_id"
-	SettingKeyDefaultUserAPIKeyLimit              = "default_user_api_key_limit"
-	SettingKeyDefaultUserRPMLimit                 = "default_user_rpm_limit"
-	SettingKeyEmailVerifyEnabled                  = "email_verify_enabled"
-	SettingKeyPasswordResetEnabled                = "password_reset_enabled"
-	SettingKeyRegistrationEmailDomainQuotaEnabled = "registration_email_domain_quota_enabled"
-	SettingKeyRegistrationEmailNormalization      = "registration_email_normalization"
-	SettingKeyRegistrationEmailSuffixWhitelist    = "registration_email_suffix_whitelist"
-	SettingKeyRegistrationEnabled                 = "registration_enabled"
-	SettingKeySessionBindingEnabled               = "session_binding_enabled"
-	SettingKeyStepUpEnabled                       = "step_up_enabled"
-	SettingKeyTencentCaptchaAppID                 = "tencent_captcha_app_id"
-	SettingKeyTencentCaptchaAppSecretKey          = "tencent_captcha_app_secret_key"
-	SettingKeyTencentCaptchaCloudSecretID         = "tencent_captcha_cloud_secret_id"
-	SettingKeyTencentCaptchaCloudSecretKey        = "tencent_captcha_cloud_secret_key"
-	SettingKeyTencentCaptchaEnabled               = "tencent_captcha_enabled"
-	SettingKeyTencentCaptchaRegion                = "tencent_captcha_region"
-	SettingKeyTotpEnabled                         = "totp_enabled"
-	SettingKeyTurnstileEnabled                    = "turnstile_enabled"
-	SettingKeyTurnstileSecretKey                  = "turnstile_secret_key"
-	SettingKeyUserEmailChangeEnabled              = "user_email_change_enabled"
+	SettingKeyAliyunCaptchaAccessKeyID         = "aliyun_captcha_access_key_id"
+	SettingKeyAliyunCaptchaAccessKeySecret     = "aliyun_captcha_access_key_secret"
+	SettingKeyAliyunCaptchaRegion              = "aliyun_captcha_region"
+	SettingKeyDefaultUserAPIKeyLimit           = "default_user_api_key_limit"
+	SettingKeyDefaultUserRPMLimit              = "default_user_rpm_limit"
+	SettingKeyRegistrationEmailNormalization   = "registration_email_normalization"
+	SettingKeyRegistrationEmailSuffixWhitelist = "registration_email_suffix_whitelist"
+	SettingKeySessionBindingEnabled            = "session_binding_enabled"
+	SettingKeyStepUpEnabled                    = "step_up_enabled"
+	SettingKeyTencentCaptchaAppSecretKey       = "tencent_captcha_app_secret_key"
+	SettingKeyTencentCaptchaCloudSecretID      = "tencent_captcha_cloud_secret_id"
+	SettingKeyTencentCaptchaCloudSecretKey     = "tencent_captcha_cloud_secret_key"
+	SettingKeyTencentCaptchaRegion             = "tencent_captcha_region"
+	SettingKeyTurnstileSecretKey               = "turnstile_secret_key"
 )
 
 // RuntimeSettingsStore supplies persistent value access for identity runtime
@@ -72,7 +63,7 @@ func NewRuntimeSettings(repo RuntimeSettingsStore) *RuntimeSettings {
 // Only the exact stored text true enables it. The getter returns false on a
 // failed read, so the caller receives no enabled registration flag.
 func (s *RuntimeSettings) IsRegistrationEnabled(ctx context.Context) bool {
-	value, err := s.settingRepo.GetValue(ctx, SettingKeyRegistrationEnabled)
+	value, err := s.settingRepo.GetValue(ctx, settings.SettingKeyRegistrationEnabled)
 	if err != nil {
 		// A failed registration lookup supplies no permission to create an account,
 		// so the calling registration gate receives its rejecting disabled result.
@@ -85,7 +76,7 @@ func (s *RuntimeSettings) IsRegistrationEnabled(ctx context.Context) bool {
 // Only the exact stored text true enables it. The getter returns false when
 // reading fails, so the caller receives no enabled verification requirement.
 func (s *RuntimeSettings) IsEmailVerifyEnabled(ctx context.Context) bool {
-	value, err := s.settingRepo.GetValue(ctx, SettingKeyEmailVerifyEnabled)
+	value, err := s.settingRepo.GetValue(ctx, settings.SettingKeyEmailVerifyEnabled)
 	if err != nil {
 		// The verification requirement is enabled by an affirmative stored value. A
 		// failed lookup returns false to callers deciding whether to require an
@@ -100,7 +91,7 @@ func (s *RuntimeSettings) IsEmailVerifyEnabled(ctx context.Context) bool {
 // Only the exact stored text true enables it. The getter returns false when
 // reading fails, leaving callers on their ordinary whitelist policy.
 func (s *RuntimeSettings) IsRegistrationEmailDomainQuotaEnabled(ctx context.Context) bool {
-	value, err := s.settingRepo.GetValue(ctx, SettingKeyRegistrationEmailDomainQuotaEnabled)
+	value, err := s.settingRepo.GetValue(ctx, settings.SettingKeyRegistrationEmailDomainQuotaEnabled)
 	if err != nil {
 		// Without an affirmative quota switch, out-of-whitelist registration stays
 		// on its ordinary suffix restriction; a failed lookup cannot enable the
@@ -114,7 +105,7 @@ func (s *RuntimeSettings) IsRegistrationEmailDomainQuotaEnabled(ctx context.Cont
 // Only the exact stored text true enables it. The getter returns false when
 // reading fails, so callers cannot obtain an enabled change permission.
 func (s *RuntimeSettings) IsUserEmailChangeEnabled(ctx context.Context) bool {
-	value, err := s.settingRepo.GetValue(ctx, SettingKeyUserEmailChangeEnabled)
+	value, err := s.settingRepo.GetValue(ctx, settings.SettingKeyUserEmailChangeEnabled)
 	if err != nil {
 		// A failed settings lookup cannot grant existing-email change permission, so
 		// callers checking this switch receive false before allowing a different
@@ -153,7 +144,7 @@ func (s *RuntimeSettings) IsPasswordResetEnabled(ctx context.Context) bool {
 	if !s.IsEmailVerifyEnabled(ctx) {
 		return false
 	}
-	value, err := s.settingRepo.GetValue(ctx, SettingKeyPasswordResetEnabled)
+	value, err := s.settingRepo.GetValue(ctx, settings.SettingKeyPasswordResetEnabled)
 	if err != nil {
 		// A reset-specific read failure supplies no enabled reset value after the
 		// email check, so the combined feature result stays disabled for this call.
@@ -166,7 +157,7 @@ func (s *RuntimeSettings) IsPasswordResetEnabled(ctx context.Context) bool {
 // Only the exact stored text true enables it. The getter returns false after a
 // failed read, leaving its caller with a disabled feature result.
 func (s *RuntimeSettings) IsTotpEnabled(ctx context.Context) bool {
-	value, err := s.settingRepo.GetValue(ctx, SettingKeyTotpEnabled)
+	value, err := s.settingRepo.GetValue(ctx, settings.SettingKeyTotpEnabled)
 	if err != nil {
 		// Read failure leaves TOTP disabled for feature availability checks, so this
 		// getter cannot supply an enabling value from an unavailable stored setting.
@@ -247,7 +238,7 @@ func (s *RuntimeSettings) GetDefaultUserAPIKeyLimit(ctx context.Context) int {
 // Only the exact stored text true enables it. The getter returns false when
 // reading fails, so feature checks receive a disabled provider result.
 func (s *RuntimeSettings) IsTurnstileEnabled(ctx context.Context) bool {
-	value, err := s.settingRepo.GetValue(ctx, SettingKeyTurnstileEnabled)
+	value, err := s.settingRepo.GetValue(ctx, settings.SettingKeyTurnstileEnabled)
 	if err != nil {
 		// A single-switch lookup failure disables this feature query; the batch
 		// CAPTCHA dispatch path independently rejects a failed configuration read
@@ -277,39 +268,39 @@ func (s *RuntimeSettings) GetTurnstileSecretKey(ctx context.Context) string {
 // an error so AuthService can stop before provider dispatch.
 func (s *RuntimeSettings) GetCaptchaProviderConfig(ctx context.Context) (CaptchaProviderConfig, error) {
 	values, err := s.settingRepo.GetMultiple(ctx, []string{
-		SettingKeyTurnstileEnabled,
+		settings.SettingKeyTurnstileEnabled,
 		SettingKeyTurnstileSecretKey,
-		SettingKeyTencentCaptchaEnabled,
-		SettingKeyTencentCaptchaAppID,
+		settings.SettingKeyTencentCaptchaEnabled,
+		settings.SettingKeyTencentCaptchaAppID,
 		SettingKeyTencentCaptchaAppSecretKey,
 		SettingKeyTencentCaptchaCloudSecretID,
 		SettingKeyTencentCaptchaCloudSecretKey,
 		SettingKeyTencentCaptchaRegion,
-		SettingKeyAliyunCaptchaEnabled,
+		settings.SettingKeyAliyunCaptchaEnabled,
 		SettingKeyAliyunCaptchaAccessKeyID,
 		SettingKeyAliyunCaptchaAccessKeySecret,
-		SettingKeyAliyunCaptchaSceneID,
+		settings.SettingKeyAliyunCaptchaSceneID,
 		SettingKeyAliyunCaptchaRegion,
 	})
 	if err != nil {
 		return CaptchaProviderConfig{}, fmt.Errorf("read captcha provider settings: %w", err)
 	}
 	return CaptchaProviderConfig{
-		TurnstileEnabled:   values[SettingKeyTurnstileEnabled] == "true",
+		TurnstileEnabled:   values[settings.SettingKeyTurnstileEnabled] == "true",
 		TurnstileSecretKey: values[SettingKeyTurnstileSecretKey],
 		Tencent: TencentCaptchaConfig{
-			Enabled:        values[SettingKeyTencentCaptchaEnabled] == "true",
-			AppID:          values[SettingKeyTencentCaptchaAppID],
+			Enabled:        values[settings.SettingKeyTencentCaptchaEnabled] == "true",
+			AppID:          values[settings.SettingKeyTencentCaptchaAppID],
 			AppSecretKey:   values[SettingKeyTencentCaptchaAppSecretKey],
 			CloudSecretID:  values[SettingKeyTencentCaptchaCloudSecretID],
 			CloudSecretKey: values[SettingKeyTencentCaptchaCloudSecretKey],
 			Region:         NormalizeTencentCaptchaRegion(values[SettingKeyTencentCaptchaRegion]),
 		},
 		Aliyun: AliyunCaptchaConfig{
-			Enabled:         values[SettingKeyAliyunCaptchaEnabled] == "true",
+			Enabled:         values[settings.SettingKeyAliyunCaptchaEnabled] == "true",
 			AccessKeyID:     values[SettingKeyAliyunCaptchaAccessKeyID],
 			AccessKeySecret: values[SettingKeyAliyunCaptchaAccessKeySecret],
-			SceneID:         values[SettingKeyAliyunCaptchaSceneID],
+			SceneID:         values[settings.SettingKeyAliyunCaptchaSceneID],
 			Region:          NormalizeAliyunCaptchaRegion(values[SettingKeyAliyunCaptchaRegion]),
 		},
 	}, nil

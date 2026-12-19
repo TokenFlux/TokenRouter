@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+
+	settingscore "github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
 // runtime_settings.go reads runtime ranking settings and user error-record
@@ -16,7 +18,6 @@ import (
 // These persisted keys connect administrator settings writes with runtime
 // ranking visibility, ordering, row-limit, and user error-view reads.
 const (
-	SettingKeyAllowUserViewErrorRequests  = "allow_user_view_error_requests"
 	SettingKeyUsageRankingEnabled         = "usage_ranking_enabled"
 	SettingKeyUsageRankingLimit           = "usage_ranking_limit"
 	SettingKeyUsageRankingShowActualCost  = "usage_ranking_show_actual_cost"
@@ -100,12 +101,12 @@ func (s *RuntimeSettings) GetUsageRankingSettings(ctx context.Context) (UsageRan
 // exactly true. Callers supply a service with a repository; a read failure is
 // logged and denies visibility for this request.
 func (s *RuntimeSettings) IsUserErrorViewAllowed(ctx context.Context) bool {
-	vals, err := s.settingRepo.GetMultiple(ctx, []string{SettingKeyAllowUserViewErrorRequests})
+	vals, err := s.settingRepo.GetMultiple(ctx, []string{settingscore.SettingKeyAllowUserViewErrorRequests})
 	if err != nil {
 		// A settings failure cannot establish permission to expose error records.
 		// Report the read failure and deny this optional view for the current request.
 		slog.Warn("failed to get allow_user_view_error_requests setting, defaulting to false", "error", err)
 		return false
 	}
-	return vals[SettingKeyAllowUserViewErrorRequests] == "true"
+	return vals[settingscore.SettingKeyAllowUserViewErrorRequests] == "true"
 }

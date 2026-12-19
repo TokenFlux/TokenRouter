@@ -8,9 +8,9 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/promptpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/ws"
 	"github.com/TokenFlux/TokenRouter/internal/identity/contact"
+	"github.com/TokenFlux/TokenRouter/internal/pkg/locale"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
-	"github.com/TokenFlux/TokenRouter/internal/settings"
-	"github.com/TokenFlux/TokenRouter/internal/site"
+	"github.com/TokenFlux/TokenRouter/internal/site/content"
 )
 
 // snapshot.go defines the combined settings value used for administrator reads
@@ -65,7 +65,7 @@ type Snapshot struct {
 	// LoginAgreementDocuments can retain nested Localization pointers during
 	// value conversion and unchanged site preparation. Callers keep those editor
 	// objects stable while the update or response mapper reads them.
-	LoginAgreementDocuments []site.LoginAgreementDocument // editable login agreement document records
+	LoginAgreementDocuments []content.LoginAgreementDocument // editable login agreement document records
 
 	SMTPHost     string // outgoing mail server hostname
 	SMTPPort     int    // SMTP connection port number
@@ -185,8 +185,8 @@ type Snapshot struct {
 	GoogleOAuthRedirectURL            string // Google registered backend callback URL
 	GoogleOAuthFrontendRedirectURL    string // Google frontend authorization completion destination
 
-	LocalizedSettings           settings.LocalizedTexts         `json:"localized_settings"` // localized operational text editor updates
-	SiteTexts                   site.LocalizedTexts             `json:"site_texts"`         // localized site text editor updates
+	LocalizedSettings           locale.TextUpdates              `json:"localized_settings"` // localized operational text editor updates
+	SiteTexts                   locale.TextUpdates              `json:"site_texts"`         // localized site text editor updates
 	DefaultLocale               string                          `json:"default_locale"`     // default user-facing language code
 	SiteName                    string                          // source site display name
 	SiteLogo                    string                          // site logo reference text

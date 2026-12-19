@@ -383,8 +383,8 @@ func TestBuildWxpayResultURLPreservesResumeToken(t *testing.T) {
 		t.Fatalf("url.Parse returned error: %v", err)
 	}
 	query := parsed.Query()
-	if parsed.Path != wxpayResultPath {
-		t.Fatalf("path = %q, want %q", parsed.Path, wxpayResultPath)
+	if parsed.Path != payment.ResumePaymentResultReturnPath {
+		t.Fatalf("path = %q, want %q", parsed.Path, payment.ResumePaymentResultReturnPath)
 	}
 	if query.Get("resume_token") != "resume-42" {
 		t.Fatalf("resume_token = %q, want %q", query.Get("resume_token"), "resume-42")
@@ -433,7 +433,7 @@ func TestResolveWxpayJSAPIAppID(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			if got := ResolveWxpayJSAPIAppID(tt.config); got != tt.want {
+			if got := payment.ResolveWxpayJSAPIAppID(tt.config); got != tt.want {
 				t.Fatalf("ResolveWxpayJSAPIAppID() = %q, want %q", got, tt.want)
 			}
 		})

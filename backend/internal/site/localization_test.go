@@ -10,6 +10,8 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/pkg/locale"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
+	"github.com/TokenFlux/TokenRouter/internal/settings"
+	"github.com/TokenFlux/TokenRouter/internal/site/content"
 )
 
 // homeTextSource supplies the same site settings to the public API and HTML injection.
@@ -20,13 +22,13 @@ type homeTextSource map[string]string
 // translation resolves only until its reviewed source revision becomes stale.
 func TestLegalTranslationKeepsConsent(t *testing.T) {
 	zh := "zh-Hans"
-	docs := []LoginAgreementDocument{{ID: "terms", Title: "条款", ContentMD: "正文"}}
+	docs := []content.LoginAgreementDocument{{ID: "terms", Title: "条款", ContentMD: "正文"}}
 	revision := BuildLoginAgreementRevision("2026-03-31", docs)
 	raw, err := json.Marshal(docs)
 	require.NoError(t, err)
-	docs[0].Localization = &locale.Update[LoginAgreementCopy]{Content: locale.Original(LoginAgreementCopy{Title: "条款", ContentMD: "正文"}), ReviewedLocales: []string{"en"}}
+	docs[0].Localization = &locale.Update[content.LoginAgreementCopy]{Content: locale.Original(content.LoginAgreementCopy{Title: "条款", ContentMD: "正文"}), ReviewedLocales: []string{"en"}}
 	docs[0].Localization.SourceLocale = &zh
-	docs[0].Localization.Translations["en"] = locale.Translation[LoginAgreementCopy]{Value: LoginAgreementCopy{Title: "Terms", ContentMD: "Content"}}
+	docs[0].Localization.Translations["en"] = locale.Translation[content.LoginAgreementCopy]{Value: content.LoginAgreementCopy{Title: "Terms", ContentMD: "Content"}}
 	saved, err := PrepareLegalDocuments(string(raw), docs)
 	require.NoError(t, err)
 	require.Equal(t, revision, BuildLoginAgreementRevision("2026-03-31", saved))
@@ -56,13 +58,13 @@ func TestOptionalSiteTextDistinguishesEmpty(t *testing.T) {
 	en := "en"
 	title := editor["site_title"]
 	title.SourceLocale = &en
-	saved, err = PrepareLocalizedTexts(values, LocalizedTexts{"site_title": title})
+	saved, err = PrepareLocalizedTexts(values, locale.TextUpdates{"site_title": title})
 	require.NoError(t, err)
 	require.Contains(t, saved, "site_title")
 	require.Empty(t, saved["site_title"].Source)
 	raw, err := json.Marshal(saved)
 	require.NoError(t, err)
-	values[SettingKeySiteTexts] = string(raw)
+	values[settings.SettingKeySiteTexts] = string(raw)
 	require.Contains(t, ResolveSiteTexts(values, "zh-Hans"), "site_title")
 }
 
@@ -96,7 +98,7 @@ func TestSiteTextOverrides(t *testing.T) {
 				}
 				raw, err := json.Marshal(contents)
 				require.NoError(t, err)
-				values := map[string]string{SettingKeySiteTexts: string(raw)}
+				values := map[string]string{settings.SettingKeySiteTexts: string(raw)}
 				_, configured := ConfiguredSiteTexts(values)[key]
 				require.Equal(t, tc.configured, configured, key)
 				editor := ParseLocalizedTexts(values)

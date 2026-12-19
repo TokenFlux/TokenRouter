@@ -7,7 +7,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	identitycore "github.com/TokenFlux/TokenRouter/internal/identity"
-	identityprovider "github.com/TokenFlux/TokenRouter/internal/identity/provider"
 )
 
 // TestSyncDingTalkIdentity_UsesCfgAttrKeys_NoopWithNilService enables all
@@ -28,7 +27,7 @@ func TestSyncDingTalkIdentity_UsesCfgAttrKeys_NoopWithNilService(t *testing.T) {
 		SyncDeptAttrKey:        "custom_dept_key",
 	}
 
-	staff := &identityprovider.DingTalkStaffInfo{
+	staff := &identitycore.DingTalkProfileSnapshot{
 		Name:  "张三",
 		Email: "zhangsan@example.com",
 	}
@@ -59,7 +58,7 @@ func TestSyncDingTalkIdentity_DefaultAttrKeys_NoopWithNilService(t *testing.T) {
 		SyncDeptAttrKey:        "dingtalk_department",
 	}
 
-	staff := &identityprovider.DingTalkStaffInfo{
+	staff := &identitycore.DingTalkProfileSnapshot{
 		Name:  "李四",
 		Email: "lisi@corp.com",
 	}

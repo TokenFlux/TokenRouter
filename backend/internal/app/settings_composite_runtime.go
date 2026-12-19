@@ -77,7 +77,7 @@ func provideCompositeRuntime(store *settings.Store, cfg *config.Config, read *co
 		{Module: "gateway", Apply: func(_ context.Context, s *composite.Snapshot) error {
 			backendMode.Publish(s.BackendModeEnabled)
 			unit := s.BalanceUnitName
-			if text, ok := s.LocalizedSettings[billing.SettingKeyBalanceUnitName]; ok {
+			if text, ok := s.LocalizedSettings[settings.SettingKeyBalanceUnitName]; ok {
 				unit, _ = text.Resolve("en")
 			}
 			costGuardSettings.Publish(billing.ChatCostGuardSettings{

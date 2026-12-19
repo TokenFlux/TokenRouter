@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
+	billingdto "github.com/TokenFlux/TokenRouter/internal/billing/httpapi/dto"
 	"github.com/TokenFlux/TokenRouter/internal/server/adminapi"
 )
 
@@ -119,7 +120,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Sensitive:   true,
 		Response:    "json",
 		BrowserPath: "/admin/redeem",
-		Input:       adminapi.Arguments("/api/v1/admin/redeem-codes/batch-update", []string{}, (*BatchUpdateRedeemCodesRequest)(nil)),
+		Input:       adminapi.Arguments("/api/v1/admin/redeem-codes/batch-update", []string{}, (*billingdto.BatchUpdateRedeemCodesRequest)(nil)),
 	}),
 	"redeem_codes.create_and_redeem.create": adminapi.Define(adminapi.Operation{
 		ID:     "redeem_codes.create_and_redeem.create",

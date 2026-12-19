@@ -752,7 +752,7 @@ func (r *TeamRepository) RemoveMember(ctx context.Context, teamID, userID int64,
 	// separate from earlier statement execution failure.
 	affected, _ := result.RowsAffected()
 	if affected == 0 {
-		return team.ErrTeamMembershipRequired
+		return billing.ErrTeamMembershipRequired
 	}
 	if err = r.keys.DisableMemberInTx(ctx, tx, teamID, userID, now); err != nil {
 		return err
@@ -779,7 +779,7 @@ func (r *TeamRepository) UpdateMemberLimits(ctx context.Context, teamID, userID 
 	// separate from earlier statement execution failure.
 	affected, _ := result.RowsAffected()
 	if affected == 0 {
-		return team.ErrTeamMembershipRequired
+		return billing.ErrTeamMembershipRequired
 	}
 	return nil
 }

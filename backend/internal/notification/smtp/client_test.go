@@ -19,6 +19,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/notification/contract"
 	testassert "github.com/TokenFlux/TokenRouter/internal/testutil/assertion"
 )
 
@@ -131,7 +132,7 @@ func TestSMTPAcknowledgementCancellationBoundary(t *testing.T) {
 					}
 				}
 			}()
-			err = New().Send(ctx, &SMTPConfig{Host: "127.0.0.1", Port: address.Port, Username: "fixture", Password: "fixture", From: "sender@example.com"}, "recipient@example.com", "fixture", "fixture")
+			err = New().Send(ctx, &contract.SMTPConfig{Host: "127.0.0.1", Port: address.Port, Username: "fixture", Password: "fixture", From: "sender@example.com"}, "recipient@example.com", "fixture", "fixture")
 			// Observe peer completion before inspecting receipt count and result. Its
 			// close distinguishes server receipt from the separate acknowledgement that determines client success.
 			<-finished
@@ -545,8 +546,8 @@ func (srv *fakeSMTPServer) serveCommands(reader *bufio.Reader, writer *bufio.Wri
 // smtpTestConfig returns fresh loopback SMTP settings with the requested port and TLS flag.
 // The fixture uses fixed sender, account, and password strings for command-path
 // assertions; callers can modify the returned configuration without changing another fixture value.
-func smtpTestConfig(port int, useTLS bool) *SMTPConfig {
-	return &SMTPConfig{
+func smtpTestConfig(port int, useTLS bool) *contract.SMTPConfig {
+	return &contract.SMTPConfig{
 		Host:     "127.0.0.1",
 		Port:     port,
 		Username: "user",

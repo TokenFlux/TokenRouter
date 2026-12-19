@@ -389,7 +389,7 @@ func setupGroupAdminContractRouter() (*gin.Engine, *groupAdminFixture) {
 	source := &groupAdminFixture{groups: []routing.Group{{ID: 2, Name: "group", Status: billing.StatusActive, CreatedAt: now, UpdatedAt: now}}}
 	key := &apikey.APIKey{ID: 10, UserID: 1, Key: "sk-test", Name: "test", Status: billing.StatusActive, CreatedAt: now, UpdatedAt: now}
 	handler := NewGroupHandler(source, GroupResources{Keys: func(context.Context, int64, int, int) ([]keydto.APIKey[groupdto.Group], int64, error) {
-		return []keydto.APIKey[groupdto.Group]{*keydto.APIKeyFromKey(key, func(g *routing.Group) *groupdto.Group { return groupdto.GroupFromRouting(apikey.RoutingGroup(g)) })}, 1, nil
+		return []keydto.APIKey[groupdto.Group]{*keydto.APIKeyFromKey(key, func(g *routing.Group) *groupdto.Group { return groupdto.GroupFromRouting(routing.CloneGroup(g)) })}, 1, nil
 	}})
 	router := gin.New()
 	RegisterGroupRoutes(router.Group("/api/v1/admin"), handler)

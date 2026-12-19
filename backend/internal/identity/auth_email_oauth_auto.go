@@ -7,6 +7,7 @@ import (
 	"net/mail"
 	"strings"
 
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 )
 
@@ -135,7 +136,7 @@ func (s *AuthService) AuthLoginOrRegisterVerifiedEmailOAuth(
 	if user == nil {
 		user, err = s.Users.GetByEmail(ctx, email)
 		if err != nil {
-			if errors.Is(err, ErrUserNotFound) {
+			if errors.Is(err, billing.ErrUserNotFound) {
 				user, err = s.AuthCreateEmailOAuthUser(ctx, email, input.Username, providerType, invitationCode, affiliateCode)
 				if err != nil {
 					return nil, nil, err

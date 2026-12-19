@@ -39,7 +39,7 @@ func SettingsParticipant() settings.Participant {
 		SettingKeySiteShareImageMeta,
 		"site_share_title",
 		"site_share_description",
-		SettingKeySiteTexts,
+		settings.SettingKeySiteTexts,
 		SettingKeyDefaultLocale,
 		"site_title",
 		SettingKeyAPIBaseURL,
@@ -49,7 +49,7 @@ func SettingsParticipant() settings.Participant {
 		SettingKeyDocURL,
 		SettingKeyFooterLinks,
 		SettingKeyFooterText,
-		SettingKeyFrontendURL,
+		settings.SettingKeyFrontendURL,
 		SettingKeyHideCcsImportButton,
 		SettingKeyHomeContent,
 		SettingKeyHomeFeaturedModels,
@@ -60,7 +60,7 @@ func SettingsParticipant() settings.Participant {
 		SettingKeyPurchaseSubscriptionEnabled,
 		SettingKeyPurchaseSubscriptionURL,
 		SettingKeySiteLogo,
-		SettingKeySiteName,
+		settings.SettingKeySiteName,
 		SettingKeySiteSubtitle,
 		SettingKeyTableDefaultPageSize,
 		SettingKeyTablePageSizeOptions,
@@ -88,16 +88,16 @@ func SettingsParticipant() settings.Participant {
 		expected := map[string]*string{}
 		// Localized preparation compares against this read snapshot. Capture its
 		// raw stored value or absence so commit can detect another save before applying these edits.
-		if _, exists := input[SettingKeySiteTexts]; exists {
+		if _, exists := input[settings.SettingKeySiteTexts]; exists {
 			prepared, err := PrepareLocalizedTexts(current, value.SiteTexts)
 			if err != nil {
 				return settings.PreparedChange{}, err
 			}
 			value.SiteTexts = prepared
-			if raw, exists := current[SettingKeySiteTexts]; exists {
-				expected[SettingKeySiteTexts] = &raw
+			if raw, exists := current[settings.SettingKeySiteTexts]; exists {
+				expected[settings.SettingKeySiteTexts] = &raw
 			} else {
-				expected[SettingKeySiteTexts] = nil
+				expected[settings.SettingKeySiteTexts] = nil
 			}
 		}
 		// A localization marker in either submitted or current legal JSON selects

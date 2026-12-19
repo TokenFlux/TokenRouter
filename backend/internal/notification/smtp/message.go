@@ -11,6 +11,8 @@ import (
 	"net/mail"
 	"strings"
 	"time"
+
+	"github.com/TokenFlux/TokenRouter/internal/notification/contract"
 )
 
 // message.go builds MIME messages and their SMTP envelope addresses from
@@ -45,7 +47,7 @@ type smtpMessage struct {
 // before the returned buffer is exposed. The message's random identifier uses the
 // sender's domain when available, while envelope commands use bare parsed addresses
 // independently of the names carried in display headers.
-func buildSMTPMessage(config *SMTPConfig, to, subject, body string) (smtpMessage, error) {
+func buildSMTPMessage(config *contract.SMTPConfig, to, subject, body string) (smtpMessage, error) {
 	if config == nil {
 		return smtpMessage{}, errors.New("missing SMTP configuration")
 	}

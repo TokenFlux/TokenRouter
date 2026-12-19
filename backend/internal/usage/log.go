@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 )
@@ -30,7 +31,7 @@ type ProtocolConversion = telemetry.ProtocolConversion
 // UsageLog is the completed-request analysis row with attribution, measured
 // usage, cost and loaded display relations.
 type UsageLog struct {
-	ImageUsage    *billing.ImageUsage // Optional per-image quality and source evidence.
+	ImageUsage    *pricing.ImageUsage // Optional per-image quality and source evidence.
 	RequestSource string              // customer or system request source
 	SystemUsage   *SystemUsage        // optional internal execution evidence
 	// Timings owns the frozen observations of the exchange producing this usage.
@@ -115,7 +116,7 @@ type UsageLog struct {
 	// CacheWriteAnomaly retains raw upstream cache-write counters for
 	// administrator diagnostics when upstream details differ from the aggregate.
 	// Nil indicates a normal or unrecorded row and is omitted from user responses.
-	CacheWriteAnomaly *billing.CacheWriteAnomaly // administrator cache-write anomaly diagnostics
+	CacheWriteAnomaly *pricing.CacheWriteAnomaly // administrator cache-write anomaly diagnostics
 
 	ImageInputTokens     int     // image input token count
 	ImageCacheReadTokens int     // explicit cached image token subset

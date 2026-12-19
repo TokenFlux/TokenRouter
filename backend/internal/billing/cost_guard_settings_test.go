@@ -80,7 +80,7 @@ func TestCostGuardSettingsRuntimeCacheAndPublish(t *testing.T) {
 			SettingKeyChatCostGuardEnabled:            "true",
 			SettingKeyChatCostGuardOverdraftTolerance: "10",
 			SettingKeyChatCostGuardEstimateMultiplier: "1.2",
-			SettingKeyBalanceUnitName:                 "积分",
+			settings.SettingKeyBalanceUnitName:        "积分",
 			"balance_unit_name_localized":             `{"source":"积分","source_locale":"zh-Hans","translations":{"en":{"value":"Credits","source_revision":1}},"source_revision":1}`,
 		},
 	}

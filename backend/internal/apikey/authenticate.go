@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 )
 
 // authenticate.go validates credential identity and builds the access record
@@ -177,7 +179,7 @@ func (s *APIKeyService) Authenticate(ctx context.Context, credential string, inp
 // member allowances apply to the endpoint.
 func (s *APIKeyService) authenticateKey(key *APIKey, input AuthenticationInput) (*AccessSnapshot, error) {
 	if key == nil {
-		return nil, &AuthenticationFailure{Kind: AuthenticationLookup, Cause: ErrAPIKeyNotFound}
+		return nil, &AuthenticationFailure{Kind: AuthenticationLookup, Cause: billing.ErrAPIKeyNotFound}
 	}
 	access := &AccessSnapshot{
 		KeyID:              key.ID,

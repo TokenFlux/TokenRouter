@@ -10,6 +10,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/apikey/httpapi/dto"
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	idempotencyhttp "github.com/TokenFlux/TokenRouter/internal/idempotency/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/locale"
@@ -346,7 +347,7 @@ func (h *APIKeyHandler[G]) GetByID(c *gin.Context) {
 
 	// Return the same error for missing keys and keys owned by another user.
 	if key.UserID != subject.UserID {
-		response.ErrorFrom(c, apikey.ErrAPIKeyNotFound)
+		response.ErrorFrom(c, billing.ErrAPIKeyNotFound)
 		return
 	}
 

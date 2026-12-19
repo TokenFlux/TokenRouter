@@ -12,6 +12,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	identityhttp "github.com/TokenFlux/TokenRouter/internal/identity/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
@@ -87,7 +88,7 @@ func TestJWTValidationMiddlewareMatrix(t *testing.T) {
 					name: "missing_user",
 					configure: func(p *jwtValidationProbe) {
 						p.user = nil
-						p.userErr = identity.ErrUserNotFound
+						p.userErr = billing.ErrUserNotFound
 					},
 					code: "USER_NOT_FOUND", message: "User not found",
 					events: []string{"validate", "user"},

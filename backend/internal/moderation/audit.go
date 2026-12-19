@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/TokenFlux/TokenRouter/internal/moderation/contract"
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 )
 
@@ -629,8 +630,8 @@ func forEachContentModerationTextBatch(text string, chunkSize int, overlap int, 
 // positions. Indexes select the audit collection; SourceIndex carries the
 // review identity into snapshot metadata. Using the full unfiltered collection
 // here could attach a hit to another submitted image.
-func contentModerationHitMedia(content ContentModerationInput, indexes []int) []ContentModerationMedia {
-	media := make([]ContentModerationMedia, 0, len(indexes))
+func contentModerationHitMedia(content ContentModerationInput, indexes []int) []contract.ContentModerationMedia {
+	media := make([]contract.ContentModerationMedia, 0, len(indexes))
 	seen := make(map[int]struct{}, len(indexes))
 	for _, index := range indexes {
 		if index < 0 || index >= len(content.ImageItems) {
@@ -641,7 +642,7 @@ func contentModerationHitMedia(content ContentModerationInput, indexes []int) []
 		}
 		seen[index] = struct{}{}
 		image := content.ImageItems[index]
-		media = append(media, ContentModerationMedia{SourceIndex: image.SourceIndex, Source: image.Source, OriginalRef: image.Reference, SnapshotStatus: "pending"})
+		media = append(media, contract.ContentModerationMedia{SourceIndex: image.SourceIndex, Source: image.Source, OriginalRef: image.Reference, SnapshotStatus: "pending"})
 	}
 	return media
 }

@@ -12,15 +12,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/config"
-	"github.com/TokenFlux/TokenRouter/internal/creative"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
-	"github.com/TokenFlux/TokenRouter/internal/promotion"
 	settingscore "github.com/TokenFlux/TokenRouter/internal/settings"
 	"github.com/TokenFlux/TokenRouter/internal/site"
 	sitehttp "github.com/TokenFlux/TokenRouter/internal/site/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/team"
-	"github.com/TokenFlux/TokenRouter/internal/usage"
 )
 
 // Public settings expose interpreted authentication and feature choices through
@@ -91,7 +88,7 @@ func (s *settingHandlerPublicRepoStub) Delete(ctx context.Context, key string) e
 func TestSettingHandler_GetPublicSettings_ExposesForceEmailOnThirdPartySignup(t *testing.T) {
 	repo := &settingHandlerPublicRepoStub{
 		values: map[string]string{
-			identity.SettingKeyForceEmailOnThirdPartySignup: "true",
+			settingscore.SettingKeyForceEmailOnThirdPartySignup: "true",
 		},
 	}
 	h := sitehttp.NewPublicHandler(newSitePublicSettingsFixture(repo, &config.Config{}), "test-version")
@@ -122,7 +119,7 @@ func TestSettingHandler_GetPublicSettings_ExposesForceEmailOnThirdPartySignup(t 
 func TestSettingHandler_GetPublicSettings_ExposesAffiliateEnabled(t *testing.T) {
 	repo := &settingHandlerPublicRepoStub{
 		values: map[string]string{
-			promotion.SettingKeyAffiliateEnabled: "true",
+			settingscore.SettingKeyAffiliateEnabled: "true",
 		},
 	}
 	h := sitehttp.NewPublicHandler(newSitePublicSettingsFixture(repo, &config.Config{}), "test-version")
@@ -154,9 +151,9 @@ func TestSettingHandler_GetPublicSettings_ExposesAffiliateEnabled(t *testing.T) 
 func TestSettingHandler_GetPublicSettings_ExposesTencentCaptchaConfiguration(t *testing.T) {
 	repo := &settingHandlerPublicRepoStub{
 		values: map[string]string{
-			identity.SettingKeyTencentCaptchaEnabled: "true",
-			identity.SettingKeyTencentCaptchaAppID:   "123456789",
-			identity.SettingKeyTencentCaptchaRegion:  identity.TencentCaptchaRegionINTL,
+			settingscore.SettingKeyTencentCaptchaEnabled: "true",
+			settingscore.SettingKeyTencentCaptchaAppID:   "123456789",
+			identity.SettingKeyTencentCaptchaRegion:      identity.TencentCaptchaRegionINTL,
 		},
 	}
 	h := sitehttp.NewPublicHandler(newSitePublicSettingsFixture(repo, &config.Config{}), "test-version")
@@ -285,10 +282,10 @@ func (s *settingPublicRepoStub) Delete(ctx context.Context, key string) error {
 func TestSettingService_GetPublicSettings_ExposesRegistrationEmailSuffixWhitelist(t *testing.T) {
 	repo := &settingPublicRepoStub{
 		values: map[string]string{
-			identity.SettingKeyRegistrationEnabled:                 "true",
-			identity.SettingKeyEmailVerifyEnabled:                  "true",
-			identity.SettingKeyRegistrationEmailSuffixWhitelist:    `["@EXAMPLE.com"," @foo.bar ","*.EDU.CN","@invalid_domain",""]`,
-			identity.SettingKeyRegistrationEmailDomainQuotaEnabled: "true",
+			settingscore.SettingKeyRegistrationEnabled:                 "true",
+			settingscore.SettingKeyEmailVerifyEnabled:                  "true",
+			identity.SettingKeyRegistrationEmailSuffixWhitelist:        `["@EXAMPLE.com"," @foo.bar ","*.EDU.CN","@invalid_domain",""]`,
+			settingscore.SettingKeyRegistrationEmailDomainQuotaEnabled: "true",
 		},
 	}
 	svc := newSitePublicSettingsFixture(repo, &config.Config{})
@@ -323,7 +320,7 @@ func TestSettingService_GetPublicSettings_ExposesTablePreferences(t *testing.T) 
 func TestSettingService_GetPublicSettings_ExposesForceEmailOnThirdPartySignup(t *testing.T) {
 	repo := &settingPublicRepoStub{
 		values: map[string]string{
-			identity.SettingKeyForceEmailOnThirdPartySignup: "true",
+			settingscore.SettingKeyForceEmailOnThirdPartySignup: "true",
 		},
 	}
 	svc := newSitePublicSettingsFixture(repo, &config.Config{})
@@ -339,7 +336,7 @@ func TestSettingService_GetPublicSettings_ExposesForceEmailOnThirdPartySignup(t 
 func TestSettingService_GetPublicSettings_ExposesAffiliateEnabled(t *testing.T) {
 	repo := &settingPublicRepoStub{
 		values: map[string]string{
-			promotion.SettingKeyAffiliateEnabled: "true",
+			settingscore.SettingKeyAffiliateEnabled: "true",
 		},
 	}
 	svc := newSitePublicSettingsFixture(repo, &config.Config{})
@@ -356,8 +353,8 @@ func TestSettingService_GetPublicSettings_ExposesAffiliateEnabled(t *testing.T) 
 func TestSettingService_GetPublicSettings_ExposesPageFeatureFlags(t *testing.T) {
 	repo := &settingPublicRepoStub{
 		values: map[string]string{
-			team.SettingKeyTeamEnabled:         "false",
-			creative.SettingKeyCreativeEnabled: "false",
+			team.SettingKeyTeamEnabled:             "false",
+			settingscore.SettingKeyCreativeEnabled: "false",
 		},
 	}
 	svc := newSitePublicSettingsFixture(repo, &config.Config{Team: config.TeamConfig{Enabled: true}})
@@ -393,7 +390,7 @@ func TestSettingService_GetPublicSettings_CreativeEnabledDefaultsTrue(t *testing
 func TestSettingService_GetPublicSettings_ExposesAllowUserViewErrorRequests(t *testing.T) {
 	repo := &settingPublicRepoStub{
 		values: map[string]string{
-			usage.SettingKeyAllowUserViewErrorRequests: "true",
+			settingscore.SettingKeyAllowUserViewErrorRequests: "true",
 		},
 	}
 	svc := newSitePublicSettingsFixture(repo, &config.Config{})
@@ -410,13 +407,13 @@ func TestSettingService_GetPublicSettings_ExposesAllowUserViewErrorRequests(t *t
 func TestSettingService_GetPublicSettingsForInjection_ExposesPublicFeatureFlags(t *testing.T) {
 	repo := &settingPublicRepoStub{
 		values: map[string]string{
-			promotion.SettingKeyAffiliateEnabled:                   "true",
-			identity.SettingKeyForceEmailOnThirdPartySignup:        "true",
-			identity.SettingKeyRegistrationEmailDomainQuotaEnabled: "true",
-			identity.SettingKeyUserEmailChangeEnabled:              "true",
-			usage.SettingKeyAllowUserViewErrorRequests:             "true",
-			team.SettingKeyTeamEnabled:                             "true",
-			creative.SettingKeyCreativeEnabled:                     "false",
+			settingscore.SettingKeyAffiliateEnabled:                    "true",
+			settingscore.SettingKeyForceEmailOnThirdPartySignup:        "true",
+			settingscore.SettingKeyRegistrationEmailDomainQuotaEnabled: "true",
+			settingscore.SettingKeyUserEmailChangeEnabled:              "true",
+			settingscore.SettingKeyAllowUserViewErrorRequests:          "true",
+			team.SettingKeyTeamEnabled:                                 "true",
+			settingscore.SettingKeyCreativeEnabled:                     "false",
 		},
 	}
 	svc := newSitePublicSettingsFixture(repo, &config.Config{

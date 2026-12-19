@@ -34,7 +34,7 @@ import (
 // leaves persistence to the settings coordinator, so callers can validate all
 // participating modules before applying their collected changes.
 func SettingsParticipant() settings.Participant {
-	keys := []string{"ops_monitoring_enabled", "ops_realtime_monitoring_enabled", "ops_metrics_interval_seconds", "ops_advanced_settings"}
+	keys := []string{SettingKeyOpsMonitoringEnabled, SettingKeyOpsRealtimeMonitoringEnabled, SettingKeyOpsMetricsIntervalSeconds, settings.SettingKeyOpsAdvancedSettings}
 	fields := []string{"ops_monitoring_enabled", "ops_realtime_monitoring_enabled", "ops_metrics_interval_seconds", "openai_provider_quota_auto_pause"}
 	return settings.Participant{Module: "ops", Fields: fields, Keys: keys, Prepare: func(_ context.Context, input settings.Fields, current map[string]string) (settings.PreparedChange, error) {
 		if len(input) == 0 {
@@ -62,7 +62,7 @@ func SettingsParticipant() settings.Participant {
 			if err = json.Unmarshal(encoded, &quota); err != nil {
 				return settings.PreparedChange{}, err
 			}
-			merged, err := MergeQuotaAutoPauseSettings(current["ops_advanced_settings"], quota)
+			merged, err := MergeQuotaAutoPauseSettings(current[settings.SettingKeyOpsAdvancedSettings], quota)
 			if err != nil {
 				return settings.PreparedChange{}, err
 			}
@@ -70,7 +70,7 @@ func SettingsParticipant() settings.Participant {
 			if err != nil {
 				return settings.PreparedChange{}, fmt.Errorf("marshal ops advanced settings: %w", err)
 			}
-			values["ops_advanced_settings"] = string(encoded)
+			values[settings.SettingKeyOpsAdvancedSettings] = string(encoded)
 		}
 		return settings.PreparedChange{Values: values}, nil
 	}}

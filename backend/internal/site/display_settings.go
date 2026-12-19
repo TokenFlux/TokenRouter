@@ -43,7 +43,7 @@ func NewDisplaySettings(store interface {
 // The grouped localized setting takes precedence over the legacy site_name
 // value according to locale.ReadGroupedText, which also handles failed reads.
 func (s *DisplaySettings) GetSiteName(ctx context.Context) string {
-	return locale.ReadGroupedText(ctx, s.store, SettingKeySiteTexts, SettingKeySiteName, "TokenRouter")
+	return locale.ReadGroupedText(ctx, s.store, settings.SettingKeySiteTexts, settings.SettingKeySiteName, settings.DefaultSiteName)
 }
 
 // GetFrontendURL returns the stored frontend URL or the deployment callback result.
@@ -75,7 +75,7 @@ func ReadFrontendURLStrict(ctx context.Context, store interface {
 	GetValue(context.Context, string) (string, error)
 }, fallback func() string,
 ) (string, error) {
-	val, err := store.GetValue(ctx, SettingKeyFrontendURL)
+	val, err := store.GetValue(ctx, settings.SettingKeyFrontendURL)
 	if err != nil && !errors.Is(err, settings.ErrSettingNotFound) {
 		return "", err
 	}

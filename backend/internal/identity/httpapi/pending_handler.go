@@ -13,6 +13,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/oauthpkce"
@@ -40,9 +41,7 @@ import (
 // progression, promotion context, and local redirect limits used by the shared
 // OAuth continuation handlers.
 const (
-	oauthIntentBindCurrentUser    = "bind_current_user" // authenticated account binding intent
-	linuxDoOAuthDefaultRedirectTo = "/dashboard"        // default local login destination
-	linuxDoOAuthMaxRedirectLen    = 2048                // bytes
+	linuxDoOAuthMaxRedirectLen = 2048 // bytes
 
 	OauthPendingBrowserCookiePath = "/api/v1/auth/oauth"            // browser proof cookie path
 	OauthPendingBrowserCookieName = "oauth_pending_browser_session" // browser proof cookie name
@@ -50,9 +49,6 @@ const (
 	OauthPendingSessionCookieName = "oauth_pending_session"         // pending credential cookie name
 	OauthPromoCodeCookieName      = "oauth_promo_code"              // signup promotion cookie name
 	OauthPendingCookieMaxAgeSec   = 10 * 60                         // seconds
-
-	OauthCompletionResponseKey = identity.OAuthCompletionResponseKey // stored completion payload key
-	OauthPromoCodeStateKey     = identity.OAuthPromoCodeStateKey     // stored signup promotion key
 )
 
 // PendingHTTPOptions supplies optional completion observers, email policy, and
@@ -84,10 +80,6 @@ type PendingHandler struct {
 	flow            *identity.PendingFlow // browser pending identity use cases
 	pendingOptions  PendingHTTPOptions    // retained HTTP completion callbacks
 }
-
-// OauthPendingSessionPayload aliases the prepared identity draft used for
-// browser pending persistence.
-type OauthPendingSessionPayload = identity.OAuthPendingDraft
 
 // OauthAdoptionDecisionRequest retains supplied profile-adoption choices
 // separately from omitted fields.
@@ -229,14 +221,6 @@ func (r BindPendingOAuthLoginRequest) adoptionDecision() OauthAdoptionDecisionRe
 	}
 }
 
-// GenerateOAuthPendingBrowserSession returns a forty-three-character unpadded
-// base64url browser proof through the shared PKCE verifier generator. A
-// returned proof has nil error. An io.ReadFull error terminates the process
-// inside crypto/rand.Read during verifier generation.
-func GenerateOAuthPendingBrowserSession() (string, error) {
-	return oauthpkce.Verifier()
-}
-
 // SetOAuthPendingBrowserCookie emits the encoded pending browser value as a
 // ten-minute HttpOnly cookie. It uses the shared OAuth path and SameSite Lax;
 // the caller supplies the HTTPS decision.
@@ -363,13 +347,6 @@ func ReadOAuthPromoCode(c *gin.Context) string {
 	return strings.TrimSpace(promoCode)
 }
 
-// PendingOAuthPromoCode delegates reading the trimmed signup promotion from
-// local pending state. Nil sessions, missing keys, and unsupported value types
-// return empty text; promotion validation remains with the signup service.
-func PendingOAuthPromoCode(session *identity.PendingAuthSession) string {
-	return identity.PendingOAuthPromoCode(session)
-}
-
 // RedirectToFrontendCallback redirects to the supplied callback with its
 // fragment cleared and successful-path cache prevention headers. Parse
 // failures or non-HTTP schemes choose the local dashboard; relative and
@@ -380,13 +357,13 @@ func RedirectToFrontendCallback(c *gin.Context, frontendCallback string) {
 	// local dashboard before applying the accepted callback's fragment and cache
 	// headers.
 	if err != nil {
-		c.Redirect(http.StatusFound, linuxDoOAuthDefaultRedirectTo)
+		c.Redirect(http.StatusFound, LinuxDoOAuthDefaultRedirectTo)
 		return
 	}
 	// Another parsed scheme is also outside callback navigation. Select the same
 	// local destination, leaving successful-path cache headers for accepted URLs.
 	if u.Scheme != "" && !strings.EqualFold(u.Scheme, "http") && !strings.EqualFold(u.Scheme, "https") {
-		c.Redirect(http.StatusFound, linuxDoOAuthDefaultRedirectTo)
+		c.Redirect(http.StatusFound, LinuxDoOAuthDefaultRedirectTo)
 		return
 	}
 	u.Fragment = ""
@@ -404,17 +381,17 @@ func RedirectToFrontendCallback(c *gin.Context, frontendCallback string) {
 // pending record. Store failure logs its context and returns an application
 // error before this helper emits the session cookie; any browser cookie
 // already emitted by the caller remains present.
-func (h *PendingHandler) CreateOAuthPendingSession(c *gin.Context, payload OauthPendingSessionPayload) error {
+func (h *PendingHandler) CreateOAuthPendingSession(c *gin.Context, payload identity.OAuthPendingDraft) error {
 	svc, err := h.pendingIdentityService()
 	if err != nil {
 		return err
 	}
 
 	localFlowState := map[string]any{
-		OauthCompletionResponseKey: payload.CompletionResponse,
+		identity.OAuthCompletionResponseKey: payload.CompletionResponse,
 	}
 	if promoCode := strings.TrimSpace(identity.OAuthFirstNonEmpty(payload.PromoCode, ReadOAuthPromoCode(c))); promoCode != "" {
-		localFlowState[OauthPromoCodeStateKey] = promoCode
+		localFlowState[identity.OAuthPromoCodeStateKey] = promoCode
 	}
 
 	// Persist the prepared provider and browser tuple before publishing its
@@ -442,64 +419,8 @@ func (h *PendingHandler) CreateOAuthPendingSession(c *gin.Context, payload Oauth
 		return infraerrors.InternalServer("PENDING_AUTH_SESSION_CREATE_FAILED", "failed to create pending auth session").WithCause(err)
 	}
 
-	SetOAuthPendingSessionCookie(c, session.SessionToken, IsRequestHTTPS(c))
+	SetOAuthPendingSessionCookie(c, session.SessionToken, response.IsRequestHTTPS(c))
 	return nil
-}
-
-// ReadCompletionResponse delegates the typed completion-map read and returns
-// its shared map result. Missing or unsupported values report false; a typed
-// nil map can still report that the expected type exists.
-func ReadCompletionResponse(session map[string]any) (map[string]any, bool) {
-	return identity.ReadCompletionResponse(session)
-}
-
-// MergePendingCompletionResponse delegates outer-map merging of stored
-// completion, redirect, overrides, and profile hints. Nil override values
-// remove keys, and nested values remain shared according to the identity
-// helper.
-func MergePendingCompletionResponse(session *identity.PendingAuthSession, overrides map[string]any) map[string]any {
-	return identity.MergePendingCompletionResponse(session, overrides)
-}
-
-// PendingSessionStringValue delegates trimmed string lookup from a stored
-// pending map. Missing keys and nonstring values yield empty text, leaving
-// later step checks to their caller.
-func PendingSessionStringValue(values map[string]any, key string) string {
-	return identity.PendingSessionStringValue(values, key)
-}
-
-// PendingSessionWantsInvitation delegates recognition of the stored
-// invitation-required completion error label.
-func PendingSessionWantsInvitation(payload map[string]any) bool {
-	return identity.PendingSessionWantsInvitation(payload)
-}
-
-// PendingSessionRequiresEmailCompletion delegates recognition of the stored
-// email-completion flag or step.
-func PendingSessionRequiresEmailCompletion(payload map[string]any) bool {
-	return identity.PendingSessionRequiresEmailCompletion(payload)
-}
-
-// PendingSessionRequiresBindLogin delegates recognition of the stored
-// existing-account binding-login step.
-func PendingSessionRequiresBindLogin(payload map[string]any) bool {
-	return identity.PendingSessionRequiresBindLogin(payload)
-}
-
-// PendingOAuthCompletionCanIssueTokenPair delegates login completion
-// eligibility from intent, positive target, invitation, and step. This
-// selection leaves account activity, browser lifecycle, and actual credential
-// issuance to the surrounding exchange.
-func PendingOAuthCompletionCanIssueTokenPair(session *identity.PendingAuthSession, payload map[string]any) bool {
-	return identity.PendingOAuthCompletionCanIssueTokenPair(session, payload)
-}
-
-// EnsurePendingOAuthCompleteRegistrationSession delegates pending registration
-// intent and target validation. It rejects current-user targets and
-// binding-login state, while browser expiry, proof, and registration policy
-// remain separate checks.
-func EnsurePendingOAuthCompleteRegistrationSession(session *identity.PendingAuthSession) error {
-	return identity.EnsurePendingOAuthCompleteRegistrationSession(session)
 }
 
 // hasDecision reports whether either profile-adoption flag was supplied in
@@ -594,7 +515,7 @@ func (h *PendingHandler) SendPendingOAuthVerifyCode(c *gin.Context) {
 		response.ErrorFrom(c, err)
 		return
 	}
-	if err := EnsurePendingOAuthCompleteRegistrationSession(session); err != nil {
+	if err := identity.EnsurePendingOAuthCompleteRegistrationSession(session); err != nil {
 		response.ErrorFrom(c, err)
 		return
 	}
@@ -613,7 +534,7 @@ func (h *PendingHandler) SendPendingOAuthVerifyCode(c *gin.Context) {
 		}
 		c.JSON(http.StatusOK, BuildPendingOAuthSessionStatusPayload(session))
 		return
-	} else if err != nil && !errors.Is(err, identity.ErrUserNotFound) {
+	} else if err != nil && !errors.Is(err, billing.ErrUserNotFound) {
 		response.ErrorFrom(c, err)
 		return
 	}
@@ -630,20 +551,12 @@ func (h *PendingHandler) SendPendingOAuthVerifyCode(c *gin.Context) {
 	})
 }
 
-// ApplySuggestedProfileToCompletionResponse delegates provider hint insertion
-// into the caller-owned completion map. Usable hints fill absent suggestion
-// fields and can request adoption; the caller retains exclusive mutation
-// access.
-func ApplySuggestedProfileToCompletionResponse(payload map[string]any, upstream map[string]any) {
-	identity.ApplySuggestedProfileToCompletionResponse(payload, upstream)
-}
-
 // ReadPendingOAuthBrowserSession validates both browser cookies and reads
 // usable pending state, returning its store and cleanup callback. Every failed
 // proof or store read expires both cookies; success leaves cleanup for the
 // completion caller.
 func ReadPendingOAuthBrowserSession(c *gin.Context, h *PendingHandler) (identity.PendingStore, *identity.PendingAuthSession, func(), error) {
-	secureCookie := IsRequestHTTPS(c)
+	secureCookie := response.IsRequestHTTPS(c)
 	clearCookies := func() {
 		ClearOAuthPendingSessionCookie(c, secureCookie)
 		ClearOAuthPendingBrowserCookie(c, secureCookie)
@@ -718,7 +631,7 @@ func (h *PendingHandler) ConsumePendingOAuthSessionOnLogout(c *gin.Context) {
 // prompts, while unrelated nested values remain shared with saved completion
 // state.
 func BuildPendingOAuthSessionStatusPayload(session *identity.PendingAuthSession) gin.H {
-	completionResponse := NormalizePendingOAuthCompletionResponse(MergePendingCompletionResponse(session, nil))
+	completionResponse := identity.NormalizePendingOAuthCompletionResponse(identity.MergePendingCompletionResponse(session, nil))
 	payload := gin.H{
 		"auth_result": "pending_session",
 		"provider":    strings.TrimSpace(session.ProviderType),
@@ -729,14 +642,6 @@ func BuildPendingOAuthSessionStatusPayload(session *identity.PendingAuthSession)
 		payload["email"] = email
 	}
 	return payload
-}
-
-// NormalizePendingOAuthCompletionResponse delegates outer copying, credential
-// removal, and frontend choice normalization. Unrelated nested values remain
-// shared; this compatibility conversion does not validate account ownership or
-// session eligibility.
-func NormalizePendingOAuthCompletionResponse(payload map[string]any) map[string]any {
-	return identity.NormalizePendingOAuthCompletionResponse(payload)
 }
 
 // WriteOAuthTokenPairResponse writes a nonnil credential pair as the legacy
@@ -882,7 +787,7 @@ func (h *PendingHandler) CreatePendingAccountForProvider(c *gin.Context, provide
 		response.ErrorFrom(c, err)
 		return
 	}
-	if err := EnsurePendingOAuthCompleteRegistrationSession(session); err != nil {
+	if err := identity.EnsurePendingOAuthCompleteRegistrationSession(session); err != nil {
 		response.ErrorFrom(c, err)
 		return
 	}
@@ -903,7 +808,7 @@ func (h *PendingHandler) CreatePendingAccountForProvider(c *gin.Context, provide
 		// A missing normalized email is the expected new-account case. Treat it as
 		// no existing candidate so registration can proceed to backend, CAPTCHA, and
 		// email ownership checks.
-		case errors.Is(err, identity.ErrUserNotFound):
+		case errors.Is(err, billing.ErrUserNotFound):
 			existingUser = nil
 		case response.ErrorCode(err) >= http.StatusBadRequest && response.ErrorCode(err) < http.StatusInternalServerError:
 			response.ErrorFrom(c, err)
@@ -979,7 +884,7 @@ func (h *PendingHandler) CreatePendingAccountForProvider(c *gin.Context, provide
 		return
 	}
 
-	h.authService.ApplyOAuthSignupPromoCode(c.Request.Context(), user.ID, PendingOAuthPromoCode(session))
+	h.authService.ApplyOAuthSignupPromoCode(c.Request.Context(), user.ID, identity.PendingOAuthPromoCode(session))
 	h.authService.RecordSuccessfulLogin(c.Request.Context(), user.ID)
 	// Run optional registration observation after database finalization and
 	// promotion/login work. Provider synchronization performed by that callback
@@ -1003,7 +908,7 @@ func (h *PendingHandler) CreatePendingAccountForProvider(c *gin.Context, provide
 // failures can follow saved adoption or consumed state. Completion expires
 // browser cookies and writes the panel payload.
 func (h *PendingHandler) ExchangePendingOAuthCompletion(c *gin.Context) {
-	secureCookie := IsRequestHTTPS(c)
+	secureCookie := response.IsRequestHTTPS(c)
 	clearCookies := func() {
 		ClearOAuthPendingSessionCookie(c, secureCookie)
 		ClearOAuthPendingBrowserCookie(c, secureCookie)
@@ -1041,21 +946,21 @@ func (h *PendingHandler) ExchangePendingOAuthCompletion(c *gin.Context) {
 		return
 	}
 
-	payload, ok := ReadCompletionResponse(session.LocalFlowState)
+	payload, ok := identity.ReadCompletionResponse(session.LocalFlowState)
 	if !ok {
 		clearCookies()
 		response.ErrorFrom(c, infraerrors.InternalServer("PENDING_AUTH_COMPLETION_INVALID", "pending auth completion payload is invalid"))
 		return
 	}
-	payload = NormalizePendingOAuthCompletionResponse(payload)
+	payload = identity.NormalizePendingOAuthCompletionResponse(payload)
 	if strings.TrimSpace(session.RedirectTo) != "" {
 		if _, exists := payload["redirect"]; !exists {
 			payload["redirect"] = session.RedirectTo
 		}
 	}
-	ApplySuggestedProfileToCompletionResponse(payload, session.UpstreamIdentityClaims)
+	identity.ApplySuggestedProfileToCompletionResponse(payload, session.UpstreamIdentityClaims)
 
-	canIssueTokenPair := PendingOAuthCompletionCanIssueTokenPair(session, payload)
+	canIssueTokenPair := identity.PendingOAuthCompletionCanIssueTokenPair(session, payload)
 	var loginUser *identity.User
 	if canIssueTokenPair {
 		loginUser, err = h.userService.GetByID(c.Request.Context(), *session.TargetUserID)
@@ -1085,7 +990,7 @@ func (h *PendingHandler) ExchangePendingOAuthCompletion(c *gin.Context) {
 		delete(payload, "adoption_required")
 	}
 
-	if PendingSessionWantsInvitation(payload) {
+	if identity.PendingSessionWantsInvitation(payload) {
 		if adoptionDecision.hasDecision() {
 			decision, err := h.upsertPendingOAuthAdoptionDecision(c, session.ID, adoptionDecision)
 			if err != nil {
@@ -1097,11 +1002,11 @@ func (h *PendingHandler) ExchangePendingOAuthCompletion(c *gin.Context) {
 		response.Success(c, payload)
 		return
 	}
-	if PendingSessionRequiresEmailCompletion(payload) {
+	if identity.PendingSessionRequiresEmailCompletion(payload) {
 		response.Success(c, payload)
 		return
 	}
-	if PendingSessionRequiresBindLogin(payload) {
+	if identity.PendingSessionRequiresBindLogin(payload) {
 		response.Success(c, payload)
 		return
 	}
@@ -1110,7 +1015,7 @@ func (h *PendingHandler) ExchangePendingOAuthCompletion(c *gin.Context) {
 	// A nonterminal session can contain a TargetUserID found from an unverified email.
 	// Binding to that ID before password or email verification would allow account takeover.
 	// Return the payload and leave all other sessions pending.
-	if !canIssueTokenPair && !strings.EqualFold(strings.TrimSpace(session.Intent), oauthIntentBindCurrentUser) {
+	if !canIssueTokenPair && !strings.EqualFold(strings.TrimSpace(session.Intent), identity.OAuthIntentBindCurrentUser) {
 		response.Success(c, payload)
 		return
 	}
@@ -1223,7 +1128,7 @@ func (h *PendingHandler) CompleteLegacyOAuthRegistration(c *gin.Context, opts Le
 		response.ErrorFrom(c, err)
 		return
 	}
-	if err := EnsurePendingOAuthCompleteRegistrationSession(session); err != nil {
+	if err := identity.EnsurePendingOAuthCompleteRegistrationSession(session); err != nil {
 		response.ErrorFrom(c, err)
 		return
 	}
@@ -1243,7 +1148,7 @@ func (h *PendingHandler) CompleteLegacyOAuthRegistration(c *gin.Context, opts Le
 	}
 
 	email := strings.TrimSpace(session.ResolvedEmail)
-	username := PendingSessionStringValue(session.UpstreamIdentityClaims, "username")
+	username := identity.PendingSessionStringValue(session.UpstreamIdentityClaims, "username")
 	if username == "" && opts.FallbackUsernameFromEmail {
 		// Missing stored provider username falls back to the email local part;
 		// if no separator exists, retain the full email as the account name.
@@ -1275,13 +1180,13 @@ func (h *PendingHandler) CompleteLegacyOAuthRegistration(c *gin.Context, opts Le
 	}
 
 	existingUser, lookupErr := h.flow.Database.FindUserByNormalizedEmail(ctx, email)
-	if lookupErr != nil && !errors.Is(lookupErr, identity.ErrUserNotFound) {
+	if lookupErr != nil && !errors.Is(lookupErr, billing.ErrUserNotFound) {
 		response.ErrorFrom(c, lookupErr)
 		return
 	}
 	wasExisting := lookupErr == nil && existingUser != nil
 
-	tokenPair, user, err := h.authService.LoginOrRegisterOAuthWithTokenPairAndPromoCode(ctx, email, username, req.InvitationCode, req.AffCode, PendingOAuthPromoCode(session), opts.Provider)
+	tokenPair, user, err := h.authService.LoginOrRegisterOAuthWithTokenPairAndPromoCode(ctx, email, username, req.InvitationCode, req.AffCode, identity.PendingOAuthPromoCode(session), opts.Provider)
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return
@@ -1302,13 +1207,6 @@ func (h *PendingHandler) CompleteLegacyOAuthRegistration(c *gin.Context, opts Le
 	h.authService.RecordSuccessfulLogin(ctx, user.ID)
 	clearCookies()
 	WriteOAuthTokenPairResponse(c, tokenPair)
-}
-
-// IsRequestHTTPS reports whether the request arrived over TLS directly or
-// through a trusted proxy that set X-Forwarded-Proto to https, delegating to
-// the shared snapshot captured by RequestOrigin middleware.
-func IsRequestHTTPS(c *gin.Context) bool {
-	return response.IsRequestHTTPS(c)
 }
 
 // EncodeCookieValue returns unpadded URL-safe base64 text for shared OAuth
@@ -1353,14 +1251,14 @@ func (h *PendingHandler) CreateEmailRegistrationSession(c *gin.Context, provider
 	if h == nil || profile == nil {
 		return infraerrors.ServiceUnavailable("PENDING_AUTH_NOT_READY", "pending auth service is not ready")
 	}
-	browser, e := GenerateOAuthPendingBrowserSession()
+	browser, e := oauthpkce.Verifier()
 	if e != nil {
 		return infraerrors.InternalServer("PENDING_AUTH_SESSION_CREATE_FAILED", "failed to create pending auth session").WithCause(e)
 	}
 	// Publish the generated browser proof before storing the prepared
 	// registration draft. A later pending-session creation error can leave this
 	// cookie in the response.
-	SetOAuthPendingBrowserCookie(c, browser, IsRequestHTTPS(c))
+	SetOAuthPendingBrowserCookie(c, browser, response.IsRequestHTTPS(c))
 	invitation := h.settingSvc != nil && h.settingSvc.IsInvitationCodeEnabled(c.Request.Context())
 	draft := identity.PrepareEmailRegistrationDraft(provider, frontendCallback, redirectTo, browser, profile, affCode, promoCode, invitation)
 	return h.CreateOAuthPendingSession(c, draft)

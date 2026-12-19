@@ -5,6 +5,7 @@ import (
 
 	response "github.com/TokenFlux/TokenRouter/internal/server/httpx"
 	"github.com/TokenFlux/TokenRouter/internal/site"
+	"github.com/TokenFlux/TokenRouter/internal/site/content"
 	"github.com/TokenFlux/TokenRouter/internal/site/httpapi/dto"
 )
 
@@ -28,13 +29,13 @@ func NewPublicHandler(s *site.PublicService, version string) *PublicHandler {
 	return &PublicHandler{settingService: s, version: version}
 }
 
-// publicLoginAgreementDocumentsToDTO returns agreement identities and their selected display copy.
+// stripLoginAgreementMetadata returns agreement identities and their selected display copy.
 // Each output value contains ID, Title, and ContentMD; localization editor state
 // and resolution pointers stay unset in this settings-list response shape.
-func publicLoginAgreementDocumentsToDTO(items []site.LoginAgreementDocument) []dto.LoginAgreementDocument {
-	result := make([]dto.LoginAgreementDocument, 0, len(items))
+func stripLoginAgreementMetadata(items []content.LoginAgreementDocument) []content.LoginAgreementDocument {
+	result := make([]content.LoginAgreementDocument, 0, len(items))
 	for _, item := range items {
-		result = append(result, dto.LoginAgreementDocument{
+		result = append(result, content.LoginAgreementDocument{
 			ID:        item.ID,
 			Title:     item.Title,
 			ContentMD: item.ContentMD,
@@ -72,7 +73,7 @@ func (h *PublicHandler) GetPublicSettings(c *gin.Context) {
 		LoginAgreementMode:                  settings.LoginAgreementMode,
 		LoginAgreementUpdatedAt:             settings.LoginAgreementUpdatedAt,
 		LoginAgreementRevision:              settings.LoginAgreementRevision,
-		LoginAgreementDocuments:             publicLoginAgreementDocumentsToDTO(settings.LoginAgreementDocuments),
+		LoginAgreementDocuments:             stripLoginAgreementMetadata(settings.LoginAgreementDocuments),
 		TurnstileEnabled:                    settings.TurnstileEnabled,
 		TurnstileSiteKey:                    settings.TurnstileSiteKey,
 		TencentCaptchaEnabled:               settings.TencentCaptchaEnabled,
@@ -113,8 +114,8 @@ func (h *PublicHandler) GetPublicSettings(c *gin.Context) {
 		UsageRankingShowRequests:            settings.UsageRankingShowRequests,
 		UsageRankingShowActualCost:          settings.UsageRankingShowActualCost,
 		CustomMenuItems:                     dto.ParseUserVisibleMenuItems(settings.CustomMenuItems),
-		CustomEndpoints:                     dto.ParseCustomEndpoints(settings.CustomEndpoints),
-		FooterLinks:                         dto.ParseFooterLinks(settings.FooterLinks),
+		CustomEndpoints:                     content.ParseEndpoints(settings.CustomEndpoints),
+		FooterLinks:                         content.ParseFooterGroups(settings.FooterLinks),
 		FooterText:                          settings.FooterText,
 		HomeFeaturedModels:                  dto.ParseHomeFeaturedModels(settings.HomeFeaturedModels),
 		DingTalkOAuthEnabled:                settings.DingTalkOAuthEnabled,

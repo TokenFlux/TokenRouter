@@ -45,31 +45,21 @@ type identityOAuthTransportPolicy struct {
 	allowPrivateHosts  bool // permit private/loopback hosts when validating IPs
 }
 
-type (
-	// LinuxDoTokenResponse aliases token fields consumed by the identity OAuth flow.
-	LinuxDoTokenResponse = identity.LinuxDoTokenResponse
-	// LinuxDoTokenExchangeError aliases provider failure details retained for callback handling.
-	LinuxDoTokenExchangeError = identity.LinuxDoTokenExchangeError
-)
-
 // LinuxDoClient exchanges authorization codes and retrieves LinuxDo profiles.
 type LinuxDoClient struct{}
-
-// LinuxDoOptions aliases the resolved LinuxDo authorization settings supplied by identity.
-type LinuxDoOptions = identity.LinuxDoOAuthOptions
 
 // ExchangeCode delegates code exchange with the callback and optional PKCE
 // verifier supplied by the authorization flow. Authentication method and token
 // parsing follow the effective LinuxDo options; failures return the underlying
 // exchange error.
-func (LinuxDoClient) ExchangeCode(ctx context.Context, o LinuxDoOptions, code, redirect, verifier string) (*LinuxDoTokenResponse, error) {
+func (LinuxDoClient) ExchangeCode(ctx context.Context, o identity.LinuxDoOAuthOptions, code, redirect, verifier string) (*identity.LinuxDoTokenResponse, error) {
 	return LinuxDoExchangeCode(ctx, o, code, redirect, verifier)
 }
 
 // FetchUserInfo delegates profile retrieval with a nonnil token and the supplied
 // LinuxDo options. Successful output includes the stable subject and profile
 // suggestions; a missing email can become the subject-derived synthetic address.
-func (LinuxDoClient) FetchUserInfo(ctx context.Context, o LinuxDoOptions, t *LinuxDoTokenResponse) (string, string, string, string, string, error) {
+func (LinuxDoClient) FetchUserInfo(ctx context.Context, o identity.LinuxDoOAuthOptions, t *identity.LinuxDoTokenResponse) (string, string, string, string, string, error) {
 	return LinuxDoFetchUserInfo(ctx, o, t)
 }
 
@@ -79,11 +69,11 @@ func (LinuxDoClient) FetchUserInfo(ctx context.Context, o LinuxDoOptions, t *Lin
 // credential forms. Failure responses retain status and body in an exchange error.
 func LinuxDoExchangeCode(
 	ctx context.Context,
-	cfg LinuxDoOptions,
+	cfg identity.LinuxDoOAuthOptions,
 	code string,
 	redirectURI string,
 	codeVerifier string,
-) (*LinuxDoTokenResponse, error) {
+) (*identity.LinuxDoTokenResponse, error) {
 	form := url.Values{}
 	form.Set("grant_type", "authorization_code")
 	form.Set("client_id", cfg.ClientID)
@@ -113,7 +103,7 @@ func LinuxDoExchangeCode(
 	body := strings.TrimSpace(string(bodyBytes))
 	if statusCode < http.StatusOK || statusCode >= http.StatusMultipleChoices {
 		providerErr, providerDesc := ParseOAuthProviderError(body)
-		return nil, &LinuxDoTokenExchangeError{
+		return nil, &identity.LinuxDoTokenExchangeError{
 			StatusCode:          statusCode,
 			ProviderError:       providerErr,
 			ProviderDescription: providerDesc,
@@ -123,7 +113,7 @@ func LinuxDoExchangeCode(
 
 	tokenResp, ok := ParseLinuxDoTokenResponse(body)
 	if !ok || strings.TrimSpace(tokenResp.AccessToken) == "" {
-		return nil, &LinuxDoTokenExchangeError{
+		return nil, &identity.LinuxDoTokenExchangeError{
 			StatusCode: statusCode,
 			Body:       body,
 		}
@@ -142,8 +132,8 @@ func LinuxDoExchangeCode(
 // subject and display candidates from a successful response.
 func LinuxDoFetchUserInfo(
 	ctx context.Context,
-	cfg LinuxDoOptions,
-	token *LinuxDoTokenResponse,
+	cfg identity.LinuxDoOAuthOptions,
+	token *identity.LinuxDoTokenResponse,
 ) (email string, username string, subject string, displayName string, avatarURL string, err error) {
 	authorization, err := BuildBearerAuthorization(token.TokenType, token.AccessToken)
 	if err != nil {
@@ -170,7 +160,7 @@ func LinuxDoFetchUserInfo(
 // email, keeping the login identity usable by the local user record. Missing
 // username becomes linuxdo_ plus subject, and missing display name uses that
 // username. These display replacements remain separate from subject identity.
-func LinuxDoParseUserInfo(body string, cfg LinuxDoOptions) (email string, username string, subject string, displayName string, avatarURL string, err error) {
+func LinuxDoParseUserInfo(body string, cfg identity.LinuxDoOAuthOptions) (email string, username string, subject string, displayName string, avatarURL string, err error) {
 	doc, ok := decodeOAuthJSONObject(body)
 	if !ok {
 		return "", "", "", "", "", errors.New("userinfo missing id field")
@@ -304,7 +294,7 @@ func ParseOAuthProviderError(body string) (providerErr string, providerDesc stri
 // or absent token returns false. An absent or invalid decimal expires_in becomes
 // zero in either representation. Profile retrieval later validates the token
 // type before constructing Authorization.
-func ParseLinuxDoTokenResponse(body string) (*LinuxDoTokenResponse, bool) {
+func ParseLinuxDoTokenResponse(body string) (*identity.LinuxDoTokenResponse, bool) {
 	body = strings.TrimSpace(body)
 	if body == "" {
 		return nil, false
@@ -317,7 +307,7 @@ func ParseLinuxDoTokenResponse(body string) (*LinuxDoTokenResponse, bool) {
 			refreshToken := strings.TrimSpace(lookupOAuthJSONString(doc, "refresh_token"))
 			scope := strings.TrimSpace(lookupOAuthJSONString(doc, "scope"))
 			expiresIn := lookupOAuthJSONInt64(doc, "expires_in")
-			return &LinuxDoTokenResponse{
+			return &identity.LinuxDoTokenResponse{
 				AccessToken:  accessToken,
 				TokenType:    tokenType,
 				ExpiresIn:    expiresIn,
@@ -345,7 +335,7 @@ func ParseLinuxDoTokenResponse(body string) (*LinuxDoTokenResponse, bool) {
 			expiresIn = v
 		}
 	}
-	return &LinuxDoTokenResponse{
+	return &identity.LinuxDoTokenResponse{
 		AccessToken:  accessToken,
 		TokenType:    strings.TrimSpace(values.Get("token_type")),
 		ExpiresIn:    expiresIn,

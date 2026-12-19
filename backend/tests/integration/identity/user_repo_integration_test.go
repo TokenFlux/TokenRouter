@@ -340,7 +340,7 @@ func (s *UserRepoSuite) TestList() {
 // the supplied filter.
 func (s *UserRepoSuite) TestListWithFilters_Status() {
 	s.mustCreateUser(&identitycore.User{Email: "active@test.com", Status: billing.StatusActive})
-	s.mustCreateUser(&identitycore.User{Email: "disabled@test.com", Status: billing.StatusDisabled})
+	s.mustCreateUser(&identitycore.User{Email: "disabled@test.com", Status: identitycore.StatusDisabled})
 
 	users, _, err := s.repo.ListWithFilters(s.ctx, pagination.PaginationParams{Page: 1, PageSize: 10}, identitycore.UserListFilters{Status: billing.StatusActive})
 	s.Require().NoError(err)
@@ -433,7 +433,7 @@ func (s *UserRepoSuite) TestListWithFilters_CombinedFilters() {
 	s.mustCreateUser(&identitycore.User{
 		Email:  "c@example.com",
 		Role:   identitycore.RoleAdmin,
-		Status: billing.StatusDisabled,
+		Status: identitycore.StatusDisabled,
 	})
 
 	users, page, err := s.repo.ListWithFilters(s.ctx, pagination.PaginationParams{Page: 1, PageSize: 10}, identitycore.UserListFilters{Status: billing.StatusActive, Role: identitycore.RoleAdmin, Search: "b@"})
@@ -845,7 +845,7 @@ func (s *UserRepoSuite) TestGetFirstAdmin_DisabledAdminIgnored() {
 	s.mustCreateUser(&identitycore.User{
 		Email:  "disabled@example.com",
 		Role:   identitycore.RoleAdmin,
-		Status: billing.StatusDisabled,
+		Status: identitycore.StatusDisabled,
 	})
 	activeAdmin := s.mustCreateUser(&identitycore.User{
 		Email:  "active@example.com",
@@ -880,7 +880,7 @@ func (s *UserRepoSuite) TestCRUD_And_Filters_And_AtomicUpdates() {
 	s.mustCreateUser(&identitycore.User{
 		Email:  "c@example.com",
 		Role:   identitycore.RoleAdmin,
-		Status: billing.StatusDisabled,
+		Status: identitycore.StatusDisabled,
 	})
 
 	got, err := s.repo.GetByID(s.ctx, user1.ID)
@@ -937,7 +937,7 @@ func (s *UserRepoSuite) TestCRUD_And_Filters_And_AtomicUpdates() {
 func (s *UserRepoSuite) TestUpdateBalance_NotFound() {
 	err := s.repo.UpdateBalance(s.ctx, 999999, 10.0)
 	s.Require().Error(err, "expected error for non-existent user")
-	s.Require().ErrorIs(err, identitycore.ErrUserNotFound)
+	s.Require().ErrorIs(err, billing.ErrUserNotFound)
 }
 
 // TestUpdateConcurrency_NotFound applies a concurrency delta to a numeric ID
@@ -946,7 +946,7 @@ func (s *UserRepoSuite) TestUpdateBalance_NotFound() {
 func (s *UserRepoSuite) TestUpdateConcurrency_NotFound() {
 	err := s.repo.UpdateConcurrency(s.ctx, 999999, 5)
 	s.Require().Error(err, "expected error for non-existent user")
-	s.Require().ErrorIs(err, identitycore.ErrUserNotFound)
+	s.Require().ErrorIs(err, billing.ErrUserNotFound)
 }
 
 // TestDeductBalance_NotFound requests a deduction for a numeric user ID absent
@@ -955,5 +955,5 @@ func (s *UserRepoSuite) TestUpdateConcurrency_NotFound() {
 func (s *UserRepoSuite) TestDeductBalance_NotFound() {
 	_, err := s.repo.DeductBalance(s.ctx, 999999, 5)
 	s.Require().Error(err, "expected error for non-existent user")
-	s.Require().ErrorIs(err, identitycore.ErrUserNotFound)
+	s.Require().ErrorIs(err, billing.ErrUserNotFound)
 }

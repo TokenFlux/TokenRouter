@@ -10,6 +10,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
+	"github.com/TokenFlux/TokenRouter/internal/identity/contact"
 	identityprovider "github.com/TokenFlux/TokenRouter/internal/identity/provider"
 	identitytestkit "github.com/TokenFlux/TokenRouter/internal/identity/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/notification"
@@ -326,7 +327,7 @@ func (s *emailSyncRepoStub) CreateWithNormalizedEmailGuard(ctx context.Context, 
 // remain shared with the retained fixture account.
 func (s *emailSyncRepoStub) GetByID(_ context.Context, _ int64) (*identity.User, error) {
 	if s.user == nil {
-		return nil, identity.ErrUserNotFound
+		return nil, billing.ErrUserNotFound
 	}
 	cloned := *s.user
 	return &cloned, nil
@@ -334,7 +335,7 @@ func (s *emailSyncRepoStub) GetByID(_ context.Context, _ int64) (*identity.User,
 
 // GetByEmail returns user-not-found for every mailbox lookup in this fixture.
 func (s *emailSyncRepoStub) GetByEmail(_ context.Context, _ string) (*identity.User, error) {
-	return nil, identity.ErrUserNotFound
+	return nil, billing.ErrUserNotFound
 }
 
 // Update records and retains the supplied account while increasing its call
@@ -417,12 +418,12 @@ func (s *emailSyncRepoStub) DeductBalance(context.Context, int64, float64) (floa
 
 // AdjustBalance panics when signed balance adjustment reaches this email-sync
 // fixture.
-func (s *emailSyncRepoStub) AdjustBalance(ctx context.Context, id int64, delta float64) (identity.BalanceChange, error) {
+func (s *emailSyncRepoStub) AdjustBalance(ctx context.Context, id int64, delta float64) (billing.BalanceChange, error) {
 	panic("unexpected AdjustBalance call")
 }
 
 // SetBalance panics when balance replacement reaches this email-sync fixture.
-func (s *emailSyncRepoStub) SetBalance(ctx context.Context, id int64, value float64) (identity.BalanceChange, error) {
+func (s *emailSyncRepoStub) SetBalance(ctx context.Context, id int64, value float64) (billing.BalanceChange, error) {
 	panic("unexpected SetBalance call")
 }
 
@@ -541,7 +542,7 @@ func cloneEmailNormalizationUser(u *identity.User) *identity.User {
 		cloned.AllowedGroups = append([]int64(nil), u.AllowedGroups...)
 	}
 	if u.BalanceNotifyExtraEmails != nil {
-		cloned.BalanceNotifyExtraEmails = append([]billing.NotifyEmailSummary(nil), u.BalanceNotifyExtraEmails...)
+		cloned.BalanceNotifyExtraEmails = append([]contact.Entry(nil), u.BalanceNotifyExtraEmails...)
 	}
 	if u.GroupRates != nil {
 		cloned.GroupRates = make(map[int64]float64, len(u.GroupRates))
@@ -591,7 +592,7 @@ func (s *emailNormalizationRepoStub) GetByIDIncludeDeleted(ctx context.Context, 
 // GetByEmail returns user-not-found for every exact-mailbox read in this
 // fixture.
 func (s *emailNormalizationRepoStub) GetByEmail(context.Context, string) (*identity.User, error) {
-	return nil, identity.ErrUserNotFound
+	return nil, billing.ErrUserNotFound
 }
 
 // Update returns updateErr before recording a selective account clone. It
@@ -696,13 +697,13 @@ func (s *emailNormalizationRepoStub) DeductBalance(context.Context, int64, float
 
 // AdjustBalance panics when signed funding adjustment reaches the
 // mailbox-normalization fixture.
-func (s *emailNormalizationRepoStub) AdjustBalance(context.Context, int64, float64) (identity.BalanceChange, error) {
+func (s *emailNormalizationRepoStub) AdjustBalance(context.Context, int64, float64) (billing.BalanceChange, error) {
 	panic("unexpected AdjustBalance call")
 }
 
 // SetBalance panics when balance replacement reaches the
 // mailbox-normalization fixture.
-func (s *emailNormalizationRepoStub) SetBalance(context.Context, int64, float64) (identity.BalanceChange, error) {
+func (s *emailNormalizationRepoStub) SetBalance(context.Context, int64, float64) (billing.BalanceChange, error) {
 	panic("unexpected SetBalance call")
 }
 
@@ -874,7 +875,7 @@ func (s *userRepoStub) GetByID(ctx context.Context, id int64) (*identity.User, e
 		return nil, s.getErr
 	}
 	if s.user == nil {
-		return nil, identity.ErrUserNotFound
+		return nil, billing.ErrUserNotFound
 	}
 	return s.user, nil
 }
@@ -897,7 +898,7 @@ func (s *userRepoStub) GetByEmail(ctx context.Context, email string) (*identity.
 	if s.user != nil && s.user.Email == email {
 		return s.user, nil
 	}
-	return nil, identity.ErrUserNotFound
+	return nil, billing.ErrUserNotFound
 }
 
 // Update records and retains the supplied account, also publishing it under
@@ -1017,13 +1018,13 @@ func (s *userRepoStub) DeductBalance(ctx context.Context, id int64, amount float
 
 // AdjustBalance panics when signed funding adjustment reaches the
 // authentication-account fixture.
-func (s *userRepoStub) AdjustBalance(ctx context.Context, id int64, delta float64) (identity.BalanceChange, error) {
+func (s *userRepoStub) AdjustBalance(ctx context.Context, id int64, delta float64) (billing.BalanceChange, error) {
 	panic("unexpected AdjustBalance call")
 }
 
 // SetBalance panics when balance replacement reaches the
 // authentication-account fixture.
-func (s *userRepoStub) SetBalance(ctx context.Context, id int64, value float64) (identity.BalanceChange, error) {
+func (s *userRepoStub) SetBalance(ctx context.Context, id int64, value float64) (billing.BalanceChange, error) {
 	panic("unexpected SetBalance call")
 }
 

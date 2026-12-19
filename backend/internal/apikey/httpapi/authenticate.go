@@ -10,6 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
@@ -216,7 +217,7 @@ func Authenticate(c *gin.Context, auth *apikey.APIKeyService, o AuthenticationOp
 	switch failure.Kind {
 	case apikey.AuthenticationLookup:
 		switch {
-		case errors.Is(err, apikey.ErrAPIKeyNotFound):
+		case errors.Is(err, billing.ErrAPIKeyNotFound):
 			invalid()
 			o.reject(c, "invalid_api_key")
 			o.abort(c, 401, "INVALID_API_KEY", "Invalid API key")

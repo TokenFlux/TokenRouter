@@ -8,6 +8,7 @@ import (
 
 	"github.com/tidwall/gjson"
 
+	"github.com/TokenFlux/TokenRouter/internal/moderation/contract"
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/pagination"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
@@ -83,7 +84,7 @@ type ContentModerationCyberWarning struct {
 	// stored failed unit observations
 	FailedUnits []ContentModerationFailedUnit `json:"failed_units,omitempty"`
 	// retained Cyber input images
-	Media []ContentModerationMedia `json:"media,omitempty"`
+	Media []contract.ContentModerationMedia `json:"media,omitempty"`
 	// Cyber window warning count
 	ViolationCount int `json:"violation_count"`
 	// Cyber threshold-ban observation
@@ -444,9 +445,9 @@ func (s *ContentModerationService) buildCyberWarning(input ContentModerationCybe
 	if strings.TrimSpace(content.Text) != "" {
 		promptExcerpt = ExtractContentModerationPromptExcerptFromInput(content)
 	}
-	media := make([]ContentModerationMedia, 0, len(content.ImageItems))
+	media := make([]contract.ContentModerationMedia, 0, len(content.ImageItems))
 	for _, image := range content.ImageItems {
-		media = append(media, ContentModerationMedia{SourceIndex: image.SourceIndex, Source: image.Source, OriginalRef: image.Reference, SnapshotStatus: "pending"})
+		media = append(media, contract.ContentModerationMedia{SourceIndex: image.SourceIndex, Source: image.Source, OriginalRef: image.Reference, SnapshotStatus: "pending"})
 	}
 	return &ContentModerationCyberWarning{
 		RequestID:      strings.TrimSpace(input.RequestID),

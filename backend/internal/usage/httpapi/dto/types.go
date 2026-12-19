@@ -5,7 +5,8 @@ import (
 
 	keydto "github.com/TokenFlux/TokenRouter/internal/apikey/httpapi/dto"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
-	billinghttp "github.com/TokenFlux/TokenRouter/internal/billing/httpapi"
+	billingdto "github.com/TokenFlux/TokenRouter/internal/billing/httpapi/dto"
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	identitydto "github.com/TokenFlux/TokenRouter/internal/identity/httpapi/dto"
 	routingdto "github.com/TokenFlux/TokenRouter/internal/routing/httpapi/dto"
 	"github.com/TokenFlux/TokenRouter/internal/usage"
@@ -31,7 +32,7 @@ type (
 	Group = routingdto.Group
 	// UserSubscription names the billing grant response used in nested usage
 	// details.
-	UserSubscription = billinghttp.UserSubscription
+	UserSubscription = billingdto.UserSubscription
 )
 
 // UsageLog carries regular-user request details and charged usage values for
@@ -151,7 +152,7 @@ type AdminUsageLog struct {
 	// declarations leave these pointers nil and their JSON fields omitted.
 	UpstreamResponseModel *string                    `json:"upstream_response_model,omitempty"` // optional upstream response model
 	UpstreamModelMismatch *bool                      `json:"upstream_model_mismatch,omitempty"` // optional response model difference flag
-	CacheWriteAnomaly     *billing.CacheWriteAnomaly `json:"cache_write_anomaly,omitempty"`     // optional cache-write discrepancy diagnostics
+	CacheWriteAnomaly     *pricing.CacheWriteAnomaly `json:"cache_write_anomaly,omitempty"`     // optional cache-write discrepancy diagnostics
 	ProtocolConversion    *usage.ProtocolConversion  `json:"protocol_conversion,omitempty"`     // optional protocol conversion diagnostics
 	PricingConfigID       *int64                     `json:"pricing_config_id,omitempty"`       // optional selected pricing configuration
 	ModelMappingChain     *string                    `json:"model_mapping_chain,omitempty"`     // optional recorded model mapping chain

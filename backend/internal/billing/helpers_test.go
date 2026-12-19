@@ -86,7 +86,7 @@ type mediaPriceCards struct {
 	// card is returned directly by every effective-price lookup,
 	// including nil when unconfigured. The fixture ignores model and
 	// group identity, so callers retain it as shared test input.
-	card *ModelPricingEntry
+	card *pricing.ModelPricingEntry
 }
 
 // GetModelPricing returns the fixture pointer stored under the exact
@@ -240,6 +240,6 @@ func (s *balanceLoadUserRepoStub) GetByID(ctx context.Context, id int64) (*UserS
 // for every context, group, and model input. Nil card produces nil,
 // and the fixture applies no pattern matching or validation; pricing
 // resolution tests determine the card contents they need.
-func (s mediaPriceCards) GetEffectiveConfigModelPricing(context.Context, int64, string) *ModelPricingEntry {
+func (s mediaPriceCards) GetEffectiveConfigModelPricing(context.Context, int64, string) *pricing.ModelPricingEntry {
 	return s.card
 }

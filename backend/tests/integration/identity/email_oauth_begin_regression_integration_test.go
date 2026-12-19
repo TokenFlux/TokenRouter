@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	dbent "github.com/TokenFlux/TokenRouter/ent"
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	identityhttp "github.com/TokenFlux/TokenRouter/internal/identity/httpapi"
@@ -90,7 +91,7 @@ func (d *failNextTransaction) Tx(ctx context.Context) (dialect.Tx, error) {
 // text for every other key. It reports no error, supplying the registration
 // policy used by this compensation scenario.
 func (oauthSettings) GetValue(_ context.Context, key string) (string, error) {
-	if key == identity.SettingKeyRegistrationEnabled {
+	if key == settingscore.SettingKeyRegistrationEnabled {
 		return "true", nil
 	}
 	return "", nil
@@ -162,7 +163,7 @@ func TestEmailOAuthBeginFailureCompensatesUser(t *testing.T) {
 	require.Equal(t, int64(1), driver.failures.Load(), "必须执行到注册已提交后的第二段 Begin")
 	require.Equal(t, http.StatusInternalServerError, recorder.Code, recorder.Body.String())
 	_, err = users.GetByEmail(ctx, email)
-	require.ErrorIs(t, err, identity.ErrUserNotFound, "绑定事务无法开始时必须补偿已创建用户")
+	require.ErrorIs(t, err, billing.ErrUserNotFound, "绑定事务无法开始时必须补偿已创建用户")
 	stored, err := client.PendingAuthSession.Get(ctx, session.ID)
 	require.NoError(t, err)
 	require.Nil(t, stored.ConsumedAt)

@@ -13,6 +13,7 @@ import (
 	identityhttp "github.com/TokenFlux/TokenRouter/internal/identity/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
+	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 )
 
 // middleware.go captures management request outcomes and restores inspected
@@ -35,8 +36,6 @@ const (
 	auditCtxKeyActorID    = "audit_actor_id"    // handler-identified actor user
 	auditCtxKeyActorEmail = "audit_actor_email" // handler-identified actor email
 	auditCtxKeySkip       = "audit_skip"        // suppress middleware recording
-	// ContextKeyAuthEmail holds the email supplied by authentication middleware.
-	ContextKeyAuthEmail = "auth_email"
 )
 
 var (
@@ -239,7 +238,7 @@ func NewAuditLogMiddleware(auditService *audit.AuditLogService, redactor *audit.
 		if role, ok := authctx.GetUserRoleFromContext(c); ok {
 			entry.ActorRole = role
 		}
-		entry.ActorEmail = c.GetString(ContextKeyAuthEmail)
+		entry.ActorEmail = c.GetString(authctx.ContextKeyAuthEmail)
 		entry.AuthMethod = c.GetString("auth_method")
 		if entry.AuthMethod == "" && entry.ActorUserID != nil {
 			// An authenticated user without an explicit method is recorded as a JWT
@@ -308,9 +307,9 @@ func MaskedRequestCredential(c *gin.Context) string {
 	}
 	parts := strings.SplitN(authHeader, " ", 2)
 	if len(parts) == 2 {
-		return parts[0] + " " + audit.MaskAuditCredential(strings.TrimSpace(parts[1]))
+		return parts[0] + " " + logredact.MaskCredential(strings.TrimSpace(parts[1]))
 	}
-	return audit.MaskAuditCredential(authHeader)
+	return logredact.MaskCredential(authHeader)
 }
 
 // deriveAuditAction converts an HTTP method and route template into an audit

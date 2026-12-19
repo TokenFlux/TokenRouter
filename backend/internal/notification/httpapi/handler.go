@@ -8,6 +8,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/TokenFlux/TokenRouter/internal/notification"
+	"github.com/TokenFlux/TokenRouter/internal/notification/contract"
 	"github.com/TokenFlux/TokenRouter/internal/notification/httpapi/dto"
 	"github.com/TokenFlux/TokenRouter/internal/server/adminapi"
 	response "github.com/TokenFlux/TokenRouter/internal/server/httpx"
@@ -82,7 +83,7 @@ type (
 // ResolveSMTPUseTLS returns an explicit TLS preference or the saved configuration's value.
 // A nil requested pointer represents omission; it uses savedConfig when available
 // and false otherwise. An explicit false remains authoritative even over stored true.
-func ResolveSMTPUseTLS(requested *bool, savedConfig *notification.SMTPConfig) bool {
+func ResolveSMTPUseTLS(requested *bool, savedConfig *contract.SMTPConfig) bool {
 	if requested != nil {
 		return *requested
 	}
@@ -111,7 +112,7 @@ func (h *Handler) TestSMTPConnection(c *gin.Context) {
 
 	// Saved configuration is an optional input to this administrator test.
 	// A failed read leaves submitted values available and lets the transport report the resulting configuration outcome.
-	var savedConfig *notification.SMTPConfig
+	var savedConfig *contract.SMTPConfig
 	if cfg, err := h.emailService.GetSMTPConfig(c.Request.Context()); err == nil && cfg != nil {
 		savedConfig = cfg
 	}
@@ -140,7 +141,7 @@ func (h *Handler) TestSMTPConnection(c *gin.Context) {
 		return
 	}
 
-	config := &notification.SMTPConfig{
+	config := &contract.SMTPConfig{
 		Host:     req.SMTPHost,
 		Port:     req.SMTPPort,
 		Username: req.SMTPUsername,
@@ -181,7 +182,7 @@ func (h *Handler) SendTestEmail(c *gin.Context) {
 
 	// Saved configuration is an optional input to this administrator test.
 	// A failed read leaves submitted values available and lets the transport report the resulting configuration outcome.
-	var savedConfig *notification.SMTPConfig
+	var savedConfig *contract.SMTPConfig
 	if cfg, err := h.emailService.GetSMTPConfig(c.Request.Context()); err == nil && cfg != nil {
 		savedConfig = cfg
 	}
@@ -216,7 +217,7 @@ func (h *Handler) SendTestEmail(c *gin.Context) {
 		return
 	}
 
-	config := &notification.SMTPConfig{
+	config := &contract.SMTPConfig{
 		Host:     req.SMTPHost,
 		Port:     req.SMTPPort,
 		Username: req.SMTPUsername,

@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
+	"github.com/TokenFlux/TokenRouter/internal/moderation/contract"
 )
 
 // TestSplitContentModerationTextKeepsOverlapAndTail supplies text longer than
@@ -135,7 +136,7 @@ func TestContentModerationCallRoutesThroughProxy(t *testing.T) {
 		t.Fatalf("parse proxy port: %v", err)
 	}
 
-	proxyRepo := &contentModerationTestProxyRepo{proxies: map[int64]*Proxy{
+	proxyRepo := &contentModerationTestProxyRepo{proxies: map[int64]*egress.Proxy{
 		7: {ID: 7, Name: "audit-proxy", Protocol: "http", Host: host, Port: port, Status: StatusActive},
 	}}
 	svc := newTestModeration(nil, nil, nil, nil, nil, nil, nil)
@@ -196,7 +197,7 @@ func TestContentModerationProxyResolveFailureDoesNotFallBackToDirect(t *testing.
 // five times inside the ordinary cache lifetime. It checks a single fixture
 // repository lookup, without dialing that proxy endpoint.
 func TestContentModerationProxyURLResolutionCached(t *testing.T) {
-	proxyRepo := &contentModerationTestProxyRepo{proxies: map[int64]*Proxy{
+	proxyRepo := &contentModerationTestProxyRepo{proxies: map[int64]*egress.Proxy{
 		3: {ID: 3, Name: "p", Protocol: "http", Host: "127.0.0.1", Port: 8080, Status: StatusActive},
 	}}
 	svc := newTestModeration(nil, nil, nil, nil, nil, nil, nil)
@@ -246,7 +247,7 @@ func TestContentModerationTestAPIKeysProxySemantics(t *testing.T) {
 	settingRepo := &contentModerationTestSettingRepo{values: map[string]string{
 		SettingKeyContentModerationConfig: string(rawCfg),
 	}}
-	proxyRepo := &contentModerationTestProxyRepo{proxies: map[int64]*Proxy{
+	proxyRepo := &contentModerationTestProxyRepo{proxies: map[int64]*egress.Proxy{
 		7: {ID: 7, Name: "audit-proxy", Protocol: "http", Host: host, Port: port, Status: StatusActive},
 	}}
 	svc := newTestModeration(settingRepo, nil, nil, nil, nil, nil, nil)
@@ -538,7 +539,7 @@ func TestContentModerationTestAPIKeysDoesNotPolluteKeyHealth(t *testing.T) {
 func TestContentModerationURLPolicyAndInvalidProxy(t *testing.T) {
 	ctx := context.Background()
 	past := time.Now().Add(-time.Hour)
-	proxyRepo := &contentModerationTestProxyRepo{proxies: map[int64]*Proxy{
+	proxyRepo := &contentModerationTestProxyRepo{proxies: map[int64]*egress.Proxy{
 		1: {ID: 1, Name: "disabled", Protocol: "http", Host: "127.0.0.1", Port: 8080, Status: StatusDisabled},
 		2: {ID: 2, Name: "expired", Protocol: "http", Host: "127.0.0.1", Port: 8080, Status: StatusActive, ExpiresAt: &past},
 	}}
@@ -570,13 +571,13 @@ func TestContentModerationURLPolicyAndInvalidProxy(t *testing.T) {
 	// snapshotMedia fails closed when cfg.ProxyID resolves to an inactive proxy.
 	cfg := defaultContentModerationConfig()
 	cfg.ProxyID = moderationProxyIDPtr(1)
-	snapped := svc.snapshotMedia(ctx, cfg, []ContentModerationMedia{{OriginalRef: "https://example.com/a.png"}})
+	snapped := svc.snapshotMedia(ctx, cfg, []contract.ContentModerationMedia{{OriginalRef: "https://example.com/a.png"}})
 	require.Len(t, snapped, 1)
 	require.Equal(t, "error", snapped[0].SnapshotStatus)
 	require.Contains(t, snapped[0].SnapshotError, "unavailable")
 
 	// Runtime without SnapshotMediaWithProxy fails closed when ProxyID is set.
 	svc.runtime.SnapshotMediaWithProxy = nil
-	snapped = svc.snapshotMedia(ctx, cfg, []ContentModerationMedia{{OriginalRef: "https://example.com/a.png"}})
+	snapped = svc.snapshotMedia(ctx, cfg, []contract.ContentModerationMedia{{OriginalRef: "https://example.com/a.png"}})
 	require.Equal(t, "error", snapped[0].SnapshotStatus)
 }

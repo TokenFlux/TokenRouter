@@ -2,6 +2,8 @@ package apikey
 
 import (
 	"context"
+
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 )
 
 // reauthenticate.go reloads authorization for a connection while checking that
@@ -32,7 +34,7 @@ import (
 // group is resolved again before the new view is returned.
 func (s *APIKeyService) Reauthenticate(ctx context.Context, previous *APIKey, input AuthenticationInput) (*APIKey, error) {
 	if s == nil || previous == nil || previous.User == nil || previous.Key == "" || len(previous.Key) > MaxAPIKeyCredentialBytes {
-		return nil, ErrAPIKeyNotFound
+		return nil, billing.ErrAPIKeyNotFound
 	}
 	if !s.operations.enter() {
 		return nil, ErrAuthenticationStopped
@@ -44,7 +46,7 @@ func (s *APIKeyService) Reauthenticate(ctx context.Context, previous *APIKey, in
 		return nil, err
 	}
 	if key == nil || key.ID != previous.ID || key.UserID != previous.UserID || !sameKeyID(key.TeamID, previous.TeamID) {
-		return nil, ErrAPIKeyNotFound
+		return nil, billing.ErrAPIKeyNotFound
 	}
 	key = CopyAPIKey(key)
 	key.Key = previous.Key
@@ -55,7 +57,7 @@ func (s *APIKeyService) Reauthenticate(ctx context.Context, previous *APIKey, in
 	// The connection retains billing identity for admitted turns. Reject a
 	// changed payer or source before another turn can acquire spending resources.
 	if key.User.ID != previous.User.ID || APIKeyEffectiveBillingMode(key) != APIKeyEffectiveBillingMode(previous) || !sameKeyID(key.PreferredSubscriptionID, previous.PreferredSubscriptionID) {
-		return nil, ErrAPIKeyNotFound
+		return nil, billing.ErrAPIKeyNotFound
 	}
 	if err := s.CheckAPIKeyQuotaAndExpiry(key); err != nil {
 		return nil, err
@@ -64,7 +66,7 @@ func (s *APIKeyService) Reauthenticate(ctx context.Context, previous *APIKey, in
 		return nil, ErrAPIKeyExpired
 	}
 	if key.Status == StatusAPIKeyQuotaExhausted {
-		return nil, ErrAPIKeyQuotaExhausted
+		return nil, billing.ErrAPIKeyQuotaExhausted
 	}
 	// The selected group remains the connection target, while current scope
 	// and payer checks prevent a stored binding change from granting a later turn.

@@ -9,6 +9,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/identity"
+	"github.com/TokenFlux/TokenRouter/internal/team"
 )
 
 // rotationRepository stores a replaceable credential and exposes a post-write
@@ -37,7 +39,7 @@ type rotationCache struct {
 // with its stored record.
 func (r *rotationRepository) GetByID(context.Context, int64) (*APIKey, error) {
 	if r.key == nil {
-		return nil, ErrAPIKeyNotFound
+		return nil, billing.ErrAPIKeyNotFound
 	}
 	key := *r.key
 	return &key, nil
@@ -49,7 +51,7 @@ func (r *rotationRepository) GetByID(context.Context, int64) (*APIKey, error) {
 // fixture.
 func (r *rotationRepository) GetByKeyForAuth(_ context.Context, credential string) (*APIKey, error) {
 	if r.key == nil || r.key.Key != credential {
-		return nil, ErrAPIKeyNotFound
+		return nil, billing.ErrAPIKeyNotFound
 	}
 	key := *r.key
 	return &key, nil
@@ -131,7 +133,7 @@ func TestRotateCredentialPreservesKeyAndInvalidatesCredentials(t *testing.T) {
 		CompositeGroups: []APIKeyCompositeGroup{{GroupID: 9, Prefix: "GPT", NormalizedPrefix: "gpt"}},
 		ModelMapping:    map[string]string{"model-a": "model-b"},
 		IPWhitelist:     []string{"127.0.0.1"}, BillingMode: billing.APIKeyBillingModeBalance,
-		User: &User{ID: 3},
+		User: &identity.User{ID: 3},
 	}
 	original := *key
 	repo := &rotationRepository{key: key}
@@ -168,7 +170,7 @@ func TestRotateCredentialPreservesKeyAndInvalidatesCredentials(t *testing.T) {
 	require.Equal(t, expectedInvalidations, cache.deleted)
 	require.Equal(t, expectedInvalidations, cache.published)
 	_, err = svc.GetByKey(context.Background(), original.Key)
-	require.ErrorIs(t, err, ErrAPIKeyNotFound)
+	require.ErrorIs(t, err, billing.ErrAPIKeyNotFound)
 	got, err := svc.GetByKey(context.Background(), updated.Key)
 	require.NoError(t, err)
 	require.Equal(t, original.ID, got.ID)
@@ -189,10 +191,10 @@ func TestRotateCredentialRejectsUnauthorizedAndFailedWrites(t *testing.T) {
 		want      error   // expected returned error identity
 		wantCalls int     // expected replacement attempt count
 	}{
-		{name: "missing", want: ErrAPIKeyNotFound},
-		{name: "other_owner", key: &APIKey{UserID: 8}, want: ErrAPIKeyNotFound},
-		{name: "managed", key: &APIKey{UserID: 3, ManagedBy: &managedBy}, want: ErrAPIKeyNotFound},
-		{name: "team_disabled", key: &APIKey{UserID: 3, TeamID: &teamID, Status: StatusAPIKeyActive}, want: ErrTeamFeatureDisabled},
+		{name: "missing", want: billing.ErrAPIKeyNotFound},
+		{name: "other_owner", key: &APIKey{UserID: 8}, want: billing.ErrAPIKeyNotFound},
+		{name: "managed", key: &APIKey{UserID: 3, ManagedBy: &managedBy}, want: billing.ErrAPIKeyNotFound},
+		{name: "team_disabled", key: &APIKey{UserID: 3, TeamID: &teamID, Status: StatusAPIKeyActive}, want: team.ErrTeamFeatureDisabled},
 		{name: "write_failure", key: &APIKey{UserID: 3, Key: "old"}, writeErr: writeErr, want: writeErr, wantCalls: 1},
 		{name: "concurrent_rotation", key: &APIKey{UserID: 3, Key: "old"}, writeErr: ErrAPIKeyRotationConflict, want: ErrAPIKeyRotationConflict, wantCalls: 1},
 	} {

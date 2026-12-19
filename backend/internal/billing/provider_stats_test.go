@@ -35,9 +35,9 @@ func TestModelFileStatsCost_DistinguishesFreeCatalogFromUnpriced(t *testing.T) {
 		},
 	}, CalculatorOptions{})
 
-	require.Nil(t, freeCalc.modelFileStatsCostAtWithCatalogTime("free-model", UsageTokens{}, "", "", "", time.Time{}, true))
+	require.Nil(t, freeCalc.modelFileStatsCostAtWithCatalogTime("free-model", pricing.UsageTokens{}, "", "", "", time.Time{}, true))
 
-	gotFree := freeCalc.modelFileStatsCostAtWithCatalogTime("free-model", UsageTokens{InputTokens: 100}, "", "", "", time.Time{}, true)
+	gotFree := freeCalc.modelFileStatsCostAtWithCatalogTime("free-model", pricing.UsageTokens{InputTokens: 100}, "", "", "", time.Time{}, true)
 	require.NotNil(t, gotFree)
 	require.Zero(t, *gotFree)
 
@@ -46,5 +46,5 @@ func TestModelFileStatsCost_DistinguishesFreeCatalogFromUnpriced(t *testing.T) {
 			Source: string(pricing.PricingSourceUnpriced),
 		},
 	}, CalculatorOptions{})
-	require.Nil(t, unpricedCalc.modelFileStatsCostAtWithCatalogTime("unpriced-model", UsageTokens{InputTokens: 100}, "", "", "", time.Time{}, true))
+	require.Nil(t, unpricedCalc.modelFileStatsCostAtWithCatalogTime("unpriced-model", pricing.UsageTokens{InputTokens: 100}, "", "", "", time.Time{}, true))
 }

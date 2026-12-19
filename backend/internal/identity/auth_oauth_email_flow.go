@@ -9,7 +9,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
+	"github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
 // auth_oauth_email_flow.go creates and finalizes mailbox accounts for pending
@@ -66,7 +68,7 @@ func (s *AuthService) SendPendingOAuthVerifyCode(ctx context.Context, email stri
 		return nil, err
 	}
 
-	siteName := "TokenRouter"
+	siteName := settings.DefaultSiteName
 	if s.Settings != nil {
 		siteName = s.Settings.GetSiteName(ctx)
 	}
@@ -84,7 +86,7 @@ func (s *AuthService) SendPendingOAuthVerifyCode(ctx context.Context, email stri
 // disabled policy returns nil; active policy trims the code and maps lookup
 // or unusable-state failure to invitation rejection without claiming the code
 // yet.
-func (s *AuthService) AuthValidateOAuthRegistrationInvitation(ctx context.Context, invitationCode string) (*RedeemCode, error) {
+func (s *AuthService) AuthValidateOAuthRegistrationInvitation(ctx context.Context, invitationCode string) (*billing.RedeemCode, error) {
 	if s == nil || s.Settings == nil || !s.Settings.IsInvitationCodeEnabled(ctx) {
 		return nil, nil
 	}
@@ -104,7 +106,7 @@ func (s *AuthService) AuthValidateOAuthRegistrationInvitation(ctx context.Contex
 	if err != nil {
 		return nil, ErrInvitationCodeInvalid
 	}
-	if redeemCode.Type != RedeemTypeInvitation || !redeemCode.CanUse() {
+	if redeemCode.Type != billing.RedeemTypeInvitation || !redeemCode.CanUse() {
 		return nil, ErrInvitationCodeInvalid
 	}
 	return redeemCode, nil
@@ -435,7 +437,7 @@ func (s *AuthService) ValidatePasswordCredentials(ctx context.Context, email, pa
 
 	user, err := s.Users.GetByEmail(ctx, strings.TrimSpace(strings.ToLower(email)))
 	if err != nil {
-		if errors.Is(err, ErrUserNotFound) {
+		if errors.Is(err, billing.ErrUserNotFound) {
 			return nil, ErrInvalidCredentials
 		}
 		return nil, ErrServiceUnavailable

@@ -16,6 +16,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/pagination"
 )
@@ -457,12 +458,12 @@ func (m *mockUserRepo) DeductBalance(ctx context.Context, id int64, amount float
 
 // AdjustBalance panics when signed funding adjustment reaches this profile
 // fixture.
-func (m *mockUserRepo) AdjustBalance(ctx context.Context, id int64, delta float64) (identity.BalanceChange, error) {
+func (m *mockUserRepo) AdjustBalance(ctx context.Context, id int64, delta float64) (billing.BalanceChange, error) {
 	panic("unexpected AdjustBalance call")
 }
 
 // SetBalance panics when balance replacement reaches this profile fixture.
-func (m *mockUserRepo) SetBalance(ctx context.Context, id int64, value float64) (identity.BalanceChange, error) {
+func (m *mockUserRepo) SetBalance(ctx context.Context, id int64, value float64) (billing.BalanceChange, error) {
 	panic("unexpected SetBalance call")
 }
 

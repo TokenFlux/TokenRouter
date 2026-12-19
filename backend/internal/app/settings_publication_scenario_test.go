@@ -9,7 +9,6 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/bstats"
 	"github.com/TokenFlux/TokenRouter/internal/config"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
 	"github.com/TokenFlux/TokenRouter/internal/payment"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 	"github.com/TokenFlux/TokenRouter/internal/settings"
@@ -45,7 +44,7 @@ type delayedBackendReadFixture struct {
 // after the update. Other keys delegate to the embedded repository, letting
 // normal settings access retain that fixture's values and missing-key behavior.
 func (r *delayedBackendReadFixture) GetValue(ctx context.Context, key string) (string, error) {
-	if key == admission.BackendModeKey {
+	if key == settings.SettingKeyBackendModeEnabled {
 		// Announce the old load before blocking so the test can publish true
 		// through batch settings first, then release false to exercise stale-read rejection deterministically.
 		close(r.entered)
@@ -85,7 +84,7 @@ func TestSettingUpdateLateBackendModeLoad(t *testing.T) {
 	close(repo.release)
 	<-done
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-	require.Equal(t, "true", repo.values[admission.BackendModeKey])
+	require.Equal(t, "true", repo.values[settings.SettingKeyBackendModeEnabled])
 	require.Equal(t, "Points", costSettings.Get(t.Context()).BalanceUnitName)
 	require.True(t, backend.Enabled(context.Background()), "旧回源覆盖管理员刚开启的 backend mode")
 }

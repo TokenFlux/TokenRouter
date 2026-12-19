@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 )
 
 // TestMaskAuditCredential covers empty, short, and long credential inputs at the
@@ -23,7 +25,7 @@ func TestMaskAuditCredential(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := MaskAuditCredential(tc.in)
+			got := logredact.MaskCredential(tc.in)
 			if got != tc.want {
 				t.Fatalf("MaskAuditCredential(%q) = %q, want %q", tc.in, got, tc.want)
 			}

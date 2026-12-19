@@ -42,11 +42,11 @@ type systemDeepSeekCatalog struct {
 // GetModelPricing returns nil only for missing and an explicit zero-price card
 // for free. Every other fixture name receives the same nonzero input and output
 // rates so tests can distinguish model policy from arithmetic.
-func (systemPriceCatalog) GetModelPricing(model string) *billing.CatalogModelPricing {
+func (systemPriceCatalog) GetModelPricing(model string) *pricing.CatalogModelPricing {
 	if model == "missing" {
 		return nil
 	}
-	price := &billing.CatalogModelPricing{Source: "fixture", InputPricePresent: true}
+	price := &pricing.CatalogModelPricing{Source: "fixture", InputPricePresent: true}
 	if model != "free" {
 		price.InputCostPerToken = 0.01
 		price.OutputCostPerToken = 0.02
@@ -172,12 +172,12 @@ func TestSystemRecorderOperationCostWithoutTokens(t *testing.T) {
 // GetEffectiveConfigModelPricing returns an independent token card for mapped.
 // Other model identities remain unpriced, allowing the recorder test to verify
 // fallback from the actual and requested names without borrowing catalog amounts.
-func (systemMappedPrices) GetEffectiveConfigModelPricing(_ context.Context, _ int64, model string) *billing.ModelPricingEntry {
+func (systemMappedPrices) GetEffectiveConfigModelPricing(_ context.Context, _ int64, model string) *pricing.ModelPricingEntry {
 	if model != "mapped" {
 		return nil
 	}
 	input, output := 0.01, 0.02
-	return &billing.ModelPricingEntry{Models: []string{"mapped"}, InputPrice: &input, OutputPrice: &output}
+	return &pricing.ModelPricingEntry{Models: []string{"mapped"}, InputPrice: &input, OutputPrice: &output}
 }
 
 // TestSystemImageDimensions verifies that probe costs cannot persist pixels as

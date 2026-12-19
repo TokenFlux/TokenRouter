@@ -7,8 +7,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/moderationflow"
+	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 )
 
@@ -89,7 +89,7 @@ func TestCyberMetaUsesResolvedActorIdentity(t *testing.T) {
 	c, _ := prefaceContext("body")
 	key := prefaceKey()
 	key.UserID = 10
-	key.ActorUser = &apikey.User{ID: 77, Email: "actor@example.com"}
+	key.ActorUser = &identity.User{ID: 77, Email: "actor@example.com"}
 	meta := h.Meta(c, key, nil, "gpt-5", "openai", false, "blk")
 	require.Equal(t, int64(77), meta.UserID)
 }

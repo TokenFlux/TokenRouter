@@ -15,7 +15,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 
-	"github.com/TokenFlux/TokenRouter/internal/apikey"
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/pagination"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
@@ -583,7 +583,7 @@ func TestCreateExportTaskParsesLocalTimestampWithTimezoneAndEnforcesActiveQuota(
 	missingKeyReq.Header.Set("X-Test-User", "42")
 	missingKeyRec := httptest.NewRecorder()
 	router.ServeHTTP(missingKeyRec, missingKeyReq)
-	require.ErrorIs(t, apikey.ErrAPIKeyNotFound, apikey.ErrAPIKeyNotFound)
+	require.ErrorIs(t, billing.ErrAPIKeyNotFound, billing.ErrAPIKeyNotFound)
 	require.Equal(t, http.StatusNotFound, missingKeyRec.Code)
 
 	// Valid local timestamp in America/New_York during EDT (UTC-4) converts 00:00:00 -> 04:00:00Z.

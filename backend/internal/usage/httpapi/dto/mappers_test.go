@@ -7,7 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/usage"
 )
 
@@ -497,7 +497,7 @@ func TestUsageLogFromService_NormalizesCacheWriteBucketsAndScopesAnomalyToAdmin(
 			CacheCreationTokens:   311,
 			CacheCreation5mTokens: 311,
 			CacheCreation1hTokens: 0,
-			CacheWriteAnomaly: &billing.CacheWriteAnomaly{
+			CacheWriteAnomaly: &pricing.CacheWriteAnomaly{
 				Kind:          "partial_breakdown",
 				ReportedTotal: 311,
 				Reported5m:    211,

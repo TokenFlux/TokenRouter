@@ -1,6 +1,9 @@
 package config
 
-import "github.com/TokenFlux/TokenRouter/internal/protocol"
+import (
+	"github.com/TokenFlux/TokenRouter/internal/identity/authconfig"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
+)
 
 // defaults.go initializes startup defaults on a fresh Config value
 // before YAML node decoding. Constructing typed defaults in one place populates
@@ -147,10 +150,10 @@ func defaultConfig() Config {
 	cfg.Auth.OAuth.WeChat.OpenEnabled = false
 	cfg.Auth.OAuth.WeChat.MPEnabled = false
 	cfg.Auth.OAuth.WeChat.MobileEnabled = false
-	cfg.Auth.OAuth.WeChat.Mode = defaultWeChatConnectMode
-	cfg.Auth.OAuth.WeChat.Scopes = defaultWeChatConnectScopes
+	cfg.Auth.OAuth.WeChat.Mode = authconfig.DefaultWeChatConnectMode
+	cfg.Auth.OAuth.WeChat.Scopes = authconfig.DefaultWeChatConnectScopes
 	cfg.Auth.OAuth.WeChat.RedirectURL = ""
-	cfg.Auth.OAuth.WeChat.FrontendRedirectURL = defaultWeChatConnectFrontendRedirect
+	cfg.Auth.OAuth.WeChat.FrontendRedirectURL = authconfig.DefaultWeChatConnectFrontendRedirect
 
 	// Generic OIDC login.
 	cfg.Auth.OAuth.OIDC.Enabled = false

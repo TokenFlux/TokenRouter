@@ -23,6 +23,7 @@ import (
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/systemone"
+	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol/systemone"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
@@ -119,7 +120,7 @@ func TestSystemOnePoolRetryExecution(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
 	c.Request = httptest.NewRequest(http.MethodPost, gatewayhttp.EndpointSystemOne, nil)
-	key := &apikey.APIKey{ID: 1, User: &apikey.User{ID: 1}}
+	key := &apikey.APIKey{ID: 1, User: &identity.User{ID: 1}}
 	c.Set(string(keyhttp.ContextKeyAPIKey), key)
 	selected := gatewayprovider.NewExecutionProvider(&provider.Record{ID: 1, Platform: provider.PlatformJev, Type: provider.ProviderTypeAPIKey, Credentials: map[string]any{"api_key": "test", "pool_mode": true, "pool_mode_retry_count": 2, "pool_mode_retry_status_codes": []any{503}}})
 	run := &systemOnePoolRun{systemOneRun: &systemOneRun{h: runtime, c: c, key: key, input: gatewayhttp.AuxiliaryHTTPInput{Model: "jev-latest", Body: []byte(`{"model":"jev-latest","state":"available","questions":{"available":{"type":"noul","instructions":"Available?"}}}`)}, selection: &gatewayprovider.SelectionResult{Provider: selected}}}
@@ -157,7 +158,7 @@ func TestSystemOneMultipartRetryMapping(t *testing.T) {
 		c.Request = httptest.NewRequest(http.MethodPost, gatewayhttp.EndpointSystemOne, nil)
 		c.Request.Header.Set("Content-Type", writer.FormDataContentType())
 		c.Request.Header.Set(wire.ImagesHeader, "true")
-		key := &apikey.APIKey{ID: 1, User: &apikey.User{ID: 1}}
+		key := &apikey.APIKey{ID: 1, User: &identity.User{ID: 1}}
 		c.Set(string(keyhttp.ContextKeyAPIKey), key)
 		selected := gatewayprovider.NewExecutionProvider(&provider.Record{ID: 1, Platform: provider.PlatformJev, Type: provider.ProviderTypeAPIKey, Credentials: map[string]any{"api_key": "test", "pool_mode": pool, "pool_mode_retry_count": 1, "pool_mode_retry_status_codes": []any{503}, "model_mapping": map[string]any{"jev-latest": "provider-one"}}})
 		fallback := gatewayprovider.NewExecutionProvider(&provider.Record{ID: 2, Platform: provider.PlatformJev, Type: provider.ProviderTypeAPIKey, Credentials: map[string]any{"api_key": "test", "model_mapping": map[string]any{"jev-latest": "provider-two"}}})

@@ -8,6 +8,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	billingdto "github.com/TokenFlux/TokenRouter/internal/billing/httpapi/dto"
 	idempotencyhttp "github.com/TokenFlux/TokenRouter/internal/idempotency/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
@@ -83,7 +84,7 @@ type UserAdministration interface {
 	// GetUserBalanceHistory returns paged adjustment records, their total, and
 	// the cumulative recharge amount. HTTP callers supply the requested record
 	// type and expose administrator DTO notes with pagination and recharge data.
-	GetUserBalanceHistory(ctx context.Context, userID int64, page, pageSize int, codeType string) ([]identity.RedeemCode, int64, float64, error)
+	GetUserBalanceHistory(ctx context.Context, userID int64, page, pageSize int, codeType string) ([]billing.RedeemCode, int64, float64, error)
 	// BindUserAuthIdentity binds the prepared provider subject and optional
 	// channel to the selected account. HTTP callers transport issuer and metadata
 	// fields, while the service enforces provider and ownership rules.

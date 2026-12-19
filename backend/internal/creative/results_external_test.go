@@ -8,7 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/creative"
 	testassert "github.com/TokenFlux/TokenRouter/internal/testutil/assertion"
 	"github.com/TokenFlux/TokenRouter/internal/usage"
@@ -393,7 +393,7 @@ func TestRecordCreativeUsageLogFallbackIncludesInputImages(t *testing.T) {
 		FrameCount:            9,
 		ActualFrameCount:      4,
 		BalanceRateMultiplier: 2,
-		ImageUsage:            &billing.ImageUsage{Inputs: 2, InputUnit: 0.01, Resolution: "1.5K"},
+		ImageUsage:            &pricing.ImageUsage{Inputs: 2, InputUnit: 0.01, Resolution: "1.5K"},
 	}
 	wantBase := 0.07*4 + 2*0.01
 	require.NoError(t, svc.Results.RecordCreativeUsageLog(context.Background(), run, wantBase*2, 1, nil, time.Now()))

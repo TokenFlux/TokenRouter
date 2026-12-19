@@ -15,6 +15,7 @@ import (
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/querycache"
+	settingscore "github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
 // service.go records request errors and publishes runtime monitoring
@@ -319,7 +320,7 @@ func (s *OpsService) RefreshRuntimeSettings(ctx context.Context) error {
 
 	values, err := s.settingRepo.GetMultiple(ctx, []string{
 		SettingKeyOpsMonitoringEnabled,
-		SettingKeyOpsAdvancedSettings,
+		settingscore.SettingKeyOpsAdvancedSettings,
 	})
 	if err != nil {
 		return err
@@ -330,7 +331,7 @@ func (s *OpsService) RefreshRuntimeSettings(ctx context.Context) error {
 		monitoringEnabled = parseOpsMonitoringEnabled(raw)
 	}
 	advanced := defaultOpsAdvancedSettings()
-	if raw, ok := values[SettingKeyOpsAdvancedSettings]; ok {
+	if raw, ok := values[settingscore.SettingKeyOpsAdvancedSettings]; ok {
 		// Decode over new defaults rather than the previous advanced value. A
 		// malformed record restores defaults for this preference while the separately
 		// loaded monitoring value still applies.

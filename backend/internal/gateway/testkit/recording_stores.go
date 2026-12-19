@@ -206,14 +206,14 @@ func (s *UserStore) DeductBalance(ctx context.Context, id int64, amount float64)
 // adjustment. This fixture implements deduction for completion tests; callers
 // provide another user repository when their scenario needs adjustment
 // behavior.
-func (s *UserStore) AdjustBalance(ctx context.Context, id int64, delta float64) (identity.BalanceChange, error) {
+func (s *UserStore) AdjustBalance(ctx context.Context, id int64, delta float64) (billing.BalanceChange, error) {
 	panic("unexpected AdjustBalance call")
 }
 
 // SetBalance panics when a production path attempts unsupported absolute
 // balance replacement. Tests using this fixture exercise deduction, and supply
 // another repository when their scenario needs the replacement operation.
-func (s *UserStore) SetBalance(ctx context.Context, id int64, value float64) (identity.BalanceChange, error) {
+func (s *UserStore) SetBalance(ctx context.Context, id int64, value float64) (billing.BalanceChange, error) {
 	panic("unexpected SetBalance call")
 }
 

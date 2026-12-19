@@ -375,7 +375,7 @@ func (r *SettlementStore) resolveUsableSubscriptionForGroup(ctx context.Context,
 		// An unlimited row uses a one-dollar sentinel because this lookup chooses a
 		// usable source by positivity; its later reservation computes the required
 		// amount.
-		available := usageBillingSubscriptionAvailable(
+		available := billing.SubscriptionAvailableAmount(
 			1,
 			windowRemaining(row.DailyLimitUSD, row.DailyUsageUSD),
 			windowRemaining(row.WeeklyLimitUSD, row.WeeklyUsageUSD),
@@ -1089,8 +1089,8 @@ func (r *SettlementStore) applyUsageBillingEffects(ctx context.Context, tx *sql.
 	// subscription counters, and uncovered base uses the wallet rate even when
 	// the payer's available balance becomes debt.
 	balanceAmount := remainingAmount
-	if usageBillingUsesBaseAmount(cmd) {
-		balanceAmount = remainingAmount * usageBillingNonNegativeRate(cmd.BalanceRateMultiplier)
+	if billing.UsesBaseAmount(cmd) {
+		balanceAmount = remainingAmount * billing.NonNegativeRate(cmd.BalanceRateMultiplier)
 	}
 	if balanceAmount > 0 {
 		newBalance, deductedAmount, err := deductUsageBillingBalance(ctx, tx, cmd.UserID, balanceAmount)
@@ -1113,13 +1113,13 @@ func (r *SettlementStore) applyUsageBillingEffects(ctx context.Context, tx *sql.
 			return err
 		}
 	}
-	if usageBillingUsesBaseAmount(cmd) && cmd.BaseAmountUSD > 0 {
+	if billing.UsesBaseAmount(cmd) && cmd.BaseAmountUSD > 0 {
 		effectiveRate := billableAmount / cmd.BaseAmountUSD
 		result.EffectiveRateMultiplier = &effectiveRate
 	}
 	if cmd.APIKeyQuotaCost > 0 {
 		quotaCost := cmd.APIKeyQuotaCost
-		if usageBillingUsesBaseAmount(cmd) {
+		if billing.UsesBaseAmount(cmd) {
 			quotaCost = billableAmount
 		}
 		exhausted, err := incrementUsageBillingAPIKeyQuota(ctx, tx, cmd.APIKeyID, quotaCost)
@@ -1131,7 +1131,7 @@ func (r *SettlementStore) applyUsageBillingEffects(ctx context.Context, tx *sql.
 
 	if cmd.APIKeyRateLimitCost > 0 {
 		rateLimitCost := cmd.APIKeyRateLimitCost
-		if usageBillingUsesBaseAmount(cmd) {
+		if billing.UsesBaseAmount(cmd) {
 			rateLimitCost = billableAmount
 		}
 		anchors := billing.APIKeyRateLimitAnchors(r.calendar.Now(), r.calendar)
@@ -1445,20 +1445,6 @@ func allocateUsageBillingSubscriptions(ctx context.Context, tx *sql.Tx, cmd *bil
 	return plan.Remaining, plan.SubscriptionAmount, plan.Allocations, nil
 }
 
-// usageBillingUsesBaseAmount delegates selection of the unmultiplied
-// allocation basis to billing. A positive BaseAmountUSD selects base pricing;
-// nil or nonpositive base input uses legacy billable amounts, independently of
-// the command's supplied rate values.
-func usageBillingUsesBaseAmount(cmd *billing.UsageBillingCommand) bool {
-	return billing.UsesBaseAmount(cmd)
-}
-
-// usageBillingNonNegativeRate delegates signed multiplier normalization to
-// billing.NonNegativeRate. Negative inputs become zero, while other values
-// remain available to the allocation calculation; callers validate nonfinite
-// pricing values before persistent use.
-func usageBillingNonNegativeRate(rate float64) float64 { return billing.NonNegativeRate(rate) }
-
 // normalizeUsageBillingSubscriptionRow returns a row copy with billing's
 // effective window anchors and counters at the supplied time. It delegates
 // lifetime, outer-limit and elapsed-window decisions, retains the row's raw
@@ -1480,14 +1466,6 @@ func normalizeUsageBillingSubscriptionRow(row usageBillingSubscriptionRow, now t
 // exhausted windows.
 func windowRemaining(limit sql.NullFloat64, used float64) *float64 {
 	return billing.RemainingWindowAmount(usageBillingNullableFloat64Ptr(limit), used)
-}
-
-// usageBillingSubscriptionAvailable delegates selection of the minimum
-// supplied remainder to billing. Nil window values mean unlimited, and
-// unlimitedAmount is returned when every window is unlimited; callers choose a
-// suitable positive read sentinel or requested allocation basis.
-func usageBillingSubscriptionAvailable(unlimitedAmount float64, values ...*float64) float64 {
-	return billing.SubscriptionAvailableAmount(unlimitedAmount, values...)
 }
 
 // updateUsageBillingSubscription writes all three optional anchors and usage
@@ -1633,8 +1611,8 @@ func reserveUsageBillingTaskBilling(ctx context.Context, tx *sql.Tx, projection 
 		return nil, billing.ErrPreferredSubscriptionInsufficient
 	}
 	balanceAmount := remainingBase
-	if usageBillingUsesBaseAmount(allocationCommand) {
-		balanceAmount = remainingBase * usageBillingNonNegativeRate(cmd.BalanceRateMultiplier)
+	if billing.UsesBaseAmount(allocationCommand) {
+		balanceAmount = remainingBase * billing.NonNegativeRate(cmd.BalanceRateMultiplier)
 	}
 	// Quantize the wallet portion using billing's unified decimal quantizer
 	// before freezing it, so the saved funding split matches the guarded update.
@@ -1658,7 +1636,7 @@ func reserveUsageBillingTaskBilling(ctx context.Context, tx *sql.Tx, projection 
 			Type:           billing.BillingAllocationTypeBalance,
 			AmountUSD:      balanceAmount,
 			BaseAmountUSD:  remainingBase,
-			RateMultiplier: usageBillingNonNegativeRate(cmd.BalanceRateMultiplier),
+			RateMultiplier: billing.NonNegativeRate(cmd.BalanceRateMultiplier),
 		})
 	}
 	result.HoldAmountUSD = subscriptionAmount + balanceAmount

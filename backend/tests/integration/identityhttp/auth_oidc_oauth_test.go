@@ -26,12 +26,12 @@ import (
 	dbuser "github.com/TokenFlux/TokenRouter/ent/user"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/config"
-	"github.com/TokenFlux/TokenRouter/internal/gateway"
 	identitycore "github.com/TokenFlux/TokenRouter/internal/identity"
 	identityhttp "github.com/TokenFlux/TokenRouter/internal/identity/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	identitypostgres "github.com/TokenFlux/TokenRouter/internal/identity/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/identity/provider"
+	"github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
 // OIDC subjects are scoped by issuer, while verified email and local signup
@@ -125,7 +125,7 @@ func TestOIDCOAuthBindStartRedirectsAndSetsBindCookies(t *testing.T) {
 
 	intentCookie := findCookie(cookies, identityhttp.OidcOAuthIntentCookieName)
 	require.NotNil(t, intentCookie)
-	require.Equal(t, identityhttp.OauthIntentBindCurrentUser, decodeCookieValueForTest(t, intentCookie.Value))
+	require.Equal(t, identitycore.OAuthIntentBindCurrentUser, decodeCookieValueForTest(t, intentCookie.Value))
 
 	bindCookie := findCookie(cookies, identityhttp.OidcOAuthBindUserCookieName)
 	require.NotNil(t, bindCookie)
@@ -219,7 +219,7 @@ func TestOIDCOAuthCallbackAllowsOptionalPKCEAndIDTokenValidation(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/auth/oauth/oidc/callback?code=oidc-code&state=state-123", nil)
 	req.AddCookie(encodedCookie(identityhttp.OidcOAuthStateCookieName, "state-123"))
 	req.AddCookie(encodedCookie(identityhttp.OidcOAuthRedirectCookie, "/dashboard"))
-	req.AddCookie(encodedCookie(identityhttp.OidcOAuthIntentCookieName, identityhttp.OauthIntentLogin))
+	req.AddCookie(encodedCookie(identityhttp.OidcOAuthIntentCookieName, identitycore.OAuthIntentLogin))
 	req.AddCookie(encodedCookie(identityhttp.OauthPendingBrowserCookieName, "browser-123"))
 	c.Request = req
 
@@ -276,7 +276,7 @@ func TestOIDCOAuthCallbackCreatesLoginPendingSessionForExistingIdentityUser(t *t
 	req.AddCookie(encodedCookie(identityhttp.OidcOAuthRedirectCookie, "/dashboard"))
 	req.AddCookie(encodedCookie(identityhttp.OidcOAuthVerifierCookie, "verifier-123"))
 	req.AddCookie(encodedCookie(identityhttp.OidcOAuthNonceCookie, "nonce-oidc-subject-login"))
-	req.AddCookie(encodedCookie(identityhttp.OidcOAuthIntentCookieName, identityhttp.OauthIntentLogin))
+	req.AddCookie(encodedCookie(identityhttp.OidcOAuthIntentCookieName, identitycore.OAuthIntentLogin))
 	req.AddCookie(encodedCookie(identityhttp.OauthPendingBrowserCookieName, "browser-123"))
 	c.Request = req
 
@@ -292,13 +292,13 @@ func TestOIDCOAuthCallbackCreatesLoginPendingSessionForExistingIdentityUser(t *t
 		Where(pendingauthsession.SessionTokenEQ(decodeCookieValueForTest(t, sessionCookie.Value))).
 		Only(ctx)
 	require.NoError(t, err)
-	require.Equal(t, identityhttp.OauthIntentLogin, session.Intent)
+	require.Equal(t, identitycore.OAuthIntentLogin, session.Intent)
 	require.NotNil(t, session.TargetUserID)
 	require.Equal(t, existingUser.ID, *session.TargetUserID)
 	require.Equal(t, cfg.IssuerURL, session.ProviderKey)
 	require.Equal(t, "OIDC Login Display", session.UpstreamIdentityClaims["suggested_display_name"])
 
-	completion, ok := session.LocalFlowState[identityhttp.OauthCompletionResponseKey].(map[string]any)
+	completion, ok := session.LocalFlowState[identitycore.OAuthCompletionResponseKey].(map[string]any)
 	require.True(t, ok)
 	require.Equal(t, "/dashboard", completion["redirect"])
 	_, hasAccessToken := completion["access_token"]
@@ -331,7 +331,7 @@ func TestOIDCOAuthCallbackRejectsDisabledExistingIdentityUser(t *testing.T) {
 		SetUsername("disabled-user").
 		SetPasswordHash("hash").
 		SetRole(identitycore.RoleUser).
-		SetStatus(billing.StatusDisabled).
+		SetStatus(identitycore.StatusDisabled).
 		Save(ctx)
 	require.NoError(t, err)
 	_, err = client.AuthIdentity.Create().
@@ -349,7 +349,7 @@ func TestOIDCOAuthCallbackRejectsDisabledExistingIdentityUser(t *testing.T) {
 	req.AddCookie(encodedCookie(identityhttp.OidcOAuthRedirectCookie, "/dashboard"))
 	req.AddCookie(encodedCookie(identityhttp.OidcOAuthVerifierCookie, "verifier-disabled"))
 	req.AddCookie(encodedCookie(identityhttp.OidcOAuthNonceCookie, "nonce-oidc-disabled-subject"))
-	req.AddCookie(encodedCookie(identityhttp.OidcOAuthIntentCookieName, identityhttp.OauthIntentLogin))
+	req.AddCookie(encodedCookie(identityhttp.OidcOAuthIntentCookieName, identitycore.OAuthIntentLogin))
 	req.AddCookie(encodedCookie(identityhttp.OauthPendingBrowserCookieName, "browser-disabled"))
 	c.Request = req
 
@@ -402,7 +402,7 @@ func TestOIDCOAuthCallbackCreatesBindPendingSessionForCompatEmailUser(t *testing
 	req.AddCookie(encodedCookie(identityhttp.OidcOAuthRedirectCookie, "/dashboard"))
 	req.AddCookie(encodedCookie(identityhttp.OidcOAuthVerifierCookie, "verifier-compat"))
 	req.AddCookie(encodedCookie(identityhttp.OidcOAuthNonceCookie, "nonce-oidc-subject-compat"))
-	req.AddCookie(encodedCookie(identityhttp.OidcOAuthIntentCookieName, identityhttp.OauthIntentLogin))
+	req.AddCookie(encodedCookie(identityhttp.OidcOAuthIntentCookieName, identitycore.OAuthIntentLogin))
 	req.AddCookie(encodedCookie(identityhttp.OauthPendingBrowserCookieName, "browser-compat"))
 	c.Request = req
 
@@ -418,13 +418,13 @@ func TestOIDCOAuthCallbackCreatesBindPendingSessionForCompatEmailUser(t *testing
 		Where(pendingauthsession.SessionTokenEQ(decodeCookieValueForTest(t, sessionCookie.Value))).
 		Only(ctx)
 	require.NoError(t, err)
-	require.Equal(t, identityhttp.OauthIntentLogin, session.Intent)
+	require.Equal(t, identitycore.OAuthIntentLogin, session.Intent)
 	require.NotNil(t, session.TargetUserID)
 	require.Equal(t, existingUser.ID, *session.TargetUserID)
 	require.Equal(t, existingUser.Email, session.ResolvedEmail)
 	require.Equal(t, "legacy@example.com", session.UpstreamIdentityClaims["compat_email"])
 
-	completion, ok := session.LocalFlowState[identityhttp.OauthCompletionResponseKey].(map[string]any)
+	completion, ok := session.LocalFlowState[identitycore.OAuthCompletionResponseKey].(map[string]any)
 	require.True(t, ok)
 	require.Equal(t, "/dashboard", completion["redirect"])
 	require.Equal(t, identitycore.OAuthPendingChoiceStep, completion["step"])
@@ -475,7 +475,7 @@ func TestOIDCOAuthCallbackAllowsCompatEmailBindWhenUpstreamEmailIsUnverified(t *
 	req.AddCookie(encodedCookie(identityhttp.OidcOAuthRedirectCookie, "/settings/connections"))
 	req.AddCookie(encodedCookie(identityhttp.OidcOAuthVerifierCookie, "verifier-unverified-compat"))
 	req.AddCookie(encodedCookie(identityhttp.OidcOAuthNonceCookie, "nonce-oidc-subject-unverified-compat"))
-	req.AddCookie(encodedCookie(identityhttp.OidcOAuthIntentCookieName, identityhttp.OauthIntentLogin))
+	req.AddCookie(encodedCookie(identityhttp.OidcOAuthIntentCookieName, identitycore.OAuthIntentLogin))
 	req.AddCookie(encodedCookie(identityhttp.OauthPendingBrowserCookieName, "browser-unverified-compat"))
 	c.Request = req
 
@@ -518,7 +518,7 @@ func TestOIDCOAuthCallbackCreatesChoicePendingSessionWhenSignupRequiresInvite(t 
 	req.AddCookie(encodedCookie(identityhttp.OidcOAuthRedirectCookie, "/dashboard"))
 	req.AddCookie(encodedCookie(identityhttp.OidcOAuthVerifierCookie, "verifier-456"))
 	req.AddCookie(encodedCookie(identityhttp.OidcOAuthNonceCookie, "nonce-oidc-subject-invite"))
-	req.AddCookie(encodedCookie(identityhttp.OidcOAuthIntentCookieName, identityhttp.OauthIntentLogin))
+	req.AddCookie(encodedCookie(identityhttp.OidcOAuthIntentCookieName, identitycore.OAuthIntentLogin))
 	req.AddCookie(encodedCookie(identityhttp.OauthPendingBrowserCookieName, "browser-456"))
 	c.Request = req
 
@@ -535,10 +535,10 @@ func TestOIDCOAuthCallbackCreatesChoicePendingSessionWhenSignupRequiresInvite(t 
 		Where(pendingauthsession.SessionTokenEQ(decodeCookieValueForTest(t, sessionCookie.Value))).
 		Only(ctx)
 	require.NoError(t, err)
-	require.Equal(t, identityhttp.OauthIntentLogin, session.Intent)
+	require.Equal(t, identitycore.OAuthIntentLogin, session.Intent)
 	require.Nil(t, session.TargetUserID)
 
-	completion, ok := session.LocalFlowState[identityhttp.OauthCompletionResponseKey].(map[string]any)
+	completion, ok := session.LocalFlowState[identitycore.OAuthCompletionResponseKey].(map[string]any)
 	require.True(t, ok)
 	require.Equal(t, identitycore.OAuthPendingChoiceStep, completion["step"])
 	require.Equal(t, "/dashboard", completion["redirect"])
@@ -583,7 +583,7 @@ func TestOIDCOAuthCallbackCreatesBindPendingSessionForCurrentUser(t *testing.T) 
 	req.AddCookie(encodedCookie(identityhttp.OidcOAuthRedirectCookie, "/settings/connections"))
 	req.AddCookie(encodedCookie(identityhttp.OidcOAuthVerifierCookie, "verifier-bind"))
 	req.AddCookie(encodedCookie(identityhttp.OidcOAuthNonceCookie, "nonce-oidc-subject-bind"))
-	req.AddCookie(encodedCookie(identityhttp.OidcOAuthIntentCookieName, identityhttp.OauthIntentBindCurrentUser))
+	req.AddCookie(encodedCookie(identityhttp.OidcOAuthIntentCookieName, identitycore.OAuthIntentBindCurrentUser))
 	req.AddCookie(encodedCookie(identityhttp.OidcOAuthBindUserCookieName, buildEncodedOAuthBindUserCookie(t, currentUser.ID, "test-secret")))
 	req.AddCookie(encodedCookie(identityhttp.OauthPendingBrowserCookieName, "browser-bind"))
 	c.Request = req
@@ -600,13 +600,13 @@ func TestOIDCOAuthCallbackCreatesBindPendingSessionForCurrentUser(t *testing.T) 
 		Where(pendingauthsession.SessionTokenEQ(decodeCookieValueForTest(t, sessionCookie.Value))).
 		Only(ctx)
 	require.NoError(t, err)
-	require.Equal(t, identityhttp.OauthIntentBindCurrentUser, session.Intent)
+	require.Equal(t, identitycore.OAuthIntentBindCurrentUser, session.Intent)
 	require.NotNil(t, session.TargetUserID)
 	require.Equal(t, currentUser.ID, *session.TargetUserID)
 	require.Equal(t, cfg.IssuerURL, session.ProviderKey)
 	require.Equal(t, "OIDC Bind Display", session.UpstreamIdentityClaims["suggested_display_name"])
 
-	completion, ok := session.LocalFlowState[identityhttp.OauthCompletionResponseKey].(map[string]any)
+	completion, ok := session.LocalFlowState[identitycore.OAuthCompletionResponseKey].(map[string]any)
 	require.True(t, ok)
 	require.Equal(t, "/settings/connections", completion["redirect"])
 	require.Empty(t, completion["access_token"])
@@ -728,7 +728,7 @@ func TestCompleteOIDCOAuthRegistrationRejectsAdoptExistingUserSession(t *testing
 			"username": "oidc_user",
 		}).
 		SetLocalFlowState(map[string]any{
-			identityhttp.OauthCompletionResponseKey: map[string]any{
+			identitycore.OAuthCompletionResponseKey: map[string]any{
 				"step": "bind_login_required",
 			},
 		}).
@@ -775,7 +775,7 @@ func TestCompleteOIDCOAuthRegistrationReturnsPendingSessionWhenChoiceStillRequir
 			"issuer":   "https://issuer.example.com",
 		}).
 		SetLocalFlowState(map[string]any{
-			identityhttp.OauthCompletionResponseKey: map[string]any{
+			identitycore.OAuthCompletionResponseKey: map[string]any{
 				"step":                  identitycore.OAuthPendingChoiceStep,
 				"redirect":              "/dashboard",
 				"email":                 "fresh@example.com",
@@ -1042,7 +1042,7 @@ func TestOIDCOAuthCallbackVerifiedEmailFastPathIssuesTokenWithoutPendingSession(
 	req.AddCookie(encodedCookie(identityhttp.OidcOAuthRedirectCookie, "/dashboard"))
 	req.AddCookie(encodedCookie(identityhttp.OidcOAuthVerifierCookie, "verifier-fast-callback"))
 	req.AddCookie(encodedCookie(identityhttp.OidcOAuthNonceCookie, "nonce-oidc-fast-callback-subject"))
-	req.AddCookie(encodedCookie(identityhttp.OidcOAuthIntentCookieName, identityhttp.OauthIntentLogin))
+	req.AddCookie(encodedCookie(identityhttp.OidcOAuthIntentCookieName, identitycore.OAuthIntentLogin))
 	req.AddCookie(encodedCookie(identityhttp.OauthPendingBrowserCookieName, "browser-fast-callback"))
 	c.Request = req
 
@@ -1097,7 +1097,7 @@ func TestOIDCOAuthCallbackVerifiedEmailFastPathBackendModeBlocksBeforeUserCreati
 	defer cleanup()
 
 	handler, client := newOIDCOauthHTTPFixtureAndClientWithSettings(t, false, cfg, map[string]string{
-		gateway.SettingKeyBackendModeEnabled: "true",
+		settings.SettingKeyBackendModeEnabled: "true",
 	})
 	// This later registration closes the client before fixture task-stop
 	// callbacks. Close errors are discarded after the case has inspected its
@@ -1111,7 +1111,7 @@ func TestOIDCOAuthCallbackVerifiedEmailFastPathBackendModeBlocksBeforeUserCreati
 	req.AddCookie(encodedCookie(identityhttp.OidcOAuthRedirectCookie, "/dashboard"))
 	req.AddCookie(encodedCookie(identityhttp.OidcOAuthVerifierCookie, "verifier-backend-mode"))
 	req.AddCookie(encodedCookie(identityhttp.OidcOAuthNonceCookie, "nonce-oidc-fast-backend-mode-subject"))
-	req.AddCookie(encodedCookie(identityhttp.OidcOAuthIntentCookieName, identityhttp.OauthIntentLogin))
+	req.AddCookie(encodedCookie(identityhttp.OidcOAuthIntentCookieName, identitycore.OAuthIntentLogin))
 	req.AddCookie(encodedCookie(identityhttp.OauthPendingBrowserCookieName, "browser-backend-mode"))
 	c.Request = req
 
@@ -1180,7 +1180,7 @@ func TestTryOIDCVerifiedEmailFastPathSkippedWhenInvitationCodeRequired(t *testin
 func TestTryOIDCVerifiedEmailFastPathSkippedWhenForceEmailEnabled(t *testing.T) {
 	handler, client := newOAuthPendingFlowTestHandlerWithDependencies(t, oauthPendingFlowTestHandlerOptions{
 		settingValues: map[string]string{
-			identitycore.SettingKeyForceEmailOnThirdPartySignup: "true",
+			settings.SettingKeyForceEmailOnThirdPartySignup: "true",
 		},
 	})
 	// This later registration closes the client before fixture task-stop
@@ -1309,7 +1309,7 @@ func newOIDCTestProvider(t *testing.T, fixture oidcProviderFixture) (config.OIDC
 
 	kid := "test-kid"
 	jwks := provider.OidcJWKSet{Keys: []provider.OidcJWK{buildRSAJWK(kid, &privateKey.PublicKey)}}
-	tokenResponse := provider.OidcTokenResponse{
+	tokenResponse := identitycore.OIDCTokenResponse{
 		AccessToken: "oidc-access-token",
 		TokenType:   "Bearer",
 		ExpiresIn:   3600,

@@ -19,8 +19,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/audit"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	identityhttp "github.com/TokenFlux/TokenRouter/internal/identity/httpapi"
-	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/identity/provider"
+	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	control "github.com/TokenFlux/TokenRouter/internal/mcp"
 	"github.com/TokenFlux/TokenRouter/internal/server/adminapi"
 )
@@ -214,7 +214,7 @@ func (h *Handler) serveMCP(w http.ResponseWriter, r *http.Request) {
 		Credential: token.Credential,
 		RemoteAddr: r.RemoteAddr,
 		ClientIP:   clientIP,
-		RequestID:  authctx.RequestIDFromContext(r.Context()),
+		RequestID:  telemetry.RequestIDValue(r.Context()),
 		UserAgent:  r.UserAgent(),
 	})
 	// Dedicated credentials remain bounded even when ordinary administrator panel

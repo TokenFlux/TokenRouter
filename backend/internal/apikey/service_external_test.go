@@ -26,10 +26,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/team"
 )
 
-// apiKeyLimitUpperBound reuses the service's exclusive database amount bound
-// so numeric fixtures exercise the same accepted interval as production validation.
-const apiKeyLimitUpperBound = apikey.KeyApiKeyLimitUpperBound
-
 // billingModeSubscriptionRepoStub returns configured shallow subscription views
 // for funding selection tests.
 type billingModeSubscriptionRepoStub struct {
@@ -198,12 +194,12 @@ func TestAPIKeyService_CreateBillingModeValidatesPreferredSubscriptionGroups(t *
 			Name:                    "subscription key",
 			CustomKey:               &customKey,
 			GroupID:                 &allowedGroup.ID,
-			BillingMode:             apikey.APIKeyBillingModeSubscription,
+			BillingMode:             billing.APIKeyBillingModeSubscription,
 			PreferredSubscriptionID: &preferredID,
 		})
 
 		require.NoError(t, err)
-		require.Equal(t, apikey.APIKeyBillingModeSubscription, created.BillingMode)
+		require.Equal(t, billing.APIKeyBillingModeSubscription, created.BillingMode)
 		require.NotNil(t, created.PreferredSubscriptionID)
 		require.Equal(t, preferredID, *created.PreferredSubscriptionID)
 	})
@@ -214,11 +210,11 @@ func TestAPIKeyService_CreateBillingModeValidatesPreferredSubscriptionGroups(t *
 			Name:                    "blocked subscription key",
 			CustomKey:               &customKey,
 			GroupID:                 &blockedGroup.ID,
-			BillingMode:             apikey.APIKeyBillingModeSubscription,
+			BillingMode:             billing.APIKeyBillingModeSubscription,
 			PreferredSubscriptionID: &preferredID,
 		})
 
-		require.ErrorIs(t, err, apikey.ErrPreferredSubscriptionGroup)
+		require.ErrorIs(t, err, billing.ErrPreferredSubscriptionGroup)
 	})
 
 	t.Run("指定订阅拒绝无绑定分组", func(t *testing.T) {
@@ -226,7 +222,7 @@ func TestAPIKeyService_CreateBillingModeValidatesPreferredSubscriptionGroups(t *
 		_, err := svc.Create(context.Background(), userID, apikey.CreateAPIKeyRequest{
 			Name:                    "unbound subscription key",
 			CustomKey:               &customKey,
-			BillingMode:             apikey.APIKeyBillingModeSubscription,
+			BillingMode:             billing.APIKeyBillingModeSubscription,
 			PreferredSubscriptionID: &preferredID,
 		})
 
@@ -262,14 +258,14 @@ func TestAPIKeyService_UpdateBillingModeRejectsRestrictedSubscriptionWithoutGrou
 		nil,
 	)
 	svc.Start()
-	billingMode := apikey.APIKeyBillingModeSubscription
+	billingMode := billing.APIKeyBillingModeSubscription
 
 	_, err := svc.Update(context.Background(), apiKey.ID, userID, apikey.UpdateAPIKeyRequest{
 		BillingMode:             &billingMode,
 		PreferredSubscriptionID: &preferredID,
 	})
 
-	require.ErrorIs(t, err, apikey.ErrPreferredSubscriptionGroup)
+	require.ErrorIs(t, err, billing.ErrPreferredSubscriptionGroup)
 	require.Empty(t, repo.updated)
 }
 
@@ -289,7 +285,7 @@ func TestAPIKeyService_UpdateBillingModeClearsPreferredSubscription(t *testing.T
 		GroupID:                 &groupID,
 		Group:                   &routing.Group{ID: groupID, Status: billing.StatusActive, IsExclusive: true},
 		User:                    &identity.User{ID: userID, Status: billing.StatusActive, Role: identity.RoleUser, AllowedGroups: []int64{groupID}},
-		BillingMode:             apikey.APIKeyBillingModeSubscription,
+		BillingMode:             billing.APIKeyBillingModeSubscription,
 		PreferredSubscriptionID: &preferredID,
 	}}
 	svc := testkit.NewService(
@@ -397,7 +393,7 @@ func TestAPIKeyService_UpdateInactiveTeamKeyBillingModeUsesTeamOwner(t *testing.
 		Membership: &team.TeamMembership{TeamID: teamID, UserID: memberID, Role: team.TeamRoleMember, JoinedAt: createdAt.Add(-time.Minute)},
 		Owner:      &team.TeamMembership{TeamID: teamID, UserID: ownerID, Role: team.TeamRoleOwner},
 	}})
-	billingMode := apikey.APIKeyBillingModeSubscription
+	billingMode := billing.APIKeyBillingModeSubscription
 
 	updated, err := svc.Update(context.Background(), apiKey.ID, memberID, apikey.UpdateAPIKeyRequest{
 		BillingMode:             &billingMode,
@@ -408,7 +404,7 @@ func TestAPIKeyService_UpdateInactiveTeamKeyBillingModeUsesTeamOwner(t *testing.
 	require.Equal(t, []int64{ownerID}, userRepo.requested)
 	require.NotNil(t, updated.User)
 	require.Equal(t, ownerID, updated.User.ID)
-	require.Equal(t, apikey.APIKeyBillingModeSubscription, updated.BillingMode)
+	require.Equal(t, billing.APIKeyBillingModeSubscription, updated.BillingMode)
 	require.Equal(t, preferredID, *updated.PreferredSubscriptionID)
 }
 
@@ -434,17 +430,17 @@ func TestAPIKeyServiceManagedKeyHidden(t *testing.T) {
 	got, err := svc.GetByID(ctx, 42)
 	require.Nil(t, got)
 	require.Error(t, err)
-	require.True(t, errors.Is(err, apikey.ErrAPIKeyNotFound), "managed key GetByID 必须返回 ErrAPIKeyNotFound")
+	require.True(t, errors.Is(err, billing.ErrAPIKeyNotFound), "managed key GetByID 必须返回 ErrAPIKeyNotFound")
 
 	// Updating a managed key must also hide its existence.
 	hackedName := "hacked"
 	updated, err := svc.Update(ctx, 42, 7, apikey.UpdateAPIKeyRequest{Name: &hackedName})
 	require.Nil(t, updated)
-	require.True(t, errors.Is(err, apikey.ErrAPIKeyNotFound), "managed key Update 必须返回 ErrAPIKeyNotFound")
+	require.True(t, errors.Is(err, billing.ErrAPIKeyNotFound), "managed key Update 必须返回 ErrAPIKeyNotFound")
 
 	// Reject deletion before calling DeleteWithAudit.
 	err = svc.Delete(ctx, 42, 7)
-	require.True(t, errors.Is(err, apikey.ErrAPIKeyNotFound), "managed key Delete 必须返回 ErrAPIKeyNotFound")
+	require.True(t, errors.Is(err, billing.ErrAPIKeyNotFound), "managed key Delete 必须返回 ErrAPIKeyNotFound")
 	require.Empty(t, repo.deletedIDs, "managed key 不得进入删除流程")
 }
 
@@ -536,7 +532,7 @@ func TestAPIKeyService_GetByKey_KeepsDisabledGroupWithoutConfiguredFallbackFromR
 					ID:   disabledGroupID,
 					Name: "openai-disabled",
 
-					Status:         billing.StatusDisabled,
+					Status:         routing.StatusDisabled,
 					Hydrated:       true,
 					RateMultiplier: 9,
 				},
@@ -568,7 +564,7 @@ func TestAPIKeyService_GetByKey_KeepsDisabledGroupWithoutConfiguredFallbackFromR
 	require.Equal(t, disabledGroupID, *apiKey.GroupID)
 	require.NotNil(t, apiKey.Group)
 	require.Equal(t, disabledGroupID, apiKey.Group.ID)
-	require.Equal(t, billing.StatusDisabled, apiKey.Group.Status)
+	require.Equal(t, routing.StatusDisabled, apiKey.Group.Status)
 	require.Nil(t, apiKey.User.UserGroupRPMOverride)
 	require.Empty(t, rateRepo.calls)
 }
@@ -601,7 +597,7 @@ func TestAPIKeyService_GetByKey_FallsBackDisabledBoundGroupToConfiguredGroup(t *
 					ID:   disabledGroupID,
 					Name: "openai-disabled",
 
-					Status:                     billing.StatusDisabled,
+					Status:                     routing.StatusDisabled,
 					Hydrated:                   true,
 					UnavailableFallbackGroupID: &configuredFallbackID,
 				},
@@ -673,7 +669,7 @@ func TestAPIKeyService_GetByKey_UsesConfiguredFallbackWithoutPlatformConstraint(
 					ID:   disabledGroupID,
 					Name: "openai-disabled",
 
-					Status:                     billing.StatusDisabled,
+					Status:                     routing.StatusDisabled,
 					Hydrated:                   true,
 					UnavailableFallbackGroupID: &configuredFallbackID,
 				},
@@ -763,7 +759,7 @@ func TestAPIKeyService_GetByKey_KeepsDisabledGroupWithoutConfiguredFallbackFromA
 					ID:   disabledGroupID,
 					Name: "gemini-disabled",
 
-					Status:         billing.StatusDisabled,
+					Status:         routing.StatusDisabled,
 					RateMultiplier: 8,
 				},
 			},
@@ -889,7 +885,7 @@ func TestAPIKeyService_GetByKey_NegativeCache(t *testing.T) {
 	}
 
 	_, err := svc.GetByKey(context.Background(), "missing")
-	require.ErrorIs(t, err, apikey.ErrAPIKeyNotFound)
+	require.ErrorIs(t, err, billing.ErrAPIKeyNotFound)
 }
 
 // TestAPIKeyService_GetByKey_CacheMissStoresL2 misses shared caching before
@@ -948,7 +944,7 @@ func TestAPIKeyService_GetByKeyRejectsInvalidLengthBeforeCaches(t *testing.T) {
 
 	for _, key := range []string{"", strings.Repeat("x", apikey.MaxAPIKeyCredentialBytes+1)} {
 		_, err := svc.GetByKey(context.Background(), key)
-		require.ErrorIs(t, err, apikey.ErrAPIKeyNotFound)
+		require.ErrorIs(t, err, billing.ErrAPIKeyNotFound)
 	}
 	require.Zero(t, cacheCalls.Load())
 }
@@ -962,12 +958,12 @@ func TestAPIKeyService_GetByKeyAllowsMaximumLength(t *testing.T) {
 	repo := &authRepoStub{getByKeyForAuth: func(_ context.Context, got string) (*apikey.APIKey, error) {
 		repoCalls.Add(1)
 		require.Equal(t, key, got)
-		return nil, apikey.ErrAPIKeyNotFound
+		return nil, billing.ErrAPIKeyNotFound
 	}}
 	svc := testkit.NewService(repo, nil, nil, nil, nil, nil, &config.Config{})
 	svc.Start()
 	_, err := svc.GetByKey(context.Background(), key)
-	require.ErrorIs(t, err, apikey.ErrAPIKeyNotFound)
+	require.ErrorIs(t, err, billing.ErrAPIKeyNotFound)
 	require.Equal(t, int32(1), repoCalls.Load())
 }
 
@@ -983,7 +979,7 @@ func TestAPIKeyService_AuthLookupBulkheadRejectsExcessMisses(t *testing.T) {
 		// occupied admission capacity before issuing another credential lookup.
 		close(entered)
 		<-release
-		return nil, apikey.ErrAPIKeyNotFound
+		return nil, billing.ErrAPIKeyNotFound
 	}}
 	svc := testkit.NewService(repo, nil, nil, nil, nil, nil, &config.Config{APIKey: config.APIKeyConfig{LookupConcurrency: 1}})
 	svc.Start()
@@ -1008,7 +1004,7 @@ func TestAPIKeyService_AuthLookupBulkheadRejectsExcessMisses(t *testing.T) {
 	// Release the held repository read after overload metrics are observed
 	// so the first caller can return without changing the rejected admission outcome.
 	close(release)
-	require.ErrorIs(t, <-done, apikey.ErrAPIKeyNotFound)
+	require.ErrorIs(t, <-done, billing.ErrAPIKeyNotFound)
 }
 
 // TestAPIKeyService_GetByKey_SingleflightCollapses starts overlapping reads of
@@ -1071,8 +1067,8 @@ func TestAPIKeyServiceZeroValueLookup(t *testing.T) {
 	var svc apikey.APIKeyService
 	key, err := svc.GetByKey(context.Background(), "sk-zero-value")
 	require.Nil(t, key)
-	require.ErrorIs(t, err, apikey.ErrAPIKeyNotFound)
-	require.Equal(t, "get api key: "+apikey.ErrAPIKeyNotFound.Error(), err.Error())
+	require.ErrorIs(t, err, billing.ErrAPIKeyNotFound)
+	require.Equal(t, "get api key: "+billing.ErrAPIKeyNotFound.Error(), err.Error())
 }
 
 // TestApiKeyService_Delete_OwnerMismatch attempts user deletion of a credential
@@ -1096,12 +1092,12 @@ func TestApiKeyService_Delete_OwnerMismatch(t *testing.T) {
 // user deletion. It checks the error propagates while deletion and both cache
 // cleanup capture lists remain empty.
 func TestApiKeyService_Delete_NotFound(t *testing.T) {
-	repo := &apiKeyRepoStub{getByIDErr: apikey.ErrAPIKeyNotFound}
+	repo := &apiKeyRepoStub{getByIDErr: billing.ErrAPIKeyNotFound}
 	cache := &apiKeyCacheStub{}
 	svc := newAPIKeyTestService(apiKeyTestDependencies{apiKeyRepo: repo, cache: cache})
 
 	err := svc.Delete(context.Background(), 99, 1)
-	require.ErrorIs(t, err, apikey.ErrAPIKeyNotFound)
+	require.ErrorIs(t, err, billing.ErrAPIKeyNotFound)
 	require.Empty(t, repo.deletedIDs)
 	require.Empty(t, cache.invalidated)
 	require.Empty(t, cache.deleteAuthKeys)
@@ -1587,11 +1583,11 @@ func TestValidateAPIKeyLimit(t *testing.T) {
 
 	// Use the nearest representable value below the exclusive decimal bound to
 	// exercise its final valid numeric neighbor.
-	for _, value := range []float64{0, 1, math.Nextafter(apiKeyLimitUpperBound, 0)} {
+	for _, value := range []float64{0, 1, math.Nextafter(apikey.KeyApiKeyLimitUpperBound, 0)} {
 		require.NoError(t, apikey.ValidateAPIKeyLimit("quota", value))
 	}
 
-	for _, value := range []float64{-1, math.NaN(), math.Inf(1), math.Inf(-1), apiKeyLimitUpperBound, 1e100} {
+	for _, value := range []float64{-1, math.NaN(), math.Inf(1), math.Inf(-1), apikey.KeyApiKeyLimitUpperBound, 1e100} {
 		err := apikey.ValidateAPIKeyLimit("rate_limit_7d", value)
 		require.ErrorIs(t, err, apikey.ErrAPIKeyLimitInvalid)
 		require.Equal(t, "API_KEY_LIMIT_INVALID", apperror.Reason(err))
@@ -1609,7 +1605,7 @@ func TestValidateCreateAPIKeyRequestNumericLimits(t *testing.T) {
 	// The predecessor of the exclusive bound tests that creation accepts the
 	// closest representable allowance still inside its stored interval.
 	require.NoError(t, apikey.KeyValidateCreateAPIKeyRequest(apikey.CreateAPIKeyRequest{
-		Quota:         math.Nextafter(apiKeyLimitUpperBound, 0),
+		Quota:         math.Nextafter(apikey.KeyApiKeyLimitUpperBound, 0),
 		RateLimit5h:   10,
 		RateLimit1d:   20,
 		RateLimit7d:   30,
@@ -1621,7 +1617,7 @@ func TestValidateCreateAPIKeyRequestNumericLimits(t *testing.T) {
 	invalid := []apikey.CreateAPIKeyRequest{
 		{Quota: -1},
 		{Quota: math.NaN()},
-		{Quota: apiKeyLimitUpperBound},
+		{Quota: apikey.KeyApiKeyLimitUpperBound},
 		{RateLimit5h: math.Inf(1)},
 		{RateLimit1d: -1},
 		{RateLimit7d: 1e100},
@@ -1642,7 +1638,7 @@ func TestValidateUpdateAPIKeyRequestNumericLimits(t *testing.T) {
 
 	zero := 0.0
 	// The predecessor float exercises the exclusive upper limit's accepted side.
-	largeValid := math.Nextafter(apiKeyLimitUpperBound, 0)
+	largeValid := math.Nextafter(apikey.KeyApiKeyLimitUpperBound, 0)
 	require.NoError(t, apikey.KeyValidateUpdateAPIKeyRequest(apikey.UpdateAPIKeyRequest{
 		Quota:       &zero,
 		RateLimit7d: &largeValid,
@@ -1650,7 +1646,7 @@ func TestValidateUpdateAPIKeyRequestNumericLimits(t *testing.T) {
 		RateLimit5h: nil,
 	}))
 
-	negative, nan, inf, tooLarge := -1.0, math.NaN(), math.Inf(1), float64(apiKeyLimitUpperBound)
+	negative, nan, inf, tooLarge := -1.0, math.NaN(), math.Inf(1), float64(apikey.KeyApiKeyLimitUpperBound)
 	invalid := []apikey.UpdateAPIKeyRequest{
 		{Quota: &negative},
 		{RateLimit5h: &nan},
@@ -1694,11 +1690,11 @@ func TestValidateTeamKeyLifecycle(t *testing.T) {
 	}{
 		{name: "valid", cfg: &config.Config{Team: config.TeamConfig{Enabled: true}}},
 		{name: "feature_disabled", cfg: &config.Config{}, want: team.ErrTeamFeatureDisabled},
-		{name: "membership_missing", cfg: &config.Config{Team: config.TeamConfig{Enabled: true}}, mutate: func(key *apikey.APIKey) { key.TeamMembership = nil }, want: team.ErrTeamMembershipRequired},
-		{name: "membership_rejoined_after_key", cfg: &config.Config{Team: config.TeamConfig{Enabled: true}}, mutate: func(key *apikey.APIKey) { key.TeamMembership.JoinedAt = key.CreatedAt.Add(time.Second) }, want: team.ErrTeamMembershipRequired},
+		{name: "membership_missing", cfg: &config.Config{Team: config.TeamConfig{Enabled: true}}, mutate: func(key *apikey.APIKey) { key.TeamMembership = nil }, want: billing.ErrTeamMembershipRequired},
+		{name: "membership_rejoined_after_key", cfg: &config.Config{Team: config.TeamConfig{Enabled: true}}, mutate: func(key *apikey.APIKey) { key.TeamMembership.JoinedAt = key.CreatedAt.Add(time.Second) }, want: billing.ErrTeamMembershipRequired},
 		{name: "team_suspended", cfg: &config.Config{Team: config.TeamConfig{Enabled: true}}, mutate: func(key *apikey.APIKey) { key.Team.Status = team.TeamStatusSuspended }, want: team.ErrTeamSuspended},
-		{name: "actor_inactive", cfg: &config.Config{Team: config.TeamConfig{Enabled: true}}, mutate: func(key *apikey.APIKey) { key.ActorUser.Status = billing.StatusDisabled }, want: apikey.ErrTeamActorInactive},
-		{name: "owner_inactive", cfg: &config.Config{Team: config.TeamConfig{Enabled: true}}, mutate: func(key *apikey.APIKey) { key.User.Status = billing.StatusDisabled }, want: apikey.ErrTeamBillingOwnerInactive},
+		{name: "actor_inactive", cfg: &config.Config{Team: config.TeamConfig{Enabled: true}}, mutate: func(key *apikey.APIKey) { key.ActorUser.Status = identity.StatusDisabled }, want: apikey.ErrTeamActorInactive},
+		{name: "owner_inactive", cfg: &config.Config{Team: config.TeamConfig{Enabled: true}}, mutate: func(key *apikey.APIKey) { key.User.Status = identity.StatusDisabled }, want: apikey.ErrTeamBillingOwnerInactive},
 	}
 
 	for _, test := range tests {
@@ -1779,7 +1775,7 @@ func (s *billingModeUserRepoStub) GetByID(_ context.Context, id int64) (*identit
 	s.requested = append(s.requested, id)
 	user := s.users[id]
 	if user == nil {
-		return nil, identity.ErrUserNotFound
+		return nil, billing.ErrUserNotFound
 	}
 	copyUser := *user
 	return &copyUser, nil
@@ -2021,7 +2017,7 @@ func (s *apiKeyRepoStub) GetKeyAndOwnerID(ctx context.Context, id int64) (string
 	if s.apiKey != nil {
 		return s.apiKey.Key, s.apiKey.UserID, nil
 	}
-	return "", 0, apikey.ErrAPIKeyNotFound
+	return "", 0, billing.ErrAPIKeyNotFound
 }
 
 // GetByKey panics when the service repository fixture receives an unsupported
@@ -2247,7 +2243,7 @@ func (s *apiKeyNameSanitizeRepoStub) Create(ctx context.Context, key *apikey.API
 // remain shared with the fixture lookup record.
 func (s *apiKeyNameSanitizeRepoStub) GetByID(ctx context.Context, id int64) (*apikey.APIKey, error) {
 	if s.apiKey == nil || s.apiKey.ID != id {
-		return nil, apikey.ErrAPIKeyNotFound
+		return nil, billing.ErrAPIKeyNotFound
 	}
 	clone := *s.apiKey
 	return &clone, nil
@@ -2533,7 +2529,7 @@ func newUpdateFieldsAPIKeyService(key *apikey.APIKey) (*apikey.APIKeyService, *u
 // the exact permission and account data needed before invoking service logic.
 func (s *userRepoStub) GetByID(context.Context, int64) (*identity.User, error) {
 	if s.user == nil {
-		return nil, identity.ErrUserNotFound
+		return nil, billing.ErrUserNotFound
 	}
 	return s.user, nil
 }

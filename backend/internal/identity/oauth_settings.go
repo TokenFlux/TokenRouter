@@ -92,18 +92,16 @@ const (
 	SettingKeyWeChatConnectOpenAppSecret            = "wechat_connect_open_app_secret"
 	SettingKeyWeChatConnectRedirectURL              = "wechat_connect_redirect_url"
 	SettingKeyWeChatConnectScopes                   = "wechat_connect_scopes"
+	OAuthDefaultEmailOAuthFrontend                  = "/auth/oauth/callback"
 	OAuthDefaultGitHubOAuthAuthorize                = "https://github.com/login/oauth/authorize"
 	OAuthDefaultGitHubOAuthEmails                   = "https://api.github.com/user/emails"
-	OAuthDefaultGitHubOAuthFrontend                 = "/auth/oauth/callback"
 	OAuthDefaultGitHubOAuthScopes                   = "read:user user:email"
 	OAuthDefaultGitHubOAuthToken                    = "https://github.com/login/oauth/access_token"
 	OAuthDefaultGitHubOAuthUserInfo                 = "https://api.github.com/user"
 	OAuthDefaultGoogleOAuthAuthorize                = "https://accounts.google.com/o/oauth2/v2/auth"
-	OAuthDefaultGoogleOAuthFrontend                 = "/auth/oauth/callback"
 	OAuthDefaultGoogleOAuthScopes                   = "openid email profile"
 	OAuthDefaultGoogleOAuthToken                    = "https://oauth2.googleapis.com/token"
 	OAuthDefaultGoogleOAuthUserInfo                 = "https://openidconnect.googleapis.com/v1/userinfo"
-	OAuthDefaultWeChatConnectFrontend               = "/auth/wechat/callback"
 )
 
 // OAuthSettingsDefaults carries the startup provider values snapshotted for
@@ -227,43 +225,6 @@ func SettingsCoerceDeprecatedDingTalkCorpPolicy(policy string) string {
 	return policy
 }
 
-// SettingsDefaultWeChatConnectScopeForMode selects scope text for a
-// normalized channel. Official-account uses snsapi_userinfo, mobile uses
-// empty text and other normalized modes use the open-platform login constant;
-// this choice does not check capability enablement.
-func SettingsDefaultWeChatConnectScopeForMode(mode string) string {
-	return authconfig.DefaultWeChatConnectScopesForMode(mode)
-}
-
-// SettingsNormalizeWeChatConnectScopeSetting chooses compatible scope text
-// for the normalized mode. Official-account accepts trimmed exact snsapi_base
-// or snsapi_userinfo and defaults otherwise; mobile ignores supplied scope
-// and returns empty, while open-platform always selects its login constant.
-//
-// The supplied scope therefore cannot carry an incompatible channel setting
-// through this conversion. Callers keep mode aligned with the channel they
-// actually authorize, and use the separate capability/credential checks
-// before starting that flow. Scope selection alone performs no provider
-// request or browser admission and can be used for disabled configuration
-// readback.
-func SettingsNormalizeWeChatConnectScopeSetting(raw, mode string) string {
-	return authconfig.NormalizeWeChatConnectScopes(raw, mode)
-}
-
-// SettingsNormalizeWeChatConnectStoredMode retains a normalized requested
-// channel when its capability is enabled. Otherwise it selects the first
-// enabled channel in open, official-account, mobile order; when none is
-// enabled the normalized requested mode remains.
-//
-// The input flags are configuration observations rather than credential
-// readiness. Callers separately apply the global enablement and validate
-// credentials for the eventual action. This selection lets stored/readback
-// mode follow usable configured capabilities while keeping an explicit
-// normalized mode available even when every capability is disabled.
-func SettingsNormalizeWeChatConnectStoredMode(openEnabled, mpEnabled, mobileEnabled bool, mode string) string {
-	return authconfig.NormalizeWeChatConnectStoredMode(openEnabled, mpEnabled, mobileEnabled, mode)
-}
-
 // SettingsMergeWeChatConnectCapabilitySettings merges channel switches with
 // startup capability observations. Any nonblank saved channel value chooses
 // the saved set using trimmed exact true, but an absent global-enabled key
@@ -280,7 +241,7 @@ func SettingsMergeWeChatConnectCapabilitySettings(settings map[string]string, ba
 	// Absent usable mode text takes startup mode before channel normalization,
 	// aligning the legacy capability parser with the same selected mode used for
 	// readback.
-	mode = NormalizeWeChatConnectModeSetting(oauthSettingsFirstNonEmpty(mode, base.Mode))
+	mode = authconfig.NormalizeWeChatConnectMode(oauthSettingsFirstNonEmpty(mode, base.Mode))
 	rawOpen, hasOpen := settings[SettingKeyWeChatConnectOpenEnabled]
 	rawMP, hasMP := settings[SettingKeyWeChatConnectMPEnabled]
 	rawMobile, hasMobile := settings[SettingKeyWeChatConnectMobileEnabled]
@@ -370,7 +331,7 @@ func (s *OAuthSettings) EffectiveWeChatConnectOAuthConfig(settings map[string]st
 	// route candidate.
 	modeRaw := oauthSettingsFirstNonEmpty(settings[SettingKeyWeChatConnectMode], base.Mode)
 	openEnabled, mpEnabled, mobileEnabled := SettingsMergeWeChatConnectCapabilitySettings(settings, base, enabled, modeRaw)
-	mode := SettingsNormalizeWeChatConnectStoredMode(openEnabled, mpEnabled, mobileEnabled, modeRaw)
+	mode := authconfig.NormalizeWeChatConnectStoredMode(openEnabled, mpEnabled, mobileEnabled, modeRaw)
 
 	return WeChatConnectOAuthConfig{
 		Enabled:             enabled,
@@ -386,9 +347,9 @@ func (s *OAuthSettings) EffectiveWeChatConnectOAuthConfig(settings map[string]st
 		MPEnabled:           mpEnabled,
 		MobileEnabled:       mobileEnabled,
 		Mode:                mode,
-		Scopes:              SettingsNormalizeWeChatConnectScopeSetting(oauthSettingsFirstNonEmpty(settings[SettingKeyWeChatConnectScopes], base.Scopes), mode),
+		Scopes:              authconfig.NormalizeWeChatConnectScopes(oauthSettingsFirstNonEmpty(settings[SettingKeyWeChatConnectScopes], base.Scopes), mode),
 		RedirectURL:         strings.TrimSpace(oauthSettingsFirstNonEmpty(settings[SettingKeyWeChatConnectRedirectURL], base.RedirectURL)),
-		FrontendRedirectURL: strings.TrimSpace(oauthSettingsFirstNonEmpty(settings[SettingKeyWeChatConnectFrontendRedirectURL], base.FrontendRedirectURL, OAuthDefaultWeChatConnectFrontend)),
+		FrontendRedirectURL: strings.TrimSpace(oauthSettingsFirstNonEmpty(settings[SettingKeyWeChatConnectFrontendRedirectURL], base.FrontendRedirectURL, authconfig.DefaultWeChatConnectFrontendRedirect)),
 	}
 }
 
@@ -397,7 +358,7 @@ func (s *OAuthSettings) EffectiveWeChatConnectOAuthConfig(settings map[string]st
 // retain their separate text rules; callers check capability and credentials
 // independently before using that scope in authorization.
 func SettingsDefaultWeChatConnectScopesForMode(mode string) string {
-	return SettingsDefaultWeChatConnectScopeForMode(mode)
+	return authconfig.DefaultWeChatConnectScopesForMode(mode)
 }
 
 // ParseWeChatConnectOAuthConfig validates an effective browser WeChat
@@ -1338,7 +1299,7 @@ func (s *OAuthSettings) BaseEmailOAuthConfig(provider string) authconfig.EmailOA
 			UserInfoURL:         OAuthDefaultGitHubOAuthUserInfo,
 			EmailsURL:           OAuthDefaultGitHubOAuthEmails,
 			Scopes:              OAuthDefaultGitHubOAuthScopes,
-			FrontendRedirectURL: OAuthDefaultGitHubOAuthFrontend,
+			FrontendRedirectURL: OAuthDefaultEmailOAuthFrontend,
 		}
 		if s != nil && s.defaults != nil {
 			return SettingsMergeEmailOAuthBaseConfig(base, s.defaults.GitHubOAuth)
@@ -1350,7 +1311,7 @@ func (s *OAuthSettings) BaseEmailOAuthConfig(provider string) authconfig.EmailOA
 			TokenURL:            OAuthDefaultGoogleOAuthToken,
 			UserInfoURL:         OAuthDefaultGoogleOAuthUserInfo,
 			Scopes:              OAuthDefaultGoogleOAuthScopes,
-			FrontendRedirectURL: OAuthDefaultGoogleOAuthFrontend,
+			FrontendRedirectURL: OAuthDefaultEmailOAuthFrontend,
 		}
 		if s != nil && s.defaults != nil {
 			return SettingsMergeEmailOAuthBaseConfig(base, s.defaults.GoogleOAuth)
@@ -1395,7 +1356,7 @@ func (cfg WeChatConnectOAuthConfig) SupportsMode(mode string) bool {
 	// Channel normalization maps other labels to open-platform for flag lookup;
 	// this configured capability observation still needs the parser or readiness
 	// helper for admission.
-	switch NormalizeWeChatConnectModeSetting(mode) {
+	switch authconfig.NormalizeWeChatConnectMode(mode) {
 	case "mp":
 		return cfg.MPEnabled
 	case "mobile":
@@ -1413,13 +1374,13 @@ func (cfg WeChatConnectOAuthConfig) ScopeForMode(mode string) string {
 	// Scope interpretation follows the actual requested channel, so a
 	// configuration selected for one channel can provide the compatible scope of
 	// another supported ceremony.
-	switch NormalizeWeChatConnectModeSetting(mode) {
+	switch authconfig.NormalizeWeChatConnectMode(mode) {
 	case "mp":
-		return SettingsNormalizeWeChatConnectScopeSetting(cfg.Scopes, "mp")
+		return authconfig.NormalizeWeChatConnectScopes(cfg.Scopes, "mp")
 	case "mobile":
 		return ""
 	}
-	return SettingsDefaultWeChatConnectScopeForMode("open")
+	return authconfig.DefaultWeChatConnectScopesForMode("open")
 }
 
 // AppIDForMode returns trimmed selected-channel identifier, falling back to
@@ -1430,7 +1391,7 @@ func (cfg WeChatConnectOAuthConfig) AppIDForMode(mode string) string {
 	// Select the requested channel's identifier before legacy fallback, keeping
 	// this lookup aligned with the separately selected secret under the same
 	// normalized mode.
-	switch NormalizeWeChatConnectModeSetting(mode) {
+	switch authconfig.NormalizeWeChatConnectMode(mode) {
 	case "mp":
 		return strings.TrimSpace(oauthSettingsFirstNonEmpty(cfg.MPAppID, cfg.LegacyAppID))
 	case "mobile":
@@ -1447,7 +1408,7 @@ func (cfg WeChatConnectOAuthConfig) AppSecretForMode(mode string) string {
 	// Select the requested channel's secret before its legacy fallback; callers
 	// pair it with the same mode's identifier and perform global/capability
 	// admission separately.
-	switch NormalizeWeChatConnectModeSetting(mode) {
+	switch authconfig.NormalizeWeChatConnectMode(mode) {
 	case "mp":
 		return strings.TrimSpace(oauthSettingsFirstNonEmpty(cfg.MPAppSecret, cfg.LegacyAppSecret))
 	case "mobile":

@@ -15,6 +15,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/pkg/locale"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
+	settingscore "github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
 // marketplace.go assembles authorized group model listings with quotes, route
@@ -40,8 +41,6 @@ import (
 const (
 	SettingKeyMarketplaceAvailabilityWindowDays    = "marketplace_availability_window_days"
 	SettingKeyMarketplaceAvailabilityBucketMinutes = "marketplace_availability_bucket_minutes"
-	SettingKeyReasoningPointRMBUnitPrice           = "reasoning_point_rmb_unit_price"
-	SettingKeyUSDExchangeRate                      = "usd_exchange_rate"
 )
 
 // deepSeekMarketplaceTools enumerates the five standalone DeepSeek tool cards
@@ -752,8 +751,8 @@ func (s *Marketplace) getOfficialPriceRatioConfig(ctx context.Context) (marketpl
 	}
 
 	settings, err := s.settings.GetMultiple(ctx, []string{
-		SettingKeyReasoningPointRMBUnitPrice,
-		SettingKeyUSDExchangeRate,
+		settingscore.SettingKeyReasoningPointRMBUnitPrice,
+		settingscore.SettingKeyUSDExchangeRate,
 	})
 	if err != nil {
 		// A settings read failure omits currency conversion metadata rather than
@@ -765,8 +764,8 @@ func (s *Marketplace) getOfficialPriceRatioConfig(ctx context.Context) (marketpl
 	// Validate both currency inputs before exposing either group conversion value,
 	// preventing one configured amount from making an incomplete currency setup
 	// look ready for display.
-	price, priceOK := parsePositiveMarketplaceSettingFloat(settings[SettingKeyReasoningPointRMBUnitPrice])
-	exchangeRate, exchangeRateOK := parsePositiveMarketplaceSettingFloat(settings[SettingKeyUSDExchangeRate])
+	price, priceOK := parsePositiveMarketplaceSettingFloat(settings[settingscore.SettingKeyReasoningPointRMBUnitPrice])
+	exchangeRate, exchangeRateOK := parsePositiveMarketplaceSettingFloat(settings[settingscore.SettingKeyUSDExchangeRate])
 	if !priceOK || !exchangeRateOK {
 		return marketplaceDiscountConfig{}, false
 	}

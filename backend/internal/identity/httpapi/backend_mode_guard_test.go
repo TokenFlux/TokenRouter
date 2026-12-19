@@ -10,7 +10,6 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 
-	"github.com/TokenFlux/TokenRouter/internal/gateway"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
 	identityhttp "github.com/TokenFlux/TokenRouter/internal/identity/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
@@ -93,7 +92,7 @@ func newBackendModeSettingService(t *testing.T, enabled string) *admission.Backe
 
 	repo := &bmSettingRepo{
 		values: map[string]string{
-			gateway.SettingKeyBackendModeEnabled: enabled,
+			settingscore.SettingKeyBackendModeEnabled: enabled,
 		},
 	}
 	svc := admission.NewBackendMode(repo, nil)

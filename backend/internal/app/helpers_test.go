@@ -1900,7 +1900,7 @@ func (r grokCredentialTokenReader) GetByID(ctx context.Context, id int64) (*prov
 // callbacks accepted during runtime shutdown. Tests finish synchronous
 // producers before cleanup because the wait does not itself prevent later
 // callback submission.
-func newHTTPModeration(t *testing.T, settings moderation.SettingRepository, repo moderation.ContentModerationRepository) *moderation.ContentModerationService {
+func newHTTPModeration(t *testing.T, settings settingscore.Repository, repo moderation.ContentModerationRepository) *moderation.ContentModerationService {
 	t.Helper()
 	var background sync.WaitGroup
 	// Cleanup runs in reverse order; register the callback join first so
@@ -1914,7 +1914,7 @@ func newHTTPModeration(t *testing.T, settings moderation.SettingRepository, repo
 		CyberText:              openai.IsOpenAICyberWarningText,
 		CyberPolicy:            openai.DetectOpenAICyberPolicy,
 		MissingRow:             func(err error) bool { return errors.Is(err, sql.ErrNoRows) },
-		MissingUser:            func(err error) bool { return errors.Is(err, identity.ErrUserNotFound) },
+		MissingUser:            func(err error) bool { return errors.Is(err, billing.ErrUserNotFound) },
 	})
 	t.Cleanup(func() {
 		if err := core.StopContext(context.Background()); err != nil {
@@ -4198,7 +4198,7 @@ func doUpdateSettings(t *testing.T, h *routesettings.Handler, body map[string]an
 // HTTP authentication still owns rejection and identity publication.
 func (r *openCodeHTTPKeys) GetByKeyForAuth(_ context.Context, credential string) (*apikey.APIKey, error) {
 	if credential != r.key.Key {
-		return nil, apikey.ErrAPIKeyNotFound
+		return nil, billing.ErrAPIKeyNotFound
 	}
 	return apikey.CopyAPIKey(r.key), nil
 }
@@ -7120,7 +7120,7 @@ func wrapAntigravityV1InternalSSE(raw []byte) []byte {
 // method before admitting Turn 2 and later frames.
 func (r *protocolLabKeyRepo) GetByKeyForAuth(_ context.Context, credential string) (*apikey.APIKey, error) {
 	if r == nil || r.lab == nil || credential != r.lab.APIKey {
-		return nil, apikey.ErrAPIKeyNotFound
+		return nil, billing.ErrAPIKeyNotFound
 	}
 	grp := r.lab.cloneGroup(r.groupID)
 	gid := r.groupID

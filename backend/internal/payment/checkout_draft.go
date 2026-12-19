@@ -37,7 +37,7 @@ import (
 // contributes its display fields, resolved pricing currency, converted day
 // duration, and quota pointers. Order.Clone detaches recognized mutable
 // snapshot shapes and quota pointers before the value is returned.
-func BuildCheckoutDraft(req CreateOrderRequest, user *Buyer, plan *SubscriptionPlan, cfg *PaymentConfig, amount, limitAmount float64, fee FeeBreakdown, sel *InstanceSelection) CheckoutDraft {
+func BuildCheckoutDraft(req CreateOrderRequest, user *Buyer, plan *billing.SubscriptionPlan, cfg *PaymentConfig, amount, limitAmount float64, fee FeeBreakdown, sel *InstanceSelection) CheckoutDraft {
 	order := Order{
 		UserID:           req.UserID,
 		UserEmail:        user.Email,
@@ -140,7 +140,7 @@ func BuildCheckoutDraft(req CreateOrderRequest, user *Buyer, plan *SubscriptionP
 // cfg.EffectiveBaseCurrency(); subscription orders prefer plan.Currency, honor
 // legacy unlabeled USD conversion when applicable, and otherwise inherit the
 // configured base currency.
-func ResolveOrderPricingCurrency(orderType string, plan *SubscriptionPlan, cfg *PaymentConfig) (string, error) {
+func ResolveOrderPricingCurrency(orderType string, plan *billing.SubscriptionPlan, cfg *PaymentConfig) (string, error) {
 	if orderType == OrderTypeSubscription && plan != nil {
 		if raw := strings.TrimSpace(plan.Currency); raw != "" {
 			return NormalizePaymentCurrency(raw)

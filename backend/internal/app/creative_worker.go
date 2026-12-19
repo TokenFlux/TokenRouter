@@ -5,9 +5,9 @@ import (
 	"errors"
 	"time"
 
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	"github.com/TokenFlux/TokenRouter/internal/creative"
-	"github.com/TokenFlux/TokenRouter/internal/identity"
 	identitypostgres "github.com/TokenFlux/TokenRouter/internal/identity/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 	"github.com/TokenFlux/TokenRouter/internal/settings"
@@ -29,7 +29,7 @@ import (
 func provideCreativeWorkerRuntime(public *creative.Public, executor *creative.Executor, users *identitypostgres.UserStore, concurrency *scheduler.ConcurrencyService, store *settings.Store, read *composite.ReadOptions, cfg *config.Config) *creative.CreativeWorkerRuntime {
 	ports := creative.WorkerPorts{
 		Observe:     creativeObserve,
-		UserMissing: func(err error) bool { return errors.Is(err, identity.ErrUserNotFound) },
+		UserMissing: func(err error) bool { return errors.Is(err, billing.ErrUserNotFound) },
 		AcquireUser: func(ctx context.Context, id int64) (func(), bool, error) {
 			user, err := users.GetByID(ctx, id)
 			if err != nil {

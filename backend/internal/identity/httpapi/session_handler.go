@@ -7,6 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
@@ -56,7 +57,7 @@ type InvitationReader interface {
 	// GetByCode returns the submitted invitation record or its lookup error. HTTP
 	// validation converts lookup failures into an invalid-code response before
 	// inspecting record type and unused status.
-	GetByCode(context.Context, string) (*identity.RedeemCode, error)
+	GetByCode(context.Context, string) (*billing.RedeemCode, error)
 }
 
 // PromotionPreview reports signup promotion validity, offered account amount,
@@ -608,7 +609,7 @@ func (h *SessionHandler) ValidateInvitationCode(c *gin.Context) {
 		return
 	}
 
-	if redeemCode.Type != identity.RedeemTypeInvitation {
+	if redeemCode.Type != billing.RedeemTypeInvitation {
 		response.Success(c, ValidateInvitationCodeResponse{
 			Valid:     false,
 			ErrorCode: "INVITATION_CODE_INVALID",
@@ -616,7 +617,7 @@ func (h *SessionHandler) ValidateInvitationCode(c *gin.Context) {
 		return
 	}
 
-	if redeemCode.Status != identity.StatusUnused {
+	if redeemCode.Status != billing.StatusUnused {
 		response.Success(c, ValidateInvitationCodeResponse{
 			Valid:     false,
 			ErrorCode: "INVITATION_CODE_USED",

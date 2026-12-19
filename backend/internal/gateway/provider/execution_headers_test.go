@@ -65,7 +65,7 @@ func TestApplyExecutionHeadersPopulatesTeamAndRoutingVariables(t *testing.T) {
 		Group: &routing.Group{
 			ID:     initialGroupID,
 			Name:   "initial-group",
-			Status: apikey.StatusActive,
+			Status: routing.StatusActive,
 		},
 	}
 
@@ -83,7 +83,7 @@ func TestApplyExecutionHeadersPopulatesTeamAndRoutingVariables(t *testing.T) {
 	fallbackGroup := &routing.Group{
 		ID:     fallbackGroupID,
 		Name:   "fallback-pro",
-		Status: apikey.StatusActive,
+		Status: routing.StatusActive,
 		RoutingPolicy: routing.GroupRoutingPolicy{
 			Enabled:      true,
 			ModelMapping: map[string]string{"claude-sonnet-4-5": "claude-sonnet-4-5-20250929"},
@@ -107,7 +107,7 @@ func TestApplyExecutionHeadersPopulatesTeamAndRoutingVariables(t *testing.T) {
 		Name:     "relay-tokyo",
 		Platform: capability.PlatformAnthropic,
 		Type:     capability.ProviderTypeAPIKey,
-		Status:   apikey.StatusActive,
+		Status:   providercore.StatusActive,
 		Credentials: map[string]any{
 			"api_key":                 "sk-ant-fixture",
 			"header_override_enabled": true,
@@ -232,7 +232,7 @@ func TestBuildExecutionHeaderVarsPreservesPreRedirectClientModelAndEffortMapping
 	group := &routing.Group{
 		ID:     12,
 		Name:   "enterprise",
-		Status: apikey.StatusActive,
+		Status: routing.StatusActive,
 	}
 	trace := modeltrace.NewAPIKeyModelRedirectTrace("vip/my-alias", "my-alias", "gpt-5")
 	ctx := modeltrace.WithContext(context.Background(), trace)

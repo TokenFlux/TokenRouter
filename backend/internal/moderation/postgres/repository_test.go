@@ -13,6 +13,7 @@ import (
 
 	identitypg "github.com/TokenFlux/TokenRouter/internal/identity/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/moderation"
+	"github.com/TokenFlux/TokenRouter/internal/moderation/contract"
 )
 
 // Repository fixtures use SQL mocks to observe predicate text, bound
@@ -194,7 +195,7 @@ func TestContentModerationRepositoryCreateLogPersistsReviewMedia(t *testing.T) {
 		InputItems: []moderation.ContentModerationInputItem{{
 			Index: 0, Source: moderation.ContentModerationSourceTool, Type: moderation.ContentModerationItemTypeImage, ImageRef: "data:image/png;base64,aW1hZ2U=",
 		}},
-		Media: []moderation.ContentModerationMedia{{
+		Media: []contract.ContentModerationMedia{{
 			SourceIndex: 0, Source: moderation.ContentModerationSourceTool, MIMEType: "image/png", SHA256: strings.Repeat("a", 64), ByteSize: 5,
 			OriginalRef: "data:image/png;base64,aW1hZ2U=", SnapshotStatus: "ready", Content: []byte("image"),
 		}},
@@ -220,7 +221,7 @@ func TestContentModerationRepositoryCreateLogPersistsReviewMedia(t *testing.T) {
 func TestContentModerationRepositoryCreateLogRollsBackWhenMediaInsertFails(t *testing.T) {
 	db, mock := newSQLMock(t)
 	repo := newTestModerationRepository(db)
-	log := &moderation.ContentModerationLog{Media: []moderation.ContentModerationMedia{{OriginalRef: "data:image/png;base64,aW1hZ2U="}}}
+	log := &moderation.ContentModerationLog{Media: []contract.ContentModerationMedia{{OriginalRef: "data:image/png;base64,aW1hZ2U="}}}
 
 	mock.ExpectBegin()
 	mock.ExpectQuery("INSERT INTO content_moderation_logs").

@@ -2,6 +2,9 @@ package apikey
 
 import (
 	"slices"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
+	"github.com/TokenFlux/TokenRouter/internal/team"
 )
 
 // snapshot_copy.go copies mutable authentication snapshot fields for
@@ -41,7 +44,7 @@ func cloneModelRouting(v map[string][]int64) map[string][]int64 {
 // cloneModelsList copies the model list slice within a configuration value. The
 // other configuration fields are copied by value, and a nil Models slice
 // remains nil for the resulting snapshot.
-func cloneModelsList(v GroupModelsListConfig) GroupModelsListConfig {
+func cloneModelsList(v accessview.GroupModelsListConfig) accessview.GroupModelsListConfig {
 	v.Models = slices.Clone(v.Models)
 	return v
 }
@@ -50,7 +53,7 @@ func cloneModelsList(v GroupModelsListConfig) GroupModelsListConfig {
 // last-active time pointers. Nil input remains nil; all current membership
 // fields are scalar values or those copied pointers, so requests can update
 // these values independently.
-func cloneMembership(v *TeamMembership) *TeamMembership {
+func cloneMembership(v *team.TeamMembership) *team.TeamMembership {
 	if v == nil {
 		return nil
 	}

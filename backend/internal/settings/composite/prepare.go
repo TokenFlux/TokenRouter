@@ -21,6 +21,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 	"github.com/TokenFlux/TokenRouter/internal/server/runtimeconfig"
+	settingscore "github.com/TokenFlux/TokenRouter/internal/settings"
 	"github.com/TokenFlux/TokenRouter/internal/site"
 	"github.com/TokenFlux/TokenRouter/internal/team"
 	"github.com/TokenFlux/TokenRouter/internal/usage"
@@ -88,7 +89,7 @@ func Prepare(ctx context.Context, settings *Snapshot, options PrepareOptions) (m
 		if err != nil {
 			return nil, fmt.Errorf("marshal ops advanced settings: %w", err)
 		}
-		updates["ops_advanced_settings"] = string(raw)
+		updates[settingscore.SettingKeyOpsAdvancedSettings] = string(raw)
 	}
 	return updates, nil
 }
@@ -210,7 +211,7 @@ func prepareSnapshot(settings *Snapshot, gatewayRules gateway.AdminSettingsRules
 	_, moderationValues, _ := moderation.PrepareAdminSettings(moderation.AdminSettings{RiskControlEnabled: settings.RiskControlEnabled, CyberSessionBlockEnabled: settings.CyberSessionBlockEnabled, CyberSessionBlockTTLSeconds: settings.CyberSessionBlockTTLSeconds})
 	maps.Copy(updates, moderationValues)
 	maps.Copy(updates, providerValues)
-	updates[usage.SettingKeyAllowUserViewErrorRequests] = strconv.FormatBool(settings.AllowUserViewErrorRequests)
+	updates[settingscore.SettingKeyAllowUserViewErrorRequests] = strconv.FormatBool(settings.AllowUserViewErrorRequests)
 	maps.Copy(updates, settings.BStatsConfig().Values())
 	return updates, nil
 }
@@ -224,5 +225,5 @@ func prepareQuotaMerge(ctx context.Context, options PrepareOptions, quota provid
 	if err != nil {
 		return nil, fmt.Errorf("get settings for ops advanced merge: %w", err)
 	}
-	return ops.MergeQuotaAutoPauseSettings(values["ops_advanced_settings"], quota)
+	return ops.MergeQuotaAutoPauseSettings(values[settingscore.SettingKeyOpsAdvancedSettings], quota)
 }

@@ -1444,7 +1444,7 @@ func TestAdminService_CreateGroup_UnavailableFallbackRejectsInvalidGroup(t *test
 	}{
 		{
 			name:        "inactive_target",
-			fallback:    &routing.Group{ID: 10, Status: billing.StatusDisabled},
+			fallback:    &routing.Group{ID: 10, Status: routing.StatusDisabled},
 			wantMessage: "unavailable fallback group must be active",
 		},
 	}

@@ -11,7 +11,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 )
 
 // billing_test.go verifies unified image base-cost calculation across quality
@@ -43,7 +43,7 @@ func encodeTestPNG(t *testing.T, width, height int) []byte {
 // TestComputeImageBaseAmountUSD covers frozen quality tables with multi-frame
 // GIFs, input-image-only models with auto-size re-rating, and reservation parity.
 func TestComputeImageBaseAmountUSD(t *testing.T) {
-	qualityUsage := &billing.ImageUsage{
+	qualityUsage := &pricing.ImageUsage{
 		OutputRates: map[string]float64{"low": 0.05, "medium": 0.07, "high": 0.10},
 		InputUnit:   0.01,
 		Inputs:      2,
@@ -89,7 +89,7 @@ func TestComputeImageBaseAmountUSD(t *testing.T) {
 	require.InDelta(t, 0.07*4+0.02, unexpectedGIF.BaseAmountUSD, 1e-12)
 
 	// Input-only ImageUsage (no OutputRates) accepts auto-size re-rating for static and GIF.
-	inputOnly := &billing.ImageUsage{
+	inputOnly := &pricing.ImageUsage{
 		InputUnit: 0.015,
 		Inputs:    3,
 	}
@@ -135,7 +135,7 @@ func TestApplyCreativeImageOutcomePricing(t *testing.T) {
 		ImageSize:     "1.5K",
 		FrameCount:    9,
 		BaseUnitPrice: 0.07,
-		ImageUsage: &billing.ImageUsage{
+		ImageUsage: &pricing.ImageUsage{
 			OutputRates: map[string]float64{"medium": 0.07, "high": 0.10},
 			InputUnit:   0.01,
 			Inputs:      2,
@@ -160,7 +160,7 @@ func TestApplyCreativeImageOutcomePricing(t *testing.T) {
 		PricingMode:   CreativePricingModeImage,
 		ImageSize:     "auto",
 		BaseUnitPrice: 0.08,
-		ImageUsage: &billing.ImageUsage{
+		ImageUsage: &pricing.ImageUsage{
 			InputUnit: 0.01,
 			Inputs:    2,
 		},

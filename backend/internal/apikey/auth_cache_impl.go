@@ -13,9 +13,12 @@ import (
 
 	"github.com/dgraph-io/ristretto"
 
+	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
+	"github.com/TokenFlux/TokenRouter/internal/team"
 )
 
 // auth_cache_impl.go loads credentials through local and shared caches and
@@ -407,7 +410,7 @@ func (s *APIKeyService) KeyDeleteAuthCache(ctx context.Context, cacheKey string)
 func (s *APIKeyService) KeyLoadAuthCacheEntry(ctx context.Context, key, cacheKey string) (*APIKeyAuthCacheEntry, error) {
 	apiKey, err := s.KeyLookupAPIKeyForAuth(ctx, key)
 	if err != nil {
-		if errors.Is(err, ErrAPIKeyNotFound) {
+		if errors.Is(err, billing.ErrAPIKeyNotFound) {
 			entry := &APIKeyAuthCacheEntry{NotFound: true}
 			if s.authCfg.KeyNegativeEnabled() {
 				// Invalid credentials have attacker-controlled cardinality. Keep negative entries
@@ -421,7 +424,7 @@ func (s *APIKeyService) KeyLoadAuthCacheEntry(ctx context.Context, key, cacheKey
 	apiKey.Key = key
 	snapshot := s.KeySnapshotFromAPIKey(ctx, apiKey)
 	if snapshot == nil {
-		return nil, fmt.Errorf("get api key: %w", ErrAPIKeyNotFound)
+		return nil, fmt.Errorf("get api key: %w", billing.ErrAPIKeyNotFound)
 	}
 	entry := &APIKeyAuthCacheEntry{Snapshot: snapshot}
 	if apiKey.TeamID != nil {
@@ -445,7 +448,7 @@ func (s *APIKeyService) KeyLoadAuthCacheEntry(ctx context.Context, key, cacheKey
 // actor lookups, bounding that complete storage load.
 func (s *APIKeyService) KeyLookupAPIKeyForAuth(ctx context.Context, key string) (*APIKey, error) {
 	if s == nil || s.apiKeyRepo == nil {
-		return nil, ErrAPIKeyNotFound
+		return nil, billing.ErrAPIKeyNotFound
 	}
 	if s.authLookupSlots == nil {
 		apiKey, err := s.apiKeyRepo.GetByKeyForAuth(ctx, key)
@@ -492,25 +495,25 @@ func (s *APIKeyService) KeyHydrateTeamAPIKey(ctx context.Context, apiKey *APIKey
 		return apiKey, nil
 	}
 	if s.cfg != nil && !s.cfg.Team.Enabled {
-		return nil, ErrTeamFeatureDisabled
+		return nil, team.ErrTeamFeatureDisabled
 	}
 	if s.teamRepo == nil {
-		return nil, ErrTeamFeatureDisabled
+		return nil, team.ErrTeamFeatureDisabled
 	}
 	teamCtx, err := s.teamRepo.GetContextByUserID(ctx, apiKey.UserID)
 	// A creator with no current team context cannot authorize this team Key.
 	// Map that absence to membership rejection while retaining other storage failures.
 	if err != nil {
-		if errors.Is(err, ErrTeamNotFound) {
-			return nil, ErrTeamMembershipRequired
+		if errors.Is(err, team.ErrTeamNotFound) {
+			return nil, billing.ErrTeamMembershipRequired
 		}
 		return nil, err
 	}
 	if teamCtx == nil || teamCtx.Team == nil || teamCtx.Membership == nil || teamCtx.Team.ID != *apiKey.TeamID {
-		return nil, ErrTeamMembershipRequired
+		return nil, billing.ErrTeamMembershipRequired
 	}
 	if teamCtx.Membership.JoinedAt.After(apiKey.CreatedAt) {
-		return nil, ErrTeamMembershipRequired
+		return nil, billing.ErrTeamMembershipRequired
 	}
 	actor, err := s.userRepo.GetByID(ctx, apiKey.UserID)
 	if err != nil {
@@ -548,7 +551,7 @@ func (s *APIKeyService) keyApplyAuthCacheEntryUncompiled(key string, entry *APIK
 		return nil, false, nil
 	}
 	if entry.NotFound {
-		return nil, true, ErrAPIKeyNotFound
+		return nil, true, billing.ErrAPIKeyNotFound
 	}
 	if entry.Snapshot == nil {
 		return nil, false, nil
@@ -717,7 +720,7 @@ func (s *APIKeyService) keySnapshotToAPIKeyUncompiled(key string, snapshot *APIK
 		RateLimit1d:                  snapshot.RateLimit1d,
 		RateLimit7d:                  snapshot.RateLimit7d,
 		FallbackWhenGroupUnavailable: snapshot.FallbackWhenGroupUnavailable,
-		User: &User{
+		User: &identity.User{
 			ID:                         snapshot.User.ID,
 			Status:                     snapshot.User.Status,
 			Role:                       snapshot.User.Role,
@@ -738,12 +741,12 @@ func (s *APIKeyService) keySnapshotToAPIKeyUncompiled(key string, snapshot *APIK
 		},
 	}
 	if snapshot.ActorUser != nil {
-		apiKey.ActorUser = &User{ID: snapshot.ActorUser.ID, Status: snapshot.ActorUser.Status, Email: snapshot.ActorUser.Email, Username: snapshot.ActorUser.Username}
+		apiKey.ActorUser = &identity.User{ID: snapshot.ActorUser.ID, Status: snapshot.ActorUser.Status, Email: snapshot.ActorUser.Email, Username: snapshot.ActorUser.Username}
 	} else {
 		apiKey.ActorUser = apiKey.User
 	}
 	if snapshot.Team != nil {
-		apiKey.Team = &Team{ID: snapshot.Team.ID, Name: snapshot.Team.Name, Status: snapshot.Team.Status}
+		apiKey.Team = &team.Team{ID: snapshot.Team.ID, Name: snapshot.Team.Name, Status: snapshot.Team.Status}
 		apiKey.TeamMembership = cloneMembership(snapshot.TeamMembership)
 	}
 	apiKey.Group = KeyGroupFromAuthSnapshot(snapshot.Group)

@@ -14,6 +14,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
+	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
 
@@ -513,11 +514,11 @@ func TestChatCostGuardClientDenials(t *testing.T) {
 			settings := billing.NewCostGuardSettingsRuntime(nil, nil)
 			settings.Publish(billing.ChatCostGuardSettings{Enabled: true, EstimateMultiplier: 2, MaxRequestCost: tc.cap, BalanceUnitName: "Credits"})
 			guard := NewChatCostGuard(billing.NewCostHoldManager(store, elig, 0, nil), settings)
-			key := &apikey.APIKey{UserID: 7, User: &apikey.User{ID: 7}, GroupID: new(int64(5)), Group: &routing.Group{ID: 5, RateMultiplier: 2.5}, BillingMode: tc.mode}
+			key := &apikey.APIKey{UserID: 7, User: &identity.User{ID: 7}, GroupID: new(int64(5)), Group: &routing.Group{ID: 5, RateMultiplier: 2.5}, BillingMode: tc.mode}
 			if tc.teamMember {
 				key.TeamID = new(int64(42))
 				key.UserID = 8
-				key.ActorUser = &apikey.User{ID: 8}
+				key.ActorUser = &identity.User{ID: 8}
 			}
 			input := ChatCostGuardInput{RequestID: "test", Key: key, BillingModel: "fixed-price", ResolvedPricing: &pricing.ResolvedPricing{
 				Mode: pricing.BillingModePerRequest, DefaultPerRequestPrice: tc.price, DefaultPerRequestPricePresent: true,

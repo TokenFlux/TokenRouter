@@ -26,12 +26,11 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/ws"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
+	"github.com/TokenFlux/TokenRouter/internal/identity/contact"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
-	"github.com/TokenFlux/TokenRouter/internal/moderation"
 	"github.com/TokenFlux/TokenRouter/internal/notification"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	paymentcore "github.com/TokenFlux/TokenRouter/internal/payment"
-	"github.com/TokenFlux/TokenRouter/internal/promotion"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 	response "github.com/TokenFlux/TokenRouter/internal/server/httpx"
 	"github.com/TokenFlux/TokenRouter/internal/server/runtimeconfig"
@@ -40,6 +39,7 @@ import (
 	settingshttp "github.com/TokenFlux/TokenRouter/internal/settings/httpapi"
 	settingsdto "github.com/TokenFlux/TokenRouter/internal/settings/httpapi/dto"
 	"github.com/TokenFlux/TokenRouter/internal/site"
+	"github.com/TokenFlux/TokenRouter/internal/site/content"
 )
 
 // settings_composite_runtime_test.go verifies combined settings HTTP updates
@@ -162,7 +162,7 @@ func TestSettingsResponseFieldsAndPaymentErrors(t *testing.T) {
 					snapshot.HomeFeaturedModels = `["example-model"]`
 					snapshot.ResponsesWS = json.RawMessage(`{"read_timeout_seconds":45}`)
 					snapshot.ProviderSchedulingThresholds = map[string]int{"openai": 75}
-					snapshot.ProviderQuotaNotifyEmails = []identity.NotifyEmailEntry{{Email: "quota@example.com", Verified: true}}
+					snapshot.ProviderQuotaNotifyEmails = []contact.Entry{{Email: "quota@example.com", Verified: true}}
 					if paymentCase == "configured" {
 						snapshot.DefaultSubscriptions = []billing.DefaultSubscriptionSetting{{PlanID: 17}}
 					}
@@ -494,7 +494,7 @@ func (r *settingAtomicRepo) GetAll(ctx context.Context) (map[string]string, erro
 // through combined HTTP. It checks successful response, one fixture batch
 // write, and both stored values from that accepted update.
 func TestSettingsCombinedUpdateCommitsOnce(t *testing.T) {
-	repo := &settingAtomicRepo{settingHandlerRepoStub: &settingHandlerRepoStub{values: map[string]string{site.SettingKeySiteName: "before"}}}
+	repo := &settingAtomicRepo{settingHandlerRepoStub: &settingHandlerRepoStub{values: map[string]string{settingscore.SettingKeySiteName: "before"}}}
 	options, _ := newCompositeSettingsHTTPFixture(repo, &config.Config{UserDefaults: config.UserDefaultsConfig{Concurrency: 5}})
 	payment := paymentcore.NewConfigService(nil, repo, nil, nil, paymentcore.ConfigurationRuntime{})
 	options.Payment = payment
@@ -502,8 +502,8 @@ func TestSettingsCombinedUpdateCommitsOnce(t *testing.T) {
 	rec := doUpdateSettings(t, h, map[string]any{"site_name": "after", "payment_enabled": true}, nil)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	require.Equal(t, 1, repo.writes)
-	require.Equal(t, "after", repo.values[site.SettingKeySiteName])
-	require.Equal(t, "true", repo.values[paymentcore.SettingPaymentEnabled])
+	require.Equal(t, "after", repo.values[settingscore.SettingKeySiteName])
+	require.Equal(t, "true", repo.values[settingscore.SettingKeyPaymentEnabled])
 }
 
 // TestSettingsCombinedWriteAndApplyErrors injects failure before the batch
@@ -513,7 +513,7 @@ func TestSettingsCombinedUpdateCommitsOnce(t *testing.T) {
 func TestSettingsCombinedWriteAndApplyErrors(t *testing.T) {
 	for _, scenario := range []string{"write", "apply"} {
 		t.Run(scenario, func(t *testing.T) {
-			repo := &settingAtomicRepo{settingHandlerRepoStub: &settingHandlerRepoStub{values: map[string]string{site.SettingKeySiteName: "before"}}, failWrite: scenario == "write", failApply: scenario == "apply"}
+			repo := &settingAtomicRepo{settingHandlerRepoStub: &settingHandlerRepoStub{values: map[string]string{settingscore.SettingKeySiteName: "before"}}, failWrite: scenario == "write", failApply: scenario == "apply"}
 			options, store := newCompositeSettingsHTTPFixture(repo, &config.Config{UserDefaults: config.UserDefaultsConfig{Concurrency: 5}})
 			h := settingshttp.NewHandler(options)
 			notified := false
@@ -522,10 +522,10 @@ func TestSettingsCombinedWriteAndApplyErrors(t *testing.T) {
 			require.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
 			require.False(t, notified)
 			if scenario == "write" {
-				require.Equal(t, "before", repo.values[site.SettingKeySiteName])
+				require.Equal(t, "before", repo.values[settingscore.SettingKeySiteName])
 				return
 			}
-			require.Equal(t, "after", repo.values[site.SettingKeySiteName])
+			require.Equal(t, "after", repo.values[settingscore.SettingKeySiteName])
 			require.Contains(t, rec.Body.String(), "SETTINGS_APPLY_FAILED")
 			require.Contains(t, rec.Body.String(), "persisted")
 		})
@@ -593,12 +593,12 @@ func (s *failingAuthSourceSettingsRepoStub) Delete(ctx context.Context, key stri
 func TestSettingHandler_GetSettings_InjectsAuthSourceDefaults(t *testing.T) {
 	repo := &settingHandlerRepoStub{
 		values: map[string]string{
-			identity.SettingKeyRegistrationEnabled:                 "true",
-			promotion.SettingKeyPromoCodeEnabled:                   "true",
+			settingscore.SettingKeyRegistrationEnabled:             "true",
+			settingscore.SettingKeyPromoCodeEnabled:                "true",
 			identity.SettingKeyAuthSourceDefaultEmailBalance:       "9.5",
 			identity.SettingKeyAuthSourceDefaultEmailConcurrency:   "8",
 			identity.SettingKeyAuthSourceDefaultEmailSubscriptions: `[{"plan_id":31}]`,
-			identity.SettingKeyForceEmailOnThirdPartySignup:        "true",
+			settingscore.SettingKeyForceEmailOnThirdPartySignup:    "true",
 		},
 	}
 	options, _ := newCompositeSettingsHTTPFixture(repo, &config.Config{UserDefaults: config.UserDefaultsConfig{Concurrency: 5}})
@@ -631,14 +631,14 @@ func TestSettingHandler_GetSettings_InjectsAuthSourceDefaults(t *testing.T) {
 func TestSettingHandler_UpdateSettings_PreservesOmittedAuthSourceDefaults(t *testing.T) {
 	repo := &settingHandlerRepoStub{
 		values: map[string]string{
-			identity.SettingKeyRegistrationEnabled:                    "false",
-			promotion.SettingKeyPromoCodeEnabled:                      "true",
+			settingscore.SettingKeyRegistrationEnabled:                "false",
+			settingscore.SettingKeyPromoCodeEnabled:                   "true",
 			identity.SettingKeyAuthSourceDefaultEmailBalance:          "9.5",
 			identity.SettingKeyAuthSourceDefaultEmailConcurrency:      "8",
 			identity.SettingKeyAuthSourceDefaultEmailSubscriptions:    `[{"plan_id":31}]`,
 			identity.SettingKeyAuthSourceDefaultEmailGrantOnSignup:    "true",
 			identity.SettingKeyAuthSourceDefaultEmailGrantOnFirstBind: "false",
-			identity.SettingKeyForceEmailOnThirdPartySignup:           "true",
+			settingscore.SettingKeyForceEmailOnThirdPartySignup:       "true",
 		},
 	}
 	options, _ := newCompositeSettingsHTTPFixture(repo, &config.Config{UserDefaults: config.UserDefaultsConfig{Concurrency: 5}})
@@ -663,7 +663,7 @@ func TestSettingHandler_UpdateSettings_PreservesOmittedAuthSourceDefaults(t *tes
 	require.Equal(t, "12.75000000", repo.values[identity.SettingKeyAuthSourceDefaultEmailBalance])
 	require.Equal(t, "8", repo.values[identity.SettingKeyAuthSourceDefaultEmailConcurrency])
 	require.Equal(t, `[{"plan_id":31}]`, repo.values[identity.SettingKeyAuthSourceDefaultEmailSubscriptions])
-	require.Equal(t, "true", repo.values[identity.SettingKeyForceEmailOnThirdPartySignup])
+	require.Equal(t, "true", repo.values[settingscore.SettingKeyForceEmailOnThirdPartySignup])
 
 	var resp response.Response
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
@@ -688,7 +688,7 @@ func TestSettingHandler_UpdateSettings_AcceptsMarkdownCustomMenuURL(t *testing.T
 		{"00112233-4455-6677-8899-aabbccddeeff", http.StatusBadRequest},
 	} {
 		t.Run(test.id, func(t *testing.T) {
-			repo := &settingHandlerRepoStub{values: map[string]string{promotion.SettingKeyPromoCodeEnabled: "true"}}
+			repo := &settingHandlerRepoStub{values: map[string]string{settingscore.SettingKeyPromoCodeEnabled: "true"}}
 			options, _ := newCompositeSettingsHTTPFixture(repo, &config.Config{UserDefaults: config.UserDefaultsConfig{Concurrency: 5}})
 			handler := settingshttp.NewHandler(options)
 			body := map[string]any{
@@ -709,9 +709,9 @@ func TestSettingHandler_UpdateSettings_AcceptsMarkdownCustomMenuURL(t *testing.T
 				require.NotContains(t, repo.values, site.SettingKeyCustomMenuItems)
 				return
 			}
-			var saved []site.CustomMenuItem
+			var saved []content.CustomMenuItem
 			require.NoError(t, json.Unmarshal([]byte(repo.values[site.SettingKeyCustomMenuItems]), &saved))
-			require.Equal(t, []site.CustomMenuItem{{ID: test.id, Label: "Guide", URL: "md:guide", Visibility: "user"}}, saved)
+			require.Equal(t, []content.CustomMenuItem{{ID: test.id, Label: "Guide", URL: "md:guide", Visibility: "user"}}, saved)
 		})
 	}
 }
@@ -723,7 +723,7 @@ func TestSettingHandler_UpdateSettings_AcceptsMarkdownCustomMenuURL(t *testing.T
 func TestSettingHandler_UpdateSettings_RejectsEmptyMarkdownCustomMenuSlug(t *testing.T) {
 	repo := &settingHandlerRepoStub{
 		values: map[string]string{
-			promotion.SettingKeyPromoCodeEnabled: "true",
+			settingscore.SettingKeyPromoCodeEnabled: "true",
 		},
 	}
 	options, _ := newCompositeSettingsHTTPFixture(repo, &config.Config{UserDefaults: config.UserDefaultsConfig{Concurrency: 5}})
@@ -764,8 +764,8 @@ func TestSettingHandler_UpdateSettings_RejectsEmptyMarkdownCustomMenuSlug(t *tes
 func TestSettingHandler_UpdateSettings_PersistsPaymentVisibleMethodsAndAdvancedScheduler(t *testing.T) {
 	repo := &settingHandlerRepoStub{
 		values: map[string]string{
-			promotion.SettingKeyPromoCodeEnabled: "true",
-			ops.SettingKeyOpsAdvancedSettings:    `{"data_retention":{"cleanup_enabled":true,"cleanup_schedule":"0 4 * * *","error_log_retention_days":12,"minute_metrics_retention_days":8,"hourly_metrics_retention_days":30},"aggregation":{"aggregation_enabled":true},"openai_provider_quota_auto_pause":{"default_threshold_5h":0.6,"default_threshold_7d":0.7},"ignore_count_tokens_errors":true,"ignore_context_canceled":true,"ignore_no_available_providers":false,"ignore_invalid_api_key_errors":false,"ignore_insufficient_balance_errors":true,"display_openai_token_stats":false,"display_alert_events":true,"auto_refresh_enabled":false,"auto_refresh_interval_seconds":30}`,
+			settingscore.SettingKeyPromoCodeEnabled:    "true",
+			settingscore.SettingKeyOpsAdvancedSettings: `{"data_retention":{"cleanup_enabled":true,"cleanup_schedule":"0 4 * * *","error_log_retention_days":12,"minute_metrics_retention_days":8,"hourly_metrics_retention_days":30},"aggregation":{"aggregation_enabled":true},"openai_provider_quota_auto_pause":{"default_threshold_5h":0.6,"default_threshold_7d":0.7},"ignore_count_tokens_errors":true,"ignore_context_canceled":true,"ignore_no_available_providers":false,"ignore_invalid_api_key_errors":false,"ignore_insufficient_balance_errors":true,"display_openai_token_stats":false,"display_alert_events":true,"auto_refresh_enabled":false,"auto_refresh_interval_seconds":30}`,
 		},
 	}
 	options, _ := newCompositeSettingsHTTPFixture(repo, &config.Config{UserDefaults: config.UserDefaultsConfig{Concurrency: 5}})
@@ -804,10 +804,10 @@ func TestSettingHandler_UpdateSettings_PersistsPaymentVisibleMethodsAndAdvancedS
 	require.Equal(t, "true", repo.values[scheduler.SettingKeyAdvancedSchedulerSubscriptionPriorityEnabled])
 	require.Equal(t, "weighted", repo.values[scheduler.SettingKeyAdvancedSchedulerPriorityMode])
 	var advanced ops.OpsAdvancedSettings
-	require.NoError(t, json.Unmarshal([]byte(repo.values[ops.SettingKeyOpsAdvancedSettings]), &advanced))
+	require.NoError(t, json.Unmarshal([]byte(repo.values[settingscore.SettingKeyOpsAdvancedSettings]), &advanced))
 	require.True(t, advanced.DataRetention.CleanupEnabled)
 	require.Equal(t, "0 4 * * *", advanced.DataRetention.CleanupSchedule)
-	require.NotContains(t, repo.values[ops.SettingKeyOpsAdvancedSettings], `"aggregation"`)
+	require.NotContains(t, repo.values[settingscore.SettingKeyOpsAdvancedSettings], `"aggregation"`)
 	require.Equal(t, 0.95, advanced.OpenAIProviderQuotaAutoPause.DefaultThreshold5h)
 	require.Equal(t, 0.9, advanced.OpenAIProviderQuotaAutoPause.DefaultThreshold7d)
 
@@ -833,7 +833,7 @@ func TestSettingHandler_UpdateSettings_PersistsPaymentVisibleMethodsAndAdvancedS
 func TestSettingHandler_UpdateSettings_RejectsUnknownAdvancedSchedulerPriorityMode(t *testing.T) {
 	repo := &settingHandlerRepoStub{
 		values: map[string]string{
-			promotion.SettingKeyPromoCodeEnabled: "true",
+			settingscore.SettingKeyPromoCodeEnabled: "true",
 		},
 	}
 	options, _ := newCompositeSettingsHTTPFixture(repo, &config.Config{UserDefaults: config.UserDefaultsConfig{Concurrency: 5}})
@@ -861,7 +861,7 @@ func TestSettingHandler_UpdateSettings_RejectsUnknownAdvancedSchedulerPriorityMo
 func TestSettingHandler_UpdateSettings_PreservesLegacyBlankPaymentVisibleMethodSource(t *testing.T) {
 	repo := &settingHandlerRepoStub{
 		values: map[string]string{
-			promotion.SettingKeyPromoCodeEnabled:                 "true",
+			settingscore.SettingKeyPromoCodeEnabled:              "true",
 			paymentcore.SettingPaymentVisibleMethodAlipayEnabled: "true",
 			paymentcore.SettingPaymentVisibleMethodAlipaySource:  "",
 			paymentcore.SettingPaymentVisibleMethodWxpayEnabled:  "false",
@@ -896,7 +896,7 @@ func TestSettingHandler_UpdateSettings_PreservesLegacyBlankPaymentVisibleMethodS
 func TestSettingHandler_UpdateSettings_PersistsExplicitFalseOIDCCompatibilityFlags(t *testing.T) {
 	repo := &settingHandlerRepoStub{
 		values: map[string]string{
-			promotion.SettingKeyPromoCodeEnabled:              "true",
+			settingscore.SettingKeyPromoCodeEnabled:           "true",
 			identity.SettingKeyOIDCConnectEnabled:             "true",
 			identity.SettingKeyOIDCConnectProviderName:        "OIDC",
 			identity.SettingKeyOIDCConnectClientID:            "oidc-client",
@@ -955,7 +955,7 @@ func TestSettingHandler_UpdateSettings_PersistsExplicitFalseOIDCCompatibilityFla
 func TestSettingHandler_UpdateSettings_DoesNotSolidifyImplicitOIDCSecurityDefaultsOnLegacyUpgrade(t *testing.T) {
 	repo := &settingHandlerRepoStub{
 		values: map[string]string{
-			promotion.SettingKeyPromoCodeEnabled:               "true",
+			settingscore.SettingKeyPromoCodeEnabled:            "true",
 			identity.SettingKeyOIDCConnectEnabled:              "true",
 			identity.SettingKeyOIDCConnectProviderName:         "OIDC",
 			identity.SettingKeyOIDCConnectClientID:             "oidc-client",
@@ -1027,7 +1027,7 @@ func TestSettingHandler_UpdateSettings_DoesNotSolidifyImplicitOIDCSecurityDefaul
 func TestSettingHandler_UpdateSettings_RejectsInvalidPaymentVisibleMethodSource(t *testing.T) {
 	repo := &settingHandlerRepoStub{
 		values: map[string]string{
-			promotion.SettingKeyPromoCodeEnabled: "true",
+			settingscore.SettingKeyPromoCodeEnabled: "true",
 		},
 	}
 	options, _ := newCompositeSettingsHTTPFixture(repo, &config.Config{UserDefaults: config.UserDefaultsConfig{Concurrency: 5}})
@@ -1058,8 +1058,8 @@ func TestSettingHandler_UpdateSettings_RejectsInvalidPaymentVisibleMethodSource(
 func TestSettingHandler_UpdateSettings_DoesNotPersistPartialSystemSettingsWhenAuthSourceDefaultsFail(t *testing.T) {
 	repo := &failingAuthSourceSettingsRepoStub{
 		values: map[string]string{
-			identity.SettingKeyRegistrationEnabled:                 "false",
-			promotion.SettingKeyPromoCodeEnabled:                   "true",
+			settingscore.SettingKeyRegistrationEnabled:             "false",
+			settingscore.SettingKeyPromoCodeEnabled:                "true",
 			identity.SettingKeyAuthSourceDefaultEmailBalance:       "9.5",
 			identity.SettingKeyAuthSourceDefaultEmailConcurrency:   "8",
 			identity.SettingKeyAuthSourceDefaultEmailSubscriptions: `[{"plan_id":31}]`,
@@ -1085,7 +1085,7 @@ func TestSettingHandler_UpdateSettings_DoesNotPersistPartialSystemSettingsWhenAu
 	handler.UpdateSettings(c)
 
 	require.Equal(t, http.StatusInternalServerError, rec.Code)
-	require.Equal(t, "false", repo.values[identity.SettingKeyRegistrationEnabled])
+	require.Equal(t, "false", repo.values[settingscore.SettingKeyRegistrationEnabled])
 	require.Equal(t, "9.5", repo.values[identity.SettingKeyAuthSourceDefaultEmailBalance])
 }
 
@@ -1111,7 +1111,7 @@ func TestDiffSettings_IncludesAuthSourceDefaultsAndForceEmail(t *testing.T) {
 			Email: identity.ProviderDefaultGrantSettings{
 				Balance:          12.5,
 				Concurrency:      7,
-				Subscriptions:    []identity.DefaultSubscriptionSetting{{PlanID: 21}},
+				Subscriptions:    []billing.DefaultSubscriptionSetting{{PlanID: 21}},
 				GrantOnSignup:    false,
 				GrantOnFirstBind: true,
 			},
@@ -1518,24 +1518,24 @@ func TestUpdateSettingsNormalizedModuleFields(t *testing.T) {
 // written and each unsent value remains available after successful HTTP.
 func TestUpdateSettingsPartialPayloadKeepsUnsentKeys(t *testing.T) {
 	h, repo := newStepUpSwitchTestHandler(t, map[string]string{
-		site.SettingKeySiteName:             "Example Gateway",
-		site.SettingKeySiteSubtitle:         "Example Gateway Platform",
-		notification.SettingKeySMTPHost:     "smtp.example.com",
-		notification.SettingKeySMTPFrom:     "noreply@example.com",
-		identity.SettingKeyTurnstileEnabled: "true",
+		settingscore.SettingKeySiteName:         "Example Gateway",
+		site.SettingKeySiteSubtitle:             "Example Gateway Platform",
+		notification.SettingKeySMTPHost:         "smtp.example.com",
+		notification.SettingKeySMTPFrom:         "noreply@example.com",
+		settingscore.SettingKeyTurnstileEnabled: "true",
 	})
 
 	rec := doUpdateSettings(t, h, map[string]any{"risk_control_enabled": true}, nil)
 	require.Equal(t, http.StatusOK, rec.Code)
 
-	require.Equal(t, "true", repo.values[moderation.SettingKeyRiskControlEnabled],
+	require.Equal(t, "true", repo.values[settingscore.SettingKeyRiskControlEnabled],
 		"调用方明确发送的字段必须写入")
 
-	require.Equal(t, "Example Gateway", repo.values[site.SettingKeySiteName])
+	require.Equal(t, "Example Gateway", repo.values[settingscore.SettingKeySiteName])
 	require.Equal(t, "Example Gateway Platform", repo.values[site.SettingKeySiteSubtitle])
 	require.Equal(t, "smtp.example.com", repo.values[notification.SettingKeySMTPHost])
 	require.Equal(t, "noreply@example.com", repo.values[notification.SettingKeySMTPFrom])
-	require.Equal(t, "true", repo.values[identity.SettingKeyTurnstileEnabled])
+	require.Equal(t, "true", repo.values[settingscore.SettingKeyTurnstileEnabled])
 }
 
 // TestUpdateSettingsFullPayloadStillClearsSentEmptyFields sends an empty
@@ -1544,13 +1544,13 @@ func TestUpdateSettingsPartialPayloadKeepsUnsentKeys(t *testing.T) {
 // omitted field.
 func TestUpdateSettingsFullPayloadStillClearsSentEmptyFields(t *testing.T) {
 	h, repo := newStepUpSwitchTestHandler(t, map[string]string{
-		site.SettingKeySiteName: "Example Gateway",
+		settingscore.SettingKeySiteName: "Example Gateway",
 	})
 
 	rec := doUpdateSettings(t, h, map[string]any{"site_name": ""}, nil)
 	require.Equal(t, http.StatusOK, rec.Code)
 
-	require.Equal(t, "", repo.values[site.SettingKeySiteName],
+	require.Equal(t, "", repo.values[settingscore.SettingKeySiteName],
 		"明确发送的空值表示主动清空，而不是省略字段")
 }
 
@@ -1574,19 +1574,19 @@ func TestUpdateSettingsSMTPFromAliasIsWritable(t *testing.T) {
 // when omitted.
 func TestUpdateSettingsCreativeEnabledPartialSemantics(t *testing.T) {
 	h, repo := newStepUpSwitchTestHandler(t, map[string]string{
-		creative.SettingKeyCreativeEnabled: "true",
+		settingscore.SettingKeyCreativeEnabled: "true",
 	})
 
 	rec := doUpdateSettings(t, h, map[string]any{"creative_enabled": false}, nil)
 	require.Equal(t, http.StatusOK, rec.Code)
-	require.Equal(t, "false", repo.values[creative.SettingKeyCreativeEnabled])
+	require.Equal(t, "false", repo.values[settingscore.SettingKeyCreativeEnabled])
 
 	h2, repo2 := newStepUpSwitchTestHandler(t, map[string]string{
-		creative.SettingKeyCreativeEnabled: "false",
+		settingscore.SettingKeyCreativeEnabled: "false",
 	})
 	rec = doUpdateSettings(t, h2, map[string]any{"risk_control_enabled": true}, nil)
 	require.Equal(t, http.StatusOK, rec.Code)
-	require.Equal(t, "false", repo2.values[creative.SettingKeyCreativeEnabled],
+	require.Equal(t, "false", repo2.values[settingscore.SettingKeyCreativeEnabled],
 		"未发送 creative_enabled 时必须保留存储值")
 }
 
@@ -1782,9 +1782,9 @@ func TestUpdateSettingsGrokDefaultBaseURLModeIsWritable(t *testing.T) {
 // accepted settings path.
 func TestUpdateSettingsRejectsTwoCaptchaProviders(t *testing.T) {
 	h, _ := newStepUpSwitchTestHandler(t, map[string]string{
-		identity.SettingKeyTurnstileEnabled:   "true",
-		identity.SettingKeyTurnstileSiteKey:   "site-key",
-		identity.SettingKeyTurnstileSecretKey: "turnstile-secret",
+		settingscore.SettingKeyTurnstileEnabled: "true",
+		settingscore.SettingKeyTurnstileSiteKey: "site-key",
+		identity.SettingKeyTurnstileSecretKey:   "turnstile-secret",
 	})
 
 	rec := doUpdateSettings(t, h, map[string]any{
@@ -1894,8 +1894,8 @@ func TestUpdateSettingsWritesTencentCaptchaRegionWhenSent(t *testing.T) {
 // enabled flag.
 func TestUpdateSettingsValidatesTencentCaptchaAppIDWhenEnabledFlagIsOmitted(t *testing.T) {
 	h, _ := newStepUpSwitchTestHandler(t, map[string]string{
-		identity.SettingKeyTencentCaptchaEnabled:        "true",
-		identity.SettingKeyTencentCaptchaAppID:          "123456789",
+		settingscore.SettingKeyTencentCaptchaEnabled:    "true",
+		settingscore.SettingKeyTencentCaptchaAppID:      "123456789",
 		identity.SettingKeyTencentCaptchaAppSecretKey:   "stored-app-secret",
 		identity.SettingKeyTencentCaptchaCloudSecretID:  "stored-cloud-secret-id",
 		identity.SettingKeyTencentCaptchaCloudSecretKey: "stored-cloud-secret-key",
@@ -1997,10 +1997,10 @@ func TestUpdateSettingsStepUpKeepEnabledSkipsGate(t *testing.T) {
 // during an unrelated partial update.
 func TestUpdateSettingsOmittedSecuritySwitchesKeepStoredValues(t *testing.T) {
 	h, repo := newStepUpSwitchTestHandler(t, map[string]string{
-		identity.SettingKeyStepUpEnabled:                       "true",
-		identity.SettingKeySessionBindingEnabled:               "true",
-		identity.SettingKeyRegistrationEmailDomainQuotaEnabled: "true",
-		identity.SettingKeyUserEmailChangeEnabled:              "true",
+		identity.SettingKeyStepUpEnabled:                           "true",
+		identity.SettingKeySessionBindingEnabled:                   "true",
+		settingscore.SettingKeyRegistrationEmailDomainQuotaEnabled: "true",
+		settingscore.SettingKeyUserEmailChangeEnabled:              "true",
 	})
 
 	rec := doUpdateSettings(t, h, map[string]any{"registration_enabled": true}, nil)
@@ -2008,8 +2008,8 @@ func TestUpdateSettingsOmittedSecuritySwitchesKeepStoredValues(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.Equal(t, "true", repo.values[identity.SettingKeyStepUpEnabled])
 	require.Equal(t, "true", repo.values[identity.SettingKeySessionBindingEnabled])
-	require.Equal(t, "true", repo.values[identity.SettingKeyRegistrationEmailDomainQuotaEnabled])
-	require.Equal(t, "true", repo.values[identity.SettingKeyUserEmailChangeEnabled])
+	require.Equal(t, "true", repo.values[settingscore.SettingKeyRegistrationEmailDomainQuotaEnabled])
+	require.Equal(t, "true", repo.values[settingscore.SettingKeyUserEmailChangeEnabled])
 }
 
 // TestUpdateSettingsOmittedSecuritySwitchesKeepDisabled updates registration
@@ -2024,8 +2024,8 @@ func TestUpdateSettingsOmittedSecuritySwitchesKeepDisabled(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.Equal(t, "false", repo.values[identity.SettingKeyStepUpEnabled])
 	require.Equal(t, "false", repo.values[identity.SettingKeySessionBindingEnabled])
-	require.Equal(t, "false", repo.values[identity.SettingKeyRegistrationEmailDomainQuotaEnabled])
-	require.Equal(t, "false", repo.values[identity.SettingKeyUserEmailChangeEnabled])
+	require.Equal(t, "false", repo.values[settingscore.SettingKeyRegistrationEmailDomainQuotaEnabled])
+	require.Equal(t, "false", repo.values[settingscore.SettingKeyUserEmailChangeEnabled])
 }
 
 // TestUpdateSettingsEnablesUserEmailChange sends user_email_change_enabled true
@@ -2037,7 +2037,7 @@ func TestUpdateSettingsEnablesUserEmailChange(t *testing.T) {
 	rec := doUpdateSettings(t, h, map[string]any{"user_email_change_enabled": true}, nil)
 
 	require.Equal(t, http.StatusOK, rec.Code)
-	require.Equal(t, "true", repo.values[identity.SettingKeyUserEmailChangeEnabled])
+	require.Equal(t, "true", repo.values[settingscore.SettingKeyUserEmailChangeEnabled])
 }
 
 // TestUpdateSettingsOmittedDefaultUserAPIKeyLimitKeepsStoredValue updates

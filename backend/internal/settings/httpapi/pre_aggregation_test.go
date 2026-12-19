@@ -12,7 +12,6 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 
-	"github.com/TokenFlux/TokenRouter/internal/ops"
 	settingscore "github.com/TokenFlux/TokenRouter/internal/settings"
 	"github.com/TokenFlux/TokenRouter/internal/settings/preaggregation"
 )
@@ -28,8 +27,8 @@ type preAggregationHandlerRepoStub struct {
 // defaults and the sixty-second usage interval in its response.
 func TestSettingHandlerGetPreAggregationSettings(t *testing.T) {
 	repo := &preAggregationHandlerRepoStub{values: map[string]string{
-		ops.SettingKeyOpsAdvancedSettings: `{"aggregation":{"aggregation_enabled":false}}`,
-		"ops_query_mode_default":          "raw",
+		settingscore.SettingKeyOpsAdvancedSettings: `{"aggregation":{"aggregation_enabled":false}}`,
+		"ops_query_mode_default":                   "raw",
 	}}
 	handler := newPreAggregationHandler(repo)
 	router := gin.New()

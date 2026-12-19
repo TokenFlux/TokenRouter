@@ -63,7 +63,7 @@ func (s *UserRepoSuite) TestUpdate_DoesNotRevertConcurrentBan() {
 
 	banned, err := s.repo.GetByID(s.ctx, user.ID)
 	s.Require().NoError(err, "GetByID for ban")
-	banned.Status = billing.StatusDisabled
+	banned.Status = identity.StatusDisabled
 	s.Require().NoError(
 		s.repo.Update(s.ctx, banned, identity.UserUpdateFields{Status: true}),
 		"ban",
@@ -78,7 +78,7 @@ func (s *UserRepoSuite) TestUpdate_DoesNotRevertConcurrentBan() {
 	got, err := s.repo.GetByID(s.ctx, user.ID)
 	s.Require().NoError(err, "GetByID after update")
 	s.Require().Equal("after", got.Username)
-	s.Require().Equal(billing.StatusDisabled, got.Status, "ban must survive a stale profile save")
+	s.Require().Equal(identity.StatusDisabled, got.Status, "ban must survive a stale profile save")
 }
 
 // TestUpdate_DoesNotRevertConcurrentLimitChanges loads a profile before a
@@ -169,7 +169,7 @@ func (s *UserRepoSuite) TestAdjustBalance_RefusesNegativeResult() {
 	user := s.mustCreateUser(&identity.User{Email: "adjust-balance-negative@example.com", Balance: 3})
 
 	change, err := s.repo.AdjustBalance(s.ctx, user.ID, -4)
-	s.Require().ErrorIs(err, identity.ErrBalanceNegative)
+	s.Require().ErrorIs(err, billing.ErrBalanceNegative)
 	// The small tolerance compares returned current and attempted balance amounts.
 	s.Require().InDelta(3, change.Old, 1e-9, "error must report the real current balance")
 	s.Require().InDelta(-1, change.New, 1e-9)
@@ -184,7 +184,7 @@ func (s *UserRepoSuite) TestAdjustBalance_RefusesNegativeResult() {
 // UserNotFound error identity for that operation.
 func (s *UserRepoSuite) TestAdjustBalance_UserNotFound() {
 	_, err := s.repo.AdjustBalance(s.ctx, 99999999, 1)
-	s.Require().ErrorIs(err, identity.ErrUserNotFound)
+	s.Require().ErrorIs(err, billing.ErrUserNotFound)
 }
 
 // TestSetBalance_ReplacesValueAndReportsPrevious replaces seven with two
@@ -211,7 +211,7 @@ func (s *UserRepoSuite) TestSetBalance_RejectsNegativeValue() {
 	user := s.mustCreateUser(&identity.User{Email: "set-balance-negative@example.com", Balance: 7})
 
 	_, err := s.repo.SetBalance(s.ctx, user.ID, -1)
-	s.Require().ErrorIs(err, identity.ErrBalanceNegative)
+	s.Require().ErrorIs(err, billing.ErrBalanceNegative)
 
 	got, err := s.repo.GetByID(s.ctx, user.ID)
 	s.Require().NoError(err, "GetByID")
@@ -225,5 +225,5 @@ func (s *UserRepoSuite) TestSetBalance_RejectsNegativeValue() {
 // that missing storage row.
 func (s *UserRepoSuite) TestSetBalance_UserNotFound() {
 	_, err := s.repo.SetBalance(s.ctx, 99999999, 1)
-	s.Require().ErrorIs(err, identity.ErrUserNotFound)
+	s.Require().ErrorIs(err, billing.ErrUserNotFound)
 }

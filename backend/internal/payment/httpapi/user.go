@@ -428,8 +428,8 @@ func (h *PaymentHandler) GetCheckoutInfo(c *gin.Context) {
 			ValidityDays:         p.ValidityDays,
 			ValidityUnit:         p.ValidityUnit,
 			GroupIDs:             append([]int64(nil), p.GroupIDs...),
-			GroupRateMultipliers: UserCloneInt64Float64Map(p.GroupRateMultipliers),
-			Features:             UserParseFeatures(p.Features),
+			GroupRateMultipliers: billinghttpapi.ClonePlanOfferRates(p.GroupRateMultipliers),
+			Features:             billinghttpapi.ParsePlanFeatures(p.Features),
 			ProductName:          p.ProductName,
 		})
 	}
@@ -456,18 +456,6 @@ func (h *PaymentHandler) GetCheckoutInfo(c *gin.Context) {
 		AlipayForceQRCode:                cfg.AlipayForceQRCode,
 		AlipayMobilePrecreateDeepLink:    alipayMobilePrecreateDeepLink,
 	})
-}
-
-// UserParseFeatures delegates newline feature parsing to billing's shared
-// display helper. It returns trimmed nonempty entries in order, using an
-// allocated empty slice for empty input so JSON remains an array.
-func UserParseFeatures(raw string) []string { return billinghttpapi.ParsePlanFeatures(raw) }
-
-// UserCloneInt64Float64Map delegates scalar rate copying to billing's offer
-// helper. It returns independent map storage, including an allocated empty map
-// for nil/empty input, so response mutations do not change plan rates.
-func UserCloneInt64Float64Map(in map[int64]float64) map[int64]float64 {
-	return billinghttpapi.ClonePlanOfferRates(in)
 }
 
 // GetLimits writes method availability and limits derived by ConfigService

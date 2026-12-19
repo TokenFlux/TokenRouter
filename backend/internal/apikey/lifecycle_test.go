@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 )
 
 // lifecycleLookup holds a storage read until its test releases the barrier.
@@ -49,7 +51,7 @@ func (r *lifecycleLookup) GetByKeyForAuth(context.Context, string) (*APIKey, err
 	// despite cancellation until the test finishes inspecting shutdown resource lifetime.
 	close(r.entered)
 	<-r.release
-	return nil, ErrAPIKeyNotFound
+	return nil, billing.ErrAPIKeyNotFound
 }
 
 // SubscribeAuthCacheInvalidation signals startup, waits for cancellation, then
@@ -127,7 +129,7 @@ func TestAuthenticationStopWaitsBeforeClosingCaches(t *testing.T) {
 	// Release the storage barrier only after observing timed-out shutdown
 	// behavior; the monitor can then drain this operation and close its resources.
 	unblock()
-	require.ErrorIs(t, <-result, ErrAPIKeyNotFound)
+	require.ErrorIs(t, <-result, billing.ErrAPIKeyNotFound)
 	finish, cancelFinish := context.WithTimeout(context.Background(), time.Second)
 	defer cancelFinish()
 	require.NoError(t, service.StopContext(finish))

@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"github.com/TokenFlux/TokenRouter/internal/server/adminapi"
+	settingsdto "github.com/TokenFlux/TokenRouter/internal/settings/httpapi/dto"
 	"github.com/TokenFlux/TokenRouter/internal/settings/preaggregation"
 )
 
@@ -106,6 +107,6 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		StepUp:      true,
 		Response:    "json",
 		BrowserPath: "/admin/settings",
-		Input:       adminapi.Arguments("/api/v1/admin/settings", []string{}, (*UpdateSettingsRequest)(nil)),
+		Input:       adminapi.Arguments("/api/v1/admin/settings", []string{}, (*settingsdto.UpdateSettingsRequest)(nil)),
 	}),
 }

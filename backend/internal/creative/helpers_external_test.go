@@ -507,10 +507,10 @@ func creativeGroupProjection(value *routing.Group) *creative.GroupView {
 // GetModelPricing returns a fresh positive image quote for the exact listed
 // fixture models. Unlisted names return nil, allowing service cases to exercise
 // missing image pricing before funds reservation.
-func (creativeMediaCatalog) GetModelPricing(model string) *billing.CatalogModelPricing {
+func (creativeMediaCatalog) GetModelPricing(model string) *pricing.CatalogModelPricing {
 	switch model {
 	case "gpt-image-1", "gpt-image-2", "gemini-2.5-flash-image", "gemini-3-pro-image", "gemini-3.1-flash-image", "grok-imagine-image-1.0", "grok-imagine-image-2.0":
-		return &billing.CatalogModelPricing{OutputCostPerImage: 0.134, ImagePricePresent: true, TokenPricingAbsent: true, Mode: "image_generation"}
+		return &pricing.CatalogModelPricing{OutputCostPerImage: 0.134, ImagePricePresent: true, TokenPricingAbsent: true, Mode: "image_generation"}
 	default:
 		return nil
 	}
@@ -636,7 +636,7 @@ func newCreativePublicFixture(repo creative.CreativeRunRepository, keys creative
 		}
 		return unitLookup(ctx, &creative.GroupView{ID: run.GroupID}, billingModel, billingSize)
 	}
-	core := &creative.Public{Attributes: &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView}}, Repo: repo, UserGroupRateRepo: rates, Queue: queue, TransientStore: transient, Results: results, Settings: settings, UserNotFound: identity.ErrUserNotFound, Observe: creativeLegacyObserve, ImageUnitPrice: unitLookup}
+	core := &creative.Public{Attributes: &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView}}, Repo: repo, UserGroupRateRepo: rates, Queue: queue, TransientStore: transient, Results: results, Settings: settings, UserNotFound: billing.ErrUserNotFound, Observe: creativeLegacyObserve, ImageUnitPrice: unitLookup}
 	if users != nil {
 		core.UserRepo = creativeUserReader{users}
 	}
@@ -813,7 +813,7 @@ func setCreativeConfigPricing(svc *creative.Public, groupID int64, cards []routi
 				Ctx:     ctx,
 				Model:   billingModel,
 				GroupID: &groupID,
-				Tokens: billing.UsageTokens{
+				Tokens: pricing.UsageTokens{
 					InputTokens:          tokenUsage.InputTokens,
 					OutputTokens:         tokenUsage.OutputTokens,
 					CacheReadTokens:      tokenUsage.CacheReadTokens,
@@ -1298,7 +1298,7 @@ func (r *creativeFakeManagedKeyRepo) GetManagedKeyByUserAndGroup(ctx context.Con
 	if r.key != nil {
 		return r.key, nil
 	}
-	return nil, apikey.ErrAPIKeyNotFound
+	return nil, billing.ErrAPIKeyNotFound
 }
 
 // CreateManagedKey counts creation and retains the supplied nonnil Key pointer.
@@ -1318,7 +1318,7 @@ func (r *creativeFakeManagedKeyRepo) CreateManagedKey(ctx context.Context, key *
 // user stable while worker admission reads it.
 func (r *creativeFakeUserRepo) GetByID(ctx context.Context, id int64) (*identity.User, error) {
 	if r.user == nil {
-		return nil, identity.ErrUserNotFound
+		return nil, billing.ErrUserNotFound
 	}
 	return r.user, nil
 }
@@ -1811,7 +1811,7 @@ func newCreativeWorkerFixtureForSources(queue creative.CreativeRunQueue, repo cr
 	}}
 	if len(limits) > 0 && limits[0] != nil && public != nil && public.UserRepo != nil {
 		users := testassert.MustType[creativeUserReader](public.UserRepo).source
-		ports.UserMissing = func(err error) bool { return errors.Is(err, identity.ErrUserNotFound) }
+		ports.UserMissing = func(err error) bool { return errors.Is(err, billing.ErrUserNotFound) }
 		ports.AcquireUser = func(ctx context.Context, id int64) (func(), bool, error) {
 			user, err := users.GetByID(ctx, id)
 			if err != nil {

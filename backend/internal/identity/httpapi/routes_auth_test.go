@@ -26,15 +26,15 @@ func TestIsRequestHTTPSRespectsSnapshotAndTLS(t *testing.T) {
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Request = httptest.NewRequest(http.MethodGet, "http://example.com/", nil)
 	c.Request.Header.Set("X-Forwarded-Proto", "https")
-	require.False(t, identityhttp.IsRequestHTTPS(c))
+	require.False(t, httpx.IsRequestHTTPS(c))
 
 	httpx.SetRequestOrigin(c, "https://example.com", true)
-	require.True(t, identityhttp.IsRequestHTTPS(c))
+	require.True(t, httpx.IsRequestHTTPS(c))
 
 	tlsCtx, _ := gin.CreateTestContext(httptest.NewRecorder())
 	tlsCtx.Request = httptest.NewRequest(http.MethodGet, "https://example.com/", nil)
 	tlsCtx.Request.TLS = &tls.ConnectionState{}
-	require.True(t, identityhttp.IsRequestHTTPS(tlsCtx))
+	require.True(t, httpx.IsRequestHTTPS(tlsCtx))
 }
 
 // TestAuthRoutesRateLimitsAndSessionAudit checks that RegisterAuthenticationRoutes

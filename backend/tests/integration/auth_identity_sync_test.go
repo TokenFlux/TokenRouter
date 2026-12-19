@@ -208,7 +208,7 @@ CREATE TABLE IF NOT EXISTS user_provider_default_grants (
 // user.
 func TestAuthServiceRegisterDualWritesEmailIdentity(t *testing.T) {
 	svc, _, client := newAuthServiceWithEnt(t, map[string]string{
-		identitycore.SettingKeyRegistrationEnabled: "true",
+		settingscore.SettingKeyRegistrationEnabled: "true",
 	}, nil)
 	ctx := context.Background()
 
@@ -241,7 +241,7 @@ func TestAuthServiceRegisterDualWritesEmailIdentity(t *testing.T) {
 // RecordSuccessfulLogin creates an identity owned by that account.
 func TestAuthServiceLoginDefersLastLoginTouchUntilRecordSuccessfulLogin(t *testing.T) {
 	svc, _, client := newAuthServiceWithEnt(t, map[string]string{
-		identitycore.SettingKeyRegistrationEnabled: "true",
+		settingscore.SettingKeyRegistrationEnabled: "true",
 	}, nil)
 	ctx := context.Background()
 
@@ -308,7 +308,7 @@ func TestAuthServiceLoginDefersLastLoginTouchUntilRecordSuccessfulLogin(t *testi
 // that account.
 func TestAuthServiceRecordSuccessfulLoginBackfillsEmailIdentity(t *testing.T) {
 	svc, repo, client := newAuthServiceWithEnt(t, map[string]string{
-		identitycore.SettingKeyRegistrationEnabled: "true",
+		settingscore.SettingKeyRegistrationEnabled: "true",
 	}, nil)
 	ctx := context.Background()
 
@@ -342,7 +342,7 @@ func TestAuthServiceRecordSuccessfulLoginBackfillsEmailIdentity(t *testing.T) {
 func TestAuthServiceLogin_DoesNotApplyEmailFirstBindDefaultsWhenBackfillingLegacyEmailIdentity(t *testing.T) {
 	assigner := &authIdentityDefaultSubAssignerStub{}
 	svc, _, client := newAuthServiceWithEnt(t, map[string]string{
-		identitycore.SettingKeyRegistrationEnabled:                    "true",
+		settingscore.SettingKeyRegistrationEnabled:                    "true",
 		identitycore.SettingKeyAuthSourceDefaultEmailBalance:          "8.5",
 		identitycore.SettingKeyAuthSourceDefaultEmailConcurrency:      "4",
 		identitycore.SettingKeyAuthSourceDefaultEmailSubscriptions:    `[{"plan_id":11}]`,
@@ -406,8 +406,8 @@ func TestAuthServiceLogin_DoesNotApplyEmailFirstBindDefaultsWhenBackfillingLegac
 func TestAuthServiceLogin_DoesNotApplyMergedEmailFirstBindDefaultsWhenBackfillingLegacyEmailIdentity(t *testing.T) {
 	assigner := &authIdentityDefaultSubAssignerStub{}
 	svc, _, client := newAuthServiceWithEnt(t, map[string]string{
-		identitycore.SettingKeyRegistrationEnabled:                    "true",
-		identitycore.SettingKeyDefaultSubscriptions:                   `[{"plan_id":21}]`,
+		settingscore.SettingKeyRegistrationEnabled:                    "true",
+		billing.SettingKeyDefaultSubscriptions:                        `[{"plan_id":21}]`,
 		identitycore.SettingKeyAuthSourceDefaultEmailBalance:          "8.5",
 		identitycore.SettingKeyAuthSourceDefaultEmailConcurrency:      "5",
 		identitycore.SettingKeyAuthSourceDefaultEmailSubscriptions:    `[]`,
@@ -449,7 +449,7 @@ func TestAuthServiceLogin_DoesNotApplyMergedEmailFirstBindDefaultsWhenBackfillin
 func TestAuthServiceLogin_DoesNotApplyEmailFirstBindDefaultsWhenIdentityAlreadyExists(t *testing.T) {
 	assigner := &authIdentityDefaultSubAssignerStub{}
 	svc, _, client := newAuthServiceWithEnt(t, map[string]string{
-		identitycore.SettingKeyRegistrationEnabled:                    "true",
+		settingscore.SettingKeyRegistrationEnabled:                    "true",
 		identitycore.SettingKeyAuthSourceDefaultEmailBalance:          "8.5",
 		identitycore.SettingKeyAuthSourceDefaultEmailConcurrency:      "4",
 		identitycore.SettingKeyAuthSourceDefaultEmailSubscriptions:    `[{"plan_id":11}]`,
@@ -500,7 +500,7 @@ func TestAuthServiceLogin_DoesNotApplyEmailFirstBindDefaultsWhenIdentityAlreadyE
 func TestAuthServiceLogin_DoesNotRetryEmailFirstBindDefaultsForBackfilledEmailIdentity(t *testing.T) {
 	assigner := &flakyAuthIdentityDefaultSubAssignerStub{failuresRemaining: 1}
 	svc, _, client := newAuthServiceWithEnt(t, map[string]string{
-		identitycore.SettingKeyRegistrationEnabled:                    "true",
+		settingscore.SettingKeyRegistrationEnabled:                    "true",
 		identitycore.SettingKeyAuthSourceDefaultEmailBalance:          "8.5",
 		identitycore.SettingKeyAuthSourceDefaultEmailConcurrency:      "4",
 		identitycore.SettingKeyAuthSourceDefaultEmailSubscriptions:    `[{"plan_id":11}]`,

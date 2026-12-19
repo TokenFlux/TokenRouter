@@ -75,7 +75,7 @@ func SettingsParticipant(refresh func(context.Context) error) settings.Participa
 		fields[i] = field.input
 	}
 	return settings.Participant{Module: "payment", Fields: fields, Keys: []string{
-		SettingPaymentEnabled,
+		settings.SettingKeyPaymentEnabled,
 		SettingMinRechargeAmount,
 		SettingMaxRechargeAmount,
 		SettingDailyRechargeLimit,

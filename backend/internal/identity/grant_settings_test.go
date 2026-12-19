@@ -7,7 +7,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
+	"github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
 // TestSettingService_GetAuthSourceDefaultSettings_ParsesValuesAndDefaults
@@ -22,7 +24,7 @@ func TestSettingService_GetAuthSourceDefaultSettings_ParsesValuesAndDefaults(t *
 			identity.SettingKeyAuthSourceDefaultEmailSubscriptions:      `[{"plan_id":11}]`,
 			identity.SettingKeyAuthSourceDefaultEmailGrantOnSignup:      "false",
 			identity.SettingKeyAuthSourceDefaultLinuxDoGrantOnFirstBind: "true",
-			identity.SettingKeyForceEmailOnThirdPartySignup:             "true",
+			settings.SettingKeyForceEmailOnThirdPartySignup:             "true",
 		},
 	}
 	svc := identity.NewGrantSettings(repo, identity.GrantSettingsOptions{})
@@ -31,12 +33,12 @@ func TestSettingService_GetAuthSourceDefaultSettings_ParsesValuesAndDefaults(t *
 	require.NoError(t, err)
 	require.Equal(t, 12.5, got.Email.Balance)
 	require.Equal(t, 7, got.Email.Concurrency)
-	require.Equal(t, []identity.DefaultSubscriptionSetting{{PlanID: 11}}, got.Email.Subscriptions)
+	require.Equal(t, []billing.DefaultSubscriptionSetting{{PlanID: 11}}, got.Email.Subscriptions)
 	require.False(t, got.Email.GrantOnSignup)
 	require.False(t, got.Email.GrantOnFirstBind)
 	require.Equal(t, 0.0, got.LinuxDo.Balance)
 	require.Equal(t, 5, got.LinuxDo.Concurrency)
-	require.Equal(t, []identity.DefaultSubscriptionSetting{}, got.LinuxDo.Subscriptions)
+	require.Equal(t, []billing.DefaultSubscriptionSetting{}, got.LinuxDo.Subscriptions)
 	require.False(t, got.LinuxDo.GrantOnSignup)
 	require.True(t, got.LinuxDo.GrantOnFirstBind)
 	require.Equal(t, 5, got.OIDC.Concurrency)
@@ -58,28 +60,28 @@ func TestSettingService_UpdateAuthSourceDefaultSettings_PersistsAllKeys(t *testi
 		Email: identity.ProviderDefaultGrantSettings{
 			Balance:          1.25,
 			Concurrency:      3,
-			Subscriptions:    []identity.DefaultSubscriptionSetting{{PlanID: 21}},
+			Subscriptions:    []billing.DefaultSubscriptionSetting{{PlanID: 21}},
 			GrantOnSignup:    false,
 			GrantOnFirstBind: true,
 		},
 		LinuxDo: identity.ProviderDefaultGrantSettings{
 			Balance:          2,
 			Concurrency:      4,
-			Subscriptions:    []identity.DefaultSubscriptionSetting{{PlanID: 22}},
+			Subscriptions:    []billing.DefaultSubscriptionSetting{{PlanID: 22}},
 			GrantOnSignup:    true,
 			GrantOnFirstBind: false,
 		},
 		OIDC: identity.ProviderDefaultGrantSettings{
 			Balance:          3,
 			Concurrency:      5,
-			Subscriptions:    []identity.DefaultSubscriptionSetting{{PlanID: 23}},
+			Subscriptions:    []billing.DefaultSubscriptionSetting{{PlanID: 23}},
 			GrantOnSignup:    true,
 			GrantOnFirstBind: true,
 		},
 		WeChat: identity.ProviderDefaultGrantSettings{
 			Balance:          4,
 			Concurrency:      6,
-			Subscriptions:    []identity.DefaultSubscriptionSetting{{PlanID: 24}},
+			Subscriptions:    []billing.DefaultSubscriptionSetting{{PlanID: 24}},
 			GrantOnSignup:    false,
 			GrantOnFirstBind: false,
 		},
@@ -90,9 +92,9 @@ func TestSettingService_UpdateAuthSourceDefaultSettings_PersistsAllKeys(t *testi
 	require.Equal(t, "3", updates[identity.SettingKeyAuthSourceDefaultEmailConcurrency])
 	require.Equal(t, "false", updates[identity.SettingKeyAuthSourceDefaultEmailGrantOnSignup])
 	require.Equal(t, "true", updates[identity.SettingKeyAuthSourceDefaultEmailGrantOnFirstBind])
-	require.Equal(t, "true", updates[identity.SettingKeyForceEmailOnThirdPartySignup])
+	require.Equal(t, "true", updates[settings.SettingKeyForceEmailOnThirdPartySignup])
 
-	var got []identity.DefaultSubscriptionSetting
+	var got []billing.DefaultSubscriptionSetting
 	require.NoError(t, json.Unmarshal([]byte(updates[identity.SettingKeyAuthSourceDefaultWeChatSubscriptions]), &got))
-	require.Equal(t, []identity.DefaultSubscriptionSetting{{PlanID: 24}}, got)
+	require.Equal(t, []billing.DefaultSubscriptionSetting{{PlanID: 24}}, got)
 }

@@ -247,7 +247,7 @@ func TestSettingService_PageFeatureFlagsArePersisted(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Equal(t, "true", repo.updates[team.SettingKeyTeamEnabled])
-	require.Equal(t, "false", repo.updates[creative.SettingKeyCreativeEnabled])
+	require.Equal(t, "false", repo.updates[settingscore.SettingKeyCreativeEnabled])
 }
 
 // TestSettingService_CreativeWorkerCountIsPersisted saves a worker count of
@@ -317,7 +317,7 @@ func TestSettingService_UpdateSettings_DefaultSubscriptions_ValidPlan(t *testing
 	svc.Plans = planReader
 
 	err := svc.Save(context.Background(), &composite.Snapshot{
-		DefaultSubscriptions: []identity.DefaultSubscriptionSetting{
+		DefaultSubscriptions: []billing.DefaultSubscriptionSetting{
 			{PlanID: 11},
 		},
 	})
@@ -327,9 +327,9 @@ func TestSettingService_UpdateSettings_DefaultSubscriptions_ValidPlan(t *testing
 	raw, ok := repo.updates[billing.SettingKeyDefaultSubscriptions]
 	require.True(t, ok)
 
-	var got []identity.DefaultSubscriptionSetting
+	var got []billing.DefaultSubscriptionSetting
 	require.NoError(t, json.Unmarshal([]byte(raw), &got))
-	require.Equal(t, []identity.DefaultSubscriptionSetting{
+	require.Equal(t, []billing.DefaultSubscriptionSetting{
 		{PlanID: 11},
 	}, got)
 }
@@ -349,7 +349,7 @@ func TestSettingService_UpdateSettings_DefaultSubscriptions_RejectsMissingPlan(t
 	svc.Plans = planReader
 
 	err := svc.Save(context.Background(), &composite.Snapshot{
-		DefaultSubscriptions: []identity.DefaultSubscriptionSetting{
+		DefaultSubscriptions: []billing.DefaultSubscriptionSetting{
 			{PlanID: 12},
 		},
 	})
@@ -373,7 +373,7 @@ func TestSettingService_UpdateSettings_DefaultSubscriptions_RejectsNotFoundPlan(
 	svc.Plans = planReader
 
 	err := svc.Save(context.Background(), &composite.Snapshot{
-		DefaultSubscriptions: []identity.DefaultSubscriptionSetting{
+		DefaultSubscriptions: []billing.DefaultSubscriptionSetting{
 			{PlanID: 13},
 		},
 	})
@@ -397,7 +397,7 @@ func TestSettingService_UpdateSettings_DefaultSubscriptions_RejectsDuplicatePlan
 	svc.Plans = planReader
 
 	err := svc.Save(context.Background(), &composite.Snapshot{
-		DefaultSubscriptions: []identity.DefaultSubscriptionSetting{
+		DefaultSubscriptions: []billing.DefaultSubscriptionSetting{
 			{PlanID: 11},
 			{PlanID: 11},
 		},
@@ -417,7 +417,7 @@ func TestSettingService_UpdateSettings_DefaultSubscriptions_RejectsDuplicatePlan
 	svc := settingskit.NewComposite(repo, &config.Config{})
 
 	err := svc.Save(context.Background(), &composite.Snapshot{
-		DefaultSubscriptions: []identity.DefaultSubscriptionSetting{
+		DefaultSubscriptions: []billing.DefaultSubscriptionSetting{
 			{PlanID: 11},
 			{PlanID: 11},
 		},
@@ -453,7 +453,7 @@ func TestSettingService_UpdateSettings_PersistsUserEmailChangeSwitch(t *testing.
 
 	err := svc.Save(context.Background(), &composite.Snapshot{UserEmailChangeEnabled: true})
 	require.NoError(t, err)
-	require.Equal(t, "true", repo.updates[identity.SettingKeyUserEmailChangeEnabled])
+	require.Equal(t, "true", repo.updates[settingscore.SettingKeyUserEmailChangeEnabled])
 }
 
 // TestSettingService_UpdateSettings_RegistrationEmailSuffixWhitelist_Invalid
@@ -475,8 +475,8 @@ func TestSettingService_UpdateSettings_RegistrationEmailSuffixWhitelist_Invalid(
 // containing repeated positive plans and a zero plan. Positive entries retain
 // their order and duplicate while the zero entry is omitted.
 func TestParseDefaultSubscriptions_NormalizesValues(t *testing.T) {
-	got := identity.ParseDefaultSubscriptions(`[{"plan_id":11},{"plan_id":11},{"plan_id":0},{"plan_id":12}]`)
-	require.Equal(t, []identity.DefaultSubscriptionSetting{
+	got := billing.ParseDefaultSubscriptions(`[{"plan_id":11},{"plan_id":11},{"plan_id":0},{"plan_id":12}]`)
+	require.Equal(t, []billing.DefaultSubscriptionSetting{
 		{PlanID: 11},
 		{PlanID: 11},
 		{PlanID: 12},
@@ -683,7 +683,7 @@ func TestSettingService_GetAllSettings_AdvancedSchedulerEffectiveValuesUseConfig
 func TestSettingService_UpdateSettings_OpenAIQuotaAutoPauseMergesOpsAdvancedSettings(t *testing.T) {
 	repo := &settingUpdateRepoStub{
 		values: map[string]string{
-			ops.SettingKeyOpsAdvancedSettings: `{"data_retention":{"cleanup_enabled":true,"cleanup_schedule":"0 3 * * *","error_log_retention_days":14,"minute_metrics_retention_days":7,"hourly_metrics_retention_days":30},"aggregation":{"aggregation_enabled":true},"openai_provider_quota_auto_pause":{"default_threshold_5h":0.8,"default_threshold_7d":0.75},"ignore_count_tokens_errors":false,"ignore_context_canceled":true,"ignore_no_available_providers":true,"ignore_invalid_api_key_errors":true,"ignore_insufficient_balance_errors":false,"display_openai_token_stats":true,"display_alert_events":false,"auto_refresh_enabled":true,"auto_refresh_interval_seconds":45}`,
+			settingscore.SettingKeyOpsAdvancedSettings: `{"data_retention":{"cleanup_enabled":true,"cleanup_schedule":"0 3 * * *","error_log_retention_days":14,"minute_metrics_retention_days":7,"hourly_metrics_retention_days":30},"aggregation":{"aggregation_enabled":true},"openai_provider_quota_auto_pause":{"default_threshold_5h":0.8,"default_threshold_7d":0.75},"ignore_count_tokens_errors":false,"ignore_context_canceled":true,"ignore_no_available_providers":true,"ignore_invalid_api_key_errors":true,"ignore_insufficient_balance_errors":false,"display_openai_token_stats":true,"display_alert_events":false,"auto_refresh_enabled":true,"auto_refresh_interval_seconds":45}`,
 		},
 	}
 	svc := settingskit.NewComposite(repo, &config.Config{})
@@ -698,11 +698,11 @@ func TestSettingService_UpdateSettings_OpenAIQuotaAutoPauseMergesOpsAdvancedSett
 	require.NoError(t, err)
 
 	var got ops.OpsAdvancedSettings
-	require.NoError(t, json.Unmarshal([]byte(repo.updates[ops.SettingKeyOpsAdvancedSettings]), &got))
+	require.NoError(t, json.Unmarshal([]byte(repo.updates[settingscore.SettingKeyOpsAdvancedSettings]), &got))
 	require.Equal(t, true, got.DataRetention.CleanupEnabled)
 	require.Equal(t, "0 3 * * *", got.DataRetention.CleanupSchedule)
 	require.Equal(t, 14, got.DataRetention.ErrorLogRetentionDays)
-	require.NotContains(t, repo.updates[ops.SettingKeyOpsAdvancedSettings], `"aggregation"`)
+	require.NotContains(t, repo.updates[settingscore.SettingKeyOpsAdvancedSettings], `"aggregation"`)
 	require.False(t, got.IgnoreCountTokensErrors)
 	require.True(t, got.DisplayOpenAITokenStats)
 	require.False(t, got.DisplayAlertEvents)
@@ -720,7 +720,7 @@ func TestSettingService_ParseSettings_OpenAIQuotaAutoPauseFromOpsAdvancedSetting
 	svc := settingskit.NewComposite(&settingUpdateRepoStub{}, &config.Config{})
 
 	got := composite.Parse(map[string]string{
-		ops.SettingKeyOpsAdvancedSettings: `{"openai_provider_quota_auto_pause":{"default_threshold_5h":0.7,"default_threshold_7d":1.3}}`,
+		settingscore.SettingKeyOpsAdvancedSettings: `{"openai_provider_quota_auto_pause":{"default_threshold_5h":0.7,"default_threshold_7d":1.3}}`,
 	}, svc.Read)
 
 	require.Equal(t, 0.7, got.OpenAIQuotaAutoPauseSettings.DefaultThreshold5h)
@@ -873,7 +873,7 @@ func TestSettingService_ParseSettings_CreativeEnabledDefaultsTrue(t *testing.T) 
 	got := composite.Parse(map[string]string{}, svc.Read)
 	require.True(t, got.CreativeEnabled)
 
-	got = composite.Parse(map[string]string{creative.SettingKeyCreativeEnabled: "false"}, svc.Read)
+	got = composite.Parse(map[string]string{settingscore.SettingKeyCreativeEnabled: "false"}, svc.Read)
 	require.False(t, got.CreativeEnabled)
 }
 

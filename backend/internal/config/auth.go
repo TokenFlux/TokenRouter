@@ -18,14 +18,6 @@ import (
 // WebAuthn origins so validation checks credentials and callback rules without
 // mutating fields mid-pass.
 
-const (
-	// These values supply WeChat Open-mode and frontend callback defaults while
-	// identity defaults normalize stored mode and scope choices for runtime readers.
-	defaultWeChatConnectMode             = authconfig.DefaultWeChatConnectMode
-	defaultWeChatConnectScopes           = authconfig.DefaultWeChatConnectScopes
-	defaultWeChatConnectFrontendRedirect = "/auth/wechat/callback"
-)
-
 // AuthConfig groups token, passkey, captcha, and OAuth process inputs for identity construction.
 type AuthConfig struct {
 	JWT            JWTConfig            `yaml:"jwt"`             // auth jwt settings

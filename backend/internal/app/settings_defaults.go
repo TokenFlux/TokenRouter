@@ -47,8 +47,8 @@ func provideOAuthSettings(store *settings.Store, cfg *config.Config) *identity.O
 // configured values are copied; ValidatePlans reads the supplied plan service
 // when grants are checked.
 func provideGrantSettings(store *settings.Store, cfg *config.Config, plans *billing.Plans) *identity.GrantSettings {
-	options := identity.GrantSettingsOptions{ValidatePlans: func(ctx context.Context, items []identity.DefaultSubscriptionSetting) error {
-		return identity.ValidateDefaultSubscriptionPlans(ctx, items, plans.GetPlan)
+	options := identity.GrantSettingsOptions{ValidatePlans: func(ctx context.Context, items []billing.DefaultSubscriptionSetting) error {
+		return billing.ValidateDefaultSubscriptionPlans(ctx, items, plans.GetPlan)
 	}}
 	if cfg != nil {
 		options.DefaultBalance = cfg.UserDefaults.Balance

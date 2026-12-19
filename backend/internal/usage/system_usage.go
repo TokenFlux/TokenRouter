@@ -120,7 +120,7 @@ func (r *SystemRecorder) price(ctx context.Context, row *UsageLog) {
 		r.priceDeepSeekTool(ctx, row)
 		return
 	}
-	tokens := billing.UsageTokens{
+	tokens := purepricing.UsageTokens{
 		InputTokens: row.InputTokens, OutputTokens: row.OutputTokens,
 		CacheCreationTokens: row.CacheCreationTokens, CacheReadTokens: row.CacheReadTokens,
 		CacheCreation5mTokens: row.CacheCreation5mTokens, CacheCreation1hTokens: row.CacheCreation1hTokens,
@@ -169,7 +169,7 @@ func (r *SystemRecorder) price(ctx context.Context, row *UsageLog) {
 	}
 	measured := row.SystemUsage.UsageState != "missing"
 	if measured {
-		settled := billing.SettleCacheWrite(billing.CacheWriteRates{}, tokens, defaultFamily, 0)
+		settled := purepricing.SettleCacheWrite(purepricing.CacheWriteRates{}, tokens, defaultFamily, 0)
 		if err == nil && cost != nil && cost.CacheWrite != nil {
 			settled = *cost.CacheWrite
 		}
@@ -188,7 +188,7 @@ func (r *SystemRecorder) price(ctx context.Context, row *UsageLog) {
 	if (measured || row.SystemUsage.Outcome == "success") && r.Resolver != nil {
 		providerTokens := tokens
 		if !measured {
-			providerTokens = billing.UsageTokens{}
+			providerTokens = purepricing.UsageTokens{}
 		}
 		groupID := int64(0)
 		if row.GroupID != nil {
@@ -246,7 +246,7 @@ func (r *SystemRecorder) priceDeepSeekTool(ctx context.Context, row *UsageLog) {
 	}
 	tool := strings.ToLower(strings.TrimSpace(row.SystemUsage.DeepSeekTool))
 	quote := r.Calculator.DeepSeekToolDisplayPricing(tool, settings, 1)
-	var breakdown *billing.CostBreakdown
+	var breakdown *purepricing.CostBreakdown
 	var toolUsage billing.DeepSeekToolUsage
 	switch tool {
 	case "search":
@@ -356,23 +356,23 @@ func systemString(value *string) string {
 
 // defaultCacheWriteFamilyForRow selects the fallback cache-write TTL family
 // from recorded platform or model prefixes when usage and price cards are flat.
-func defaultCacheWriteFamilyForRow(platform, model string) billing.CacheWriteFamily {
+func defaultCacheWriteFamilyForRow(platform, model string) purepricing.CacheWriteFamily {
 	switch strings.ToLower(strings.TrimSpace(platform)) {
 	case "openai", "grok":
-		return billing.CacheWriteFamilyOpenAI
+		return purepricing.CacheWriteFamilyOpenAI
 	}
 	normalized := strings.ToLower(strings.TrimSpace(model))
 	for _, prefix := range []string{"gpt-", "chatgpt-", "o1", "o3", "o4", "codex"} {
 		if strings.HasPrefix(normalized, prefix) {
-			return billing.CacheWriteFamilyOpenAI
+			return purepricing.CacheWriteFamilyOpenAI
 		}
 	}
-	return billing.CacheWriteFamilyClaude
+	return purepricing.CacheWriteFamilyClaude
 }
 
 // applySystemCacheWriteSettlement stores settled cache-write buckets and
 // optional anomaly diagnostics onto a system usage row.
-func applySystemCacheWriteSettlement(row *UsageLog, settled billing.CacheWriteSettlement) {
+func applySystemCacheWriteSettlement(row *UsageLog, settled purepricing.CacheWriteSettlement) {
 	row.CacheCreationTokens = settled.BilledTotal
 	row.CacheCreation5mTokens = settled.Billed5m
 	row.CacheCreation1hTokens = settled.Billed1h
@@ -389,7 +389,7 @@ func applySystemCacheWriteSettlement(row *UsageLog, settled billing.CacheWriteSe
 
 // CloneCacheWriteAnomaly returns an independent copy of a cache-write anomaly
 // record, including its optional 30m and 12h pointer fields.
-func CloneCacheWriteAnomaly(src *billing.CacheWriteAnomaly) *billing.CacheWriteAnomaly {
+func CloneCacheWriteAnomaly(src *purepricing.CacheWriteAnomaly) *purepricing.CacheWriteAnomaly {
 	if src == nil {
 		return nil
 	}
@@ -409,7 +409,7 @@ func CloneCacheWriteAnomaly(src *billing.CacheWriteAnomaly) *billing.CacheWriteA
 // Claude price for a compatible provider's unrelated model. Resolved references
 // retain their target identity in input.Resolved, so the subsequent calculator
 // uses the same profile snapshot instead of rereading a changing mapping.
-func (r *SystemRecorder) calculate(ctx context.Context, row *UsageLog, input billing.CostInput) (*billing.CostBreakdown, error) {
+func (r *SystemRecorder) calculate(ctx context.Context, row *UsageLog, input billing.CostInput) (*purepricing.CostBreakdown, error) {
 	if r.RequiresExplicitPricing != nil && r.RequiresExplicitPricing(row.Platform, input.Model) {
 		if r.Resolver == nil || row.GroupID == nil {
 			return nil, errors.New("system model requires explicit pricing")

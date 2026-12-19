@@ -5,7 +5,7 @@ import (
 	"fmt"
 
 	dbent "github.com/TokenFlux/TokenRouter/ent"
-	"github.com/TokenFlux/TokenRouter/internal/identity"
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 )
 
 // participants.go locks inviter profiles and supplies transaction-bound
@@ -74,7 +74,7 @@ func (r *affiliateRepository) WithLockedInviter(ctx context.Context, id int64, f
 			return closeErr
 		}
 		if !exists {
-			return identity.ErrUserNotFound
+			return billing.ErrUserNotFound
 		}
 		// Pass the same transaction context into callback work so nested repository
 		// reads and grants participate while the inviter lock remains held.

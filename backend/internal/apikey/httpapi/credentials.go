@@ -8,7 +8,9 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	googleapi "github.com/TokenFlux/TokenRouter/internal/server/httpx"
+	"github.com/TokenFlux/TokenRouter/internal/team"
 )
 
 // credentials.go checks credential header sizes, extracts Google-compatible
@@ -61,17 +63,17 @@ func HasCredentialInput(c *gin.Context) bool {
 // handle.
 func AbortTeamError(c *gin.Context, err error) bool {
 	switch {
-	case errors.Is(err, apikey.ErrTeamMemberDailyExceeded):
+	case errors.Is(err, billing.ErrTeamMemberDailyExceeded):
 		AbortWithError(c, http.StatusTooManyRequests, "TEAM_MEMBER_DAILY_LIMIT_EXCEEDED", "The team member daily limit has been reached")
-	case errors.Is(err, apikey.ErrTeamMemberWeeklyExceeded):
+	case errors.Is(err, billing.ErrTeamMemberWeeklyExceeded):
 		AbortWithError(c, http.StatusTooManyRequests, "TEAM_MEMBER_WEEKLY_LIMIT_EXCEEDED", "The team member weekly limit has been reached")
-	case errors.Is(err, apikey.ErrTeamMemberMonthlyExceeded):
+	case errors.Is(err, billing.ErrTeamMemberMonthlyExceeded):
 		AbortWithError(c, http.StatusTooManyRequests, "TEAM_MEMBER_MONTHLY_LIMIT_EXCEEDED", "The team member monthly limit has been reached")
-	case errors.Is(err, apikey.ErrTeamFeatureDisabled):
+	case errors.Is(err, team.ErrTeamFeatureDisabled):
 		AbortWithError(c, http.StatusForbidden, "TEAM_FEATURE_DISABLED", "The team feature is disabled")
-	case errors.Is(err, apikey.ErrTeamSuspended):
+	case errors.Is(err, team.ErrTeamSuspended):
 		AbortWithError(c, http.StatusForbidden, "TEAM_SUSPENDED", "The team is suspended")
-	case errors.Is(err, apikey.ErrTeamMembershipRequired):
+	case errors.Is(err, billing.ErrTeamMembershipRequired):
 		AbortWithError(c, http.StatusForbidden, "TEAM_MEMBERSHIP_REQUIRED", "The team membership is no longer active")
 	case errors.Is(err, apikey.ErrTeamActorInactive):
 		AbortWithError(c, http.StatusForbidden, "TEAM_ACTOR_INACTIVE", "The member assigned to this team API key is inactive")
@@ -150,13 +152,13 @@ func AbortGoogleError(c *gin.Context, status int, message string) {
 // unmatched errors return false so the HTTP caller can select another response.
 func GoogleTeamError(err error) (int, string, bool) {
 	switch {
-	case errors.Is(err, apikey.ErrTeamMemberDailyExceeded), errors.Is(err, apikey.ErrTeamMemberWeeklyExceeded), errors.Is(err, apikey.ErrTeamMemberMonthlyExceeded):
+	case errors.Is(err, billing.ErrTeamMemberDailyExceeded), errors.Is(err, billing.ErrTeamMemberWeeklyExceeded), errors.Is(err, billing.ErrTeamMemberMonthlyExceeded):
 		return 429, "Team member usage limit exceeded", true
-	case errors.Is(err, apikey.ErrTeamFeatureDisabled):
+	case errors.Is(err, team.ErrTeamFeatureDisabled):
 		return 403, "Team feature is disabled", true
-	case errors.Is(err, apikey.ErrTeamSuspended):
+	case errors.Is(err, team.ErrTeamSuspended):
 		return 403, "Team is suspended", true
-	case errors.Is(err, apikey.ErrTeamMembershipRequired):
+	case errors.Is(err, billing.ErrTeamMembershipRequired):
 		return 403, "Team membership is no longer valid", true
 	case errors.Is(err, apikey.ErrTeamActorInactive):
 		return 403, "Team key member is inactive", true

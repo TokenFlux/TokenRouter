@@ -168,12 +168,6 @@ func (r *Redactor) redactValue(value any, depth int) any {
 	}
 }
 
-// MaskAuditCredential returns the shared log-redaction display form of a credential.
-// Whitespace is trimmed first; empty credentials stay empty and short credentials
-// become a mask. Longer credentials expose the prefix and suffix selected by
-// logredact.MaskCredential.
-func MaskAuditCredential(credential string) string { return logredact.MaskCredential(credential) }
-
 // RedactAuditQuery masks supported credential names in trimmed raw URL query text.
 // An empty query returns an empty string; matching and value masking follow
 // logredact.RedactText rather than parsing the query into decoded URL parameters.

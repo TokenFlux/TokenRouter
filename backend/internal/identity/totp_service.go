@@ -12,6 +12,7 @@ import (
 	"github.com/pquerna/otp"
 	"github.com/pquerna/otp/totp"
 
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 )
 
@@ -318,7 +319,7 @@ func (s *TotpService) usesEmailVerification(ctx context.Context, user *User) boo
 // supplied password against the stored hash.
 func (s *TotpService) verifyIdentity(ctx context.Context, user *User, emailCode, password string) error {
 	if user == nil {
-		return ErrUserNotFound
+		return billing.ErrUserNotFound
 	}
 	if s.usesEmailVerification(ctx, user) {
 		if emailCode == "" {
@@ -783,7 +784,7 @@ func (s *TotpService) GetVerificationMethod(ctx context.Context, userID int64) (
 		return nil, fmt.Errorf("get user: %w", err)
 	}
 	if user == nil {
-		return nil, ErrUserNotFound
+		return nil, billing.ErrUserNotFound
 	}
 	if s.usesEmailVerification(ctx, user) {
 		return &VerificationMethod{Method: "email"}, nil

@@ -42,13 +42,7 @@ const (
 	// rateLimitCacheTTL retains spending hashes for the longest cached window,
 	// seven days. Each hash snapshot or successful usage update refreshes that
 	// lease.
-	rateLimitCacheTTL = 7 * 24 * time.Hour // 7 days matches the longest window
-
-	// Spending window durations mirror the core five-hour, one-day and seven-day
-	// checks. Lua receives them in seconds for its stored Unix-start comparisons.
-	rateLimitWindow5h = 5 * time.Hour
-	rateLimitWindow1d = 24 * time.Hour
-	rateLimitWindow7d = 7 * 24 * time.Hour
+	rateLimitCacheTTL = billing.RateLimitWindow7d // 7 days matches the longest window
 
 	// Hash field names pair usage amounts with Unix-second starts for the three
 	// spending windows, shared by snapshot encoding and Lua mutation.
@@ -293,9 +287,9 @@ func (c *Cache) UpdateAPIKeyRateLimitUsageAt(ctx context.Context, keyID int64, c
 		cost,
 		int(rateLimitCacheTTL.Seconds()),
 		anchors.Now.Unix(),
-		int(rateLimitWindow5h.Seconds()),
-		int(rateLimitWindow1d.Seconds()),
-		int(rateLimitWindow7d.Seconds()),
+		int(billing.RateLimitWindow5h.Seconds()),
+		int(billing.RateLimitWindow1d.Seconds()),
+		int(billing.RateLimitWindow7d.Seconds()),
 		anchors.DayStart.Unix(),
 		anchors.WeekStart.Unix(),
 	).Result()

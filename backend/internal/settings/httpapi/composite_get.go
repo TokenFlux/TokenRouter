@@ -11,8 +11,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/payment"
 	response "github.com/TokenFlux/TokenRouter/internal/server/httpx"
 	settingsdto "github.com/TokenFlux/TokenRouter/internal/settings/httpapi/dto"
-	"github.com/TokenFlux/TokenRouter/internal/site"
-	sitedto "github.com/TokenFlux/TokenRouter/internal/site/httpapi/dto"
+	sitecontent "github.com/TokenFlux/TokenRouter/internal/site/content"
 )
 
 // composite_get.go builds administrator settings responses from module reads
@@ -75,26 +74,17 @@ func (h *Handler) GetSettings(c *gin.Context) {
 	response.Success(c, systemSettingsResponseData(payload, authSourceDefaults))
 }
 
-// loginAgreementDocumentsToDTO allocates an outer legal-document slice for the
-// response. An empty input yields an empty nonnil list, while each record keeps
-// its nested Localization pointer and other referenced data from the source.
-func loginAgreementDocumentsToDTO(items []site.LoginAgreementDocument) []sitedto.LoginAgreementDocument {
-	result := make([]sitedto.LoginAgreementDocument, 0, len(items))
-	result = append(result, items...)
-	return result
-}
-
-// loginAgreementDocumentsToService builds legal records from administrator DTO
-// values, omitting entries whose chosen title and body are both empty. It trims
+// normalizeLoginAgreementDocuments normalizes administrator legal records,
+// omitting entries whose chosen title and body are both empty. It trims
 // plain title/body and ID, but a supplied Localization selects its source text
 // without that extra trim.
 //
-// Localization pointers remain shared with the DTO, and the new outer list
+// Localization pointers remain shared with the input, and the new outer list
 // contains records accepted for later site preparation. That preparer owns content
-// validation and revisions; this conversion selects source text so the plain fields
+// validation and revisions; this normalization selects source text so the plain fields
 // can agree with the editor's localized document content.
-func loginAgreementDocumentsToService(items []sitedto.LoginAgreementDocument) []site.LoginAgreementDocument {
-	result := make([]site.LoginAgreementDocument, 0, len(items))
+func normalizeLoginAgreementDocuments(items []sitecontent.LoginAgreementDocument) []sitecontent.LoginAgreementDocument {
+	result := make([]sitecontent.LoginAgreementDocument, 0, len(items))
 	for _, item := range items {
 		title := strings.TrimSpace(item.Title)
 		content := strings.TrimSpace(item.ContentMD)
@@ -107,7 +97,7 @@ func loginAgreementDocumentsToService(items []sitedto.LoginAgreementDocument) []
 		if title == "" && content == "" {
 			continue
 		}
-		result = append(result, site.LoginAgreementDocument{
+		result = append(result, sitecontent.LoginAgreementDocument{
 			ID:           strings.TrimSpace(item.ID),
 			Localization: item.Localization,
 			Title:        title,

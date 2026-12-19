@@ -52,7 +52,7 @@ func TestPartialImageCardQuoteMatchesReservation(t *testing.T) {
 			calculator := NewCalculator(defaultCatalogStub{entries: map[string]*pricing.CatalogModelPricing{
 				"custom-image": {CatalogRules: pricing.CatalogRules{ImagePrices: pricing.MediaPrices{"1K": 0.5, "2K": 0.134}}, TokenPricingAbsent: true},
 			}}, CalculatorOptions{})
-			resolver := NewPriceResolver(mediaPriceCards{card: &ModelPricingEntry{BillingMode: pricing.BillingModeImage, Intervals: []pricing.PricingInterval{{TierLabel: "1K", PerRequestPrice: &oneK}}}}, calculator, nil, nil)
+			resolver := NewPriceResolver(mediaPriceCards{card: &pricing.ModelPricingEntry{BillingMode: pricing.BillingModeImage, Intervals: []pricing.PricingInterval{{TierLabel: "1K", PerRequestPrice: &oneK}}}}, calculator, nil, nil)
 			input := PricingInput{Model: "custom-image", GroupID: &groupID}
 			quote := resolver.PublicQuote(context.Background(), PublicQuoteInput{PricingInput: input, RateMultiplier: 2})
 			require.Equal(t, "priced", quote.PriceStatus)
@@ -95,7 +95,7 @@ func TestPerRequestMediaPathsShareCardPrices(t *testing.T) {
 				calculator := NewCalculator(defaultCatalogStub{entries: map[string]*pricing.CatalogModelPricing{
 					"custom-image": {CatalogRules: pricing.CatalogRules{ImagePrices: pricing.MediaPrices{"1K": 0.5, "2K": 0.2}}, TokenPricingAbsent: true},
 				}}, CalculatorOptions{})
-				resolver := NewPriceResolver(mediaPriceCards{card: &ModelPricingEntry{
+				resolver := NewPriceResolver(mediaPriceCards{card: &pricing.ModelPricingEntry{
 					BillingMode: mode, PerRequestPrice: defaultValue,
 					Intervals: []pricing.PricingInterval{{TierLabel: "1K", PerRequestPrice: &oneK}},
 				}}, calculator, nil, nil)
@@ -112,7 +112,7 @@ func TestPerRequestMediaPathsShareCardPrices(t *testing.T) {
 					for _, tokens := range []int{0, 200000} {
 						cost, err := calculator.CalculateCostUnified(CostInput{
 							Ctx: context.Background(), Model: input.Model, GroupID: input.GroupID,
-							Tokens: UsageTokens{InputTokens: tokens}, RequestCount: 3, SizeTier: size,
+							Tokens: pricing.UsageTokens{InputTokens: tokens}, RequestCount: 3, SizeTier: size,
 							RateMultiplier: 2, Resolver: resolver,
 						})
 						if priceErr != nil {
@@ -153,7 +153,7 @@ func TestContextRequestCardHasNoFixedImageQuote(t *testing.T) {
 	calc := NewCalculator(defaultCatalogStub{entries: map[string]*pricing.CatalogModelPricing{
 		"custom-image": {CatalogRules: pricing.CatalogRules{ImagePrices: pricing.MediaPrices{"2K": 0.2}}, TokenPricingAbsent: true},
 	}}, CalculatorOptions{})
-	resolver := NewPriceResolver(mediaPriceCards{card: &ModelPricingEntry{
+	resolver := NewPriceResolver(mediaPriceCards{card: &pricing.ModelPricingEntry{
 		BillingMode: pricing.BillingModePerRequest, PerRequestPrice: &base,
 		Intervals: []pricing.PricingInterval{
 			{MinTokens: 0, MaxTokens: &maxTokens, PerRequestPrice: &low},
@@ -170,7 +170,7 @@ func TestContextRequestCardHasNoFixedImageQuote(t *testing.T) {
 		tokens int     // reported context token count
 		want   float64 // expected quoted USD amount
 	}{{0, 0.05}, {128000, 0.03}, {128001, 0.10}} {
-		cost, err := calc.CalculateCostUnified(CostInput{Ctx: context.Background(), Model: input.Model, GroupID: input.GroupID, Tokens: UsageTokens{InputTokens: tc.tokens}, SizeTier: "2K", RequestCount: 1, RateMultiplier: 1, Resolver: resolver})
+		cost, err := calc.CalculateCostUnified(CostInput{Ctx: context.Background(), Model: input.Model, GroupID: input.GroupID, Tokens: pricing.UsageTokens{InputTokens: tc.tokens}, SizeTier: "2K", RequestCount: 1, RateMultiplier: 1, Resolver: resolver})
 		require.NoError(t, err)
 		// Decimal rates and multiplicative quote factors use binary floating point;
 		// this tolerance distinguishes arithmetic rounding from a changed unit
@@ -191,7 +191,7 @@ func TestImageCardResolvesPixelDimensionsAndAuto(t *testing.T) {
 	calc := NewCalculator(defaultCatalogStub{entries: map[string]*pricing.CatalogModelPricing{
 		"gpt-image-2.5": {TokenPricingAbsent: true},
 	}}, CalculatorOptions{})
-	resolver := NewPriceResolver(mediaPriceCards{card: &ModelPricingEntry{
+	resolver := NewPriceResolver(mediaPriceCards{card: &pricing.ModelPricingEntry{
 		BillingMode:     pricing.BillingModeImage,
 		PerRequestPrice: &defaultPrice,
 		Intervals: []pricing.PricingInterval{

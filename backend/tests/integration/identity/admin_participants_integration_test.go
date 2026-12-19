@@ -14,6 +14,7 @@ import (
 	dbent "github.com/TokenFlux/TokenRouter/ent"
 	keycore "github.com/TokenFlux/TokenRouter/internal/apikey"
 	keypostgres "github.com/TokenFlux/TokenRouter/internal/apikey/postgres"
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	identitypostgres "github.com/TokenFlux/TokenRouter/internal/identity/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -111,7 +112,7 @@ func TestAdminDeleteRollsBackKeyParticipant(t *testing.T) {
 	mutations.KeysInTx = func(tx *dbent.Tx) identity.AdminKeyParticipant { return keys.LifecycleInTx(tx) }
 	require.NoError(t, mutations.DeleteUserAndKeys(ctx, user.ID, []identity.AdminKeySummary{{ID: key.ID, Key: key.Key}}))
 	_, err = users.GetByID(ctx, user.ID)
-	require.ErrorIs(t, err, identity.ErrUserNotFound)
+	require.ErrorIs(t, err, billing.ErrUserNotFound)
 }
 
 // TestGroupReplacementRollsBackKeyParticipant fails after migrating a user's

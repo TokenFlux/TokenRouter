@@ -36,26 +36,8 @@ import (
 // current decision. Owned transactions commit their result; callers that
 // supplied an existing transaction retain its completion and lock lifetime.
 
-// Pending default lifetimes come from identity policy and are applied when
-// session expiry or completion-code duration is unspecified by the caller.
-const (
-	defaultPendingAuthTTL           = identity.DefaultPendingAuthTTL
-	defaultPendingAuthCompletionTTL = identity.DefaultPendingAuthCompletionTTL
-)
-
-// The scoped lock registry serializes adoption writes, while exported error
-// aliases keep pending lifecycle and browser-proof failures recognizable by
-// identity callers.
-var (
-	authPendingIdentityScopedKeyLocks = newAuthPendingIdentityScopedKeyLockRegistry()
-
-	ErrPendingAuthSessionNotFound = identity.ErrPendingAuthSessionNotFound
-	ErrPendingAuthSessionExpired  = identity.ErrPendingAuthSessionExpired
-	ErrPendingAuthSessionConsumed = identity.ErrPendingAuthSessionConsumed
-	ErrPendingAuthCodeInvalid     = identity.ErrPendingAuthCodeInvalid
-	ErrPendingAuthCodeExpired     = identity.ErrPendingAuthCodeExpired
-	ErrPendingAuthCodeConsumed    = identity.ErrPendingAuthCodeConsumed
-)
+// The scoped lock registry serializes adoption writes.
+var authPendingIdentityScopedKeyLocks = newAuthPendingIdentityScopedKeyLockRegistry()
 
 // AuthPendingIdentityService stores browser pending lifecycle state and
 // profile-adoption decisions through Ent.
@@ -83,21 +65,6 @@ type authPendingIdentityScopedKeyLockEntry struct {
 	mu   sync.Mutex // per-key operation mutex
 	refs int        // reserved holder and waiter count
 }
-
-type (
-	// CreatePendingAuthSessionInput aliases prepared browser proof, provider
-	// claims, and session state.
-	CreatePendingAuthSessionInput = identity.CreatePendingAuthSessionInput
-	// IssuePendingAuthCompletionCodeInput aliases the session selection and
-	// requested one-time code lifetime.
-	IssuePendingAuthCompletionCodeInput = identity.IssuePendingAuthCompletionCodeInput
-	// IssuePendingAuthCompletionCodeResult aliases the plaintext issued code and
-	// its expiry time.
-	IssuePendingAuthCompletionCodeResult = identity.IssuePendingAuthCompletionCodeResult
-	// PendingIdentityAdoptionDecisionInput aliases the pending-session profile
-	// choices and optional identity reference.
-	PendingIdentityAdoptionDecisionInput = identity.PendingIdentityAdoptionDecisionInput
-)
 
 // newAuthPendingIdentityScopedKeyLockRegistry creates an empty registry for
 // pending adoption key reservations.
@@ -234,7 +201,7 @@ func NewAuthPendingIdentityService(entClient *dbent.Client, clocks ...func() tim
 // the configured client. A blank trimmed token receives forty-eight hex
 // characters from twenty-four random bytes; zero expiry uses the current clock
 // and default TTL. Metadata receives outer-map copies.
-func (s *AuthPendingIdentityService) CreatePendingSession(ctx context.Context, input CreatePendingAuthSessionInput) (*dbent.PendingAuthSession, error) {
+func (s *AuthPendingIdentityService) CreatePendingSession(ctx context.Context, input identity.CreatePendingAuthSessionInput) (*dbent.PendingAuthSession, error) {
 	if s == nil || s.entClient == nil {
 		return nil, fmt.Errorf("pending auth ent client is not configured")
 	}
@@ -242,7 +209,7 @@ func (s *AuthPendingIdentityService) CreatePendingSession(ctx context.Context, i
 	sessionToken := strings.TrimSpace(input.SessionToken)
 	if sessionToken == "" {
 		var err error
-		sessionToken, err = randomOpaqueToken(24)
+		sessionToken, err = identity.RandomOpaqueToken(24)
 		if err != nil {
 			return nil, err
 		}
@@ -253,7 +220,7 @@ func (s *AuthPendingIdentityService) CreatePendingSession(ctx context.Context, i
 	// preserving an explicit caller instant.
 	expiresAt := input.ExpiresAt.UTC()
 	if expiresAt.IsZero() {
-		expiresAt = s.readTime().UTC().Add(defaultPendingAuthTTL)
+		expiresAt = s.readTime().UTC().Add(identity.DefaultPendingAuthTTL)
 	}
 
 	create := s.entClient.PendingAuthSession.Create().
@@ -266,8 +233,8 @@ func (s *AuthPendingIdentityService) CreatePendingSession(ctx context.Context, i
 		SetResolvedEmail(strings.TrimSpace(input.ResolvedEmail)).
 		SetRegistrationPasswordHash(strings.TrimSpace(input.RegistrationPasswordHash)).
 		SetBrowserSessionKey(strings.TrimSpace(input.BrowserSessionKey)).
-		SetUpstreamIdentityClaims(copyPendingMap(input.UpstreamIdentityClaims)).
-		SetLocalFlowState(copyPendingMap(input.LocalFlowState)).
+		SetUpstreamIdentityClaims(identity.CopyPendingMap(input.UpstreamIdentityClaims)).
+		SetLocalFlowState(identity.CopyPendingMap(input.LocalFlowState)).
 		SetExpiresAt(expiresAt)
 	if input.TargetUserID != nil {
 		create = create.SetTargetUserID(*input.TargetUserID)
@@ -279,7 +246,7 @@ func (s *AuthPendingIdentityService) CreatePendingSession(ctx context.Context, i
 // the new plaintext code with expiry. Nonpositive TTL selects the default;
 // nonblank browser input replaces the stored browser key. This method checks
 // row presence but not session expiry or prior consumption.
-func (s *AuthPendingIdentityService) IssueCompletionCode(ctx context.Context, input IssuePendingAuthCompletionCodeInput) (*IssuePendingAuthCompletionCodeResult, error) {
+func (s *AuthPendingIdentityService) IssueCompletionCode(ctx context.Context, input identity.IssuePendingAuthCompletionCodeInput) (*identity.IssuePendingAuthCompletionCodeResult, error) {
 	if s == nil || s.entClient == nil {
 		return nil, fmt.Errorf("pending auth ent client is not configured")
 	}
@@ -287,23 +254,23 @@ func (s *AuthPendingIdentityService) IssueCompletionCode(ctx context.Context, in
 	session, err := s.entClient.PendingAuthSession.Get(ctx, input.PendingAuthSessionID)
 	if err != nil {
 		if dbent.IsNotFound(err) {
-			return nil, ErrPendingAuthSessionNotFound
+			return nil, identity.ErrPendingAuthSessionNotFound
 		}
 		return nil, err
 	}
 
-	code, err := randomOpaqueToken(24)
+	code, err := identity.RandomOpaqueToken(24)
 	if err != nil {
 		return nil, err
 	}
 	ttl := input.TTL
 	if ttl <= 0 {
-		ttl = defaultPendingAuthCompletionTTL
+		ttl = identity.DefaultPendingAuthCompletionTTL
 	}
 	expiresAt := s.readTime().UTC().Add(ttl)
 
 	update := s.entClient.PendingAuthSession.UpdateOneID(session.ID).
-		SetCompletionCodeHash(hashPendingAuthCode(code)).
+		SetCompletionCodeHash(identity.HashPendingAuthCode(code)).
 		SetCompletionCodeExpiresAt(expiresAt)
 	if strings.TrimSpace(input.BrowserSessionKey) != "" {
 		update = update.SetBrowserSessionKey(strings.TrimSpace(input.BrowserSessionKey))
@@ -312,7 +279,7 @@ func (s *AuthPendingIdentityService) IssueCompletionCode(ctx context.Context, in
 		return nil, err
 	}
 
-	return &IssuePendingAuthCompletionCodeResult{
+	return &identity.IssuePendingAuthCompletionCodeResult{
 		Code:      code,
 		ExpiresAt: expiresAt,
 	}, nil
@@ -327,18 +294,18 @@ func (s *AuthPendingIdentityService) ConsumeCompletionCode(ctx context.Context, 
 		return nil, fmt.Errorf("pending auth ent client is not configured")
 	}
 
-	codeHash := hashPendingAuthCode(strings.TrimSpace(rawCode))
+	codeHash := identity.HashPendingAuthCode(strings.TrimSpace(rawCode))
 	session, err := s.entClient.PendingAuthSession.Query().
 		Where(pendingauthsession.CompletionCodeHashEQ(codeHash)).
 		Only(ctx)
 	if err != nil {
 		if dbent.IsNotFound(err) {
-			return nil, ErrPendingAuthCodeInvalid
+			return nil, identity.ErrPendingAuthCodeInvalid
 		}
 		return nil, err
 	}
 
-	return s.consumeSession(ctx, session, browserSessionKey, ErrPendingAuthCodeExpired, ErrPendingAuthCodeConsumed)
+	return s.consumeSession(ctx, session, browserSessionKey, identity.ErrPendingAuthCodeExpired, identity.ErrPendingAuthCodeConsumed)
 }
 
 // ConsumeBrowserSession finds the trimmed session token and delegates guarded
@@ -355,7 +322,7 @@ func (s *AuthPendingIdentityService) ConsumeBrowserSession(ctx context.Context, 
 		return nil, err
 	}
 
-	return s.consumeSession(ctx, session, browserSessionKey, ErrPendingAuthSessionExpired, ErrPendingAuthSessionConsumed)
+	return s.consumeSession(ctx, session, browserSessionKey, identity.ErrPendingAuthSessionExpired, identity.ErrPendingAuthSessionConsumed)
 }
 
 // GetBrowserSession reads a trimmed token and validates browser proof and
@@ -370,7 +337,7 @@ func (s *AuthPendingIdentityService) GetBrowserSession(ctx context.Context, sess
 	if err != nil {
 		return nil, err
 	}
-	if err := validatePendingSessionState(session, browserSessionKey, ErrPendingAuthSessionExpired, ErrPendingAuthSessionConsumed, s.readTime); err != nil {
+	if err := validatePendingSessionState(session, browserSessionKey, identity.ErrPendingAuthSessionExpired, identity.ErrPendingAuthSessionConsumed, s.readTime); err != nil {
 		return nil, err
 	}
 	return session, nil
@@ -386,7 +353,7 @@ func (s *AuthPendingIdentityService) getBrowserSession(ctx context.Context, sess
 
 	sessionToken = strings.TrimSpace(sessionToken)
 	if sessionToken == "" {
-		return nil, ErrPendingAuthSessionNotFound
+		return nil, identity.ErrPendingAuthSessionNotFound
 	}
 
 	session, err := s.entClient.PendingAuthSession.Query().
@@ -394,7 +361,7 @@ func (s *AuthPendingIdentityService) getBrowserSession(ctx context.Context, sess
 		Only(ctx)
 	if err != nil {
 		if dbent.IsNotFound(err) {
-			return nil, ErrPendingAuthSessionNotFound
+			return nil, identity.ErrPendingAuthSessionNotFound
 		}
 		return nil, err
 	}
@@ -426,7 +393,7 @@ func (s *AuthPendingIdentityService) consumeSession(
 	// Recheck lifecycle and browser state in the claim write using a new clock
 	// observation. Scrub legacy completion credentials before saving the consumed
 	// row so replay cannot forward them.
-	sanitizedLocalFlowState := sanitizePendingAuthLocalFlowState(session.LocalFlowState)
+	sanitizedLocalFlowState := identity.SanitizePendingAuthLocalFlowState(session.LocalFlowState)
 	now := s.readTime().UTC()
 	update := s.entClient.PendingAuthSession.UpdateOneID(session.ID).
 		Where(
@@ -458,7 +425,7 @@ func (s *AuthPendingIdentityService) consumeSession(
 	current, currentErr := s.entClient.PendingAuthSession.Get(ctx, session.ID)
 	if currentErr != nil {
 		if dbent.IsNotFound(currentErr) {
-			return nil, ErrPendingAuthSessionNotFound
+			return nil, identity.ErrPendingAuthSessionNotFound
 		}
 		return nil, currentErr
 	}
@@ -480,7 +447,7 @@ func (s *AuthPendingIdentityService) consumeSession(
 // owned transaction commits the combined result; existing transaction callers
 // retain completion responsibility. Local locks release on return, while
 // PostgreSQL advisory locks remain tied to transaction completion.
-func (s *AuthPendingIdentityService) UpsertAdoptionDecision(ctx context.Context, input PendingIdentityAdoptionDecisionInput) (*dbent.IdentityAdoptionDecision, error) {
+func (s *AuthPendingIdentityService) UpsertAdoptionDecision(ctx context.Context, input identity.PendingIdentityAdoptionDecisionInput) (*dbent.IdentityAdoptionDecision, error) {
 	if s == nil || s.entClient == nil {
 		return nil, fmt.Errorf("pending auth ent client is not configured")
 	}
@@ -564,31 +531,9 @@ func (s *AuthPendingIdentityService) UpsertAdoptionDecision(ctx context.Context,
 	return decision, nil
 }
 
-// sanitizePendingAuthLocalFlowState delegates copying and removal of legacy
-// credentials from stored completion state. Nil and empty input return an
-// allocated empty map; nested mutable values stay shared with the supplied state.
-func sanitizePendingAuthLocalFlowState(localFlowState map[string]any) map[string]any {
-	return identity.SanitizePendingAuthLocalFlowState(localFlowState)
-}
-
 // validatePendingSessionState maps the entity and delegates lifecycle checks
 // using the supplied clock and error labels. It leaves row reservation to
 // consumption and preserves the caller browser proof input.
 func validatePendingSessionState(session *dbent.PendingAuthSession, browserSessionKey string, expiredErr error, consumedErr error, readTime func() time.Time) error {
 	return identity.ValidatePendingSessionStateWithClock(PendingAuthSessionFromEntity(session), browserSessionKey, expiredErr, consumedErr, readTime)
 }
-
-// copyPendingMap delegates a new outer map with shared nested pending values.
-// Nil and empty input produce allocated empty maps, so callers can populate
-// the result before storing it.
-func copyPendingMap(in map[string]any) map[string]any { return identity.CopyPendingMap(in) }
-
-// randomOpaqueToken delegates random-byte generation encoded as hexadecimal
-// pending token text. Nonpositive byte length selects the identity default, and
-// a returned token has nil error. An io.ReadFull error terminates the process
-// inside crypto/rand.Read.
-func randomOpaqueToken(byteLen int) (string, error) { return identity.RandomOpaqueToken(byteLen) }
-
-// hashPendingAuthCode delegates the completion-code digest used for persistent
-// lookup and consumption.
-func hashPendingAuthCode(code string) string { return identity.HashPendingAuthCode(code) }

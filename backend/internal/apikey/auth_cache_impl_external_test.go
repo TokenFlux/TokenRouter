@@ -493,7 +493,7 @@ func TestAPIKeyAuthSnapshotRoundTripPreservesBillingMode(t *testing.T) {
 		UserID:                  7,
 		Key:                     "sk_billing_mode_snapshot",
 		Status:                  apikey.StatusAPIKeyActive,
-		BillingMode:             apikey.APIKeyBillingModeSubscription,
+		BillingMode:             billing.APIKeyBillingModeSubscription,
 		PreferredSubscriptionID: &preferredID,
 		User:                    &identity.User{ID: 7, Status: billing.StatusActive, Role: identity.RoleUser},
 	}
@@ -503,7 +503,7 @@ func TestAPIKeyAuthSnapshotRoundTripPreservesBillingMode(t *testing.T) {
 	snapshot := svc.KeySnapshotFromAPIKey(context.Background(), key)
 	restored := svc.KeySnapshotToAPIKey(key.Key, snapshot)
 
-	require.Equal(t, apikey.APIKeyBillingModeSubscription, restored.BillingMode)
+	require.Equal(t, billing.APIKeyBillingModeSubscription, restored.BillingMode)
 	require.NotNil(t, restored.PreferredSubscriptionID)
 	require.Equal(t, preferredID, *restored.PreferredSubscriptionID)
 }
@@ -685,7 +685,7 @@ func TestHydrateTeamAPIKeyOnlyMapsMissingContextToMembershipError(t *testing.T) 
 		repoErr error  // supplied team repository failure
 		want    error  // expected returned failure identity
 	}{
-		{name: "team_missing", repoErr: team.ErrTeamNotFound, want: team.ErrTeamMembershipRequired},
+		{name: "team_missing", repoErr: team.ErrTeamNotFound, want: billing.ErrTeamMembershipRequired},
 		{name: "repository_failure", repoErr: repositoryFailure, want: repositoryFailure},
 	}
 

@@ -14,6 +14,7 @@ import (
 	identitypostgres "github.com/TokenFlux/TokenRouter/internal/identity/postgres"
 	identityredis "github.com/TokenFlux/TokenRouter/internal/identity/rediscache"
 	"github.com/TokenFlux/TokenRouter/internal/notification"
+	"github.com/TokenFlux/TokenRouter/internal/notification/contract"
 	notificationhttp "github.com/TokenFlux/TokenRouter/internal/notification/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/notification/smtp"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
@@ -146,7 +147,7 @@ func (n expiryNotifications) Ready(ctx context.Context) error {
 	err := n.Service.CheckTransport(ctx)
 	// Billing distinguishes an absent reminder transport from transient delivery
 	// failures. Map the notification sentinel while retaining unrelated settings and SMTP errors.
-	if errors.Is(err, notification.ErrEmailNotConfigured) {
+	if errors.Is(err, contract.ErrEmailNotConfigured) {
 		return billing.ErrReminderTransportUnconfigured
 	}
 	return err

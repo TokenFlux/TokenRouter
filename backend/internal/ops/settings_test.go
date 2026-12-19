@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
+
+	"github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
 // fakeCleanupReloader records a synchronous settings callback and returns its
@@ -171,7 +173,7 @@ func TestGetOpsAdvancedSettings_BackfillsNewDisplayFlagsFromDefaults(t *testing.
 	if err != nil {
 		t.Fatalf("marshal legacy config: %v", err)
 	}
-	repo.values[SettingKeyOpsAdvancedSettings] = string(raw)
+	repo.values[settings.SettingKeyOpsAdvancedSettings] = string(raw)
 
 	cfg, err := svc.GetOpsAdvancedSettings(context.Background())
 	if err != nil {

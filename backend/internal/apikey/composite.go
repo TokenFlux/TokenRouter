@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/TokenFlux/TokenRouter/internal/identity"
 )
 
 // composite.go validates composite Key bindings and resolves model prefixes to
@@ -171,7 +173,7 @@ func KeyValidateCompositeGroupInputs(inputs []APIKeyCompositeGroupInput) ([]APIK
 // submitted order.
 func (s *APIKeyService) KeyPrepareCompositeGroups(
 	ctx context.Context,
-	user *User,
+	user *identity.User,
 	inputs []APIKeyCompositeGroupInput,
 ) ([]APIKeyCompositeGroup, error) {
 	bindings, err := KeyValidateCompositeGroupInputs(inputs)

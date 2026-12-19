@@ -11,6 +11,8 @@ import (
 	redis "github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/pagination"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
@@ -156,7 +158,7 @@ func TestAPIKeyService_GetByKey_PreparationAcrossLoadPaths(t *testing.T) {
 						ID:                           21,
 						UserID:                       3,
 						Key:                          "preparation-key",
-						Status:                       StatusActive,
+						Status:                       StatusAPIKeyActive,
 						GroupID:                      new(int64(1)),
 						FallbackWhenGroupUnavailable: true,
 						CreatedAt:                    createdAt,
@@ -168,9 +170,9 @@ func TestAPIKeyService_GetByKey_PreparationAcrossLoadPaths(t *testing.T) {
 							Status:                     routing.StatusActive,
 							UnavailableFallbackGroupID: new(int64(2)),
 						},
-						User: &User{
+						User: &identity.User{
 							ID:                      3,
-							Status:                  StatusActive,
+							Status:                  identity.StatusActive,
 							GroupRestrictionsLoaded: true,
 						},
 						IPWhitelist: []string{"192.0.2.0/24", "invalid"},
@@ -347,10 +349,10 @@ func TestAPIKeyService_GetByKey_UsesL1Cache(t *testing.T) {
 			return &APIKey{
 				ID:     21,
 				UserID: 3,
-				Status: StatusActive,
-				User: &User{
+				Status: StatusAPIKeyActive,
+				User: &identity.User{
 					ID:          3,
-					Status:      StatusActive,
+					Status:      identity.StatusActive,
 					Role:        "user",
 					Balance:     5,
 					Concurrency: 2,
@@ -391,7 +393,7 @@ func TestAPIKeyService_GetByKey_CachesNegativeOnRepoMiss(t *testing.T) {
 	repo := &authRepoStub{
 		getByKeyForAuth: func(ctx context.Context, key string) (*APIKey, error) {
 			repoCalls.Add(1)
-			return nil, ErrAPIKeyNotFound
+			return nil, billing.ErrAPIKeyNotFound
 		},
 	}
 	cfg := &Options{
@@ -409,13 +411,13 @@ func TestAPIKeyService_GetByKey_CachesNegativeOnRepoMiss(t *testing.T) {
 	}
 
 	_, err := svc.GetByKey(context.Background(), "missing")
-	require.ErrorIs(t, err, ErrAPIKeyNotFound)
+	require.ErrorIs(t, err, billing.ErrAPIKeyNotFound)
 	require.Empty(t, cache.setAuthKeys, "attacker-controlled misses must not be written to Redis")
 	// Flush the retained negative entry before the second lookup so its
 	// avoided storage read demonstrates a local hit rather than overlap or timing.
 	svc.authNegativeCacheL1.Load().Wait()
 	_, err = svc.GetByKey(context.Background(), "missing")
-	require.ErrorIs(t, err, ErrAPIKeyNotFound)
+	require.ErrorIs(t, err, billing.ErrAPIKeyNotFound)
 	require.Equal(t, int32(1), repoCalls.Load())
 }
 
@@ -839,7 +841,7 @@ func (s *apiKeyRepoStub) GetKeyAndOwnerID(ctx context.Context, id int64) (string
 	if s.apiKey != nil {
 		return s.apiKey.Key, s.apiKey.UserID, nil
 	}
-	return "", 0, ErrAPIKeyNotFound
+	return "", 0, billing.ErrAPIKeyNotFound
 }
 
 // GetByKey panics when the service repository fixture receives an unsupported
@@ -1087,7 +1089,7 @@ func TestKeyApplyExplicitGroupFallback_ChainAndCycleDetection(t *testing.T) {
 			GroupID:                      new(int64(1)),
 			FallbackWhenGroupUnavailable: true,
 			Group:                        &routing.Group{ID: 1, Status: routing.StatusDisabled, UnavailableFallbackGroupID: new(int64(2))},
-			User:                         &User{ID: 7, Status: StatusActive, UserGroupRPMOverride: &oldRPM},
+			User:                         &identity.User{ID: 7, Status: identity.StatusActive, UserGroupRPMOverride: &oldRPM},
 		}
 		svc := &APIKeyService{groupRepo: repo}
 		resolved := svc.KeyApplyExplicitGroupFallback(context.Background(), key)
@@ -1114,7 +1116,7 @@ func TestKeyApplyExplicitGroupFallback_ChainAndCycleDetection(t *testing.T) {
 			GroupID:                      new(int64(1)),
 			FallbackWhenGroupUnavailable: true,
 			Group:                        &routing.Group{ID: 1, Status: routing.StatusDisabled, UnavailableFallbackGroupID: new(int64(2))},
-			User:                         &User{ID: 7, Status: StatusActive},
+			User:                         &identity.User{ID: 7, Status: identity.StatusActive},
 		}
 		svc := &APIKeyService{groupRepo: repo}
 		resolved := svc.KeyApplyExplicitGroupFallback(context.Background(), key)
@@ -1162,7 +1164,7 @@ func TestKeyApplyExplicitGroupFallback_ChainAndCycleDetection(t *testing.T) {
 					GroupID:                      new(int64(1)),
 					FallbackWhenGroupUnavailable: true,
 					Group:                        &routing.Group{ID: 1, Status: routing.StatusDisabled, UnavailableFallbackGroupID: &nextID},
-					User:                         &User{ID: 7, Status: StatusActive},
+					User:                         &identity.User{ID: 7, Status: identity.StatusActive},
 				}
 				svc := &APIKeyService{groupRepo: repo}
 				resolved := svc.KeyApplyExplicitGroupFallback(context.Background(), key)
@@ -1187,7 +1189,7 @@ func TestKeyApplyExplicitGroupFallback_ChainAndCycleDetection(t *testing.T) {
 			GroupID:                      new(int64(1)),
 			FallbackWhenGroupUnavailable: true,
 			Group:                        &routing.Group{ID: 1, Status: routing.StatusDisabled, UnavailableFallbackGroupID: new(int64(2))},
-			User:                         &User{ID: 7, Status: StatusActive},
+			User:                         &identity.User{ID: 7, Status: identity.StatusActive},
 		}
 		svc := &APIKeyService{groupRepo: repo}
 		resolved := svc.KeyApplyExplicitGroupFallback(context.Background(), key)
@@ -1253,7 +1255,7 @@ func TestKeyApplyExplicitGroupFallback_ChainAndCycleDetection(t *testing.T) {
 					IsComposite:                  tc.composite,
 					FallbackWhenGroupUnavailable: true,
 					Group:                        &routing.Group{ID: 1, Status: routing.StatusDisabled, UnavailableFallbackGroupID: new(int64(2))},
-					User:                         &User{ID: 7, Status: StatusActive},
+					User:                         &identity.User{ID: 7, Status: identity.StatusActive},
 				}
 				if tc.composite {
 					key.CompositeGroups = []APIKeyCompositeGroup{{GroupID: 1}, {GroupID: 3}}
@@ -1281,7 +1283,7 @@ func TestKeyApplyExplicitGroupFallback_ChainAndCycleDetection(t *testing.T) {
 			FallbackWhenGroupUnavailable: true,
 			Group:                        &routing.Group{ID: 1, Status: routing.StatusDisabled, UnavailableFallbackGroupID: new(int64(2))},
 			CompositeGroups:              []APIKeyCompositeGroup{{GroupID: 1}, {GroupID: 2}, {GroupID: 3}},
-			User:                         &User{ID: 7, Status: StatusActive},
+			User:                         &identity.User{ID: 7, Status: identity.StatusActive},
 		}
 		svc := &APIKeyService{groupRepo: repo}
 		resolved := svc.KeyApplyExplicitGroupFallback(context.Background(), key)
@@ -1299,7 +1301,7 @@ func TestKeyApplyExplicitGroupFallback_ChainAndCycleDetection(t *testing.T) {
 			GroupID:                      new(int64(1)),
 			FallbackWhenGroupUnavailable: true,
 			Group:                        &routing.Group{ID: 1, Status: routing.StatusDisabled, UnavailableFallbackGroupID: new(int64(2))},
-			User:                         &User{ID: 7, Status: StatusActive},
+			User:                         &identity.User{ID: 7, Status: identity.StatusActive},
 		}
 		svc := &APIKeyService{groupRepo: repo}
 		resolved := svc.KeyApplyExplicitGroupFallback(ctx, key)

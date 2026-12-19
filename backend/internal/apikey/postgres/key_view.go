@@ -6,7 +6,7 @@ import (
 
 	dbent "github.com/TokenFlux/TokenRouter/ent"
 	"github.com/TokenFlux/TokenRouter/ent/group"
-	keycore "github.com/TokenFlux/TokenRouter/internal/apikey"
+	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/identity/contact"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
@@ -78,11 +78,11 @@ type SQLExecutor interface {
 // retaining nil input. Stored scalar pointers remain shared with the entity;
 // notification recipient JSON is parsed into the user's recipient list when
 // nonempty.
-func userEntityToKeyView(u *dbent.User) *keycore.User {
+func userEntityToKeyView(u *dbent.User) *identity.User {
 	if u == nil {
 		return nil
 	}
-	out := &keycore.User{
+	out := &identity.User{
 		ID:                         u.ID,
 		Email:                      u.Email,
 		Username:                   u.Username,
@@ -129,7 +129,7 @@ func authGroupEntityToKeyView(g *dbent.Group) *routing.Group {
 	out := &routing.Group{
 		ID:                             g.ID,
 		Name:                           g.Name,
-		SchedulerType:                  keycore.GroupSchedulerType(g.SchedulerType),
+		SchedulerType:                  accessview.GroupSchedulerType(g.SchedulerType),
 		AdvancedSchedulerOverrides:     accessview.CloneGroupAdvancedSchedulerOverrides(g.AdvancedSchedulerOverrides),
 		RateMultiplier:                 g.RateMultiplier,
 		IsExclusive:                    g.IsExclusive,

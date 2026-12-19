@@ -15,8 +15,10 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
+	"github.com/TokenFlux/TokenRouter/internal/moderation/contract"
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/pagination"
+	"github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
 // service.go orchestrates synchronous and asynchronous moderation checks,
@@ -280,7 +282,7 @@ type ContentModerationLog struct {
 	// failed audit unit observations
 	FailedUnits []ContentModerationFailedUnit `json:"failed_units,omitempty"`
 	// retained hit image snapshots
-	Media []ContentModerationMedia `json:"media,omitempty"`
+	Media []contract.ContentModerationMedia `json:"media,omitempty"`
 	// UpstreamLatencyMS and QueueDelayMS retain supplied integer pointers during
 	// log construction. Callers keep those values immutable until queued or
 	// synchronous persistence has finished reading them.
@@ -424,7 +426,7 @@ type ContentModerationReviewRepository interface {
 	// authorized administrator. The service accepts only ready nonempty bytes,
 	// while the PostgreSQL query itself returns the stored retrieval status with
 	// content. A successful read supplies nonnil media for service validation.
-	GetMediaContent(ctx context.Context, id int64) (*ContentModerationMedia, error)
+	GetMediaContent(ctx context.Context, id int64) (*contract.ContentModerationMedia, error)
 }
 
 // ContentModerationHashCache stores and manages flagged-input identities used
@@ -469,14 +471,14 @@ type ContentModerationService struct {
 	// sending; Stop holds the write lock before closure. runtimeWG joins workers
 	// and cleanup, while synchronous requests and Background callbacks retain
 	// their separate owners.
-	runtimeMu           sync.RWMutex      // worker lifecycle and admission lock
-	runtimeStarted      bool              // background startup has occurred
-	workersStarted      bool              // lazy worker goroutines have been launched
-	runtimeStopped      bool              // queue admission permanently closed
-	runtimeDone         chan struct{}     // worker and cleanup stop signal
-	runtimeWG           sync.WaitGroup    // registered worker cleanup completion
-	unsubscribeSettings func()            // optional settings.Store subscription cleanup
-	settingRepo         SettingRepository // moderation policy setting storage
+	runtimeMu           sync.RWMutex        // worker lifecycle and admission lock
+	runtimeStarted      bool                // background startup has occurred
+	workersStarted      bool                // lazy worker goroutines have been launched
+	runtimeStopped      bool                // queue admission permanently closed
+	runtimeDone         chan struct{}       // worker and cleanup stop signal
+	runtimeWG           sync.WaitGroup      // registered worker cleanup completion
+	unsubscribeSettings func()              // optional settings.Store subscription cleanup
+	settingRepo         settings.Repository // moderation policy setting storage
 	// audit and Cyber persistence
 	repo      ContentModerationRepository
 	hashCache ContentModerationHashCache // shared flagged-input set adapter
@@ -560,7 +562,7 @@ type ContentModerationService struct {
 // background refresh, and Cyber paths require their corresponding Runtime
 // callbacks.
 func NewContentModerationService(
-	settingRepo SettingRepository,
+	settingRepo settings.Repository,
 	repo ContentModerationRepository,
 	hashCache ContentModerationHashCache,
 	groupRepo GroupRepository,
@@ -649,9 +651,9 @@ func (s *ContentModerationService) validateBaseURL(raw string) (string, error) {
 // snapshotMedia retrieves review media using cfg.ProxyID when configured.
 // Proxy lookup or transport failures fail remote entries closed without falling
 // back to direct egress; inline data references remain local.
-func (s *ContentModerationService) snapshotMedia(ctx context.Context, cfg *ContentModerationConfig, media []ContentModerationMedia) []ContentModerationMedia {
+func (s *ContentModerationService) snapshotMedia(ctx context.Context, cfg *ContentModerationConfig, media []contract.ContentModerationMedia) []contract.ContentModerationMedia {
 	if len(media) == 0 {
-		return append([]ContentModerationMedia(nil), media...)
+		return append([]contract.ContentModerationMedia(nil), media...)
 	}
 	var resolveProxy func() (string, error)
 	if cfg == nil && s.settingRepo != nil {
@@ -678,12 +680,12 @@ func (s *ContentModerationService) snapshotMedia(ctx context.Context, cfg *Conte
 		}
 		return failRemoteSnapshotMedia(media, snapshotErr)
 	}
-	return append([]ContentModerationMedia(nil), media...)
+	return append([]contract.ContentModerationMedia(nil), media...)
 }
 
 // failRemoteSnapshotMedia marks non-data media entries as failed with cause.
-func failRemoteSnapshotMedia(media []ContentModerationMedia, cause error) []ContentModerationMedia {
-	out := append([]ContentModerationMedia(nil), media...)
+func failRemoteSnapshotMedia(media []contract.ContentModerationMedia, cause error) []contract.ContentModerationMedia {
+	out := append([]contract.ContentModerationMedia(nil), media...)
 	for i := range out {
 		if strings.HasPrefix(strings.TrimSpace(out[i].OriginalRef), "data:") {
 			continue
@@ -1182,7 +1184,7 @@ func (s *ContentModerationService) GetLog(ctx context.Context, id int64) (*Conte
 // delivery. It validates positive ID and review capability, maps absent rows
 // using MissingRow, and rejects stored error, pending, or empty-content entries
 // as unavailable media.
-func (s *ContentModerationService) GetMediaContent(ctx context.Context, id int64) (*ContentModerationMedia, error) {
+func (s *ContentModerationService) GetMediaContent(ctx context.Context, id int64) (*contract.ContentModerationMedia, error) {
 	if id <= 0 {
 		return nil, infraerrors.BadRequest("INVALID_CONTENT_MODERATION_MEDIA_ID", "Invalid media ID")
 	}

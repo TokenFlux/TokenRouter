@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
 
@@ -158,16 +159,16 @@ func APIKeyFromKey[G any](k *apikey.APIKey, group func(*routing.Group) *G) *APIK
 	}
 	// Effective usage and these reset checks sample time independently. A
 	// window can end between them, so reset timestamps follow each check's current state.
-	if k.Window5hStart != nil && !apikey.IsWindowExpired(k.Window5hStart, apikey.RateLimitWindow5h) {
-		t := k.Window5hStart.Add(apikey.RateLimitWindow5h)
+	if k.Window5hStart != nil && !billing.IsWindowExpired(k.Window5hStart, billing.RateLimitWindow5h) {
+		t := k.Window5hStart.Add(billing.RateLimitWindow5h)
 		out.Reset5hAt = &t
 	}
-	if k.Window1dStart != nil && !apikey.IsWindowExpired(k.Window1dStart, apikey.RateLimitWindow1d) {
-		t := k.Window1dStart.Add(apikey.RateLimitWindow1d)
+	if k.Window1dStart != nil && !billing.IsWindowExpired(k.Window1dStart, billing.RateLimitWindow1d) {
+		t := k.Window1dStart.Add(billing.RateLimitWindow1d)
 		out.Reset1dAt = &t
 	}
-	if k.Window7dStart != nil && !apikey.IsWindowExpired(k.Window7dStart, apikey.RateLimitWindow7d) {
-		t := k.Window7dStart.Add(apikey.RateLimitWindow7d)
+	if k.Window7dStart != nil && !billing.IsWindowExpired(k.Window7dStart, billing.RateLimitWindow7d) {
+		t := k.Window7dStart.Add(billing.RateLimitWindow7d)
 		out.Reset7dAt = &t
 	}
 	return out

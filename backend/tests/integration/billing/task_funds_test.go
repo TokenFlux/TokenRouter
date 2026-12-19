@@ -123,7 +123,7 @@ func TestUsageBillingRepositoryBatchImageAllowanceReserveCaptureAndRelease(t *te
 		HoldAmount: 0.3,
 		ReservedAt: overflowReservedAt, Task: creative.FundingReference(overflowBatchID),
 	})
-	require.ErrorIs(t, err, apikey.ErrAPIKeyQuotaExhausted)
+	require.ErrorIs(t, err, billing.ErrAPIKeyQuotaExhausted)
 	require.NoError(t, integrationDB.QueryRowContext(ctx, `SELECT balance, frozen_balance FROM users WHERE id = $1`, user.ID).Scan(&balance, &frozen))
 	require.InDelta(t, 9.2, balance, 0.000001)
 	require.InDelta(t, 0.8, frozen, 0.000001)

@@ -10,7 +10,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/payment"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/locale"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
-	sitedto "github.com/TokenFlux/TokenRouter/internal/site/httpapi/dto"
+	"github.com/TokenFlux/TokenRouter/internal/site/content"
 )
 
 // update_request.go defines the submitted JSON fields for combined
@@ -64,7 +64,7 @@ type UpdateSettingsRequest struct {
 	// LoginAgreementDocuments is converted to selected source records before
 	// validation. An empty converted list retains prior documents, including a
 	// supplied [] or records with no selected title/body.
-	LoginAgreementDocuments []sitedto.LoginAgreementDocument `json:"login_agreement_documents"` // editable login agreement document records
+	LoginAgreementDocuments []content.LoginAgreementDocument `json:"login_agreement_documents"` // editable login agreement document records
 
 	SMTPHost     string `json:"smtp_host"`       // outgoing mail server hostname
 	SMTPPort     int    `json:"smtp_port"`       // SMTP connection port number
@@ -179,11 +179,11 @@ type UpdateSettingsRequest struct {
 	GoogleOAuthRedirectURL         string `json:"google_oauth_redirect_url"`          // Google registered backend callback URL
 	GoogleOAuthFrontendRedirectURL string `json:"google_oauth_frontend_redirect_url"` // Google frontend authorization completion destination
 
-	LocalizedSettings locale.TextUpdates     `json:"localized_settings"` // localized operational text editor updates
-	SiteTexts         sitedto.LocalizedTexts `json:"site_texts"`         // localized site text editor updates
-	DefaultLocale     string                 `json:"default_locale"`     // default user-facing language code
-	SiteName          string                 `json:"site_name"`          // source site display name
-	SiteLogo          string                 `json:"site_logo"`          // site logo reference text
+	LocalizedSettings locale.TextUpdates `json:"localized_settings"` // localized operational text editor updates
+	SiteTexts         locale.TextUpdates `json:"site_texts"`         // localized site text editor updates
+	DefaultLocale     string             `json:"default_locale"`     // default user-facing language code
+	SiteName          string             `json:"site_name"`          // source site display name
+	SiteLogo          string             `json:"site_logo"`          // site logo reference text
 	// SiteShareImage carries a cover data URL. Omission preserves the stored
 	// image; an explicitly empty value removes it through the site participant.
 	SiteShareImage      string `json:"site_share_image"`       // Saved cover image data URL.
@@ -209,9 +209,9 @@ type UpdateSettingsRequest struct {
 	UsageRankingShowTotalTokens *bool                      `json:"usage_ranking_show_total_tokens"` // ranking token metric visibility
 	UsageRankingShowRequests    *bool                      `json:"usage_ranking_show_requests"`     // ranking request metric visibility
 	UsageRankingShowActualCost  *bool                      `json:"usage_ranking_show_actual_cost"`  // ranking cost metric visibility
-	CustomMenuItems             *[]sitedto.CustomMenuItem  `json:"custom_menu_items"`               // custom administrator menu entries
-	CustomEndpoints             *[]sitedto.CustomEndpoint  `json:"custom_endpoints"`                // custom endpoint description entries
-	FooterLinks                 *[]sitedto.FooterLinkGroup `json:"footer_links"`                    // footer groups and link entries
+	CustomMenuItems             *[]content.CustomMenuItem  `json:"custom_menu_items"`               // custom administrator menu entries
+	CustomEndpoints             *[]content.CustomEndpoint  `json:"custom_endpoints"`                // custom endpoint description entries
+	FooterLinks                 *[]content.FooterLinkGroup `json:"footer_links"`                    // footer groups and link entries
 	FooterText                  *string                    `json:"footer_text"`                     // source footer display text
 	HomeFeaturedModels          *[]string                  `json:"home_featured_models"`            // ordered featured model identifier list
 	// CreativeModelSettings uses nil to retain prior selections, while an empty

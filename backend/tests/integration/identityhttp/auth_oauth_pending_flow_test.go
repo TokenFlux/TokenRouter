@@ -22,11 +22,10 @@ import (
 	"github.com/TokenFlux/TokenRouter/ent/pendingauthsession"
 	dbuser "github.com/TokenFlux/TokenRouter/ent/user"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
-	"github.com/TokenFlux/TokenRouter/internal/gateway"
 	identitycore "github.com/TokenFlux/TokenRouter/internal/identity"
 	identityhttp "github.com/TokenFlux/TokenRouter/internal/identity/httpapi"
 	identitypostgres "github.com/TokenFlux/TokenRouter/internal/identity/postgres"
-	"github.com/TokenFlux/TokenRouter/internal/promotion"
+	"github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
 // A pending browser session separates an external subject from proof that it
@@ -63,7 +62,7 @@ func TestApplySuggestedProfileToCompletionResponse(t *testing.T) {
 		"suggested_avatar_url":   "https://cdn.example/avatar.png",
 	}
 
-	identityhttp.ApplySuggestedProfileToCompletionResponse(payload, upstream)
+	identitycore.ApplySuggestedProfileToCompletionResponse(payload, upstream)
 
 	require.Equal(t, "Alice", payload["suggested_display_name"])
 	require.Equal(t, "https://cdn.example/avatar.png", payload["suggested_avatar_url"])
@@ -84,7 +83,7 @@ func TestApplySuggestedProfileToCompletionResponseKeepsExistingPayloadValues(t *
 		"suggested_avatar_url":   "https://cdn.example/avatar.png",
 	}
 
-	identityhttp.ApplySuggestedProfileToCompletionResponse(payload, upstream)
+	identitycore.ApplySuggestedProfileToCompletionResponse(payload, upstream)
 
 	require.Equal(t, "Existing", payload["suggested_display_name"])
 	require.Equal(t, "https://cdn.example/avatar.png", payload["suggested_avatar_url"])
@@ -140,7 +139,7 @@ func TestExchangePendingOAuthCompletionPreviewThenFinalizeAppliesAdoptionDecisio
 			"suggested_avatar_url":   "https://cdn.example/alice.png",
 		}).
 		SetLocalFlowState(map[string]any{
-			identityhttp.OauthCompletionResponseKey: map[string]any{
+			identitycore.OAuthCompletionResponseKey: map[string]any{
 				"access_token": "access-token",
 				"redirect":     "/dashboard",
 			},
@@ -257,7 +256,7 @@ func TestExchangePendingOAuthCompletionSkipsInvalidAvatarAdoptionWithoutBlocking
 			"suggested_avatar_url":   "/avatars/alice.png",
 		}).
 		SetLocalFlowState(map[string]any{
-			identityhttp.OauthCompletionResponseKey: map[string]any{
+			identitycore.OAuthCompletionResponseKey: map[string]any{
 				"access_token": "access-token",
 				"redirect":     "/dashboard",
 			},
@@ -335,7 +334,7 @@ func TestExchangePendingOAuthCompletionBindCurrentUserPreviewThenFinalizeBindsId
 			"suggested_avatar_url":   "https://cdn.example/bound.png",
 		}).
 		SetLocalFlowState(map[string]any{
-			identityhttp.OauthCompletionResponseKey: map[string]any{
+			identitycore.OAuthCompletionResponseKey: map[string]any{
 				"access_token": "access-token",
 				"redirect":     "/settings/profile",
 			},
@@ -474,7 +473,7 @@ func TestExchangePendingOAuthCompletionBindCurrentUserOwnershipConflict(t *testi
 			"suggested_avatar_url":   "https://cdn.example/conflict.png",
 		}).
 		SetLocalFlowState(map[string]any{
-			identityhttp.OauthCompletionResponseKey: map[string]any{
+			identitycore.OAuthCompletionResponseKey: map[string]any{
 				"access_token": "access-token",
 			},
 		}).
@@ -548,7 +547,7 @@ func TestExchangePendingOAuthCompletionLoginFalseFalseBindsIdentityWithoutAdopti
 			"suggested_avatar_url":   "https://cdn.example/login.png",
 		}).
 		SetLocalFlowState(map[string]any{
-			identityhttp.OauthCompletionResponseKey: map[string]any{
+			identitycore.OAuthCompletionResponseKey: map[string]any{
 				"access_token": "access-token",
 			},
 		}).
@@ -632,7 +631,7 @@ func TestExchangePendingOAuthCompletionLoginReassignsExistingDecisionIdentityRef
 		SetResolvedEmail(userEntity.Email).
 		SetBrowserSessionKey("login-reassign-previous-browser-session-key").
 		SetLocalFlowState(map[string]any{
-			identityhttp.OauthCompletionResponseKey: map[string]any{
+			identitycore.OAuthCompletionResponseKey: map[string]any{
 				"access_token": "previous-access-token",
 			},
 		}).
@@ -663,7 +662,7 @@ func TestExchangePendingOAuthCompletionLoginReassignsExistingDecisionIdentityRef
 			"suggested_avatar_url":   "https://cdn.example/login-reassign.png",
 		}).
 		SetLocalFlowState(map[string]any{
-			identityhttp.OauthCompletionResponseKey: map[string]any{
+			identitycore.OAuthCompletionResponseKey: map[string]any{
 				"access_token": "access-token",
 			},
 		}).
@@ -740,7 +739,7 @@ func TestExchangePendingOAuthCompletionLoginWithoutDecisionStillBindsIdentity(t 
 			"username": "login-nodecision-user",
 		}).
 		SetLocalFlowState(map[string]any{
-			identityhttp.OauthCompletionResponseKey: map[string]any{
+			identitycore.OAuthCompletionResponseKey: map[string]any{
 				"access_token": "access-token",
 			},
 		}).
@@ -820,7 +819,7 @@ func TestExchangePendingOAuthCompletionExistingLoginWithSuggestedProfileSkipsAdo
 			"suggested_avatar_url":   "https://cdn.example/existing-login.png",
 		}).
 		SetLocalFlowState(map[string]any{
-			identityhttp.OauthCompletionResponseKey: map[string]any{
+			identitycore.OAuthCompletionResponseKey: map[string]any{
 				"access_token":  "legacy-access-token",
 				"refresh_token": "legacy-refresh-token",
 				"expires_in":    float64(3600),
@@ -872,7 +871,7 @@ func TestExchangePendingOAuthCompletionExistingLoginWithSuggestedProfileSkipsAdo
 	require.NoError(t, err)
 	require.NotNil(t, storedSession.ConsumedAt)
 
-	completion, ok := storedSession.LocalFlowState[identityhttp.OauthCompletionResponseKey].(map[string]any)
+	completion, ok := storedSession.LocalFlowState[identitycore.OAuthCompletionResponseKey].(map[string]any)
 	require.True(t, ok)
 	require.NotContains(t, completion, "access_token")
 	require.NotContains(t, completion, "refresh_token")
@@ -887,7 +886,7 @@ func TestExchangePendingOAuthCompletionExistingLoginWithSuggestedProfileSkipsAdo
 func TestExchangePendingOAuthCompletionBlocksBackendModeBeforeReturningTokenPayload(t *testing.T) {
 	handler, client := newOAuthPendingFlowTestHandlerWithDependencies(t, oauthPendingFlowTestHandlerOptions{
 		settingValues: map[string]string{
-			gateway.SettingKeyBackendModeEnabled: "true",
+			settings.SettingKeyBackendModeEnabled: "true",
 		},
 	})
 	ctx := context.Background()
@@ -911,7 +910,7 @@ func TestExchangePendingOAuthCompletionBlocksBackendModeBeforeReturningTokenPayl
 		SetResolvedEmail(userEntity.Email).
 		SetBrowserSessionKey("blocked-backend-mode-browser-session-key").
 		SetLocalFlowState(map[string]any{
-			identityhttp.OauthCompletionResponseKey: map[string]any{
+			identitycore.OAuthCompletionResponseKey: map[string]any{
 				"access_token":  "access-token",
 				"refresh_token": "refresh-token",
 				"expires_in":    float64(3600),
@@ -951,7 +950,7 @@ func TestExchangePendingOAuthCompletionRejectsDisabledTargetUser(t *testing.T) {
 		SetUsername("disabled-linked-user").
 		SetPasswordHash("hash").
 		SetRole(identitycore.RoleUser).
-		SetStatus(billing.StatusDisabled).
+		SetStatus(identitycore.StatusDisabled).
 		Save(ctx)
 	require.NoError(t, err)
 
@@ -968,7 +967,7 @@ func TestExchangePendingOAuthCompletionRejectsDisabledTargetUser(t *testing.T) {
 			"suggested_display_name": "Disabled Linked User",
 		}).
 		SetLocalFlowState(map[string]any{
-			identityhttp.OauthCompletionResponseKey: map[string]any{
+			identitycore.OAuthCompletionResponseKey: map[string]any{
 				"redirect": "/dashboard",
 			},
 		}).
@@ -1028,7 +1027,7 @@ func TestExchangePendingOAuthCompletionChoiceStateDoesNotBindIdentity(t *testing
 			"suggested_avatar_url":   "https://cdn.example/attacker.png",
 		}).
 		SetLocalFlowState(map[string]any{
-			identityhttp.OauthCompletionResponseKey: map[string]any{
+			identitycore.OAuthCompletionResponseKey: map[string]any{
 				"step":                      identitycore.OAuthPendingChoiceStep,
 				"adoption_required":         true,
 				"force_email_on_signup":     true,
@@ -1084,7 +1083,7 @@ func TestExchangePendingOAuthCompletionChoiceStateDoesNotBindIdentity(t *testing
 // Normalization removes those credential fields while retaining the local
 // redirect value.
 func TestNormalizePendingOAuthCompletionResponseScrubsLegacyTokenPayload(t *testing.T) {
-	payload := identityhttp.NormalizePendingOAuthCompletionResponse(map[string]any{
+	payload := identitycore.NormalizePendingOAuthCompletionResponse(map[string]any{
 		"access_token":  "legacy-access-token",
 		"refresh_token": "legacy-refresh-token",
 		"expires_in":    float64(3600),
@@ -1119,7 +1118,7 @@ func TestExchangePendingOAuthCompletionInvitationRequiredFalseFalsePersistsDecis
 			"suggested_avatar_url":   "https://cdn.example/invite.png",
 		}).
 		SetLocalFlowState(map[string]any{
-			identityhttp.OauthCompletionResponseKey: map[string]any{
+			identitycore.OAuthCompletionResponseKey: map[string]any{
 				"error": "invitation_required",
 			},
 		}).
@@ -1284,7 +1283,7 @@ func TestCreateOIDCOAuthAccountExistingEmailReturnsChoicePendingSessionState(t *
 	var payload map[string]any
 	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &payload))
 	require.Equal(t, "pending_session", payload["auth_result"])
-	require.Equal(t, identityhttp.OauthIntentLogin, payload["intent"])
+	require.Equal(t, identitycore.OAuthIntentLogin, payload["intent"])
 	require.Equal(t, "oidc", payload["provider"])
 	require.Equal(t, "/dashboard", payload["redirect"])
 	require.Equal(t, true, payload["adoption_required"])
@@ -1295,7 +1294,7 @@ func TestCreateOIDCOAuthAccountExistingEmailReturnsChoicePendingSessionState(t *
 
 	storedSession, err := client.PendingAuthSession.Get(ctx, session.ID)
 	require.NoError(t, err)
-	require.Equal(t, identityhttp.OauthIntentLogin, storedSession.Intent)
+	require.Equal(t, identitycore.OAuthIntentLogin, storedSession.Intent)
 	require.NotNil(t, storedSession.TargetUserID)
 	require.Equal(t, existingUser.ID, *storedSession.TargetUserID)
 	require.Equal(t, "owner@example.com", storedSession.ResolvedEmail)
@@ -1362,7 +1361,7 @@ func TestCreateOIDCOAuthAccountExistingEmailNormalizesLegacySpacingAndCase(t *te
 
 	var payload map[string]any
 	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &payload))
-	require.Equal(t, identityhttp.OauthIntentLogin, payload["intent"])
+	require.Equal(t, identitycore.OAuthIntentLogin, payload["intent"])
 	require.Equal(t, identitycore.OAuthPendingChoiceStep, payload["step"])
 
 	storedSession, err := client.PendingAuthSession.Get(ctx, session.ID)
@@ -1456,7 +1455,7 @@ func TestSendPendingOAuthVerifyCodeExistingEmailReturnsBindLoginState(t *testing
 		SetProviderSubject("oidc-existing-send-code-123").
 		SetBrowserSessionKey("existing-email-send-code-browser-session-key").
 		SetLocalFlowState(map[string]any{
-			identityhttp.OauthCompletionResponseKey: map[string]any{
+			identitycore.OAuthCompletionResponseKey: map[string]any{
 				"step": "email_required",
 			},
 		}).
@@ -1487,7 +1486,7 @@ func TestSendPendingOAuthVerifyCodeExistingEmailReturnsBindLoginState(t *testing
 
 	storedSession, err := client.PendingAuthSession.Get(ctx, session.ID)
 	require.NoError(t, err)
-	require.Equal(t, identityhttp.OauthIntentLogin, storedSession.Intent)
+	require.Equal(t, identitycore.OAuthIntentLogin, storedSession.Intent)
 	require.NotNil(t, storedSession.TargetUserID)
 	require.Equal(t, existingUser.ID, *storedSession.TargetUserID)
 	require.Equal(t, "owner@example.com", storedSession.ResolvedEmail)
@@ -1512,7 +1511,7 @@ func TestCreateOIDCOAuthAccountBlocksBackendModeBeforeCreatingUser(t *testing.T)
 			},
 		},
 		settingValues: map[string]string{
-			gateway.SettingKeyBackendModeEnabled: "true",
+			settings.SettingKeyBackendModeEnabled: "true",
 		},
 	})
 	ctx := context.Background()
@@ -1598,7 +1597,7 @@ func TestCreateOIDCOAuthAccountRollsBackCreatedUserWhenBindingFails(t *testing.T
 			},
 		},
 		settingValues: map[string]string{
-			promotion.SettingKeyAffiliateEnabled: "true",
+			settings.SettingKeyAffiliateEnabled: "true",
 		},
 		affiliateRepo: affiliateRepo,
 	})
@@ -1849,7 +1848,7 @@ func TestBindOIDCOAuthLoginBindsExistingUserAndConsumesSession(t *testing.T) {
 func TestBindOIDCOAuthLoginBlocksBackendModeBeforeTokenIssue(t *testing.T) {
 	handler, client := newOAuthPendingFlowTestHandlerWithDependencies(t, oauthPendingFlowTestHandlerOptions{
 		settingValues: map[string]string{
-			gateway.SettingKeyBackendModeEnabled: "true",
+			settings.SettingKeyBackendModeEnabled: "true",
 		},
 	})
 	ctx := context.Background()
@@ -2216,7 +2215,7 @@ func TestBindOIDCOAuthLoginReturns2FAChallengeWhenUserHasTotp(t *testing.T) {
 	totpCache := &oauthPendingFlowTotpCacheStub{}
 	handler, client := newOAuthPendingFlowTestHandlerWithDependencies(t, oauthPendingFlowTestHandlerOptions{
 		settingValues: map[string]string{
-			identitycore.SettingKeyTotpEnabled: "true",
+			settings.SettingKeyTotpEnabled: "true",
 		},
 		totpCache:     totpCache,
 		totpEncryptor: oauthPendingFlowTotpEncryptorStub{},
@@ -2310,7 +2309,7 @@ func TestLogin2FACompletesPendingOAuthBindAndConsumesSession(t *testing.T) {
 	defaultSubAssigner := &oauthPendingFlowDefaultSubAssignerStub{}
 	handler, client := newOAuthPendingFlowTestHandlerWithDependencies(t, oauthPendingFlowTestHandlerOptions{
 		settingValues: map[string]string{
-			identitycore.SettingKeyTotpEnabled:                           "true",
+			settings.SettingKeyTotpEnabled:                               "true",
 			identitycore.SettingKeyAuthSourceDefaultOIDCBalance:          "8",
 			identitycore.SettingKeyAuthSourceDefaultOIDCConcurrency:      "2",
 			identitycore.SettingKeyAuthSourceDefaultOIDCGrantOnFirstBind: "true",

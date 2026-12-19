@@ -1,5 +1,9 @@
 package usage
 
+import (
+	settingscore "github.com/TokenFlux/TokenRouter/internal/settings"
+)
+
 // admin_settings_read.go converts stored usage settings into the administrator
 // settings view.
 // Administrator settings expose the configured ranking metric and visibility
@@ -38,6 +42,6 @@ func ReadAdminSettings(settings map[string]string) *AdminReadSettings {
 	result.UsageRankingShowTotalTokens = usageRanking.ShowTotalTokens
 	result.UsageRankingShowRequests = usageRanking.ShowRequests
 	result.UsageRankingShowActualCost = usageRanking.ShowActualCost
-	result.AllowUserViewErrorRequests = settings[SettingKeyAllowUserViewErrorRequests] == "true"
+	result.AllowUserViewErrorRequests = settings[settingscore.SettingKeyAllowUserViewErrorRequests] == "true"
 	return result
 }

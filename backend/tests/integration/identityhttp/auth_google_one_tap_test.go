@@ -15,7 +15,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	identityhttp "github.com/TokenFlux/TokenRouter/internal/identity/httpapi"
-	identityprovider "github.com/TokenFlux/TokenRouter/internal/identity/provider"
+	settingscore "github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
 // Google One Tap enters the shared authentication flow through a supplied
@@ -31,8 +31,8 @@ type googleIDTokenVerifierStub struct {
 	// claims retains caller-owned data and is returned alongside err, including a
 	// nonnil pointer with an error. The handler decides whether those claims are
 	// usable.
-	claims *identityprovider.GoogleIDTokenClaims // borrowed Google claims
-	err    error                                 // configured verifier error
+	claims *identity.GoogleIDTokenClaims // borrowed Google claims
+	err    error                         // configured verifier error
 	// calls, credential, and audience record each invocation before returning the
 	// configured result. They hold unsynchronized sequential observations, with
 	// the strings replaced by the latest call.
@@ -44,7 +44,7 @@ type googleIDTokenVerifierStub struct {
 // Verify records the credential, audience, and call count before returning
 // claims and err together. The claims pointer is borrowed, context is ignored,
 // and the unsynchronized observations require sequential fixture use.
-func (s *googleIDTokenVerifierStub) Verify(_ context.Context, credential string, audience string) (*identityprovider.GoogleIDTokenClaims, error) {
+func (s *googleIDTokenVerifierStub) Verify(_ context.Context, credential string, audience string) (*identity.GoogleIDTokenClaims, error) {
 	s.calls++
 	s.credential = credential
 	s.audience = audience
@@ -87,7 +87,7 @@ func TestGoogleOneTapCreatesPendingRegistrationForNewUser(t *testing.T) {
 	handler, client := newOAuthPendingFlowTestHandlerWithDependencies(t, oauthPendingFlowTestHandlerOptions{
 		settingValues: googleOneTapTestSettings(),
 	})
-	verifier := &googleIDTokenVerifierStub{claims: &identityprovider.GoogleIDTokenClaims{
+	verifier := &googleIDTokenVerifierStub{claims: &identity.GoogleIDTokenClaims{
 		Subject:       "google-new-user",
 		Email:         "new-user@example.com",
 		EmailVerified: true,
@@ -109,8 +109,8 @@ func TestGoogleOneTapCreatesPendingRegistrationForNewUser(t *testing.T) {
 	require.Equal(t, "google", session.ProviderType)
 	require.Equal(t, "google-new-user", session.ProviderSubject)
 	require.Equal(t, "new-user@example.com", session.ResolvedEmail)
-	require.Equal(t, "AFF123", identityhttp.PendingSessionStringValue(session.UpstreamIdentityClaims, "aff_code"))
-	require.Equal(t, "PROMO123", identityhttp.PendingSessionStringValue(session.LocalFlowState, identityhttp.OauthPromoCodeStateKey))
+	require.Equal(t, "AFF123", identity.PendingSessionStringValue(session.UpstreamIdentityClaims, "aff_code"))
+	require.Equal(t, "PROMO123", identity.PendingSessionStringValue(session.LocalFlowState, identity.OAuthPromoCodeStateKey))
 	require.NotNil(t, findCookie(recorder.Result().Cookies(), identityhttp.OauthPendingSessionCookieName))
 	require.NotNil(t, findCookie(recorder.Result().Cookies(), identityhttp.OauthPendingBrowserCookieName))
 }
@@ -131,7 +131,7 @@ func TestGoogleOneTapLogsInExistingUser(t *testing.T) {
 		SetStatus(billing.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)
-	handler.googleIDTokenVerifier = &googleIDTokenVerifierStub{claims: &identityprovider.GoogleIDTokenClaims{
+	handler.googleIDTokenVerifier = &googleIDTokenVerifierStub{claims: &identity.GoogleIDTokenClaims{
 		Subject:       "google-existing-user",
 		Email:         "existing@example.com",
 		EmailVerified: true,
@@ -169,10 +169,10 @@ func TestGoogleOneTapRejectsDisabledExistingUser(t *testing.T) {
 		SetUsername("disabled").
 		SetPasswordHash("hash").
 		SetRole(identity.RoleUser).
-		SetStatus(billing.StatusDisabled).
+		SetStatus(identity.StatusDisabled).
 		Save(ctx)
 	require.NoError(t, err)
-	handler.googleIDTokenVerifier = &googleIDTokenVerifierStub{claims: &identityprovider.GoogleIDTokenClaims{
+	handler.googleIDTokenVerifier = &googleIDTokenVerifierStub{claims: &identity.GoogleIDTokenClaims{
 		Subject:       "google-disabled-user",
 		Email:         "disabled@example.com",
 		EmailVerified: true,
@@ -207,14 +207,14 @@ func TestGoogleOneTapFailsClosedBeforeIdentityLookup(t *testing.T) {
 			settingsMutate: func(settings map[string]string) {
 				settings[identity.SettingKeyGoogleOneTapEnabled] = "false"
 			},
-			verifier: &googleIDTokenVerifierStub{claims: &identityprovider.GoogleIDTokenClaims{Subject: "sub", Email: "user@example.com", EmailVerified: true}},
+			verifier: &googleIDTokenVerifierStub{claims: &identity.GoogleIDTokenClaims{Subject: "sub", Email: "user@example.com", EmailVerified: true}},
 		},
 		{
 			name: "Google OAuth 配置不完整",
 			settingsMutate: func(settings map[string]string) {
 				delete(settings, identity.SettingKeyGoogleOAuthClientSecret)
 			},
-			verifier: &googleIDTokenVerifierStub{claims: &identityprovider.GoogleIDTokenClaims{Subject: "sub", Email: "user@example.com", EmailVerified: true}},
+			verifier: &googleIDTokenVerifierStub{claims: &identity.GoogleIDTokenClaims{Subject: "sub", Email: "user@example.com", EmailVerified: true}},
 		},
 		{
 			name:           "凭据验证失败",
@@ -224,14 +224,14 @@ func TestGoogleOneTapFailsClosedBeforeIdentityLookup(t *testing.T) {
 		{
 			name:           "邮箱未验证",
 			settingsMutate: func(map[string]string) {},
-			verifier:       &googleIDTokenVerifierStub{claims: &identityprovider.GoogleIDTokenClaims{Subject: "sub", Email: "user@example.com"}},
+			verifier:       &googleIDTokenVerifierStub{claims: &identity.GoogleIDTokenClaims{Subject: "sub", Email: "user@example.com"}},
 		},
 		{
 			name: "动作验证码已开启",
 			settingsMutate: func(settings map[string]string) {
-				settings[identity.SettingKeyTencentCaptchaEnabled] = "true"
+				settings[settingscore.SettingKeyTencentCaptchaEnabled] = "true"
 			},
-			verifier: &googleIDTokenVerifierStub{claims: &identityprovider.GoogleIDTokenClaims{Subject: "sub", Email: "user@example.com", EmailVerified: true}},
+			verifier: &googleIDTokenVerifierStub{claims: &identity.GoogleIDTokenClaims{Subject: "sub", Email: "user@example.com", EmailVerified: true}},
 		},
 	}
 
@@ -264,11 +264,11 @@ func TestGoogleOneTapFailsClosedBeforeIdentityLookup(t *testing.T) {
 // HTTP 403 and creates no pending session for that profile.
 func TestGoogleOneTapRejectsNewUserWhenRegistrationDisabled(t *testing.T) {
 	settings := googleOneTapTestSettings()
-	settings[identity.SettingKeyRegistrationEnabled] = "false"
+	settings[settingscore.SettingKeyRegistrationEnabled] = "false"
 	handler, client := newOAuthPendingFlowTestHandlerWithDependencies(t, oauthPendingFlowTestHandlerOptions{
 		settingValues: settings,
 	})
-	handler.googleIDTokenVerifier = &googleIDTokenVerifierStub{claims: &identityprovider.GoogleIDTokenClaims{
+	handler.googleIDTokenVerifier = &googleIDTokenVerifierStub{claims: &identity.GoogleIDTokenClaims{
 		Subject:       "google-disabled-registration",
 		Email:         "disabled-registration@example.com",
 		EmailVerified: true,

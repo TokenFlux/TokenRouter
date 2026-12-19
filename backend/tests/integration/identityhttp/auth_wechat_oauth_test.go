@@ -362,11 +362,11 @@ func TestWeChatOAuthCallbackFallsBackToOpenIDWhenUnionIDMissingInSingleChannelMo
 		Where(pendingauthsession.SessionTokenEQ(decodeCookieValueForTest(t, sessionCookie.Value))).
 		Only(context.Background())
 	require.NoError(t, err)
-	require.Equal(t, identityhttp.OauthIntentLogin, session.Intent)
+	require.Equal(t, identitycore.OAuthIntentLogin, session.Intent)
 	require.Equal(t, "openid-123", session.ProviderSubject)
 	require.Equal(t, identitycore.WeChatSyntheticEmail("openid-123"), session.ResolvedEmail)
 
-	completion := testassert.MustType[map[string]any](session.LocalFlowState[identityhttp.OauthCompletionResponseKey])
+	completion := testassert.MustType[map[string]any](session.LocalFlowState[identitycore.OAuthCompletionResponseKey])
 	require.Equal(t, identitycore.OAuthPendingChoiceStep, completion["step"])
 	require.Equal(t, "third_party_signup", completion["choice_reason"])
 }
@@ -420,7 +420,7 @@ func TestWeChatOAuthCallbackCreatesLoginPendingSessionForExistingIdentityUserWit
 	_, err = client.AuthIdentity.Create().
 		SetUserID(existingUser.ID).
 		SetProviderType("wechat").
-		SetProviderKey(identityhttp.WechatOAuthProviderKey).
+		SetProviderKey(identitycore.WeChatOAuthProviderKey).
 		SetProviderSubject("union-456").
 		SetMetadata(map[string]any{"username": "wechat-existing-user"}).
 		Save(ctx)
@@ -448,12 +448,12 @@ func TestWeChatOAuthCallbackCreatesLoginPendingSessionForExistingIdentityUserWit
 		Where(pendingauthsession.SessionTokenEQ(decodeCookieValueForTest(t, sessionCookie.Value))).
 		Only(ctx)
 	require.NoError(t, err)
-	require.Equal(t, identityhttp.OauthIntentLogin, session.Intent)
+	require.Equal(t, identitycore.OAuthIntentLogin, session.Intent)
 	require.NotNil(t, session.TargetUserID)
 	require.Equal(t, existingUser.ID, *session.TargetUserID)
 	require.Equal(t, existingUser.Email, session.ResolvedEmail)
 
-	completion := testassert.MustType[map[string]any](session.LocalFlowState[identityhttp.OauthCompletionResponseKey])
+	completion := testassert.MustType[map[string]any](session.LocalFlowState[identitycore.OAuthCompletionResponseKey])
 	require.Equal(t, "/dashboard", completion["redirect"])
 	_, hasAccessToken := completion["access_token"]
 	require.False(t, hasAccessToken)
@@ -503,13 +503,13 @@ func TestWeChatOAuthCallbackRejectsDisabledExistingIdentityUser(t *testing.T) {
 		SetUsername("disabled-user").
 		SetPasswordHash("hash").
 		SetRole(identitycore.RoleUser).
-		SetStatus(billing.StatusDisabled).
+		SetStatus(identitycore.StatusDisabled).
 		Save(ctx)
 	require.NoError(t, err)
 	_, err = client.AuthIdentity.Create().
 		SetUserID(existingUser.ID).
 		SetProviderType("wechat").
-		SetProviderKey(identityhttp.WechatOAuthProviderKey).
+		SetProviderKey(identitycore.WeChatOAuthProviderKey).
 		SetProviderSubject("union-disabled").
 		Save(ctx)
 	require.NoError(t, err)
@@ -759,7 +759,7 @@ func TestWeChatOAuthCallbackBindUsesUnionCanonicalIdentityAcrossChannels(t *test
 			req.Host = "api.example.com"
 			req.AddCookie(encodedCookie(identityhttp.WechatOAuthStateCookieName, "state-123"))
 			req.AddCookie(encodedCookie(identityhttp.WechatOAuthRedirectCookieName, "/dashboard"))
-			req.AddCookie(encodedCookie(identityhttp.WechatOAuthIntentCookieName, identityhttp.WechatOAuthIntentBind))
+			req.AddCookie(encodedCookie(identityhttp.WechatOAuthIntentCookieName, identitycore.OAuthIntentBindCurrentUser))
 			req.AddCookie(encodedCookie(identityhttp.WechatOAuthModeCookieName, tc.mode))
 			req.AddCookie(encodedCookie(identityhttp.WechatOAuthBindUserCookieName, buildEncodedOAuthBindUserCookie(t, currentUser.ID, "test-secret")))
 			req.AddCookie(encodedCookie(identityhttp.OauthPendingBrowserCookieName, "browser-123"))
@@ -777,7 +777,7 @@ func TestWeChatOAuthCallbackBindUsesUnionCanonicalIdentityAcrossChannels(t *test
 				Where(pendingauthsession.SessionTokenEQ(decodeCookieValueForTest(t, sessionCookie.Value))).
 				Only(context.Background())
 			require.NoError(t, err)
-			require.Equal(t, identityhttp.WechatOAuthIntentBind, session.Intent)
+			require.Equal(t, identitycore.OAuthIntentBindCurrentUser, session.Intent)
 			require.NotNil(t, session.TargetUserID)
 			require.Equal(t, currentUser.ID, *session.TargetUserID)
 			require.Equal(t, currentUser.Email, session.ResolvedEmail)
@@ -789,7 +789,7 @@ func TestWeChatOAuthCallbackBindUsesUnionCanonicalIdentityAcrossChannels(t *test
 			require.Equal(t, tc.appID, session.UpstreamIdentityClaims["channel_app_id"])
 			require.Equal(t, tc.openID, session.UpstreamIdentityClaims["channel_subject"])
 
-			completionResponse := testassert.MustType[map[string]any](session.LocalFlowState[identityhttp.OauthCompletionResponseKey])
+			completionResponse := testassert.MustType[map[string]any](session.LocalFlowState[identitycore.OAuthCompletionResponseKey])
 			require.Equal(t, "/dashboard", completionResponse["redirect"])
 			_, hasAccessToken := completionResponse["access_token"]
 			require.False(t, hasAccessToken)
@@ -856,7 +856,7 @@ func TestWeChatOAuthCallbackBindRejectsCanonicalOwnershipConflict(t *testing.T) 
 	_, err = client.AuthIdentity.Create().
 		SetUserID(owner.ID).
 		SetProviderType("wechat").
-		SetProviderKey(identityhttp.WechatOAuthProviderKey).
+		SetProviderKey(identitycore.WeChatOAuthProviderKey).
 		SetProviderSubject("union-456").
 		SetMetadata(map[string]any{"unionid": "union-456"}).
 		Save(ctx)
@@ -868,7 +868,7 @@ func TestWeChatOAuthCallbackBindRejectsCanonicalOwnershipConflict(t *testing.T) 
 	req.Host = "api.example.com"
 	req.AddCookie(encodedCookie(identityhttp.WechatOAuthStateCookieName, "state-123"))
 	req.AddCookie(encodedCookie(identityhttp.WechatOAuthRedirectCookieName, "/dashboard"))
-	req.AddCookie(encodedCookie(identityhttp.WechatOAuthIntentCookieName, identityhttp.WechatOAuthIntentBind))
+	req.AddCookie(encodedCookie(identityhttp.WechatOAuthIntentCookieName, identitycore.OAuthIntentBindCurrentUser))
 	req.AddCookie(encodedCookie(identityhttp.WechatOAuthModeCookieName, "open"))
 	req.AddCookie(encodedCookie(identityhttp.WechatOAuthBindUserCookieName, buildEncodedOAuthBindUserCookie(t, currentUser.ID, "test-secret")))
 	req.AddCookie(encodedCookie(identityhttp.OauthPendingBrowserCookieName, "browser-123"))
@@ -944,7 +944,7 @@ func TestWeChatOAuthCallbackBindRejectsChannelOwnershipConflict(t *testing.T) {
 	ownerIdentity, err := client.AuthIdentity.Create().
 		SetUserID(owner.ID).
 		SetProviderType("wechat").
-		SetProviderKey(identityhttp.WechatOAuthProviderKey).
+		SetProviderKey(identitycore.WeChatOAuthProviderKey).
 		SetProviderSubject("union-owner").
 		SetMetadata(map[string]any{"unionid": "union-owner"}).
 		Save(ctx)
@@ -953,7 +953,7 @@ func TestWeChatOAuthCallbackBindRejectsChannelOwnershipConflict(t *testing.T) {
 	_, err = client.AuthIdentityChannel.Create().
 		SetIdentityID(ownerIdentity.ID).
 		SetProviderType("wechat").
-		SetProviderKey(identityhttp.WechatOAuthProviderKey).
+		SetProviderKey(identitycore.WeChatOAuthProviderKey).
 		SetChannel("open").
 		SetChannelAppID("wx-open-app").
 		SetChannelSubject("openid-123").
@@ -967,7 +967,7 @@ func TestWeChatOAuthCallbackBindRejectsChannelOwnershipConflict(t *testing.T) {
 	req.Host = "api.example.com"
 	req.AddCookie(encodedCookie(identityhttp.WechatOAuthStateCookieName, "state-123"))
 	req.AddCookie(encodedCookie(identityhttp.WechatOAuthRedirectCookieName, "/dashboard"))
-	req.AddCookie(encodedCookie(identityhttp.WechatOAuthIntentCookieName, identityhttp.WechatOAuthIntentBind))
+	req.AddCookie(encodedCookie(identityhttp.WechatOAuthIntentCookieName, identitycore.OAuthIntentBindCurrentUser))
 	req.AddCookie(encodedCookie(identityhttp.WechatOAuthModeCookieName, "open"))
 	req.AddCookie(encodedCookie(identityhttp.WechatOAuthBindUserCookieName, buildEncodedOAuthBindUserCookie(t, currentUser.ID, "test-secret")))
 	req.AddCookie(encodedCookie(identityhttp.OauthPendingBrowserCookieName, "browser-123"))
@@ -1055,7 +1055,7 @@ func TestWeChatOAuthCallbackBindRejectsLegacyProviderKeyOwnershipConflict(t *tes
 	req.Host = "api.example.com"
 	req.AddCookie(encodedCookie(identityhttp.WechatOAuthStateCookieName, "state-123"))
 	req.AddCookie(encodedCookie(identityhttp.WechatOAuthRedirectCookieName, "/dashboard"))
-	req.AddCookie(encodedCookie(identityhttp.WechatOAuthIntentCookieName, identityhttp.WechatOAuthIntentBind))
+	req.AddCookie(encodedCookie(identityhttp.WechatOAuthIntentCookieName, identitycore.OAuthIntentBindCurrentUser))
 	req.AddCookie(encodedCookie(identityhttp.WechatOAuthModeCookieName, "open"))
 	req.AddCookie(encodedCookie(identityhttp.WechatOAuthBindUserCookieName, buildEncodedOAuthBindUserCookie(t, currentUser.ID, "test-secret")))
 	req.AddCookie(encodedCookie(identityhttp.OauthPendingBrowserCookieName, "browser-123"))
@@ -1140,7 +1140,7 @@ func TestCompleteWeChatOAuthRegistrationAfterInvitationPendingSessionReturnsPend
 		Where(pendingauthsession.SessionTokenEQ(sessionToken)).
 		Only(ctx)
 	require.NoError(t, err)
-	require.Equal(t, identitycore.OAuthPendingChoiceStep, testassert.MustType[map[string]any](pendingSession.LocalFlowState[identityhttp.OauthCompletionResponseKey])["step"])
+	require.Equal(t, identitycore.OAuthPendingChoiceStep, testassert.MustType[map[string]any](pendingSession.LocalFlowState[identitycore.OAuthCompletionResponseKey])["step"])
 
 	body := bytes.NewBufferString(`{"invitation_code":"invite-1","adopt_display_name":true,"adopt_avatar":true}`)
 	completeRecorder := httptest.NewRecorder()
@@ -1211,7 +1211,7 @@ func TestCompleteWeChatOAuthRegistrationBindsIdentityWithoutAdoptionFlags(t *tes
 		SetSessionToken("wechat-complete-no-adoption-session").
 		SetIntent("login").
 		SetProviderType("wechat").
-		SetProviderKey(identityhttp.WechatOAuthProviderKey).
+		SetProviderKey(identitycore.WeChatOAuthProviderKey).
 		SetProviderSubject("wechat-subject-no-adoption").
 		SetResolvedEmail("wechat-subject-no-adoption@wechat-connect.invalid").
 		SetBrowserSessionKey("wechat-browser-no-adoption").
@@ -1254,7 +1254,7 @@ func TestCompleteWeChatOAuthRegistrationBindsIdentityWithoutAdoptionFlags(t *tes
 	identity, err := client.AuthIdentity.Query().
 		Where(
 			authidentity.ProviderTypeEQ("wechat"),
-			authidentity.ProviderKeyEQ(identityhttp.WechatOAuthProviderKey),
+			authidentity.ProviderKeyEQ(identitycore.WeChatOAuthProviderKey),
 			authidentity.ProviderSubjectEQ("wechat-subject-no-adoption"),
 		).
 		Only(ctx)
@@ -1321,7 +1321,7 @@ func TestWeChatOAuthCallbackRepairsLegacyOpenIDOnlyIdentity(t *testing.T) {
 	legacyIdentity, err := client.AuthIdentity.Create().
 		SetUserID(legacyUser.ID).
 		SetProviderType("wechat").
-		SetProviderKey(identityhttp.WechatOAuthProviderKey).
+		SetProviderKey(identitycore.WeChatOAuthProviderKey).
 		SetProviderSubject("openid-123").
 		SetMetadata(map[string]any{"openid": "openid-123"}).
 		Save(ctx)
@@ -1356,7 +1356,7 @@ func TestWeChatOAuthCallbackRepairsLegacyOpenIDOnlyIdentity(t *testing.T) {
 	repairedIdentity, err := client.AuthIdentity.Query().
 		Where(
 			authidentity.ProviderTypeEQ("wechat"),
-			authidentity.ProviderKeyEQ(identityhttp.WechatOAuthProviderKey),
+			authidentity.ProviderKeyEQ(identitycore.WeChatOAuthProviderKey),
 			authidentity.ProviderSubjectEQ("union-456"),
 		).
 		Only(ctx)
@@ -1367,7 +1367,7 @@ func TestWeChatOAuthCallbackRepairsLegacyOpenIDOnlyIdentity(t *testing.T) {
 	openIDIdentityCount, err := client.AuthIdentity.Query().
 		Where(
 			authidentity.ProviderTypeEQ("wechat"),
-			authidentity.ProviderKeyEQ(identityhttp.WechatOAuthProviderKey),
+			authidentity.ProviderKeyEQ(identitycore.WeChatOAuthProviderKey),
 			authidentity.ProviderSubjectEQ("openid-123"),
 		).
 		Count(ctx)
@@ -1377,7 +1377,7 @@ func TestWeChatOAuthCallbackRepairsLegacyOpenIDOnlyIdentity(t *testing.T) {
 	channel, err := client.AuthIdentityChannel.Query().
 		Where(
 			authidentitychannel.ProviderTypeEQ("wechat"),
-			authidentitychannel.ProviderKeyEQ(identityhttp.WechatOAuthProviderKey),
+			authidentitychannel.ProviderKeyEQ(identitycore.WeChatOAuthProviderKey),
 			authidentitychannel.ChannelEQ("open"),
 			authidentitychannel.ChannelAppIDEQ("wx-open-app"),
 			authidentitychannel.ChannelSubjectEQ("openid-123"),
@@ -1420,7 +1420,7 @@ func TestCompleteWeChatOAuthRegistrationRejectsAdoptExistingUserSession(t *testi
 			"username": "wechat_user",
 		}).
 		SetLocalFlowState(map[string]any{
-			identityhttp.OauthCompletionResponseKey: map[string]any{
+			identitycore.OAuthCompletionResponseKey: map[string]any{
 				"step": "bind_login_required",
 			},
 		}).
@@ -1470,7 +1470,7 @@ func TestCompleteWeChatOAuthRegistrationReturnsPendingSessionWhenChoiceStillRequ
 			"username": "wechat_user",
 		}).
 		SetLocalFlowState(map[string]any{
-			identityhttp.OauthCompletionResponseKey: map[string]any{
+			identitycore.OAuthCompletionResponseKey: map[string]any{
 				"step":                  identitycore.OAuthPendingChoiceStep,
 				"redirect":              "/dashboard",
 				"email":                 "fresh@example.com",
@@ -1595,7 +1595,7 @@ func TestWeChatOAuthCallbackRepairsLegacyProviderKeyCanonicalIdentity(t *testing
 	repairedIdentity, err := client.AuthIdentity.Query().
 		Where(
 			authidentity.ProviderTypeEQ("wechat"),
-			authidentity.ProviderKeyEQ(identityhttp.WechatOAuthProviderKey),
+			authidentity.ProviderKeyEQ(identitycore.WeChatOAuthProviderKey),
 			authidentity.ProviderSubjectEQ("union-456"),
 		).
 		Only(ctx)
@@ -1616,7 +1616,7 @@ func TestWeChatOAuthCallbackRepairsLegacyProviderKeyCanonicalIdentity(t *testing
 	channel, err := client.AuthIdentityChannel.Query().
 		Where(
 			authidentitychannel.ProviderTypeEQ("wechat"),
-			authidentitychannel.ProviderKeyEQ(identityhttp.WechatOAuthProviderKey),
+			authidentitychannel.ProviderKeyEQ(identitycore.WeChatOAuthProviderKey),
 			authidentitychannel.ChannelEQ("open"),
 			authidentitychannel.ChannelAppIDEQ("wx-open-app"),
 			authidentitychannel.ChannelSubjectEQ("openid-123"),

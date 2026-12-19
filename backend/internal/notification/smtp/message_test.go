@@ -11,13 +11,15 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/notification/contract"
 )
 
 // TestBuildSMTPMessageProducesStandardsCompliantMIME prepares Chinese headers and an HTML body with newlines.
 // It verifies parsed envelope and display addresses, decoded subject, date and
 // message-ID fields, MIME declarations, and body content after quoted-printable CRLF normalization.
 func TestBuildSMTPMessageProducesStandardsCompliantMIME(t *testing.T) {
-	config := &SMTPConfig{
+	config := &contract.SMTPConfig{
 		Host:     "smtp.example.com",
 		From:     "reply@example.com",
 		FromName: "TokenRouter 通知",
@@ -66,7 +68,7 @@ func TestBuildSMTPMessageProducesStandardsCompliantMIME(t *testing.T) {
 // It verifies the resulting parsed message contains no injected Bcc or Cc header
 // and that subject text is retained after line separators are removed.
 func TestBuildSMTPMessagePreventsHeaderInjection(t *testing.T) {
-	config := &SMTPConfig{
+	config := &contract.SMTPConfig{
 		Host:     "smtp.example.com",
 		From:     "reply@example.com",
 		FromName: "Sender\r\nBcc: hidden@example.com",
@@ -92,16 +94,16 @@ func TestBuildSMTPMessageRejectsInvalidConfiguration(t *testing.T) {
 	_, err := buildSMTPMessage(nil, "user@example.net", "subject", "body")
 	require.ErrorContains(t, err, "missing SMTP configuration")
 
-	_, err = buildSMTPMessage(&SMTPConfig{Host: "smtp.example.com"}, "user@example.net", "subject", "body")
+	_, err = buildSMTPMessage(&contract.SMTPConfig{Host: "smtp.example.com"}, "user@example.net", "subject", "body")
 	require.ErrorContains(t, err, "invalid SMTP from address")
 
-	_, err = buildSMTPMessage(&SMTPConfig{
+	_, err = buildSMTPMessage(&contract.SMTPConfig{
 		Host: "smtp.example.com",
 		From: "reply@example.com",
 	}, "invalid recipient <>", "subject", "body")
 	require.ErrorContains(t, err, "invalid SMTP recipient address")
 
-	_, err = buildSMTPMessage(&SMTPConfig{
+	_, err = buildSMTPMessage(&contract.SMTPConfig{
 		Host: "smtp.example.com",
 		From: "reply@example.com",
 	}, "user@example.net\r\nBcc: hidden@example.net", "subject", "body")
@@ -112,7 +114,7 @@ func TestBuildSMTPMessageRejectsInvalidConfiguration(t *testing.T) {
 // It verifies their parsed Message-ID values differ in this pair of preparations,
 // exercising fresh random identifier data rather than deterministic identity from message content.
 func TestBuildSMTPMessageUsesUniqueMessageIDs(t *testing.T) {
-	config := &SMTPConfig{Host: "smtp.example.com", From: "reply@example.com"}
+	config := &contract.SMTPConfig{Host: "smtp.example.com", From: "reply@example.com"}
 
 	first, err := buildSMTPMessage(config, "user@example.net", "subject", "body")
 	require.NoError(t, err)

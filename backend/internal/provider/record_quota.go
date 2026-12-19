@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/notification/contract"
 )
 
 // record_quota.go reads provider quota limits, usage counters, notification
@@ -21,14 +22,9 @@ import (
 // while leaving counter rollover to the billing writer.
 
 const (
-	// Notification labels construct dimension-specific Extra keys and supply the
-	// missing threshold interpretation used by daily, weekly, monthly, and total quota
-	// readers.
-	thresholdTypeFixed = "fixed"   // fixed quota notification threshold
-	quotaDimDaily      = "daily"   // daily quota notification dimension
-	quotaDimWeekly     = "weekly"  // weekly quota notification dimension
-	quotaDimMonthly    = "monthly" // monthly quota notification dimension
-	quotaDimTotal      = "total"   // total quota notification dimension
+	// thresholdTypeFixed supplies the missing threshold interpretation used by
+	// daily, weekly, monthly, and total quota readers.
+	thresholdTypeFixed = "fixed" // fixed quota notification threshold
 )
 
 // GetQuotaLimit reads the total provider quota limit in USD. Nonpositive limits
@@ -183,14 +179,14 @@ func (r *Record) QuotaNotifyConfig(dim string) (enabled bool, threshold float64,
 // GetQuotaNotifyDailyEnabled reads the daily quota notification switch from
 // Extra.
 func (r *Record) GetQuotaNotifyDailyEnabled() bool {
-	e, _, _ := r.QuotaNotifyConfig(quotaDimDaily)
+	e, _, _ := r.QuotaNotifyConfig(contract.QuotaDimDaily)
 	return e
 }
 
 // GetQuotaNotifyDailyThreshold reads the configured daily quota notification
 // threshold value.
 func (r *Record) GetQuotaNotifyDailyThreshold() float64 {
-	_, t, _ := r.QuotaNotifyConfig(quotaDimDaily)
+	_, t, _ := r.QuotaNotifyConfig(contract.QuotaDimDaily)
 	return t
 }
 
@@ -199,35 +195,35 @@ func (r *Record) GetQuotaNotifyDailyThreshold() float64 {
 // nonempty values remain for the notification consumer to validate or
 // interpret.
 func (r *Record) GetQuotaNotifyDailyThresholdType() string {
-	_, _, tt := r.QuotaNotifyConfig(quotaDimDaily)
+	_, _, tt := r.QuotaNotifyConfig(contract.QuotaDimDaily)
 	return tt
 }
 
 // GetQuotaNotifyWeeklyEnabled reads the weekly quota notification switch from
 // Extra.
 func (r *Record) GetQuotaNotifyWeeklyEnabled() bool {
-	e, _, _ := r.QuotaNotifyConfig(quotaDimWeekly)
+	e, _, _ := r.QuotaNotifyConfig(contract.QuotaDimWeekly)
 	return e
 }
 
 // GetQuotaNotifyMonthlyEnabled reads the monthly quota notification switch from
 // Extra.
 func (r *Record) GetQuotaNotifyMonthlyEnabled() bool {
-	e, _, _ := r.QuotaNotifyConfig(quotaDimMonthly)
+	e, _, _ := r.QuotaNotifyConfig(contract.QuotaDimMonthly)
 	return e
 }
 
 // GetQuotaNotifyWeeklyThreshold reads the configured weekly quota notification
 // threshold value.
 func (r *Record) GetQuotaNotifyWeeklyThreshold() float64 {
-	_, t, _ := r.QuotaNotifyConfig(quotaDimWeekly)
+	_, t, _ := r.QuotaNotifyConfig(contract.QuotaDimWeekly)
 	return t
 }
 
 // GetQuotaNotifyMonthlyThreshold reads the configured monthly quota notification
 // threshold value.
 func (r *Record) GetQuotaNotifyMonthlyThreshold() float64 {
-	_, t, _ := r.QuotaNotifyConfig(quotaDimMonthly)
+	_, t, _ := r.QuotaNotifyConfig(contract.QuotaDimMonthly)
 	return t
 }
 
@@ -236,7 +232,7 @@ func (r *Record) GetQuotaNotifyMonthlyThreshold() float64 {
 // saved strings are returned for the notification consumer's own threshold
 // handling.
 func (r *Record) GetQuotaNotifyWeeklyThresholdType() string {
-	_, _, tt := r.QuotaNotifyConfig(quotaDimWeekly)
+	_, _, tt := r.QuotaNotifyConfig(contract.QuotaDimWeekly)
 	return tt
 }
 
@@ -245,21 +241,21 @@ func (r *Record) GetQuotaNotifyWeeklyThresholdType() string {
 // saved strings are returned for the notification consumer's own threshold
 // handling.
 func (r *Record) GetQuotaNotifyMonthlyThresholdType() string {
-	_, _, tt := r.QuotaNotifyConfig(quotaDimMonthly)
+	_, _, tt := r.QuotaNotifyConfig(contract.QuotaDimMonthly)
 	return tt
 }
 
 // GetQuotaNotifyTotalEnabled reads the total quota notification switch from
 // Extra.
 func (r *Record) GetQuotaNotifyTotalEnabled() bool {
-	e, _, _ := r.QuotaNotifyConfig(quotaDimTotal)
+	e, _, _ := r.QuotaNotifyConfig(contract.QuotaDimTotal)
 	return e
 }
 
 // GetQuotaNotifyTotalThreshold reads the configured total quota notification
 // threshold value.
 func (r *Record) GetQuotaNotifyTotalThreshold() float64 {
-	_, t, _ := r.QuotaNotifyConfig(quotaDimTotal)
+	_, t, _ := r.QuotaNotifyConfig(contract.QuotaDimTotal)
 	return t
 }
 
@@ -268,7 +264,7 @@ func (r *Record) GetQuotaNotifyTotalThreshold() float64 {
 // consumer interprets other supplied nonempty strings when applying the
 // threshold.
 func (r *Record) GetQuotaNotifyTotalThresholdType() string {
-	_, _, tt := r.QuotaNotifyConfig(quotaDimTotal)
+	_, _, tt := r.QuotaNotifyConfig(contract.QuotaDimTotal)
 	return tt
 }
 

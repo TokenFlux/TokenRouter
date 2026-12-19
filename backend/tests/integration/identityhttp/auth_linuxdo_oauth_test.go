@@ -74,7 +74,7 @@ func TestLinuxDoOAuthBindStartRedirectsAndSetsBindCookies(t *testing.T) {
 
 	intentCookie := findCookie(cookies, identityhttp.LinuxDoOAuthIntentCookieName)
 	require.NotNil(t, intentCookie)
-	require.Equal(t, identityhttp.OauthIntentBindCurrentUser, decodeCookieValueForTest(t, intentCookie.Value))
+	require.Equal(t, identitycore.OAuthIntentBindCurrentUser, decodeCookieValueForTest(t, intentCookie.Value))
 
 	bindCookie := findCookie(cookies, identityhttp.LinuxDoOAuthBindUserCookieName)
 	require.NotNil(t, bindCookie)
@@ -159,7 +159,7 @@ func TestLinuxDoOAuthCallbackAllowsMissingVerifierWhenPKCEDisabled(t *testing.T)
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/auth/oauth/linuxdo/callback?code=linuxdo-code&state=state-123", nil)
 	req.AddCookie(encodedCookie(identityhttp.LinuxDoOAuthStateCookieName, "state-123"))
 	req.AddCookie(encodedCookie(identityhttp.LinuxDoOAuthRedirectCookie, "/dashboard"))
-	req.AddCookie(encodedCookie(identityhttp.LinuxDoOAuthIntentCookieName, identityhttp.OauthIntentLogin))
+	req.AddCookie(encodedCookie(identityhttp.LinuxDoOAuthIntentCookieName, identitycore.OAuthIntentLogin))
 	req.AddCookie(encodedCookie(identityhttp.OauthPendingBrowserCookieName, "browser-123"))
 	c.Request = req
 
@@ -338,7 +338,7 @@ func TestLinuxDoOAuthCallbackCreatesLoginPendingSessionForExistingIdentityUser(t
 	req.AddCookie(encodedCookie(identityhttp.LinuxDoOAuthStateCookieName, "state-123"))
 	req.AddCookie(encodedCookie(identityhttp.LinuxDoOAuthRedirectCookie, "/dashboard"))
 	req.AddCookie(encodedCookie(identityhttp.LinuxDoOAuthVerifierCookie, "verifier-123"))
-	req.AddCookie(encodedCookie(identityhttp.LinuxDoOAuthIntentCookieName, identityhttp.OauthIntentLogin))
+	req.AddCookie(encodedCookie(identityhttp.LinuxDoOAuthIntentCookieName, identitycore.OAuthIntentLogin))
 	req.AddCookie(encodedCookie(identityhttp.OauthPendingBrowserCookieName, "browser-123"))
 	c.Request = req
 
@@ -354,13 +354,13 @@ func TestLinuxDoOAuthCallbackCreatesLoginPendingSessionForExistingIdentityUser(t
 		Where(pendingauthsession.SessionTokenEQ(decodeCookieValueForTest(t, sessionCookie.Value))).
 		Only(ctx)
 	require.NoError(t, err)
-	require.Equal(t, identityhttp.OauthIntentLogin, session.Intent)
+	require.Equal(t, identitycore.OAuthIntentLogin, session.Intent)
 	require.NotNil(t, session.TargetUserID)
 	require.Equal(t, existingUser.ID, *session.TargetUserID)
 	require.Equal(t, identitycore.OAuthLinuxDoSyntheticEmail("321"), session.ResolvedEmail)
 	require.Equal(t, "LinuxDo Display", session.UpstreamIdentityClaims["suggested_display_name"])
 
-	completion, ok := session.LocalFlowState[identityhttp.OauthCompletionResponseKey].(map[string]any)
+	completion, ok := session.LocalFlowState[identitycore.OAuthCompletionResponseKey].(map[string]any)
 	require.True(t, ok)
 	require.Equal(t, "/dashboard", completion["redirect"])
 	_, hasAccessToken := completion["access_token"]
@@ -416,7 +416,7 @@ func TestLinuxDoOAuthCallbackRejectsDisabledExistingIdentityUser(t *testing.T) {
 		SetUsername("disabled-user").
 		SetPasswordHash("hash").
 		SetRole(identitycore.RoleUser).
-		SetStatus(billing.StatusDisabled).
+		SetStatus(identitycore.StatusDisabled).
 		Save(ctx)
 	require.NoError(t, err)
 	_, err = client.AuthIdentity.Create().
@@ -433,7 +433,7 @@ func TestLinuxDoOAuthCallbackRejectsDisabledExistingIdentityUser(t *testing.T) {
 	req.AddCookie(encodedCookie(identityhttp.LinuxDoOAuthStateCookieName, "state-disabled"))
 	req.AddCookie(encodedCookie(identityhttp.LinuxDoOAuthRedirectCookie, "/dashboard"))
 	req.AddCookie(encodedCookie(identityhttp.LinuxDoOAuthVerifierCookie, "verifier-disabled"))
-	req.AddCookie(encodedCookie(identityhttp.LinuxDoOAuthIntentCookieName, identityhttp.OauthIntentLogin))
+	req.AddCookie(encodedCookie(identityhttp.LinuxDoOAuthIntentCookieName, identitycore.OAuthIntentLogin))
 	req.AddCookie(encodedCookie(identityhttp.OauthPendingBrowserCookieName, "browser-disabled"))
 	c.Request = req
 
@@ -504,7 +504,7 @@ func TestLinuxDoOAuthCallbackCreatesBindPendingSessionForCompatEmailUser(t *test
 	req.AddCookie(encodedCookie(identityhttp.LinuxDoOAuthStateCookieName, "state-compat"))
 	req.AddCookie(encodedCookie(identityhttp.LinuxDoOAuthRedirectCookie, "/dashboard"))
 	req.AddCookie(encodedCookie(identityhttp.LinuxDoOAuthVerifierCookie, "verifier-compat"))
-	req.AddCookie(encodedCookie(identityhttp.LinuxDoOAuthIntentCookieName, identityhttp.OauthIntentLogin))
+	req.AddCookie(encodedCookie(identityhttp.LinuxDoOAuthIntentCookieName, identitycore.OAuthIntentLogin))
 	req.AddCookie(encodedCookie(identityhttp.OauthPendingBrowserCookieName, "browser-compat"))
 	c.Request = req
 
@@ -520,13 +520,13 @@ func TestLinuxDoOAuthCallbackCreatesBindPendingSessionForCompatEmailUser(t *test
 		Where(pendingauthsession.SessionTokenEQ(decodeCookieValueForTest(t, sessionCookie.Value))).
 		Only(ctx)
 	require.NoError(t, err)
-	require.Equal(t, identityhttp.OauthIntentLogin, session.Intent)
+	require.Equal(t, identitycore.OAuthIntentLogin, session.Intent)
 	require.NotNil(t, session.TargetUserID)
 	require.Equal(t, existingUser.ID, *session.TargetUserID)
 	require.Equal(t, strings.TrimSpace(existingUser.Email), session.ResolvedEmail)
 	require.Equal(t, "legacy@example.com", session.UpstreamIdentityClaims["compat_email"])
 
-	completion, ok := session.LocalFlowState[identityhttp.OauthCompletionResponseKey].(map[string]any)
+	completion, ok := session.LocalFlowState[identitycore.OAuthCompletionResponseKey].(map[string]any)
 	require.True(t, ok)
 	require.Equal(t, "/dashboard", completion["redirect"])
 	require.Equal(t, identitycore.OAuthPendingChoiceStep, completion["step"])
@@ -584,7 +584,7 @@ func TestLinuxDoOAuthCallbackCreatesChoicePendingSessionWhenSignupRequiresInvite
 	req.AddCookie(encodedCookie(identityhttp.LinuxDoOAuthStateCookieName, "state-456"))
 	req.AddCookie(encodedCookie(identityhttp.LinuxDoOAuthRedirectCookie, "/dashboard"))
 	req.AddCookie(encodedCookie(identityhttp.LinuxDoOAuthVerifierCookie, "verifier-456"))
-	req.AddCookie(encodedCookie(identityhttp.LinuxDoOAuthIntentCookieName, identityhttp.OauthIntentLogin))
+	req.AddCookie(encodedCookie(identityhttp.LinuxDoOAuthIntentCookieName, identitycore.OAuthIntentLogin))
 	req.AddCookie(encodedCookie(identityhttp.OauthPendingBrowserCookieName, "browser-456"))
 	c.Request = req
 
@@ -601,10 +601,10 @@ func TestLinuxDoOAuthCallbackCreatesChoicePendingSessionWhenSignupRequiresInvite
 		Where(pendingauthsession.SessionTokenEQ(decodeCookieValueForTest(t, sessionCookie.Value))).
 		Only(ctx)
 	require.NoError(t, err)
-	require.Equal(t, identityhttp.OauthIntentLogin, session.Intent)
+	require.Equal(t, identitycore.OAuthIntentLogin, session.Intent)
 	require.Nil(t, session.TargetUserID)
 
-	completion, ok := session.LocalFlowState[identityhttp.OauthCompletionResponseKey].(map[string]any)
+	completion, ok := session.LocalFlowState[identitycore.OAuthCompletionResponseKey].(map[string]any)
 	require.True(t, ok)
 	require.Equal(t, identitycore.OAuthPendingChoiceStep, completion["step"])
 	require.Equal(t, "/dashboard", completion["redirect"])
@@ -657,7 +657,7 @@ func TestLinuxDoOAuthCallbackEmailVerificationCompletesWithBoundEmail(t *testing
 	req.AddCookie(encodedCookie(identityhttp.LinuxDoOAuthStateCookieName, "state-email"))
 	req.AddCookie(encodedCookie(identityhttp.LinuxDoOAuthRedirectCookie, "/dashboard"))
 	req.AddCookie(encodedCookie(identityhttp.LinuxDoOAuthVerifierCookie, "verifier-email"))
-	req.AddCookie(encodedCookie(identityhttp.LinuxDoOAuthIntentCookieName, identityhttp.OauthIntentLogin))
+	req.AddCookie(encodedCookie(identityhttp.LinuxDoOAuthIntentCookieName, identitycore.OAuthIntentLogin))
 	req.AddCookie(encodedCookie(identityhttp.OauthPendingBrowserCookieName, "browser-email"))
 	c.Request = req
 
@@ -673,12 +673,12 @@ func TestLinuxDoOAuthCallbackEmailVerificationCompletesWithBoundEmail(t *testing
 		Where(pendingauthsession.SessionTokenEQ(decodeCookieValueForTest(t, sessionCookie.Value))).
 		Only(ctx)
 	require.NoError(t, err)
-	require.Equal(t, identityhttp.OauthIntentLogin, session.Intent)
+	require.Equal(t, identitycore.OAuthIntentLogin, session.Intent)
 	require.Nil(t, session.TargetUserID)
 	require.Empty(t, session.ResolvedEmail)
 	require.Equal(t, "linuxdo-email-verify-123@linuxdo-connect.invalid", session.UpstreamIdentityClaims["email"])
 
-	completion, ok := session.LocalFlowState[identityhttp.OauthCompletionResponseKey].(map[string]any)
+	completion, ok := session.LocalFlowState[identitycore.OAuthCompletionResponseKey].(map[string]any)
 	require.True(t, ok)
 	require.Equal(t, "create_account_required", completion["step"])
 	require.Equal(t, true, completion["email_binding_required"])
@@ -769,7 +769,7 @@ func TestLinuxDoOAuthCallbackDirectlyLogsInNewUserWhenEmailVerificationDisabled(
 	req.AddCookie(encodedCookie(identityhttp.LinuxDoOAuthStateCookieName, "state-direct"))
 	req.AddCookie(encodedCookie(identityhttp.LinuxDoOAuthRedirectCookie, "/dashboard"))
 	req.AddCookie(encodedCookie(identityhttp.LinuxDoOAuthVerifierCookie, "verifier-direct"))
-	req.AddCookie(encodedCookie(identityhttp.LinuxDoOAuthIntentCookieName, identityhttp.OauthIntentLogin))
+	req.AddCookie(encodedCookie(identityhttp.LinuxDoOAuthIntentCookieName, identitycore.OAuthIntentLogin))
 	req.AddCookie(encodedCookie(identityhttp.OauthPendingBrowserCookieName, "browser-direct"))
 	c.Request = req
 
@@ -806,7 +806,7 @@ func TestLinuxDoOAuthCallbackDirectlyLogsInNewUserWhenEmailVerificationDisabled(
 
 	pendingSession, err := client.PendingAuthSession.Query().Only(ctx)
 	require.NoError(t, err)
-	require.Equal(t, identityhttp.OauthIntentLogin, pendingSession.Intent)
+	require.Equal(t, identitycore.OAuthIntentLogin, pendingSession.Intent)
 	require.NotNil(t, pendingSession.TargetUserID)
 	require.Equal(t, userEntity.ID, *pendingSession.TargetUserID)
 	require.Equal(t, "/dashboard", pendingSession.RedirectTo)
@@ -868,7 +868,7 @@ func TestLinuxDoOAuthCallbackCreatesBindPendingSessionForCurrentUser(t *testing.
 	req.AddCookie(encodedCookie(identityhttp.LinuxDoOAuthStateCookieName, "state-bind"))
 	req.AddCookie(encodedCookie(identityhttp.LinuxDoOAuthRedirectCookie, "/settings/connections"))
 	req.AddCookie(encodedCookie(identityhttp.LinuxDoOAuthVerifierCookie, "verifier-bind"))
-	req.AddCookie(encodedCookie(identityhttp.LinuxDoOAuthIntentCookieName, identityhttp.OauthIntentBindCurrentUser))
+	req.AddCookie(encodedCookie(identityhttp.LinuxDoOAuthIntentCookieName, identitycore.OAuthIntentBindCurrentUser))
 	req.AddCookie(encodedCookie(identityhttp.LinuxDoOAuthBindUserCookieName, buildEncodedOAuthBindUserCookie(t, currentUser.ID, "test-secret")))
 	req.AddCookie(encodedCookie(identityhttp.OauthPendingBrowserCookieName, "browser-bind"))
 	c.Request = req
@@ -885,12 +885,12 @@ func TestLinuxDoOAuthCallbackCreatesBindPendingSessionForCurrentUser(t *testing.
 		Where(pendingauthsession.SessionTokenEQ(decodeCookieValueForTest(t, sessionCookie.Value))).
 		Only(ctx)
 	require.NoError(t, err)
-	require.Equal(t, identityhttp.OauthIntentBindCurrentUser, session.Intent)
+	require.Equal(t, identitycore.OAuthIntentBindCurrentUser, session.Intent)
 	require.NotNil(t, session.TargetUserID)
 	require.Equal(t, currentUser.ID, *session.TargetUserID)
 	require.Equal(t, identitycore.OAuthLinuxDoSyntheticEmail("999"), session.ResolvedEmail)
 
-	completion, ok := session.LocalFlowState[identityhttp.OauthCompletionResponseKey].(map[string]any)
+	completion, ok := session.LocalFlowState[identitycore.OAuthCompletionResponseKey].(map[string]any)
 	require.True(t, ok)
 	require.Equal(t, "/settings/connections", completion["redirect"])
 	require.Empty(t, completion["access_token"])
@@ -1012,7 +1012,7 @@ func TestCompleteLinuxDoOAuthRegistrationRejectsAdoptExistingUserSession(t *test
 			"username": "linuxdo_user",
 		}).
 		SetLocalFlowState(map[string]any{
-			identityhttp.OauthCompletionResponseKey: map[string]any{
+			identitycore.OAuthCompletionResponseKey: map[string]any{
 				"step": "bind_login_required",
 			},
 		}).
@@ -1059,7 +1059,7 @@ func TestCompleteLinuxDoOAuthRegistrationReturnsPendingSessionWhenChoiceStillReq
 			"username": "linuxdo_user",
 		}).
 		SetLocalFlowState(map[string]any{
-			identityhttp.OauthCompletionResponseKey: map[string]any{
+			identitycore.OAuthCompletionResponseKey: map[string]any{
 				"step":                  identitycore.OAuthPendingChoiceStep,
 				"redirect":              "/dashboard",
 				"email":                 "fresh@example.com",

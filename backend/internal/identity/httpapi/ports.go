@@ -6,7 +6,6 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/TokenFlux/TokenRouter/internal/identity"
-	"github.com/TokenFlux/TokenRouter/internal/server/httpx"
 )
 
 // ports.go defines the account, settings, session, and observation interfaces
@@ -110,15 +109,3 @@ type (
 	// sensitive-operation verification.
 	StepUpAuthMiddleware gin.HandlerFunc
 )
-
-// AbortWithError writes the panel error envelope and aborts Gin processing.
-// The supplied status, code, and message pass through to the shared HTTP
-// helper for authentication failures.
-func AbortWithError(c *gin.Context, status int, code, message string) {
-	httpx.AbortWithError(c, status, code, message)
-}
-
-// normalizePersistentText returns trimmed valid UTF-8 capped by n bytes.
-// Nonpositive n disables the cap; a positive cap backs off partial runes and
-// can expose whitespace at the shortened tail.
-func normalizePersistentText(v string, n int) string { return httpx.NormalizePersistentText(v, n) }

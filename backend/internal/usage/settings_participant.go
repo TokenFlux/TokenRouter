@@ -108,7 +108,7 @@ func PrepareRankingSettings(value UsageRankingSettings) (UsageRankingSettings, m
 // belong to the settings service.
 func SettingsParticipant() settings.Participant {
 	fields := []string{"usage_ranking_limit", "usage_ranking_enabled", "usage_ranking_sort_by", "usage_ranking_show_total_tokens", "usage_ranking_show_requests", "usage_ranking_show_actual_cost", "allow_user_view_error_requests"}
-	keys := []string{SettingKeyUsageRankingLimit, SettingKeyUsageRankingEnabled, SettingKeyUsageRankingSortBy, SettingKeyUsageRankingShowTotalTokens, SettingKeyUsageRankingShowRequests, SettingKeyUsageRankingShowActualCost, SettingKeyAllowUserViewErrorRequests}
+	keys := []string{SettingKeyUsageRankingLimit, SettingKeyUsageRankingEnabled, SettingKeyUsageRankingSortBy, SettingKeyUsageRankingShowTotalTokens, SettingKeyUsageRankingShowRequests, SettingKeyUsageRankingShowActualCost, settings.SettingKeyAllowUserViewErrorRequests}
 	return settings.Participant{Module: "usage", Fields: fields, Keys: keys, Prepare: func(_ context.Context, input settings.Fields, _ map[string]string) (settings.PreparedChange, error) {
 		if len(input) == 0 {
 			return settings.PreparedChange{}, nil
@@ -130,7 +130,7 @@ func SettingsParticipant() settings.Participant {
 			return settings.PreparedChange{}, err
 		}
 		_, values := PrepareRankingSettings(UsageRankingSettings{Limit: projected.Limit, Enabled: projected.Enabled, SortBy: projected.SortBy, ShowTotalTokens: projected.ShowTotalTokens, ShowRequests: projected.ShowRequests, ShowActualCost: projected.ShowActualCost})
-		values[SettingKeyAllowUserViewErrorRequests] = strconv.FormatBool(projected.ErrorsAllowed)
+		values[settings.SettingKeyAllowUserViewErrorRequests] = strconv.FormatBool(projected.ErrorsAllowed)
 		// Normalization produces values for every ranking field. Remove entries whose
 		// input names were absent so partial settings updates persist the submitted subset.
 		for i, field := range fields {

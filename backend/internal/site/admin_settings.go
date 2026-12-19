@@ -6,7 +6,9 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/TokenFlux/TokenRouter/internal/pkg/locale"
 	settingvalues "github.com/TokenFlux/TokenRouter/internal/settings"
+	"github.com/TokenFlux/TokenRouter/internal/site/content"
 )
 
 // admin_settings.go reads stored site settings for administrator editing and
@@ -16,12 +18,6 @@ import (
 // for missing branding, agreement metadata, default locale, and pagination,
 // while preparation normalizes agreement metadata and pagination choices before
 // returning string values for one settings write.
-
-// Frontend link storage uses this key so public-facing links and administrator
-// editing resolve the same deployment URL through their respective readers.
-const (
-	SettingKeyFrontendURL = "frontend_url"
-)
 
 // AdminSettings contains site display and login agreement settings.
 type AdminSettings struct {
@@ -38,8 +34,8 @@ type AdminSettings struct {
 	HomeFeaturedModels  string `json:"home_featured_models"`   // featured model JSON
 	// LoginAgreementDocuments carries normalized legal documents; reading and
 	// marshaling replace missing, malformed, or wholly blank lists with the built-in agreement list.
-	LoginAgreementDocuments []LoginAgreementDocument `json:"login_agreement_documents"` // configured legal documents
-	LoginAgreementEnabled   bool                     `json:"login_agreement_enabled"`   // consent prompt switch
+	LoginAgreementDocuments []content.LoginAgreementDocument `json:"login_agreement_documents"` // configured legal documents
+	LoginAgreementEnabled   bool                             `json:"login_agreement_enabled"`   // consent prompt switch
 	// LoginAgreementMode selects consent presentation; reading and preparation trim
 	// and lowercase the value, selecting the default mode for an unsupported setting.
 	LoginAgreementMode string `json:"login_agreement_mode"` // consent presentation mode
@@ -54,7 +50,7 @@ type AdminSettings struct {
 	SiteShareImage string `json:"site_share_image"` // Saved cover image data URL.
 	// SiteTexts carries per-field localization content; nil omits the grouped
 	// setting from the prepared write map and leaves preparation to its caller.
-	SiteTexts LocalizedTexts `json:"site_texts"` // localized source content
+	SiteTexts locale.TextUpdates `json:"site_texts"` // localized source content
 	// DefaultLocale selects the default display language; ReadAdminSettings uses en
 	// when stored text is empty, and PrepareAdminSettings writes nonempty values validated by SettingsParticipant.
 	DefaultLocale string `json:"default_locale"` // default display language
@@ -81,12 +77,12 @@ func PrepareAdminSettings(settings *AdminSettings) (map[string]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		updates[SettingKeySiteTexts] = string(raw)
+		updates[settingvalues.SettingKeySiteTexts] = string(raw)
 	}
 	if settings.DefaultLocale != "" {
 		updates[SettingKeyDefaultLocale] = settings.DefaultLocale
 	}
-	updates[SettingKeyFrontendURL] = settings.FrontendURL
+	updates[settingvalues.SettingKeyFrontendURL] = settings.FrontendURL
 	settings.LoginAgreementMode = NormalizeLoginAgreementMode(settings.LoginAgreementMode)
 	settings.LoginAgreementUpdatedAt = strings.TrimSpace(settings.LoginAgreementUpdatedAt)
 	if settings.LoginAgreementUpdatedAt == "" {
@@ -100,7 +96,7 @@ func PrepareAdminSettings(settings *AdminSettings) (map[string]string, error) {
 	updates[SettingKeyLoginAgreementMode] = settings.LoginAgreementMode
 	updates[SettingKeyLoginAgreementUpdatedAt] = settings.LoginAgreementUpdatedAt
 	updates[SettingKeyLoginAgreementDocuments] = loginAgreementDocumentsJSON
-	updates[SettingKeySiteName] = settings.SiteName
+	updates[settingvalues.SettingKeySiteName] = settings.SiteName
 	updates[SettingKeySiteLogo] = settings.SiteLogo
 	updates[SettingKeySiteSubtitle] = settings.SiteSubtitle
 	updates[SettingKeyAPIBaseURL] = settings.APIBaseURL
@@ -144,12 +140,12 @@ func ReadAdminSettings(settings map[string]string) *AdminSettings {
 	if result.DefaultLocale == "" {
 		result.DefaultLocale = "en"
 	}
-	result.FrontendURL = settings[SettingKeyFrontendURL]
+	result.FrontendURL = settings[settingvalues.SettingKeyFrontendURL]
 	result.LoginAgreementEnabled = settings[SettingKeyLoginAgreementEnabled] == "true"
 	result.LoginAgreementMode = NormalizeLoginAgreementMode(settings[SettingKeyLoginAgreementMode])
 	result.LoginAgreementUpdatedAt = loginAgreementUpdatedAt
 	result.LoginAgreementDocuments = loginAgreementDocuments
-	result.SiteName = settingvalues.StringOrDefault(settings, SettingKeySiteName, "TokenRouter")
+	result.SiteName = settingvalues.StringOrDefault(settings, settingvalues.SettingKeySiteName, settingvalues.DefaultSiteName)
 	result.SiteLogo = settings[SettingKeySiteLogo]
 	result.SiteShareImage = settings[SettingKeySiteShareImage]
 	result.SiteSubtitle = settingvalues.StringOrDefault(settings, SettingKeySiteSubtitle, "Subscription to API Conversion Platform")

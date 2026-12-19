@@ -30,12 +30,6 @@ import (
 // them into free ranges. Time and effort factors are applied to token costs
 // separately from request or media-unit charging.
 
-// OpenAIFastTierPriority identifies the priority service-tier wire label used
-// when querying the calculated Fast display view.
-const (
-	OpenAIFastTierPriority = openai.ServiceTierPriority // priority service-tier wire label
-)
-
 // ErrModelPricingUnavailable lets callers identify that the chosen model or
 // requested pricing bucket has no usable amount available.
 var ErrModelPricingUnavailable = errors.New("pricing not found")
@@ -1132,7 +1126,7 @@ func ModelPricingDisplayInterval(minTokens int, maxTokens *int, pricing *ModelPr
 // afterward, while manual Fast multipliers and legacy priority overrides apply
 // on top of calendar-adjusted base prices to match ComputeTokenBreakdownAtWithFamily.
 func selectFastModeDisplayPricing(pricing *ModelPricing, at time.Time) (*ModelPricing, bool) {
-	if selected, ok := catalogServiceTierPricing(pricing, OpenAIFastTierPriority, at); ok {
+	if selected, ok := catalogServiceTierPricing(pricing, openai.ServiceTierPriority, at); ok {
 		return applyCatalogCalendarPricing(selected, at), true
 	}
 	if !hasLegacyFastDisplayPricing(pricing) {
@@ -1146,7 +1140,7 @@ func selectFastModeDisplayPricing(pricing *ModelPricing, at time.Time) (*ModelPr
 	}
 
 	fastPricing := *base
-	if UsePriorityServiceTierPricing(OpenAIFastTierPriority, base) {
+	if UsePriorityServiceTierPricing(openai.ServiceTierPriority, base) {
 		if base.InputPricePerTokenPriority > 0 || base.PriorityInputPresent {
 			fastPricing.InputPricePerToken = base.InputPricePerTokenPriority
 		}
@@ -1171,7 +1165,7 @@ func selectFastModeDisplayPricing(pricing *ModelPricing, at time.Time) (*ModelPr
 		return &fastPricing, true
 	}
 
-	multiplier := ConfiguredServiceTierMultiplier(OpenAIFastTierPriority, base)
+	multiplier := ConfiguredServiceTierMultiplier(openai.ServiceTierPriority, base)
 	fastPricing.InputPricePerToken *= multiplier
 	fastPricing.ImageInputPricePerToken *= multiplier
 	fastPricing.ImageCacheReadPricePerToken *= multiplier
@@ -1191,7 +1185,7 @@ func selectFastModeDisplayPricing(pricing *ModelPricing, at time.Time) (*ModelPr
 // zero factor or a priority presence flag keeps a free Fast price visible.
 func hasLegacyFastDisplayPricing(pricing *ModelPricing) bool {
 	return HasAnyDisplayTokenPricing(pricing) && (pricing.FastModeMultiplier != nil ||
-		pricing.FastMultiplier != nil || UsePriorityServiceTierPricing(OpenAIFastTierPriority, pricing))
+		pricing.FastMultiplier != nil || UsePriorityServiceTierPricing(openai.ServiceTierPriority, pricing))
 }
 
 // BuildTokenIntervalDisplayPricing returns a token display result containing

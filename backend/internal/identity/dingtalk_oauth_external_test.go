@@ -9,7 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	identitycore "github.com/TokenFlux/TokenRouter/internal/identity"
-	identityprovider "github.com/TokenFlux/TokenRouter/internal/identity/provider"
 )
 
 // TestBuildDingTalkSyntheticEmail_UsesUnionID supplies a mixed-case global
@@ -43,7 +42,7 @@ func TestBuildDingTalkSyntheticEmail_TrimsSpace(t *testing.T) {
 // empty while the supplied global unionID and organization hint survive in
 // claims.
 func TestBuildDingTalkUpstreamClaims_EmptyStaff(t *testing.T) {
-	staff := &identityprovider.DingTalkStaffInfo{}
+	staff := &identitycore.DingTalkProfileSnapshot{}
 	claims := identitycore.DingTalkUpstreamClaims(staff, "UNION_AAA", "CORP_X")
 
 	require.Equal(t, "", claims["email"])
@@ -158,7 +157,7 @@ func TestCompleteDingTalkRegistration_UsernameFromEmailLocalPart(t *testing.T) {
 // checks canonical subject/union duplication, separate staff/corporation
 // values and copied name/email fields.
 func TestBuildDingTalkUpstreamClaims_SubjectEqualsUnionID(t *testing.T) {
-	staff := &identityprovider.DingTalkStaffInfo{UserID: "user123", Name: "张三", Email: "zhangsan@corp.com"}
+	staff := &identitycore.DingTalkProfileSnapshot{UserID: "user123", Name: "张三", Email: "zhangsan@corp.com"}
 	claims := identitycore.DingTalkUpstreamClaims(staff, "union456", "dingcorp789")
 
 	require.Equal(t, "union456", claims["subject"], "subject should equal unionID after refactor")
@@ -176,7 +175,7 @@ func TestBuildDingTalkUpstreamClaims_SubjectEqualsUnionID(t *testing.T) {
 // staff/email/name fields do not erase that subject from the returned claims.
 func TestBuildDingTalkUpstreamClaims_CrossOrgEmptyCorpUserID(t *testing.T) {
 	// A cross-organization profile lookup can yield no staff fields.
-	staff := &identityprovider.DingTalkStaffInfo{}
+	staff := &identitycore.DingTalkProfileSnapshot{}
 	claims := identitycore.DingTalkUpstreamClaims(staff, "union_cross_org", "foreign_corp")
 
 	require.Equal(t, "union_cross_org", claims["subject"], "subject should still be unionID for cross-org users")
@@ -190,7 +189,7 @@ func TestBuildDingTalkUpstreamClaims_CrossOrgEmptyCorpUserID(t *testing.T) {
 // claims, without asserting the later profile synchronization path-selection
 // algorithm.
 func TestBuildDingTalkUpstreamClaims_PrimaryDeptIDInClaims(t *testing.T) {
-	staff := &identityprovider.DingTalkStaffInfo{UserID: "u1", Name: "张三", Email: "a@b.com", DeptIDs: []int64{42, 99}}
+	staff := &identitycore.DingTalkProfileSnapshot{UserID: "u1", Name: "张三", Email: "a@b.com", DeptIDs: []int64{42, 99}}
 	claims := identitycore.DingTalkUpstreamClaims(staff, "uid1", "corpX")
 
 	require.Equal(t, int64(42), claims["primary_dept_id"], "primary_dept_id should be the first dept_id")
@@ -200,7 +199,7 @@ func TestBuildDingTalkUpstreamClaims_PrimaryDeptIDInClaims(t *testing.T) {
 // department IDs. It checks the zero-valued department observation so callers
 // can distinguish unavailable directory placement from a supplied identifier.
 func TestBuildDingTalkUpstreamClaims_NoDeptIDs(t *testing.T) {
-	staff := &identityprovider.DingTalkStaffInfo{UserID: "u2", Name: "李四"}
+	staff := &identitycore.DingTalkProfileSnapshot{UserID: "u2", Name: "李四"}
 	claims := identitycore.DingTalkUpstreamClaims(staff, "uid2", "corpY")
 
 	require.Equal(t, int64(0), claims["primary_dept_id"], "primary_dept_id should be 0 when no depts")

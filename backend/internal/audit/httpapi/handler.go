@@ -163,7 +163,7 @@ func (h *AuditLogHandler) Clear(c *gin.Context) {
 	role, _ := authctx.GetUserRoleFromContext(c)
 	trace := &audit.AuditLog{
 		ActorUserID:      &uid,
-		ActorEmail:       c.GetString(ContextKeyAuthEmail),
+		ActorEmail:       c.GetString(authctx.ContextKeyAuthEmail),
 		ActorRole:        role,
 		AuthMethod:       c.GetString("auth_method"),
 		CredentialMasked: MaskedRequestCredential(c),

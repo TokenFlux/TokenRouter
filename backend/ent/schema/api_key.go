@@ -11,6 +11,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/ent/schema/mixins"
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 )
 
 // api_key.go defines stored API credentials, ownership, routing choices, and
@@ -79,13 +80,13 @@ func (APIKey) Fields() []ent.Field {
 		// Stored activation state.
 		field.String("status").
 			MaxLen(20).
-			Default(apikey.StatusActive),
+			Default(apikey.StatusAPIKeyActive),
 		// fast_mode_policy records the credential's choice to follow requests,
 		// force Fast, force Ultrafast, or turn acceleration off. The gateway
 		// applies the preference within provider and policy constraints.
 		field.String("fast_mode_policy").
 			MaxLen(32).
-			Default("follow_request").
+			Default(apikey.APIKeyFastModePolicyFollowRequest).
 			Comment("API key Fast mode policy: follow_request, force_on, force_ultrafast, or force_off"),
 		// force_claude_1h_cache rewrites ephemeral prompt-cache markers on
 		// Claude requests authenticated with this credential to use a 1h TTL.
@@ -101,7 +102,7 @@ func (APIKey) Fields() []ent.Field {
 		// Configured funding mode.
 		field.String("billing_mode").
 			MaxLen(32).
-			Default("auto").
+			Default(billing.APIKeyBillingModeAuto).
 			Comment("API key billing mode: auto, subscription, or balance"),
 		// preferred_subscription_id identifies the entitlement required in
 		// subscription mode. Key-service checks apply the payer's subscription

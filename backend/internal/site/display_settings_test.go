@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
 // displayValues records queried keys to check on-demand reads and configuration defaults.
@@ -40,12 +42,12 @@ func TestDisplaySettingsPreserveNameAndMenuValues(t *testing.T) {
 		{name: "read failure", value: "ignored", err: errors.New("read failed"), wantName: "TokenRouter", wantMenu: "[]"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			repo := &displayValues{values: map[string]string{SettingKeySiteName: tc.value, SettingKeyCustomMenuItems: tc.value}, err: tc.err}
+			repo := &displayValues{values: map[string]string{settings.SettingKeySiteName: tc.value, SettingKeyCustomMenuItems: tc.value}, err: tc.err}
 			reader := NewDisplaySettings(repo, nil)
 			require.Empty(t, repo.keys)
 			require.Equal(t, tc.wantName, reader.GetSiteName(context.Background()))
 			require.Equal(t, tc.wantMenu, reader.GetCustomMenuItemsRaw(context.Background()))
-			require.Equal(t, []string{SettingKeySiteTexts, SettingKeySiteName, SettingKeyCustomMenuItems}, repo.keys)
+			require.Equal(t, []string{settings.SettingKeySiteTexts, settings.SettingKeySiteName, SettingKeyCustomMenuItems}, repo.keys)
 		})
 	}
 }
@@ -54,13 +56,13 @@ func TestDisplaySettingsPreserveNameAndMenuValues(t *testing.T) {
 // It verifies trimming for stored URLs, lazy fallback invocation, and unchanged
 // callback output when storage is blank or unavailable.
 func TestDisplaySettingsFrontendFallbackIsLazy(t *testing.T) {
-	repo := &displayValues{values: map[string]string{SettingKeyFrontendURL: " https://example.com "}}
+	repo := &displayValues{values: map[string]string{settings.SettingKeyFrontendURL: " https://example.com "}}
 	calls := 0
 	fallback := " https://fallback.example "
 	reader := NewDisplaySettings(repo, func() string { calls++; return fallback })
 	require.Equal(t, "https://example.com", reader.GetFrontendURL(context.Background()))
 	require.Zero(t, calls)
-	repo.values[SettingKeyFrontendURL] = " "
+	repo.values[settings.SettingKeyFrontendURL] = " "
 	require.Equal(t, fallback, reader.GetFrontendURL(context.Background()))
 	fallback = "https://changed.example"
 	repo.err = errors.New("read failed")

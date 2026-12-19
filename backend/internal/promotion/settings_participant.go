@@ -87,14 +87,14 @@ func PrepareAdminSettings(value AdminSettings) (AdminSettings, map[string]string
 	// A cap of 0.000000001 formats as zero at eight places, and runtime
 	// interprets that saved zero as unlimited.
 	return value, map[string]string{
-		SettingKeyPromoCodeEnabled:              strconv.FormatBool(value.PromoCodeEnabled),
-		SettingKeyInvitationCodeEnabled:         strconv.FormatBool(value.InvitationCodeEnabled),
-		SettingKeyAffiliateEnabled:              strconv.FormatBool(value.AffiliateEnabled),
-		SettingKeyAffiliateRebateRate:           strconv.FormatFloat(value.AffiliateRebateRate, 'f', 8, 64),
-		SettingKeyAffiliateRebateFreezeHours:    strconv.Itoa(value.AffiliateRebateFreezeHours),
-		SettingKeyAffiliateRebateDurationDays:   strconv.Itoa(value.AffiliateRebateDurationDays),
-		SettingKeyAffiliateRebatePerInviteeCap:  strconv.FormatFloat(value.AffiliateRebatePerInviteeCap, 'f', 8, 64),
-		SettingKeyAffiliateAdminRechargeEnabled: strconv.FormatBool(value.AdminRechargeRebateEnabled),
+		settings.SettingKeyPromoCodeEnabled:      strconv.FormatBool(value.PromoCodeEnabled),
+		settings.SettingKeyInvitationCodeEnabled: strconv.FormatBool(value.InvitationCodeEnabled),
+		settings.SettingKeyAffiliateEnabled:      strconv.FormatBool(value.AffiliateEnabled),
+		SettingKeyAffiliateRebateRate:            strconv.FormatFloat(value.AffiliateRebateRate, 'f', 8, 64),
+		SettingKeyAffiliateRebateFreezeHours:     strconv.Itoa(value.AffiliateRebateFreezeHours),
+		SettingKeyAffiliateRebateDurationDays:    strconv.Itoa(value.AffiliateRebateDurationDays),
+		SettingKeyAffiliateRebatePerInviteeCap:   strconv.FormatFloat(value.AffiliateRebatePerInviteeCap, 'f', 8, 64),
+		SettingKeyAffiliateAdminRechargeEnabled:  strconv.FormatBool(value.AdminRechargeRebateEnabled),
 	}
 }
 
@@ -114,7 +114,7 @@ func PrepareAdminSettings(value AdminSettings) (AdminSettings, map[string]string
 // while the callback retains those captured originals.
 func SettingsParticipant() settings.Participant {
 	fields := []string{"promo_code_enabled", "invitation_code_enabled", "affiliate_enabled", "affiliate_rebate_rate", "affiliate_rebate_freeze_hours", "affiliate_rebate_duration_days", "affiliate_rebate_per_invitee_cap", "affiliate_admin_recharge_enabled"}
-	keys := []string{SettingKeyPromoCodeEnabled, SettingKeyInvitationCodeEnabled, SettingKeyAffiliateEnabled, SettingKeyAffiliateRebateRate, SettingKeyAffiliateRebateFreezeHours, SettingKeyAffiliateRebateDurationDays, SettingKeyAffiliateRebatePerInviteeCap, SettingKeyAffiliateAdminRechargeEnabled}
+	keys := []string{settings.SettingKeyPromoCodeEnabled, settings.SettingKeyInvitationCodeEnabled, settings.SettingKeyAffiliateEnabled, SettingKeyAffiliateRebateRate, SettingKeyAffiliateRebateFreezeHours, SettingKeyAffiliateRebateDurationDays, SettingKeyAffiliateRebatePerInviteeCap, SettingKeyAffiliateAdminRechargeEnabled}
 	return settings.Participant{Module: "promotion", Fields: fields, Keys: keys, Prepare: func(_ context.Context, input settings.Fields, _ map[string]string) (settings.PreparedChange, error) {
 		if len(input) == 0 {
 			return settings.PreparedChange{}, nil
@@ -149,9 +149,9 @@ func SettingsParticipant() settings.Participant {
 // when the saved rate cannot be parsed.
 func ReadAdminSettings(values map[string]string) *AdminSettings {
 	result := &AdminSettings{}
-	result.PromoCodeEnabled = values[SettingKeyPromoCodeEnabled] != "false"
-	result.InvitationCodeEnabled = values[SettingKeyInvitationCodeEnabled] == "true"
-	result.AffiliateEnabled = values[SettingKeyAffiliateEnabled] == "true"
+	result.PromoCodeEnabled = values[settings.SettingKeyPromoCodeEnabled] != "false"
+	result.InvitationCodeEnabled = values[settings.SettingKeyInvitationCodeEnabled] == "true"
+	result.AffiliateEnabled = values[settings.SettingKeyAffiliateEnabled] == "true"
 	if rebateRate, err := strconv.ParseFloat(values[SettingKeyAffiliateRebateRate], 64); err == nil {
 		result.AffiliateRebateRate = ClampRebateRate(rebateRate)
 	} else {

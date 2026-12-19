@@ -12,7 +12,7 @@ import (
 // requires nil recipients so absent settings do not introduce addresses or
 // fabricated contact records.
 func TestParseNotifyEmails_EmptyString(t *testing.T) {
-	result := ParseNotifyEmails("")
+	result := contact.ParseNotifyEmails("")
 	require.Nil(t, result)
 }
 
@@ -20,7 +20,7 @@ func TestParseNotifyEmails_EmptyString(t *testing.T) {
 // requires nil recipients so an empty saved contact list remains empty at the
 // billing wrapper.
 func TestParseNotifyEmails_EmptyArray(t *testing.T) {
-	result := ParseNotifyEmails("[]")
+	result := contact.ParseNotifyEmails("[]")
 	require.Nil(t, result)
 }
 
@@ -28,7 +28,7 @@ func TestParseNotifyEmails_EmptyArray(t *testing.T) {
 // checks an empty result, covering the accepted null representation without
 // requiring a particular empty-slice allocation.
 func TestParseNotifyEmails_Null(t *testing.T) {
-	result := ParseNotifyEmails("null")
+	result := contact.ParseNotifyEmails("null")
 	require.Empty(t, result)
 }
 
@@ -36,7 +36,7 @@ func TestParseNotifyEmails_Null(t *testing.T) {
 // alone. It checks a nil result after trimming so an effectively absent value
 // contributes no contacts.
 func TestParseNotifyEmails_WhitespaceOnly(t *testing.T) {
-	result := ParseNotifyEmails("   ")
+	result := contact.ParseNotifyEmails("   ")
 	require.Nil(t, result)
 }
 
@@ -45,7 +45,7 @@ func TestParseNotifyEmails_WhitespaceOnly(t *testing.T) {
 // flags so legacy contacts need separate verification before sending.
 func TestParseNotifyEmails_OldFormat(t *testing.T) {
 	raw := `["alice@example.com", "bob@example.com"]`
-	result := ParseNotifyEmails(raw)
+	result := contact.ParseNotifyEmails(raw)
 	require.Len(t, result, 2)
 
 	require.Equal(t, "alice@example.com", result[0].Email)
@@ -62,7 +62,7 @@ func TestParseNotifyEmails_OldFormat(t *testing.T) {
 // two nonempty addresses retain their supplied order after filtering.
 func TestParseNotifyEmails_OldFormat_SkipsEmptyEntries(t *testing.T) {
 	raw := `["alice@example.com", "", "  ", "bob@example.com"]`
-	result := ParseNotifyEmails(raw)
+	result := contact.ParseNotifyEmails(raw)
 	require.Len(t, result, 2)
 	require.Equal(t, "alice@example.com", result[0].Email)
 	require.Equal(t, "bob@example.com", result[1].Email)
@@ -73,7 +73,7 @@ func TestParseNotifyEmails_OldFormat_SkipsEmptyEntries(t *testing.T) {
 // addresses and flags for later eligibility filtering.
 func TestParseNotifyEmails_NewFormat(t *testing.T) {
 	raw := `[{"email":"alice@example.com","verified":true,"disabled":false},{"email":"bob@example.com","verified":false,"disabled":true}]`
-	result := ParseNotifyEmails(raw)
+	result := contact.ParseNotifyEmails(raw)
 	require.Len(t, result, 2)
 
 	require.Equal(t, "alice@example.com", result[0].Email)
@@ -90,7 +90,7 @@ func TestParseNotifyEmails_NewFormat(t *testing.T) {
 // single-record settings use the same record representation.
 func TestParseNotifyEmails_NewFormat_SingleEntry(t *testing.T) {
 	raw := `[{"email":"solo@example.com","verified":true,"disabled":false}]`
-	result := ParseNotifyEmails(raw)
+	result := contact.ParseNotifyEmails(raw)
 	require.Len(t, result, 1)
 	require.Equal(t, "solo@example.com", result[0].Email)
 	require.True(t, result[0].Verified)
@@ -100,7 +100,7 @@ func TestParseNotifyEmails_NewFormat_SingleEntry(t *testing.T) {
 // text. It requires nil recipients so an undecodable setting cannot create a
 // partially parsed contact list.
 func TestParseNotifyEmails_InvalidJSON(t *testing.T) {
-	result := ParseNotifyEmails(`{not valid json`)
+	result := contact.ParseNotifyEmails(`{not valid json`)
 	require.Nil(t, result)
 }
 
@@ -108,7 +108,7 @@ func TestParseNotifyEmails_InvalidJSON(t *testing.T) {
 // an array is expected. It requires nil recipients so that unsupported
 // representation is not accepted as a contact list.
 func TestParseNotifyEmails_InvalidJSONObject(t *testing.T) {
-	result := ParseNotifyEmails(`{"email":"a@b.com"}`)
+	result := contact.ParseNotifyEmails(`{"email":"a@b.com"}`)
 	require.Nil(t, result)
 }
 
@@ -117,7 +117,7 @@ func TestParseNotifyEmails_InvalidJSONObject(t *testing.T) {
 // JSON does not discard the contact.
 func TestParseNotifyEmails_WhitespacePadding(t *testing.T) {
 	raw := `  ["padded@example.com"]  `
-	result := ParseNotifyEmails(raw)
+	result := contact.ParseNotifyEmails(raw)
 	require.Len(t, result, 1)
 	require.Equal(t, "padded@example.com", result[0].Email)
 }
@@ -126,7 +126,7 @@ func TestParseNotifyEmails_WhitespacePadding(t *testing.T) {
 // slice. It checks the literal empty JSON array so settings writes have a
 // stable representation for no contacts.
 func TestMarshalNotifyEmails_EmptySlice(t *testing.T) {
-	result := contact.MarshalNotifyEmails([]NotifyEmailSummary{})
+	result := contact.MarshalNotifyEmails([]contact.Entry{})
 	require.Equal(t, "[]", result)
 }
 
@@ -142,7 +142,7 @@ func TestMarshalNotifyEmails_NilSlice(t *testing.T) {
 // and parses the result. It checks address/flag JSON members and the returned
 // record equality across that round trip.
 func TestMarshalNotifyEmails_SingleEntry(t *testing.T) {
-	entries := []NotifyEmailSummary{
+	entries := []contact.Entry{
 		{Email: "test@example.com", Verified: true, Disabled: false},
 	}
 	result := contact.MarshalNotifyEmails(entries)
@@ -150,7 +150,7 @@ func TestMarshalNotifyEmails_SingleEntry(t *testing.T) {
 	require.Contains(t, result, `"verified":true`)
 	require.Contains(t, result, `"disabled":false`)
 
-	parsed := ParseNotifyEmails(result)
+	parsed := contact.ParseNotifyEmails(result)
 	require.Len(t, parsed, 1)
 	require.Equal(t, entries[0], parsed[0])
 }
@@ -159,13 +159,13 @@ func TestMarshalNotifyEmails_SingleEntry(t *testing.T) {
 // verification and disabled flags. It parses the JSON and checks the two
 // records retain their values and supplied order.
 func TestMarshalNotifyEmails_MultipleEntries(t *testing.T) {
-	entries := []NotifyEmailSummary{
+	entries := []contact.Entry{
 		{Email: "a@example.com", Verified: true, Disabled: false},
 		{Email: "b@example.com", Verified: false, Disabled: true},
 	}
 	result := contact.MarshalNotifyEmails(entries)
 
-	parsed := ParseNotifyEmails(result)
+	parsed := contact.ParseNotifyEmails(result)
 	require.Len(t, parsed, 2)
 	require.Equal(t, entries[0], parsed[0])
 	require.Equal(t, entries[1], parsed[1])
@@ -175,12 +175,12 @@ func TestMarshalNotifyEmails_MultipleEntries(t *testing.T) {
 // recipient records. It checks complete slice equality so saved addresses and
 // both delivery flags survive this exercised round trip.
 func TestMarshalNotifyEmails_RoundTrip_NewFormat(t *testing.T) {
-	original := []NotifyEmailSummary{
+	original := []contact.Entry{
 		{Email: "x@example.com", Verified: true, Disabled: true},
 		{Email: "y@example.com", Verified: false, Disabled: false},
 	}
 	marshalled := contact.MarshalNotifyEmails(original)
-	parsed := ParseNotifyEmails(marshalled)
+	parsed := contact.ParseNotifyEmails(marshalled)
 	require.Equal(t, original, parsed)
 }
 
@@ -189,7 +189,7 @@ func TestMarshalNotifyEmails_RoundTrip_NewFormat(t *testing.T) {
 // subsequent notification matching receives the intended mailbox.
 func TestParseNotifyEmails_MixedOldFormatWithWhitespace(t *testing.T) {
 	raw := `["  alice@example.com  "]`
-	result := ParseNotifyEmails(raw)
+	result := contact.ParseNotifyEmails(raw)
 	require.Len(t, result, 1)
 	require.Equal(t, "alice@example.com", result[0].Email)
 }

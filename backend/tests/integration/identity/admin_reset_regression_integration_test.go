@@ -60,7 +60,7 @@ func TestAdminKeyResetAndInvalidGroupAreAtomic(t *testing.T) {
 	_, err := integrationDB.ExecContext(ctx, "UPDATE api_keys SET usage_5h=12,usage_1d=13,usage_7d=14,window_5h_start=$2,window_1d_start=$2,window_7d_start=$2 WHERE id=$1", key.ID, now)
 	require.NoError(t, err)
 	admin := &apikey.Admin{Keys: keys, Users: users, Mutations: &keypostgres.AdminGroupMutations{Client: client, Keys: keys, Users: users, UsersInTx: func(tx *dbent.Tx) keypostgres.GroupAccessWriter { return postgres.GroupAccessInTx(tx) }}}
-	h := keyhttp.NewAdminAPIKeyHandler(admin, func(g *routing.Group) *groupdto.Group { return groupdto.GroupFromRouting(apikey.RoutingGroup(g)) })
+	h := keyhttp.NewAdminAPIKeyHandler(admin, func(g *routing.Group) *groupdto.Group { return groupdto.GroupFromRouting(routing.CloneGroup(g)) })
 	router := gin.New()
 	router.PUT("/admin/api-keys/:id", h.UpdateGroup)
 	req := httptest.NewRequest(http.MethodPut, fmt.Sprintf("/admin/api-keys/%d", key.ID), bytes.NewBufferString(`{"group_id":-1,"reset_rate_limit_usage":true}`))
@@ -108,7 +108,7 @@ func TestAdminKeyCombinedWriteRollsBackOnDatabaseFailure(t *testing.T) {
 	require.NoError(t, err)
 	groups := newGroupStoreFixture(client, integrationDB)
 	admin := &apikey.Admin{Keys: keys, Users: users, Groups: adminResetGroupProjection{reader: groups}, Mutations: &keypostgres.AdminGroupMutations{Client: client, Keys: keys, Users: users, UsersInTx: func(tx *dbent.Tx) keypostgres.GroupAccessWriter { return postgres.GroupAccessInTx(tx) }}}
-	h := keyhttp.NewAdminAPIKeyHandler(admin, func(g *routing.Group) *groupdto.Group { return groupdto.GroupFromRouting(apikey.RoutingGroup(g)) })
+	h := keyhttp.NewAdminAPIKeyHandler(admin, func(g *routing.Group) *groupdto.Group { return groupdto.GroupFromRouting(routing.CloneGroup(g)) })
 	router := gin.New()
 	router.PUT("/admin/api-keys/:id", h.UpdateGroup)
 	send := func() *httptest.ResponseRecorder {
@@ -148,5 +148,5 @@ func TestAdminKeyCombinedWriteRollsBackOnDatabaseFailure(t *testing.T) {
 // GroupFromRouting remains a nil group.
 func (p adminResetGroupProjection) GetByID(ctx context.Context, id int64) (*routing.Group, error) {
 	value, err := p.reader.GetByID(ctx, id)
-	return apikey.GroupFromRouting(value), err
+	return routing.CloneGroup(value), err
 }

@@ -67,7 +67,7 @@ func (h *OAuthBindHandler) PrepareOAuthBindAccessTokenCookie(c *gin.Context) {
 		return
 	}
 
-	SetOAuthBindAccessTokenCookie(c, token, IsRequestHTTPS(c))
+	SetOAuthBindAccessTokenCookie(c, token, response.IsRequestHTTPS(c))
 	c.Status(http.StatusNoContent)
 	c.Writer.WriteHeaderNow()
 }
@@ -104,7 +104,7 @@ func (h *OAuthBindHandler) ResolveOAuthBindTargetUserID(c *gin.Context) (*int64,
 	// Clear the temporary browser credential before validating its contents, so a
 	// rejected cookie-based binding start also consumes the value used for
 	// navigation.
-	ClearOAuthBindAccessTokenCookie(c, IsRequestHTTPS(c))
+	ClearOAuthBindAccessTokenCookie(c, response.IsRequestHTTPS(c))
 	if err != nil {
 		return nil, err
 	}

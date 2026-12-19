@@ -13,7 +13,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/notification/smtp"
 	"github.com/TokenFlux/TokenRouter/internal/notification/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/settings"
-	"github.com/TokenFlux/TokenRouter/internal/site"
 )
 
 // notification_test.go checks notification assembly, reminder readiness, and
@@ -40,7 +39,7 @@ type expirySettingsFixture struct {
 // Other keys delegate to the memory repository so mail transport, signing,
 // recipient preferences, and delivery markers remain available during the test.
 func (s *notificationFrontendSettings) GetValue(ctx context.Context, key string) (string, error) {
-	if key == site.SettingKeyFrontendURL && s.failFrontend {
+	if key == settings.SettingKeyFrontendURL && s.failFrontend {
 		return "", errors.New("frontend setting read failed")
 	}
 	return s.MemorySettings.GetValue(ctx, key)

@@ -14,6 +14,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/payment"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 )
@@ -170,7 +171,7 @@ func TestEPUSDTProductNameRoundTrip(t *testing.T) {
 			}))
 			defer server.Close()
 			adapter := newEPUSDTFixture(t, server)
-			plan := &payment.SubscriptionPlan{ProductName: tc.original}
+			plan := &billing.SubscriptionPlan{ProductName: tc.original}
 			subject := payment.PaymentSubject(plan, 100, nil, nil, "en")
 			result, err := adapter.CreatePayment(t.Context(), payment.CreatePaymentRequest{
 				OrderID: "tr_named", Amount: "100.00", Subject: subject,

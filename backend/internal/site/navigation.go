@@ -25,41 +25,11 @@ import (
 // languages. Public resolution writes selected copies back into the provided
 // settings map and removes the editor's content state.
 
-type (
-	// NavigationCopy is the caption and destination stored as one localized value.
-	NavigationCopy = content.NavigationCopy
-	// CustomMenuItem is the shared menu representation with page-access and display fields.
-	CustomMenuItem = content.CustomMenuItem
-	// EndpointCopy is the localized name and description for a shared endpoint address.
-	EndpointCopy = content.EndpointCopy
-	// CustomEndpoint is the editable endpoint address and its localized display copy.
-	CustomEndpoint = content.CustomEndpoint
-	// FooterLinkGroup is an identified footer column with an independently localized title.
-	FooterLinkGroup = content.FooterLinkGroup
-	// FooterLink is an identified caption and destination within a footer column.
-	FooterLink = content.FooterLink
-)
-
-// ParseMenus returns menu entries using the content parser's legacy identity rules.
-// Stored IDs are retained; entries lacking IDs receive deterministic identifiers
-// based on position and label before callers match their translation updates.
-func ParseMenus(raw string) []CustomMenuItem { return content.ParseMenus(raw) }
-
-// ParseEndpoints returns endpoints with identities supplied by the shared content parser.
-// Saved IDs remain unchanged, and legacy entries receive identifiers based on
-// their position and address for matching later localization edits.
-func ParseEndpoints(raw string) []CustomEndpoint { return content.ParseEndpoints(raw) }
-
-// ParseFooterGroups returns footer columns and links using the content identity rules.
-// Legacy group IDs depend on title and position; legacy link IDs also depend
-// on the containing group so later content updates can match nested entries.
-func ParseFooterGroups(raw string) []FooterLinkGroup { return content.ParseFooterGroups(raw) }
-
 // validateNavigationCopy checks a nonblank caption and an allowed destination scheme.
 // It trims URL for validation and accepts blank, relative, HTTP, HTTPS, mailto,
 // and md: values. An md: prefix passes directly here; PrepareNavigation
 // separately compares raw URLs on supplied menu localization copies.
-func validateNavigationCopy(copy NavigationCopy) error {
+func validateNavigationCopy(copy content.NavigationCopy) error {
 	if strings.TrimSpace(copy.Label) == "" {
 		return apperror.BadRequest("NAVIGATION_LABEL_REQUIRED", "Link label is required.")
 	}
@@ -118,11 +88,11 @@ func prepareCopy[T any](previous *locale.Update[T], source T, input *locale.Upda
 func PrepareNavigation(key, raw, prior string) (string, error) {
 	switch key {
 	case SettingKeyCustomMenuItems:
-		old := map[string]CustomMenuItem{}
-		for _, item := range ParseMenus(prior) {
+		old := map[string]content.CustomMenuItem{}
+		for _, item := range content.ParseMenus(prior) {
 			old[item.ID] = item
 		}
-		items := ParseMenus(raw)
+		items := content.ParseMenus(raw)
 		seen := map[string]bool{}
 		for i := range items {
 			item := &items[i]
@@ -138,7 +108,7 @@ func PrepareNavigation(key, raw, prior string) (string, error) {
 				continue
 			}
 			previous := old[item.ID]
-			copy, err := prepareCopy(previous.Localization, NavigationCopy{Label: previous.Label, URL: previous.URL}, item.Localization, func(copy NavigationCopy) error {
+			copy, err := prepareCopy(previous.Localization, content.NavigationCopy{Label: previous.Label, URL: previous.URL}, item.Localization, func(copy content.NavigationCopy) error {
 				if err := validateNavigationCopy(copy); err != nil {
 					return err
 				}
@@ -161,11 +131,11 @@ func PrepareNavigation(key, raw, prior string) (string, error) {
 		body, err := json.Marshal(items)
 		return string(body), err
 	case SettingKeyCustomEndpoints:
-		old := map[string]CustomEndpoint{}
-		for _, item := range ParseEndpoints(prior) {
+		old := map[string]content.CustomEndpoint{}
+		for _, item := range content.ParseEndpoints(prior) {
 			old[item.ID] = item
 		}
-		items := ParseEndpoints(raw)
+		items := content.ParseEndpoints(raw)
 		seen := map[string]bool{}
 		for i := range items {
 			item := &items[i]
@@ -175,7 +145,7 @@ func PrepareNavigation(key, raw, prior string) (string, error) {
 			}
 			seen[item.ID] = true
 			previous := old[item.ID]
-			copy, err := prepareCopy(previous.Localization, EndpointCopy{Name: previous.Name, Description: previous.Description}, item.Localization, func(copy EndpointCopy) error {
+			copy, err := prepareCopy(previous.Localization, content.EndpointCopy{Name: previous.Name, Description: previous.Description}, item.Localization, func(copy content.EndpointCopy) error {
 				if strings.TrimSpace(copy.Name) == "" {
 					return apperror.BadRequest("ENDPOINT_NAME_REQUIRED", "Endpoint name is required.")
 				}
@@ -192,11 +162,11 @@ func PrepareNavigation(key, raw, prior string) (string, error) {
 		body, err := json.Marshal(items)
 		return string(body), err
 	case SettingKeyFooterLinks:
-		old := map[string]FooterLinkGroup{}
-		for _, group := range ParseFooterGroups(prior) {
+		old := map[string]content.FooterLinkGroup{}
+		for _, group := range content.ParseFooterGroups(prior) {
 			old[group.ID] = group
 		}
-		items := ParseFooterGroups(raw)
+		items := content.ParseFooterGroups(raw)
 		seen := map[string]bool{}
 		for i := range items {
 			group := &items[i]
@@ -214,7 +184,7 @@ func PrepareNavigation(key, raw, prior string) (string, error) {
 			if copy != nil {
 				group.Title = copy.Source
 			}
-			links := map[string]FooterLink{}
+			links := map[string]content.FooterLink{}
 			for _, link := range previous.Links {
 				links[link.ID] = link
 			}
@@ -226,7 +196,7 @@ func PrepareNavigation(key, raw, prior string) (string, error) {
 				}
 				seen[link.ID] = true
 				prior := links[link.ID]
-				copy, err := prepareCopy(prior.Localization, NavigationCopy{Label: prior.Label, URL: prior.URL}, link.Localization, validateNavigationCopy)
+				copy, err := prepareCopy(prior.Localization, content.NavigationCopy{Label: prior.Label, URL: prior.URL}, link.Localization, validateNavigationCopy)
 				if err != nil {
 					return "", err
 				}
@@ -253,7 +223,7 @@ func PrepareNavigation(key, raw, prior string) (string, error) {
 // Admin-only menu entries keep source display text, and nested footer links
 // clear any old resolution metadata before computing their current selection.
 func ResolveNavigation(values map[string]string, code string) {
-	menus := ParseMenus(values[SettingKeyCustomMenuItems])
+	menus := content.ParseMenus(values[SettingKeyCustomMenuItems])
 	for i := range menus {
 		item := &menus[i]
 		if item.Localization != nil && item.Visibility != "admin" {
@@ -267,7 +237,7 @@ func ResolveNavigation(values map[string]string, code string) {
 	// Resolution discards marshal errors and rewrites each setting with its serialized display result.
 	data, _ := json.Marshal(menus)
 	values[SettingKeyCustomMenuItems] = string(data)
-	endpoints := ParseEndpoints(values[SettingKeyCustomEndpoints])
+	endpoints := content.ParseEndpoints(values[SettingKeyCustomEndpoints])
 	for i := range endpoints {
 		item := &endpoints[i]
 		if item.Localization != nil {
@@ -279,7 +249,7 @@ func ResolveNavigation(values map[string]string, code string) {
 	}
 	data, _ = json.Marshal(endpoints)
 	values[SettingKeyCustomEndpoints] = string(data)
-	groups := ParseFooterGroups(values[SettingKeyFooterLinks])
+	groups := content.ParseFooterGroups(values[SettingKeyFooterLinks])
 	for i := range groups {
 		group := &groups[i]
 		if group.Localization != nil {

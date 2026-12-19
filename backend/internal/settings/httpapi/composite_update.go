@@ -37,7 +37,7 @@ import (
 	runtimesettings "github.com/TokenFlux/TokenRouter/internal/settings"
 	"github.com/TokenFlux/TokenRouter/internal/settings/composite"
 	settingsdto "github.com/TokenFlux/TokenRouter/internal/settings/httpapi/dto"
-	sitedto "github.com/TokenFlux/TokenRouter/internal/site/httpapi/dto"
+	"github.com/TokenFlux/TokenRouter/internal/site/content"
 	"github.com/TokenFlux/TokenRouter/internal/usage"
 )
 
@@ -78,9 +78,6 @@ var (
 	// see TestUpdateSettingsMalformedForwardedClientIPHeadersRemainFailClosedWhenOmitted.
 	settingKeyByJSONName = buildSettingKeyByJSONName()
 )
-
-// UpdateSettingsRequest aliases the flat combined payload decoded for administrator settings updates.
-type UpdateSettingsRequest = settingsdto.UpdateSettingsRequest
 
 // generateMenuItemID returns sixteen hexadecimal characters from eight random
 // bytes for a missing navigation ID. The caller checks list uniqueness separately
@@ -148,7 +145,7 @@ func (h *Handler) ensureActorTotpForStepUp(c *gin.Context) bool {
 // handles those fields through separate prior-value merging, and ignores fields
 // with no usable JSON name.
 func buildSettingKeyByJSONName() map[string]struct{} {
-	t := reflect.TypeFor[UpdateSettingsRequest]()
+	t := reflect.TypeFor[settingsdto.UpdateSettingsRequest]()
 	out := make(map[string]struct{}, t.NumField())
 	for field := range t.Fields() {
 		if field.Type.Kind() == reflect.Pointer {
@@ -167,7 +164,7 @@ func buildSettingKeyByJSONName() map[string]struct{} {
 // text and Aliyun access-key secret trimmed for audit presence checks. Other
 // fields retain their supplied values, including shared pointer and collection
 // references; the handler captures this copy before credential fallback merging.
-func SettingsAuditRequest(req UpdateSettingsRequest) UpdateSettingsRequest {
+func SettingsAuditRequest(req settingsdto.UpdateSettingsRequest) settingsdto.UpdateSettingsRequest {
 	req.TencentCaptchaAppSecretKey = strings.TrimSpace(req.TencentCaptchaAppSecretKey)
 	req.TencentCaptchaCloudSecretID = strings.TrimSpace(req.TencentCaptchaCloudSecretID)
 	req.TencentCaptchaCloudSecretKey = strings.TrimSpace(req.TencentCaptchaCloudSecretKey)
@@ -212,7 +209,7 @@ func (h *Handler) UpdateSettings(c *gin.Context) {
 	if rejectRemovedUngroupedKeySchedulingField(c, sentFields) || rejectRemovedPlatformQuotaFields(c, sentFields) || rejectDeprecatedAdvancedSchedulerRequestFields(c, sentFields) {
 		return
 	}
-	var req UpdateSettingsRequest
+	var req settingsdto.UpdateSettingsRequest
 	if err := c.ShouldBindBodyWith(&req, binding.JSON); err != nil {
 		httpx.BadRequest(c, "Invalid request: "+err.Error())
 		return
@@ -558,7 +555,7 @@ func (h *Handler) UpdateSettings(c *gin.Context) {
 	}
 	// Select editor source content before legal validation, then retain prior
 	// documents when conversion yields an empty list, including an explicitly supplied empty list.
-	loginAgreementDocuments := loginAgreementDocumentsToService(req.LoginAgreementDocuments)
+	loginAgreementDocuments := normalizeLoginAgreementDocuments(req.LoginAgreementDocuments)
 	if len(loginAgreementDocuments) == 0 {
 		loginAgreementDocuments = previousSettings.LoginAgreementDocuments
 	}
@@ -2003,7 +2000,7 @@ func (h *Handler) UpdateSettings(c *gin.Context) {
 // completed before a later error remain visible to the caller, including a
 // trimmed URL on an entry whose visibility or ID is subsequently rejected.
 // False means the function has written the first HTTP error response.
-func prepareCustomMenuItems(c *gin.Context, input *[]sitedto.CustomMenuItem, previous string) (string, bool) {
+func prepareCustomMenuItems(c *gin.Context, input *[]content.CustomMenuItem, previous string) (string, bool) {
 	// Bound menu count, text, icons, and IDs before producing stored navigation JSON.
 	const (
 		maxCustomMenuItems    = 20
@@ -2107,7 +2104,7 @@ func prepareCustomMenuItems(c *gin.Context, input *[]sitedto.CustomMenuItem, pre
 // JSON, retaining previous JSON for nil input. URL checks trim whitespace while
 // serialization retains the supplied strings, and false reports an HTTP error
 // already written for the first invalid field.
-func prepareCustomEndpoints(c *gin.Context, input *[]sitedto.CustomEndpoint, previous string) (string, bool) {
+func prepareCustomEndpoints(c *gin.Context, input *[]content.CustomEndpoint, previous string) (string, bool) {
 	// Bound endpoint counts and untrimmed text before producing their saved JSON records.
 	const (
 		maxCustomEndpoints        = 10
@@ -2163,7 +2160,7 @@ func prepareCustomEndpoints(c *gin.Context, input *[]sitedto.CustomEndpoint, pre
 // retaining previous JSON for nil input. Slash-prefixed destinations are accepted
 // after trimming for validation, while serialization retains supplied whitespace.
 // False reports an HTTP error already written for the first invalid field.
-func prepareFooterLinks(c *gin.Context, input *[]sitedto.FooterLinkGroup, previous string) (string, bool) {
+func prepareFooterLinks(c *gin.Context, input *[]content.FooterLinkGroup, previous string) (string, bool) {
 	// Bound footer columns, nested links, and display text before preparing their stored JSON.
 	const (
 		maxFooterGroups      = 6

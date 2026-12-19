@@ -50,7 +50,7 @@ func provideRoutingGroupHTTP(core *routing.GroupAdmin, capacity *routing.Capacit
 			}
 			out := make([]keydto.APIKey[groupdto.Group], 0, len(values))
 			for i := range values {
-				out = append(out, *keydto.APIKeyFromKey(&values[i], func(g *routing.Group) *groupdto.Group { return groupdto.GroupFromRouting(apikey.RoutingGroup(g)) }))
+				out = append(out, *keydto.APIKeyFromKey(&values[i], func(g *routing.Group) *groupdto.Group { return groupdto.GroupFromRouting(routing.CloneGroup(g)) }))
 			}
 			return out, total, nil
 		},

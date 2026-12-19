@@ -77,7 +77,7 @@ func TestGetUsageRankingSettingsForcesSortMetricVisible(t *testing.T) {
 // user-error setting key. It requires its persisted text to equal the
 // expected literal used by settings storage.
 func TestSettingKeyAllowUserViewErrorRequests_Constant(t *testing.T) {
-	if SettingKeyAllowUserViewErrorRequests != "allow_user_view_error_requests" {
-		t.Fatalf("unexpected key: %s", SettingKeyAllowUserViewErrorRequests)
+	if settingscore.SettingKeyAllowUserViewErrorRequests != "allow_user_view_error_requests" {
+		t.Fatalf("unexpected key: %s", settingscore.SettingKeyAllowUserViewErrorRequests)
 	}
 }

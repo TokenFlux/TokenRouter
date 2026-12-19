@@ -17,7 +17,6 @@ import (
 	creativehttp "github.com/TokenFlux/TokenRouter/internal/creative/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
-	"github.com/TokenFlux/TokenRouter/internal/identity"
 	identitypostgres "github.com/TokenFlux/TokenRouter/internal/identity/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
@@ -151,7 +150,7 @@ func provideCreativePublic(requests *requestlog.Service, repo creative.CreativeR
 		TransientStore:    transient,
 		Results:           results,
 		Settings:          settings,
-		UserNotFound:      identity.ErrUserNotFound,
+		UserNotFound:      billing.ErrUserNotFound,
 		Observe:           creativeObserve,
 		Options: creative.PublicOptions{
 			Enabled:            cfg.Creative.Enabled,
@@ -262,7 +261,7 @@ func resolveCreativeModelPricingAt(
 	settings := pricing.BillingSettings(ctx, &g.ID)
 	resolved := pricing.ResolveWithBillingSettings(ctx, input, settings)
 
-	buildTokenQuote := func(res *billing.ResolvedPricing) (creative.CreativeModelPricingQuote, bool) {
+	buildTokenQuote := func(res *billingpricing.ResolvedPricing) (creative.CreativeModelPricingQuote, bool) {
 		if res == nil || res.IsUnpriced() {
 			return creative.CreativeModelPricingQuote{}, false
 		}
@@ -287,7 +286,7 @@ func resolveCreativeModelPricingAt(
 			PeakMultiplier:         peak,
 		}
 		if calculator != nil {
-			probeRate := func(tokens billing.UsageTokens, fallback float64) float64 {
+			probeRate := func(tokens billingpricing.UsageTokens, fallback float64) float64 {
 				cost, err := calculator.CalculateCostUnified(billing.CostInput{
 					Ctx:                     ctx,
 					Model:                   trimmedModel,
@@ -305,12 +304,12 @@ func resolveCreativeModelPricingAt(
 				}
 				return cost.TotalCost
 			}
-			rates.InputPerToken = probeRate(billing.UsageTokens{InputTokens: 1}, rates.InputPerToken)
-			rates.OutputPerToken = probeRate(billing.UsageTokens{OutputTokens: 1}, rates.OutputPerToken)
-			rates.CacheReadPerToken = probeRate(billing.UsageTokens{CacheReadTokens: 1}, rates.CacheReadPerToken)
-			rates.ImageInputPerToken = probeRate(billing.UsageTokens{InputTokens: 1, ImageInputTokens: 1}, rates.ImageInputPerToken)
-			rates.ImageOutputPerToken = probeRate(billing.UsageTokens{OutputTokens: 1, ImageOutputTokens: 1}, rates.ImageOutputPerToken)
-			rates.ImageCacheReadPerToken = probeRate(billing.UsageTokens{CacheReadTokens: 1, ImageCacheReadTokens: 1}, rates.ImageCacheReadPerToken)
+			rates.InputPerToken = probeRate(billingpricing.UsageTokens{InputTokens: 1}, rates.InputPerToken)
+			rates.OutputPerToken = probeRate(billingpricing.UsageTokens{OutputTokens: 1}, rates.OutputPerToken)
+			rates.CacheReadPerToken = probeRate(billingpricing.UsageTokens{CacheReadTokens: 1}, rates.CacheReadPerToken)
+			rates.ImageInputPerToken = probeRate(billingpricing.UsageTokens{InputTokens: 1, ImageInputTokens: 1}, rates.ImageInputPerToken)
+			rates.ImageOutputPerToken = probeRate(billingpricing.UsageTokens{OutputTokens: 1, ImageOutputTokens: 1}, rates.ImageOutputPerToken)
+			rates.ImageCacheReadPerToken = probeRate(billingpricing.UsageTokens{CacheReadTokens: 1, ImageCacheReadTokens: 1}, rates.ImageCacheReadPerToken)
 		}
 		return creative.CreativeModelPricingQuote{
 			Mode:         creative.CreativePricingModeToken,
@@ -404,8 +403,8 @@ func resolveCreativeModelPricingAt(
 
 // creativeUsageTokens converts observed creative six-bucket token counts into
 // the shared billing.UsageTokens structure.
-func creativeUsageTokens(tokenUsage creative.CreativeTokenUsage) billing.UsageTokens {
-	return billing.UsageTokens{
+func creativeUsageTokens(tokenUsage creative.CreativeTokenUsage) billingpricing.UsageTokens {
+	return billingpricing.UsageTokens{
 		InputTokens:          tokenUsage.InputTokens,
 		OutputTokens:         tokenUsage.OutputTokens,
 		CacheReadTokens:      tokenUsage.CacheReadTokens,

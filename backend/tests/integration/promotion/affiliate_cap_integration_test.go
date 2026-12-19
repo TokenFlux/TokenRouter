@@ -88,7 +88,7 @@ func TestAffiliateCapConcurrentAccrualUsesLockedLatestTotal(t *testing.T) {
 	_, e = repo.BindInviter(ctx, invitee.ID, inviter.ID)
 	require.NoError(t, e)
 	sr := settings.New(settingspostgres.NewSettingRepository(c))
-	keys := []string{promotion.SettingKeyAffiliateEnabled, promotion.SettingKeyAffiliateRebateRate, promotion.SettingKeyAffiliateRebatePerInviteeCap, promotion.SettingKeyAffiliateRebateFreezeHours, promotion.SettingKeyAffiliateRebateDurationDays}
+	keys := []string{settings.SettingKeyAffiliateEnabled, promotion.SettingKeyAffiliateRebateRate, promotion.SettingKeyAffiliateRebatePerInviteeCap, promotion.SettingKeyAffiliateRebateFreezeHours, promotion.SettingKeyAffiliateRebateDurationDays}
 	original, err := sr.GetMultiple(ctx, keys)
 	require.NoError(t, err)
 	// Remove every temporary override before restoring the original map so
@@ -100,7 +100,7 @@ func TestAffiliateCapConcurrentAccrualUsesLockedLatestTotal(t *testing.T) {
 		}
 		require.NoError(t, sr.SetMultiple(context.Background(), original))
 	})
-	require.NoError(t, sr.SetMultiple(ctx, map[string]string{promotion.SettingKeyAffiliateEnabled: "true", promotion.SettingKeyAffiliateRebateRate: "100", promotion.SettingKeyAffiliateRebatePerInviteeCap: "10", promotion.SettingKeyAffiliateRebateFreezeHours: "0", promotion.SettingKeyAffiliateRebateDurationDays: "0"}))
+	require.NoError(t, sr.SetMultiple(ctx, map[string]string{settings.SettingKeyAffiliateEnabled: "true", promotion.SettingKeyAffiliateRebateRate: "100", promotion.SettingKeyAffiliateRebatePerInviteeCap: "10", promotion.SettingKeyAffiliateRebateFreezeHours: "0", promotion.SettingKeyAffiliateRebateDurationDays: "0"}))
 	barrier := &affiliateLockBarrier{AffiliateRepository: repo, ready: make(chan struct{})}
 	svc := promotion.NewAffiliateService(barrier, promotion.NewRuntimeSettings(sr), nil, nil, promotion.Runtime{})
 	// Buffer each accrual's result and receive both before reading the

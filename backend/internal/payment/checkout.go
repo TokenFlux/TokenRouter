@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/locale"
 )
@@ -231,7 +232,7 @@ func (s *Checkout) GetBalanceRechargeRates(ctx context.Context, userID int64, gl
 // balance purchases require finite positive principal below PaymentAmountCeiling
 // and within configured limits, while subscriptions delegate sale-plan lookup
 // using nonnil configuration.
-func (s *Checkout) ValidateOrderInput(ctx context.Context, req CreateOrderRequest, cfg *PaymentConfig) (*SubscriptionPlan, error) {
+func (s *Checkout) ValidateOrderInput(ctx context.Context, req CreateOrderRequest, cfg *PaymentConfig) (*billing.SubscriptionPlan, error) {
 	if req.OrderType != OrderTypeBalance && req.OrderType != OrderTypeSubscription {
 		return nil, infraerrors.BadRequest("INVALID_CHECKOUT_ORDER_TYPE", "order_type must be balance or subscription")
 	}
@@ -261,7 +262,7 @@ func (s *Checkout) ValidateOrderInput(ctx context.Context, req CreateOrderReques
 // plan. A lookup error is converted to PLAN_NOT_AVAILABLE; the configuration
 // dependency must return a nonnil plan on nil error, and a negative nonzero ID
 // is delegated to lookup.
-func (s *Checkout) ValidateSubOrder(ctx context.Context, req CreateOrderRequest) (*SubscriptionPlan, error) {
+func (s *Checkout) ValidateSubOrder(ctx context.Context, req CreateOrderRequest) (*billing.SubscriptionPlan, error) {
 	if req.PlanID == 0 {
 		return nil, infraerrors.BadRequest("INVALID_INPUT", "subscription order requires a plan")
 	}
@@ -279,7 +280,7 @@ func (s *Checkout) ValidateSubOrder(ctx context.Context, req CreateOrderRequest)
 // transaction to the store. The caller supplies validated buyer,
 // plan/configuration, selected merchant and separate entitlement/principal/fee
 // values before later provider initiation.
-func (s *Checkout) CreateOrderInTx(ctx context.Context, req CreateOrderRequest, user *Buyer, plan *SubscriptionPlan, cfg *PaymentConfig, orderAmount, limitAmount float64, fee FeeBreakdown, sel *InstanceSelection) (*Order, error) {
+func (s *Checkout) CreateOrderInTx(ctx context.Context, req CreateOrderRequest, user *Buyer, plan *billing.SubscriptionPlan, cfg *PaymentConfig, orderAmount, limitAmount float64, fee FeeBreakdown, sel *InstanceSelection) (*Order, error) {
 	return s.store.CreateCheckout(ctx, BuildCheckoutDraft(req, user, plan, cfg, orderAmount, limitAmount, fee, sel))
 }
 
@@ -471,7 +472,7 @@ func (s *Checkout) UsesOfficialWxpayVisibleMethod(ctx context.Context) bool {
 // ordinary creation audit. Persistence failure can follow external progress,
 // and CreateOrder performs separate best-effort failure marking. Output keeps
 // the supplied result type or its default and records shared JSAPI aliases.
-func (s *Checkout) InvokeProvider(ctx context.Context, order *Order, req CreateOrderRequest, cfg *PaymentConfig, limitAmount float64, payAmountStr string, payAmount float64, plan *SubscriptionPlan, sel *InstanceSelection) (*CreateOrderResponse, error) {
+func (s *Checkout) InvokeProvider(ctx context.Context, order *Order, req CreateOrderRequest, cfg *PaymentConfig, limitAmount float64, payAmountStr string, payAmount float64, plan *billing.SubscriptionPlan, sel *InstanceSelection) (*CreateOrderResponse, error) {
 	prov, err := s.runtime.CreateProvider(sel.ProviderKey, sel.InstanceID, sel.Config)
 	if err != nil {
 		s.runtime.Error("[PaymentService] CreateProvider failed", "provider", sel.ProviderKey, "instance", sel.InstanceID, "error", err)
@@ -670,7 +671,7 @@ func SelectedInstanceSupportedTypes(sel *InstanceSelection) string {
 // receive those affixes. This helper consumes plan display text rather than
 // localizing it, and CreateOrder records its returned subject for later
 // initiation to reuse.
-func PaymentSubject(plan *SubscriptionPlan, limitAmount float64, cfg *PaymentConfig, sel *InstanceSelection, language string) string {
+func PaymentSubject(plan *billing.SubscriptionPlan, limitAmount float64, cfg *PaymentConfig, sel *InstanceSelection, language string) string {
 	if plan != nil {
 		productName := plan.ProductName
 		// An absent explicit product name needs a title for the payment gateway.

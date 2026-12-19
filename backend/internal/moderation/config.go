@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
+	"github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
 // config.go manages content moderation configuration normalization, API-key
@@ -793,7 +794,7 @@ func (s *ContentModerationService) loadConfig(ctx context.Context) (*ContentMode
 		// A missing stored policy selects defaults; other read errors remain visible
 		// to dedicated management callers instead of producing a newly
 		// defaulted configuration.
-		if errors.Is(err, ErrSettingNotFound) {
+		if errors.Is(err, settings.ErrSettingNotFound) {
 			return parseContentModerationConfig("")
 		}
 		return nil, fmt.Errorf("get content moderation config: %w", err)
@@ -921,7 +922,7 @@ func (s *ContentModerationService) runtimeRefreshDeferred() bool {
 func (s *ContentModerationService) refreshRuntimeSnapshot(ctx context.Context) (*contentModerationRuntimeSnapshot, error) {
 	rev := s.runtimeVersion.Load()
 	values, err := s.settingRepo.GetMultiple(ctx, []string{
-		SettingKeyRiskControlEnabled,
+		settings.SettingKeyRiskControlEnabled,
 		SettingKeyContentModerationConfig,
 		SettingKeyCyberSessionBlockEnabled,
 		SettingKeyCyberSessionBlockTTLSeconds,
@@ -931,7 +932,7 @@ func (s *ContentModerationService) refreshRuntimeSnapshot(ctx context.Context) (
 	}
 	rawConfig := values[SettingKeyContentModerationConfig]
 	configDigest := sha256.Sum256([]byte(rawConfig))
-	riskEnabled := strings.TrimSpace(values[SettingKeyRiskControlEnabled]) == "true"
+	riskEnabled := strings.TrimSpace(values[settings.SettingKeyRiskControlEnabled]) == "true"
 	cyberEnabled := strings.TrimSpace(values[SettingKeyCyberSessionBlockEnabled]) == "true"
 	cyberTTL := parseCyberSessionBlockTTL(values[SettingKeyCyberSessionBlockTTLSeconds])
 	var snapshot *contentModerationRuntimeSnapshot
@@ -1073,7 +1074,7 @@ func (s *contentModerationRuntimeSnapshot) matchBlockedKeyword(text string) (str
 // administrator status callers use it separately from the request snapshot
 // cache.
 func (s *ContentModerationService) isRiskControlEnabled(ctx context.Context) bool {
-	raw, err := s.settingRepo.GetValue(ctx, SettingKeyRiskControlEnabled)
+	raw, err := s.settingRepo.GetValue(ctx, settings.SettingKeyRiskControlEnabled)
 	// A failed direct master-switch read disables this Cyber/status check, while
 	// ordinary request checks can still be using their separately published
 	// stale snapshot.

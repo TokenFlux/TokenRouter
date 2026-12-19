@@ -207,7 +207,7 @@ func TestCodexCatalogComposite(t *testing.T) {
 	require.JSONEq(t, `["on/m","on/review"]`, body.Get("models.#.slug").Raw)
 	require.JSONEq(t, `["on/m","on/review"]`, body.Get("models.#.display_name").Raw)
 	require.Equal(t, 2, p.resolveCalls)
-	key.BillingMode = apikey.APIKeyBillingModeSubscription
+	key.BillingMode = billing.APIKeyBillingModeSubscription
 	for _, plan := range []*billing.UserSubscription{nil, {Plan: &billing.SubscriptionPlan{GroupIDs: []int64{first.ID}}}} {
 		c, w := modelsContext()
 		c.Request.URL.RawQuery = "client_version=0.177.4"

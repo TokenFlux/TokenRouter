@@ -12,12 +12,12 @@ import (
 // mutableUnversionedPriceSource implements ConfigPrices and GetEffectiveBillingSettings
 // without implementing groupPricingSnapshotSource so tests verify per-call delegation.
 type mutableUnversionedPriceSource struct {
-	card     *ModelPricingEntry      // current configured price card
-	settings pricing.BillingSettings // current group billing settings
+	card     *pricing.ModelPricingEntry // current configured price card
+	settings pricing.BillingSettings    // current group billing settings
 }
 
 // GetEffectiveConfigModelPricing returns the currently configured card pointer.
-func (s *mutableUnversionedPriceSource) GetEffectiveConfigModelPricing(context.Context, int64, string) *ModelPricingEntry {
+func (s *mutableUnversionedPriceSource) GetEffectiveConfigModelPricing(context.Context, int64, string) *pricing.ModelPricingEntry {
 	return s.card
 }
 
@@ -75,7 +75,7 @@ func TestPricingManagementFreeImageOverridesCatalog(t *testing.T) {
 		"gemini-3-pro-image": {CatalogRules: pricing.CatalogRules{ImagePrices: pricing.MediaPrices{"1K": 0.134, "2K": 0.134, "4K": 0.24}}, TokenPricingAbsent: true},
 	}}
 	calculator := NewCalculator(catalog, CalculatorOptions{})
-	resolver := NewPriceResolver(mediaPriceCards{card: &ModelPricingEntry{BillingMode: pricing.BillingModeImage, PerRequestPrice: &zero}}, calculator, nil, nil)
+	resolver := NewPriceResolver(mediaPriceCards{card: &pricing.ModelPricingEntry{BillingMode: pricing.BillingModeImage, PerRequestPrice: &zero}}, calculator, nil, nil)
 	input := PricingInput{Model: "gemini-3-pro-image", GroupID: &groupID}
 	shown := resolver.PublicQuote(context.Background(), PublicQuoteInput{PricingInput: input, RateMultiplier: 2})
 	require.Equal(t, "priced", shown.PriceStatus)
@@ -127,7 +127,7 @@ func TestConfiguredVideoQuoteKeepsMissingDimensionsUnavailable(t *testing.T) {
 	calculator := NewCalculator(defaultCatalogStub{entries: map[string]*pricing.CatalogModelPricing{
 		"custom-video": {CatalogRules: pricing.CatalogRules{VideoPrices: pricing.MediaPrices{"480p": 0.1, "768p": 0.2}}, TokenPricingAbsent: true},
 	}}, CalculatorOptions{})
-	resolver := NewPriceResolver(mediaPriceCards{card: &ModelPricingEntry{
+	resolver := NewPriceResolver(mediaPriceCards{card: &pricing.ModelPricingEntry{
 		BillingMode: pricing.BillingModeVideo,
 		Intervals: []pricing.PricingInterval{
 			{TierLabel: "2K", PerRequestPrice: &zero},
@@ -225,7 +225,7 @@ func TestPublicQuoteRestrictsDisallowedServiceTiers(t *testing.T) {
 	boundary := 100000
 	cardFast := 3.0
 	cardUltrafast := 5.0
-	card := &ModelPricingEntry{
+	card := &pricing.ModelPricingEntry{
 		BillingMode:         pricing.BillingModeToken,
 		InputPrice:          &stdIn,
 		OutputPrice:         &stdOut,
@@ -283,7 +283,7 @@ func TestGroupPublicQuoterRefreshesUnversionedSettingsPerCall(t *testing.T) {
 	v2In := 5e-6
 	v2Out := 15e-6
 	source.settings = pricing.BillingSettings{LongContextPricingEnabled: false}
-	source.card = &ModelPricingEntry{
+	source.card = &pricing.ModelPricingEntry{
 		BillingMode: pricing.BillingModeToken,
 		InputPrice:  &v2In,
 		OutputPrice: &v2Out,
@@ -315,7 +315,7 @@ func TestQualityPriceUnits(t *testing.T) {
 	require.NoError(t, err)
 	require.InDelta(t, 1.28, cost.ActualCost, 1e-12)
 	input.GroupID = new(int64(42))
-	input.Resolver = NewPriceResolver(mediaPriceCards{card: &ModelPricingEntry{BillingMode: pricing.BillingModeImage, PerRequestPrice: new(0.0)}}, calculator, nil, nil)
+	input.Resolver = NewPriceResolver(mediaPriceCards{card: &pricing.ModelPricingEntry{BillingMode: pricing.BillingModeImage, PerRequestPrice: new(0.0)}}, calculator, nil, nil)
 	cost, err = calculator.CalculateCostUnified(input)
 	require.NoError(t, err)
 	require.Zero(t, cost.TotalCost)

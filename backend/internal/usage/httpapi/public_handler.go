@@ -348,8 +348,8 @@ func (h *PublicUsageHandler) usageQuotaLimited(c *gin.Context, ctx context.Conte
 					"remaining":    max(0, apiKey.RateLimit5h-used),
 					"window_start": rateLimitData.Window5hStart,
 				}
-				if rateLimitData.Window5hStart != nil && !billingcore.IsWindowExpired(rateLimitData.Window5hStart, keycore.RateLimitWindow5h) {
-					entry["reset_at"] = rateLimitData.Window5hStart.Add(keycore.RateLimitWindow5h)
+				if rateLimitData.Window5hStart != nil && !billingcore.IsWindowExpired(rateLimitData.Window5hStart, billingcore.RateLimitWindow5h) {
+					entry["reset_at"] = rateLimitData.Window5hStart.Add(billingcore.RateLimitWindow5h)
 				}
 				rateLimits = append(rateLimits, entry)
 			}
@@ -363,8 +363,8 @@ func (h *PublicUsageHandler) usageQuotaLimited(c *gin.Context, ctx context.Conte
 					"remaining":    max(0, apiKey.RateLimit1d-used),
 					"window_start": rateLimitData.Window1dStart,
 				}
-				if rateLimitData.Window1dStart != nil && !billingcore.IsWindowExpired(rateLimitData.Window1dStart, keycore.RateLimitWindow1d) {
-					entry["reset_at"] = rateLimitData.Window1dStart.Add(keycore.RateLimitWindow1d)
+				if rateLimitData.Window1dStart != nil && !billingcore.IsWindowExpired(rateLimitData.Window1dStart, billingcore.RateLimitWindow1d) {
+					entry["reset_at"] = rateLimitData.Window1dStart.Add(billingcore.RateLimitWindow1d)
 				}
 				rateLimits = append(rateLimits, entry)
 			}
@@ -378,8 +378,8 @@ func (h *PublicUsageHandler) usageQuotaLimited(c *gin.Context, ctx context.Conte
 					"remaining":    max(0, apiKey.RateLimit7d-used),
 					"window_start": rateLimitData.Window7dStart,
 				}
-				if rateLimitData.Window7dStart != nil && !billingcore.IsWindowExpired(rateLimitData.Window7dStart, keycore.RateLimitWindow7d) {
-					entry["reset_at"] = rateLimitData.Window7dStart.Add(keycore.RateLimitWindow7d)
+				if rateLimitData.Window7dStart != nil && !billingcore.IsWindowExpired(rateLimitData.Window7dStart, billingcore.RateLimitWindow7d) {
+					entry["reset_at"] = rateLimitData.Window7dStart.Add(billingcore.RateLimitWindow7d)
 				}
 				rateLimits = append(rateLimits, entry)
 			}

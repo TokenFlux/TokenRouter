@@ -170,7 +170,7 @@ func (h *WeChatPaymentHandler) WeChatPaymentOAuthStart(c *gin.Context) {
 	}
 
 	scope := NormalizeWeChatPaymentScope(c.Query("scope"))
-	secureCookie := identityhttp.IsRequestHTTPS(c)
+	secureCookie := response.IsRequestHTTPS(c)
 	// Publish all four browser values before building the external authorization
 	// redirect. Their shared path and lifetime let callback read the same state
 	// and purchase context after WeChat returns.
@@ -218,7 +218,7 @@ func (h *WeChatPaymentHandler) WeChatPaymentOAuthCallback(c *gin.Context) {
 		return
 	}
 
-	secureCookie := identityhttp.IsRequestHTTPS(c)
+	secureCookie := response.IsRequestHTTPS(c)
 	// Code/state are present, so every subsequent exit expires the four payment
 	// cookies. Earlier provider-error and missing-parameter redirects precede
 	// this cleanup and leave them untouched.
@@ -306,7 +306,7 @@ func (h *WeChatPaymentHandler) WeChatPaymentOAuthCallback(c *gin.Context) {
 // this cleanup separately from callback's deferred deletion of the same cookie
 // names.
 func ClearWeChatPaymentCookies(c *gin.Context) {
-	secureCookie := identityhttp.IsRequestHTTPS(c)
+	secureCookie := response.IsRequestHTTPS(c)
 	WechatPaymentClearCookie(c, WechatPaymentOAuthStateName, secureCookie)
 	WechatPaymentClearCookie(c, WechatPaymentOAuthRedirect, secureCookie)
 	WechatPaymentClearCookie(c, WechatPaymentOAuthContextName, secureCookie)

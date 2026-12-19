@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
+	settingscore "github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
 // grant_settings.go resolves and encodes provider-specific signup and
@@ -64,9 +65,6 @@ const (
 	SettingKeyAuthSourceDefaultWeChatGrantOnFirstBind   = "auth_source_default_wechat_grant_on_first_bind"
 	SettingKeyAuthSourceDefaultWeChatGrantOnSignup      = "auth_source_default_wechat_grant_on_signup"
 	SettingKeyAuthSourceDefaultWeChatSubscriptions      = "auth_source_default_wechat_subscriptions"
-	SettingKeyDefaultBalance                            = "default_balance"
-	SettingKeyDefaultSubscriptions                      = "default_subscriptions"
-	SettingKeyForceEmailOnThirdPartySignup              = "force_email_on_third_party_signup"
 )
 
 // Provider key sets associate each authentication source with its balance,
@@ -153,7 +151,7 @@ type GrantSettingsOptions struct {
 	// ValidatePlans checks each provider list before encoding. NewGrantSettings
 	// replaces nil with validation of repeated positive plan IDs without a plan
 	// lookup.
-	ValidatePlans func(context.Context, []DefaultSubscriptionSetting) error
+	ValidatePlans func(context.Context, []billing.DefaultSubscriptionSetting) error
 }
 
 // GrantSettings reads signup and first-binding defaults; billing applies balance changes.
@@ -181,8 +179,8 @@ type authSourceDefaultKeySet struct {
 // existence.
 func NewGrantSettings(repo GrantSettingsStore, options GrantSettingsOptions) *GrantSettings {
 	if options.ValidatePlans == nil {
-		options.ValidatePlans = func(ctx context.Context, items []DefaultSubscriptionSetting) error {
-			return ValidateDefaultSubscriptionPlans(ctx, items, nil)
+		options.ValidatePlans = func(ctx context.Context, items []billing.DefaultSubscriptionSetting) error {
+			return billing.ValidateDefaultSubscriptionPlans(ctx, items, nil)
 		}
 	}
 	return &GrantSettings{settingRepo: repo, options: options}
@@ -216,7 +214,7 @@ func (s *GrantSettings) GetDefaultBalance(ctx context.Context) float64 {
 	// A failed global-balance read supplies no configured amount, so retain the
 	// startup fallback while later provider resolution still makes its own
 	// enablement decision.
-	value, err := s.settingRepo.GetValue(ctx, SettingKeyDefaultBalance)
+	value, err := s.settingRepo.GetValue(ctx, billing.SettingKeyDefaultBalance)
 	if err != nil {
 		return s.options.DefaultBalance
 	}
@@ -233,14 +231,14 @@ func (s *GrantSettings) GetDefaultBalance(ctx context.Context) float64 {
 // their parsing to billing. Read failure returns nil; invalid JSON also
 // yields nil, while valid selections retain order and positive duplicates
 // until separate validation.
-func (s *GrantSettings) GetDefaultSubscriptions(ctx context.Context) []DefaultSubscriptionSetting {
-	value, err := s.settingRepo.GetValue(ctx, SettingKeyDefaultSubscriptions)
+func (s *GrantSettings) GetDefaultSubscriptions(ctx context.Context) []billing.DefaultSubscriptionSetting {
+	value, err := s.settingRepo.GetValue(ctx, billing.SettingKeyDefaultSubscriptions)
 	// Read failure supplies no global plan selections, so signup continues with
 	// nil grants rather than propagating this optional-setting storage failure.
 	if err != nil {
 		return nil
 	}
-	return ParseDefaultSubscriptions(value)
+	return billing.ParseDefaultSubscriptions(value)
 }
 
 // GetAuthSourceDefaultSettings loads the flat keys for every recognized
@@ -299,14 +297,6 @@ func (s *GrantSettings) ResolveAuthSourceGrantSettings(ctx context.Context, sign
 	return mergeProviderDefaultGrantSettings(result, providerDefaults), true, nil
 }
 
-// ParseDefaultSubscriptions delegates stored plan-selection JSON to billing.
-// Empty or malformed input returns nil; positive IDs retain order and
-// duplicates, while nonpositive IDs are removed before signup consumers
-// receive the list.
-func ParseDefaultSubscriptions(raw string) []DefaultSubscriptionSetting {
-	return billing.ParseDefaultSubscriptions(raw)
-}
-
 // parseProviderDefaultGrantSettings decodes one provider's flat grant keys.
 // Missing or malformed numbers retain zero balance and five concurrency;
 // successful numeric parsing itself performs no sign or finite-value
@@ -321,7 +311,7 @@ func parseProviderDefaultGrantSettings(settings map[string]string, keys authSour
 	result := ProviderDefaultGrantSettings{
 		Balance:          defaultAuthSourceBalance,
 		Concurrency:      defaultAuthSourceConcurrency,
-		Subscriptions:    []DefaultSubscriptionSetting{},
+		Subscriptions:    []billing.DefaultSubscriptionSetting{},
 		GrantOnSignup:    false,
 		GrantOnFirstBind: false,
 	}
@@ -340,7 +330,7 @@ func parseProviderDefaultGrantSettings(settings map[string]string, keys authSour
 	// Nil parsing results retain the initialized empty list, preserving the
 	// provider view's array representation until merging decides whether global
 	// plan selections survive.
-	if items := ParseDefaultSubscriptions(settings[keys.subscriptions]); items != nil {
+	if items := billing.ParseDefaultSubscriptions(settings[keys.subscriptions]); items != nil {
 		result.Subscriptions = items
 	}
 	if raw, ok := settings[keys.grantOnSignup]; ok {
@@ -366,7 +356,7 @@ func writeProviderDefaultGrantUpdates(updates map[string]string, keys authSource
 	// Normalize an absent plan list to an empty JSON array so stored provider
 	// settings retain the list representation used by administrator readers.
 	if subscriptions == nil {
-		subscriptions = []DefaultSubscriptionSetting{}
+		subscriptions = []billing.DefaultSubscriptionSetting{}
 	}
 	raw, err := json.Marshal(subscriptions)
 	// An encoding failure supplies no usable list text, so save the empty-array
@@ -394,7 +384,7 @@ func mergeProviderDefaultGrantSettings(globalDefaults ProviderDefaultGrantSettin
 	result := ProviderDefaultGrantSettings{
 		Balance:          globalDefaults.Balance,
 		Concurrency:      globalDefaults.Concurrency,
-		Subscriptions:    append([]DefaultSubscriptionSetting(nil), globalDefaults.Subscriptions...),
+		Subscriptions:    append([]billing.DefaultSubscriptionSetting(nil), globalDefaults.Subscriptions...),
 		GrantOnSignup:    providerDefaults.GrantOnSignup,
 		GrantOnFirstBind: providerDefaults.GrantOnFirstBind,
 	}
@@ -411,18 +401,10 @@ func mergeProviderDefaultGrantSettings(globalDefaults ProviderDefaultGrantSettin
 	// or empty selections therefore retain the independently loaded global
 	// signup entitlements.
 	if len(providerDefaults.Subscriptions) > 0 {
-		result.Subscriptions = append([]DefaultSubscriptionSetting(nil), providerDefaults.Subscriptions...)
+		result.Subscriptions = append([]billing.DefaultSubscriptionSetting(nil), providerDefaults.Subscriptions...)
 	}
 
 	return result
-}
-
-// ValidateDefaultSubscriptionPlans delegates signup plan validation to
-// billing. Nonpositive IDs are ignored, repeated positive IDs are rejected,
-// and a supplied lookup additionally checks existence while preserving other
-// repository failures as errors.
-func ValidateDefaultSubscriptionPlans(ctx context.Context, items []DefaultSubscriptionSetting, lookup func(context.Context, int64) (*billing.SubscriptionPlan, error)) error {
-	return billing.ValidateDefaultSubscriptionPlans(ctx, items, lookup)
 }
 
 // PrepareAuthSourceDefaults validates the supplied provider lists before
@@ -434,7 +416,7 @@ func (s *GrantSettings) PrepareAuthSourceDefaults(ctx context.Context, settings 
 		return nil, nil
 	}
 
-	for _, subscriptions := range [][]DefaultSubscriptionSetting{
+	for _, subscriptions := range [][]billing.DefaultSubscriptionSetting{
 		settings.Email.Subscriptions,
 		settings.LinuxDo.Subscriptions,
 		settings.OIDC.Subscriptions,
@@ -492,7 +474,7 @@ func AuthSourceSettingKeys() []string {
 		SettingKeyAuthSourceDefaultDingTalkSubscriptions,
 		SettingKeyAuthSourceDefaultDingTalkGrantOnSignup,
 		SettingKeyAuthSourceDefaultDingTalkGrantOnFirstBind,
-		SettingKeyForceEmailOnThirdPartySignup,
+		settingscore.SettingKeyForceEmailOnThirdPartySignup,
 	}
 }
 
@@ -509,7 +491,7 @@ func parseAuthSourceSettings(settings map[string]string) *AuthSourceDefaultSetti
 		GitHub:                       parseProviderDefaultGrantSettings(settings, gitHubAuthSourceDefaultKeys),
 		Google:                       parseProviderDefaultGrantSettings(settings, googleAuthSourceDefaultKeys),
 		DingTalk:                     parseProviderDefaultGrantSettings(settings, dingTalkAuthSourceDefaultKeys),
-		ForceEmailOnThirdPartySignup: settings[SettingKeyForceEmailOnThirdPartySignup] == "true",
+		ForceEmailOnThirdPartySignup: settings[settingscore.SettingKeyForceEmailOnThirdPartySignup] == "true",
 	}
 }
 
@@ -526,6 +508,6 @@ func encodeAuthSourceSettings(settings *AuthSourceDefaultSettings) map[string]st
 	writeProviderDefaultGrantUpdates(updates, gitHubAuthSourceDefaultKeys, settings.GitHub)
 	writeProviderDefaultGrantUpdates(updates, googleAuthSourceDefaultKeys, settings.Google)
 	writeProviderDefaultGrantUpdates(updates, dingTalkAuthSourceDefaultKeys, settings.DingTalk)
-	updates[SettingKeyForceEmailOnThirdPartySignup] = strconv.FormatBool(settings.ForceEmailOnThirdPartySignup)
+	updates[settingscore.SettingKeyForceEmailOnThirdPartySignup] = strconv.FormatBool(settings.ForceEmailOnThirdPartySignup)
 	return updates
 }

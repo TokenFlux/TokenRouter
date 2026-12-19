@@ -9,7 +9,6 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
-	"github.com/TokenFlux/TokenRouter/internal/identity/contact"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/team"
@@ -22,32 +21,10 @@ import (
 // the specific current data required by Key use cases, and the caller binds
 // optional dependencies before concurrent service use.
 
-// Identity and team lifecycle labels reuse the owning modules' values so
-// authentication compares the same active and owner states as those services.
 const (
-	StatusActive = "active"
-
-	TeamStatusActive = team.TeamStatusActive
-	TeamRoleOwner    = team.TeamRoleOwner
-
 	// headerIdentityHashKDFInfo separates per-provider header digest derivation
 	// from JWT signing and other cryptographic subkeys derived from the same secret.
 	headerIdentityHashKDFInfo = "TokenRouter provider header identity hash v1"
-)
-
-// Identity, team and billing errors retain their owning modules' identities
-// so HTTP adapters and Key callers can classify delegated rejection causes.
-var (
-	ErrUserNotFound = identity.ErrUserNotFound
-
-	ErrInsufficientPerms         = identity.ErrInsufficientPerms
-	ErrTeamFeatureDisabled       = team.ErrTeamFeatureDisabled
-	ErrTeamMembershipRequired    = team.ErrTeamMembershipRequired
-	ErrTeamNotFound              = team.ErrTeamNotFound
-	ErrTeamSuspended             = team.ErrTeamSuspended
-	ErrTeamMemberDailyExceeded   = billing.ErrTeamMemberDailyExceeded
-	ErrTeamMemberWeeklyExceeded  = billing.ErrTeamMemberWeeklyExceeded
-	ErrTeamMemberMonthlyExceeded = billing.ErrTeamMemberMonthlyExceeded
 )
 
 // APIKeyAuthCacheConfig supplies startup cache sizes, lifetimes and lookup
@@ -110,46 +87,26 @@ type Options struct {
 	HeaderIdentityHashKey []byte
 }
 
-type (
-	// User is the identity user view read for permissions and payer state.
-	User = identity.User
-	// NotifyEmailEntry is the contact recipient record carried in payer notice
-	// snapshots.
-	NotifyEmailEntry = contact.Entry
-	// Team is the team identity and lifecycle view required by authentication.
-	Team = team.Team
-	// TeamMembership is the current member relationship and allowance data read by
-	// authentication.
-	TeamMembership = team.TeamMembership
-	// UserSubscription is the billing subscription view used to validate specified
-	// funding.
-	UserSubscription = billing.UserSubscription
-	// UserSubscriptionRepository reads specified and active payer subscriptions
-	// for Key configuration.
-	UserSubscriptionRepository interface {
-		// GetByID loads one current subscription for ownership and effectiveness
-		// checks. A missing or failed read is treated as an invalid specified
-		// funding choice by Key configuration validation.
-		GetByID(context.Context, int64) (*UserSubscription, error)
-		// ListActiveByUserID returns subscription candidates for the current payer.
-		// Key option listing filters them again for current effectiveness and a
-		// present plan before presenting available funding choices.
-		ListActiveByUserID(context.Context, int64) ([]UserSubscription, error)
-	}
-)
+// UserSubscriptionRepository reads specified and active payer subscriptions
+// for Key configuration.
+type UserSubscriptionRepository interface {
+	// GetByID loads one current subscription for ownership and effectiveness
+	// checks. A missing or failed read is treated as an invalid specified
+	// funding choice by Key configuration validation.
+	GetByID(context.Context, int64) (*billing.UserSubscription, error)
+	// ListActiveByUserID returns subscription candidates for the current payer.
+	// Key option listing filters them again for current effectiveness and a
+	// present plan before presenting available funding choices.
+	ListActiveByUserID(context.Context, int64) ([]billing.UserSubscription, error)
+}
 
-type (
-	// UserGroupRateRepository is the billing reader for payer-group multipliers
-	// and RPM overrides.
-	UserGroupRateRepository = billing.UserGroupRateRepository
-	// UserRepository reads current identity user views required by Key operations.
-	UserRepository interface {
-		// GetByID loads the user view for a creator or payer identifier.
-		// Callers check the error before using it; Key authentication depends on
-		// the returned status and team owner permission data.
-		GetByID(context.Context, int64) (*User, error)
-	}
-)
+// UserRepository reads current identity user views required by Key operations.
+type UserRepository interface {
+	// GetByID loads the user view for a creator or payer identifier.
+	// Callers check the error before using it; Key authentication depends on
+	// the returned status and team owner permission data.
+	GetByID(context.Context, int64) (*identity.User, error)
+}
 
 // GroupRepository loads group views for binding validation and runtime
 // selection.

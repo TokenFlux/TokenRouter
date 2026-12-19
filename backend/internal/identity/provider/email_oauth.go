@@ -28,15 +28,6 @@ import (
 // provider subject separate from its email and suggested display fields so the
 // identity flow can enforce account ownership independently.
 
-type (
-	// EmailOAuthOptions aliases the identity configuration consumed during code exchange.
-	EmailOAuthOptions = identity.EmailOAuthOptions
-	// EmailOAuthTokenResponse aliases the identity bearer credential and granted-scope response.
-	EmailOAuthTokenResponse = identity.EmailOAuthTokenResponse
-	// EmailOAuthProfile aliases the verified identity profile returned to account flows.
-	EmailOAuthProfile = identity.EmailOAuthProfile
-)
-
 // EmailOAuthClientAdapter implements code exchange and profile retrieval over HTTP.
 type EmailOAuthClientAdapter struct{}
 
@@ -69,7 +60,7 @@ type googleUserInfoPayload struct {
 // client credentials and backend callback. It requires a successful status, decoded
 // JSON, and nonempty access_token before returning the bearer credential to the
 // profile-fetching caller.
-func ExchangeEmailOAuthCode(ctx context.Context, cfg EmailOAuthOptions, code string) (*EmailOAuthTokenResponse, error) {
+func ExchangeEmailOAuthCode(ctx context.Context, cfg identity.EmailOAuthOptions, code string) (*identity.EmailOAuthTokenResponse, error) {
 	form := url.Values{
 		"grant_type":    {"authorization_code"},
 		"client_id":     {cfg.ClientID},
@@ -86,7 +77,7 @@ func ExchangeEmailOAuthCode(ctx context.Context, cfg EmailOAuthOptions, code str
 	if statusCode < http.StatusOK || statusCode >= http.StatusMultipleChoices {
 		return nil, fmt.Errorf("token endpoint status %d: %s", statusCode, logredact.TruncateUTF8Value(string(bodyBytes), 1024))
 	}
-	var tokenResp EmailOAuthTokenResponse
+	var tokenResp identity.EmailOAuthTokenResponse
 	if err := json.Unmarshal(bodyBytes, &tokenResp); err != nil {
 		return nil, err
 	}
@@ -100,7 +91,7 @@ func ExchangeEmailOAuthCode(ctx context.Context, cfg EmailOAuthOptions, code str
 // body for GitHub or Google. The provider name is normalized after the request;
 // unsupported providers fail at interpretation, and HTTP failures stop before
 // profile parsing.
-func FetchEmailOAuthProfile(ctx context.Context, provider string, cfg EmailOAuthOptions, token *EmailOAuthTokenResponse) (*EmailOAuthProfile, error) {
+func FetchEmailOAuthProfile(ctx context.Context, provider string, cfg identity.EmailOAuthOptions, token *identity.EmailOAuthTokenResponse) (*identity.EmailOAuthProfile, error) {
 	statusCode, bodyBytes, err := doIdentityOAuthRequest(ctx, http.MethodGet, cfg.UserInfoURL, "Bearer "+token.AccessToken, nil, nil)
 	if err != nil {
 		return nil, err
@@ -130,7 +121,7 @@ func FetchEmailOAuthProfile(ctx context.Context, provider string, cfg EmailOAuth
 // address, so account lookup can use the stable provider identity. Missing login
 // and name values leave a subject-derived username suggestion; display fields
 // remain separate from the subject and verified email.
-func ParseGitHubOAuthProfile(ctx context.Context, cfg EmailOAuthOptions, token *EmailOAuthTokenResponse, body string) (*EmailOAuthProfile, error) {
+func ParseGitHubOAuthProfile(ctx context.Context, cfg identity.EmailOAuthOptions, token *identity.EmailOAuthTokenResponse, body string) (*identity.EmailOAuthProfile, error) {
 	var payload githubUserPayload
 	if err := decodeSingleJSON(body, &payload); err != nil {
 		return nil, fmt.Errorf("parse github user profile: %w", err)
@@ -154,7 +145,7 @@ func ParseGitHubOAuthProfile(ctx context.Context, cfg EmailOAuthOptions, token *
 	name := strings.TrimSpace(payload.Name)
 	// Missing display fields can still produce a suggested username from the
 	// stable GitHub subject, while the selected verified email remains the signup input.
-	return &EmailOAuthProfile{
+	return &identity.EmailOAuthProfile{
 		Subject:       subject,
 		Email:         email,
 		EmailVerified: true,
@@ -212,7 +203,7 @@ func FetchGitHubPrimaryVerifiedEmail(ctx context.Context, emailsURL string, acce
 // ParseGoogleOAuthProfile extracts a nonempty subject and a verified nonempty
 // email from the userinfo body. Suggested username uses given_name, then name,
 // then email; display name and avatar can remain empty in the returned profile.
-func ParseGoogleOAuthProfile(body string) (*EmailOAuthProfile, error) {
+func ParseGoogleOAuthProfile(body string) (*identity.EmailOAuthProfile, error) {
 	var payload googleUserInfoPayload
 	if err := decodeSingleJSON(body, &payload); err != nil {
 		return nil, fmt.Errorf("parse google user profile: %w", err)
@@ -229,7 +220,7 @@ func ParseGoogleOAuthProfile(body string) (*EmailOAuthProfile, error) {
 	name := strings.TrimSpace(payload.Name)
 	// Use the required verified email as the username suggestion when profile
 	// names are empty, allowing an accepted identity to retain a display candidate.
-	return &EmailOAuthProfile{
+	return &identity.EmailOAuthProfile{
 		Subject:       subject,
 		Email:         email,
 		EmailVerified: true,
@@ -263,13 +254,13 @@ func decodeSingleJSON(body string, dst any) error {
 // ExchangeCode delegates authorization-code exchange using the supplied identity
 // options and context. The returned token is ready for profile retrieval when the
 // HTTP exchange, JSON decoding, and access-token presence check succeed.
-func (EmailOAuthClientAdapter) ExchangeCode(ctx context.Context, c EmailOAuthOptions, code string) (*EmailOAuthTokenResponse, error) {
+func (EmailOAuthClientAdapter) ExchangeCode(ctx context.Context, c identity.EmailOAuthOptions, code string) (*identity.EmailOAuthTokenResponse, error) {
 	return ExchangeEmailOAuthCode(ctx, c, code)
 }
 
 // FetchProfile delegates the provider-specific verified-profile lookup with the
 // supplied nonnil token. GitHub reads its email-list endpoint after userinfo; Google
 // checks the verification claim in the userinfo response itself.
-func (EmailOAuthClientAdapter) FetchProfile(ctx context.Context, provider string, c EmailOAuthOptions, t *EmailOAuthTokenResponse) (*EmailOAuthProfile, error) {
+func (EmailOAuthClientAdapter) FetchProfile(ctx context.Context, provider string, c identity.EmailOAuthOptions, t *identity.EmailOAuthTokenResponse) (*identity.EmailOAuthProfile, error) {
 	return FetchEmailOAuthProfile(ctx, provider, c, t)
 }

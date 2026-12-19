@@ -8,7 +8,9 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
+	"github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
 // auth_service.go orchestrates registration, password login, CAPTCHA checks,
@@ -82,7 +84,7 @@ type DefaultSubscriptionAssigner interface {
 	// and returns the resulting entitlement plus its queued/pending flag. Signup
 	// callers ignore successful return details and diagnose errors according to
 	// their optional-step handling.
-	AssignOrExtendSubscription(ctx context.Context, input *AssignSubscriptionInput) (*UserSubscription, bool, error)
+	AssignOrExtendSubscription(ctx context.Context, input *billing.AssignSubscriptionInput) (*billing.UserSubscription, bool, error)
 }
 
 // AuthSignupGrantPlan contains the amounts and plan selections observed for
@@ -93,7 +95,7 @@ type AuthSignupGrantPlan struct {
 	// Subscriptions retains the selected plan slice from settings resolution.
 	// Callers keep it stable through account creation and subsequent assignment
 	// of those choices.
-	Subscriptions []DefaultSubscriptionSetting
+	Subscriptions []billing.DefaultSubscriptionSetting
 }
 
 // SendVerifyCodeResult supplies the frontend delay shown after accepting a
@@ -108,7 +110,7 @@ type AuthRegistrationArtifacts struct {
 	// InvitationRedeemCode holds the preflight record when policy requires an
 	// invitation. Creation performs conditional use later; callers keep this
 	// observation stable through that write.
-	InvitationRedeemCode *RedeemCode
+	InvitationRedeemCode *billing.RedeemCode
 	// EnforceEmailDomainQuota requests creation-time domain policy and capacity
 	// rechecking. Local registration and pending email creation enable it, while
 	// verified-email automatic login uses strict suffix policy.
@@ -272,7 +274,7 @@ func (s *AuthService) SendVerifyCodeAsync(ctx context.Context, email string, loc
 		return nil, errors.New("email queue service not configured")
 	}
 
-	siteName := "TokenRouter"
+	siteName := settings.DefaultSiteName
 	if s.Settings != nil {
 		siteName = s.Settings.GetSiteName(ctx)
 	}
@@ -456,7 +458,7 @@ func (s *AuthService) IsEmailVerifyEnabled(ctx context.Context) bool {
 func (s *AuthService) Login(ctx context.Context, email, password string) (string, *User, error) {
 	user, err := s.Users.GetByEmail(ctx, email)
 	if err != nil {
-		if errors.Is(err, ErrUserNotFound) {
+		if errors.Is(err, billing.ErrUserNotFound) {
 			return "", nil, ErrInvalidCredentials
 		}
 		// A failed account read supplies no credentials to check; diagnose that
@@ -552,7 +554,7 @@ func (s *AuthService) AuthLoginOrRegisterOAuthWithTokenPair(ctx context.Context,
 	user, err := s.Users.GetByEmail(ctx, email)
 	created := false
 	if err != nil {
-		if errors.Is(err, ErrUserNotFound) {
+		if errors.Is(err, billing.ErrUserNotFound) {
 			if s.Settings == nil || (!s.Settings.IsRegistrationEnabled(ctx) && !s.AuthCanBypassRegistrationDisabledForOAuth(ctx, signupSource)) {
 				return nil, nil, ErrRegDisabled
 			}
@@ -602,7 +604,7 @@ func (s *AuthService) AuthLoginOrRegisterOAuthWithTokenPair(ctx context.Context,
 				if errors.Is(err, ErrEmailExists) {
 					user, err = s.Users.GetByEmail(ctx, email)
 					if err != nil {
-						if errors.Is(err, ErrUserNotFound) {
+						if errors.Is(err, billing.ErrUserNotFound) {
 							return nil, nil, ErrEmailExists
 						}
 						s.Observer.Printf("service.auth", "[Auth] Database error getting user after conflict: %v", err)
@@ -704,7 +706,7 @@ func (s *AuthService) AuthApplyOAuthSignupPromoCode(ctx context.Context, user *U
 // plans can remain applied when a later request fails, and the enclosing
 // transaction still owns eventual commit or rollback; this helper returns no
 // aggregate grant result.
-func (s *AuthService) AuthAssignSubscriptions(ctx context.Context, userID int64, items []DefaultSubscriptionSetting, notes string) {
+func (s *AuthService) AuthAssignSubscriptions(ctx context.Context, userID int64, items []billing.DefaultSubscriptionSetting, notes string) {
 	if s.Settings == nil || s.DefaultSubscriptions == nil || userID <= 0 {
 		return
 	}
@@ -713,7 +715,7 @@ func (s *AuthService) AuthAssignSubscriptions(ctx context.Context, userID int64,
 	// transaction keep their own outcomes.
 	for _, item := range items {
 		err := s.Storage.AuthRunFailOpenDBStep(ctx, "auth_default_subscription", func(stepCtx context.Context) error {
-			_, _, err := s.DefaultSubscriptions.AssignOrExtendSubscription(stepCtx, &AssignSubscriptionInput{
+			_, _, err := s.DefaultSubscriptions.AssignOrExtendSubscription(stepCtx, &billing.AssignSubscriptionInput{
 				UserID: userID,
 				PlanID: item.PlanID,
 				Notes:  notes,
@@ -743,7 +745,7 @@ func (s *AuthService) AuthResolveRegistrationArtifacts(ctx context.Context, invi
 			s.Observer.Printf("service.auth", "[Auth] Invalid invitation code: %s, error: %v", invitationCode, err)
 			return nil, ErrInvitationCodeInvalid
 		}
-		if redeemCode.Type != RedeemTypeInvitation || !redeemCode.CanUse() {
+		if redeemCode.Type != billing.RedeemTypeInvitation || !redeemCode.CanUse() {
 			s.Observer.Printf("service.auth", "[Auth] Invitation code invalid: type=%s, status=%s", redeemCode.Type, redeemCode.Status)
 			return nil, ErrInvitationCodeInvalid
 		}
@@ -1112,7 +1114,7 @@ func (s *AuthService) IsPasswordResetEnabled(ctx context.Context) bool {
 func (s *AuthService) AuthPreparePasswordReset(ctx context.Context, email, frontendBaseURL string) (string, string, bool) {
 	user, err := s.Users.GetByEmail(ctx, email)
 	if err != nil {
-		if errors.Is(err, ErrUserNotFound) {
+		if errors.Is(err, billing.ErrUserNotFound) {
 			// An absent account cannot receive reset mail; return the silent
 			// preparation result while recording the observation, keeping mailbox
 			// enumeration out of the public response.
@@ -1131,7 +1133,7 @@ func (s *AuthService) AuthPreparePasswordReset(ctx context.Context, email, front
 		return "", "", false
 	}
 
-	siteName := "TokenRouter"
+	siteName := settings.DefaultSiteName
 	if s.Settings != nil {
 		siteName = s.Settings.GetSiteName(ctx)
 	}
@@ -1207,7 +1209,7 @@ func (s *AuthService) ResetPassword(ctx context.Context, email, token, newPasswo
 
 	user, err := s.Users.GetByEmail(ctx, email)
 	if err != nil {
-		if errors.Is(err, ErrUserNotFound) {
+		if errors.Is(err, billing.ErrUserNotFound) {
 			return ErrInvalidResetToken // Token was valid but user was deleted
 		}
 		s.Observer.Printf("service.auth", "[Auth] Database error getting user for password reset: %v", err)

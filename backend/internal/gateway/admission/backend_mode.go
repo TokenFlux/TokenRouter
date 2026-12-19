@@ -25,10 +25,6 @@ import (
 // replacing the published snapshot, and readers prefer the latest stored value
 // after the shared refresh completes.
 
-// BackendModeKey identifies the persisted toggle read by identity admission and
-// published after administrative settings updates succeed.
-const BackendModeKey = "backend_mode_enabled"
-
 // BackendModeReader supplies persisted setting values for backend-mode admission.
 type BackendModeReader interface {
 	// GetValue reads the named setting using the supplied context. A missing value
@@ -82,7 +78,7 @@ func (m *BackendMode) Publish(enabled bool) {
 	defer m.mu.Unlock()
 	m.generation++
 	m.cached.Store(&backendModeSnapshot{enabled: enabled, expires: time.Now().Add(time.Minute)})
-	m.flight.Forget(BackendModeKey)
+	m.flight.Forget(settings.SettingKeyBackendModeEnabled)
 }
 
 // Enabled reports whether the cached or freshly read backend-mode setting is
@@ -98,7 +94,7 @@ func (m *BackendMode) Enabled(ctx context.Context) bool {
 	if cached := m.cached.Load(); cached != nil && time.Now().Before(cached.expires) {
 		return cached.enabled
 	}
-	result, _, _ := m.flight.Do(BackendModeKey, func() (any, error) {
+	result, _, _ := m.flight.Do(settings.SettingKeyBackendModeEnabled, func() (any, error) {
 		m.mu.Lock()
 		generation := m.generation
 		cached := m.cached.Load()
@@ -110,7 +106,7 @@ func (m *BackendMode) Enabled(ctx context.Context) bool {
 		// request's cancellation and bound the database operation with its own timeout.
 		readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
-		value, err := m.reader.GetValue(readCtx, BackendModeKey)
+		value, err := m.reader.GetValue(readCtx, settings.SettingKeyBackendModeEnabled)
 		ttl := time.Minute
 		if err != nil && !errors.Is(err, settings.ErrSettingNotFound) {
 			// Storage errors disable the mode temporarily. A short lifetime allows

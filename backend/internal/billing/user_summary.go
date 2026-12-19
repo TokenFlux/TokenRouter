@@ -34,9 +34,9 @@ type UserSummary struct {
 	// BalanceNotifyThreshold overrides the global amount when present. Balance
 	// notifications interpret it using BalanceNotifyThresholdType and
 	// TotalRecharged; nil selects the global threshold.
-	BalanceNotifyThreshold   *float64             // user balance alert threshold
-	BalanceNotifyExtraEmails []NotifyEmailSummary // saved additional alert recipients
-	TotalRecharged           float64              // cumulative credited balance amount
+	BalanceNotifyThreshold   *float64        // user balance alert threshold
+	BalanceNotifyExtraEmails []contact.Entry // saved additional alert recipients
+	TotalRecharged           float64         // cumulative credited balance amount
 	// RPMLimit supplies the total user request ceiling after scheduler group
 	// admission. Positive values apply independently of group ceilings, while
 	// zero disables the user-wide check.
@@ -46,12 +46,3 @@ type UserSummary struct {
 	APIKeyLimit int        // API key creation limit
 	DeletedAt   *time.Time // user soft-deletion timestamp
 }
-
-// NotifyEmailSummary is the saved contact address and its delivery flags.
-type NotifyEmailSummary = contact.Entry
-
-// ParseNotifyEmails delegates saved recipient decoding to the identity contact
-// parser. Record arrays retain their flags; historical strings are trimmed
-// into unverified records, and empty or undecodable input yields no
-// recipients.
-func ParseNotifyEmails(raw string) []NotifyEmailSummary { return contact.ParseNotifyEmails(raw) }

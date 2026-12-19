@@ -46,7 +46,7 @@ func (r *announcementReadRepository) MarkRead(ctx context.Context, announcementI
 		OnConflictColumns(announcementread.FieldAnnouncementID, announcementread.FieldUserID).
 		DoNothing().
 		Exec(ctx)
-	if isSQLNoRowsError(err) {
+	if postgresinfra.IsNoRows(err) {
 		// DO NOTHING can report no inserted row after retaining the first marker.
 		// Accept the shared classifier's no-rows result so a repeated acknowledgement still returns success.
 		return nil
@@ -114,8 +114,3 @@ func (r *announcementReadRepository) CountByAnnouncementID(ctx context.Context, 
 	}
 	return int64(count), nil
 }
-
-// isSQLNoRowsError reports whether the PostgreSQL classifier recognizes a no-rows result.
-// That classifier accepts wrapped sql.ErrNoRows and messages containing its
-// known no-result text; this adapter uses the result to acknowledge conflict-safe read writes.
-func isSQLNoRowsError(err error) bool { return postgresinfra.IsNoRows(err) }

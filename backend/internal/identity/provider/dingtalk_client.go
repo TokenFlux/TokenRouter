@@ -68,15 +68,6 @@ type DingTalkClient struct {
 	// TODO(multi-instance): Share the application token cache through Redis.
 }
 
-// DingTalkUserTokenResp aliases the user credential response consumed by identity callbacks.
-type DingTalkUserTokenResp = identity.DingTalkUserTokenResp
-
-// DingTalkAPIError aliases provider code, message, and HTTP status for policy handling.
-type DingTalkAPIError = identity.DingTalkAPIError
-
-// DingTalkStaffInfo aliases the directory profile fields passed to identity synchronization.
-type DingTalkStaffInfo = identity.DingTalkProfileSnapshot
-
 // DingTalkDeptInfo holds directory department identity, display name, and parent relation.
 type DingTalkDeptInfo struct {
 	DeptID int64 // provider directory department identifier
@@ -101,7 +92,7 @@ type DingTalkClients struct {
 // application credentials. It accepts HTTP 200 with a decoded nonempty access
 // token; provider failures become DingTalkAPIError for the identity callback to
 // classify before profile lookup.
-func (c *DingTalkClient) ExchangeCodeForUserToken(ctx context.Context, code string) (*DingTalkUserTokenResp, error) {
+func (c *DingTalkClient) ExchangeCodeForUserToken(ctx context.Context, code string) (*identity.DingTalkUserTokenResp, error) {
 	body := map[string]string{
 		"clientId":     c.cfg.ClientID,
 		"clientSecret": c.cfg.ClientSecret,
@@ -128,7 +119,7 @@ func (c *DingTalkClient) ExchangeCodeForUserToken(ctx context.Context, code stri
 	if resp.StatusCode != http.StatusOK {
 		return nil, ParseDingTalkErr(raw, resp.StatusCode)
 	}
-	var out DingTalkUserTokenResp
+	var out identity.DingTalkUserTokenResp
 	if err := json.Unmarshal(raw, &out); err != nil {
 		return nil, err
 	}
@@ -169,7 +160,7 @@ func ParseDingTalkErr(raw []byte, status int) error {
 	if msg == "" {
 		msg = v.ErrMsg
 	}
-	return &DingTalkAPIError{Code: code, Message: msg, HTTP: status}
+	return &identity.DingTalkAPIError{Code: code, Message: msg, HTTP: status}
 }
 
 // GetUnionIdByUserToken reads the current-user endpoint with the supplied user
@@ -421,7 +412,7 @@ func (c *DingTalkClient) GetDeptInfo(ctx context.Context, deptID int64) (*DingTa
 // JSON leaves email empty. Names and department identifiers remain profile data
 // for the core, while unionID from the separate current-user request remains the
 // login subject used by the HTTP flow.
-func (c *DingTalkClient) GetStaffInfoByUserId(ctx context.Context, userID string) (*DingTalkStaffInfo, error) {
+func (c *DingTalkClient) GetStaffInfoByUserId(ctx context.Context, userID string) (*identity.DingTalkProfileSnapshot, error) {
 	appToken, err := c.GetAppToken(ctx)
 	if err != nil {
 		return nil, err
@@ -516,7 +507,7 @@ func (c *DingTalkClient) GetStaffInfoByUserId(ctx context.Context, userID string
 		"email_source", emailSource,
 		"dept_count", len(v.Result.DeptID),
 	)
-	return &DingTalkStaffInfo{
+	return &identity.DingTalkProfileSnapshot{
 		UserID:   v.Result.UserID,
 		Name:     v.Result.Name,
 		Nickname: v.Result.Nickname,

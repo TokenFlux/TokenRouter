@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
 
@@ -53,7 +54,7 @@ func TestRuntimeGroupFallbackPermissionBoundaries(t *testing.T) {
 			original := &APIKey{
 				ID: 1, UserID: 1, GroupID: new(int64(1)), FallbackWhenGroupUnavailable: true, IsComposite: scenario.composite,
 				Group: &routing.Group{ID: 1, Status: routing.StatusDisabled, UnavailableFallbackGroupID: &targetID},
-				User:  &User{ID: 1, Status: StatusActive, UserGroupRPMOverride: &oldRPM},
+				User:  &identity.User{ID: 1, Status: identity.StatusActive, UserGroupRPMOverride: &oldRPM},
 			}
 			if scenario.allowed {
 				original.User.AllowedGroups = []int64{2}

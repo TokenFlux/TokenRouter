@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
+	"github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
 // benchmarkOpsMonitoringEnabled and benchmarkOpsAdvancedSettings retain each
@@ -175,7 +176,7 @@ func waitForOpsRefresh(t *testing.T, timeout time.Duration, condition func() boo
 func TestOpsRuntimeSettingsSnapshotLoadsOnceAndServesHotPath(t *testing.T) {
 	repo := newRuntimeSettingRepoStub()
 	repo.values[SettingKeyOpsMonitoringEnabled] = "false"
-	repo.values[SettingKeyOpsAdvancedSettings] = `{"ignore_context_canceled":false,"auto_refresh_interval_seconds":45}`
+	repo.values[settings.SettingKeyOpsAdvancedSettings] = `{"ignore_context_canceled":false,"auto_refresh_interval_seconds":45}`
 
 	svc := &OpsService{settingRepo: repo}
 	svc.initRuntimeSettings(context.Background())
@@ -257,8 +258,8 @@ func TestOpsRuntimeSettingsBackgroundRefreshConverges(t *testing.T) {
 func TestOpsRuntimeSettingsRefreshFailuresKeepLastKnownGoodSnapshot(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		repo := &opsRuntimeRefreshRepo{values: map[string]string{
-			SettingKeyOpsMonitoringEnabled: "false",
-			SettingKeyOpsAdvancedSettings:  `{"ignore_no_available_providers":true}`,
+			SettingKeyOpsMonitoringEnabled:         "false",
+			settings.SettingKeyOpsAdvancedSettings: `{"ignore_no_available_providers":true}`,
 		}}
 		svc := &OpsService{settingRepo: repo}
 		svc.initRuntimeSettings(context.Background())

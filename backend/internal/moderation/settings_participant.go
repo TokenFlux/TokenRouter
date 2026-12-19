@@ -49,7 +49,7 @@ type AdminSettings struct {
 // nonpositive TTL key, and performs no storage write or validation failure.
 func PrepareAdminSettings(value AdminSettings) (AdminSettings, map[string]string, error) {
 	values := map[string]string{}
-	values[SettingKeyRiskControlEnabled] = strconv.FormatBool(value.RiskControlEnabled)
+	values[settings.SettingKeyRiskControlEnabled] = strconv.FormatBool(value.RiskControlEnabled)
 	values[SettingKeyCyberSessionBlockEnabled] = strconv.FormatBool(value.CyberSessionBlockEnabled)
 	if value.CyberSessionBlockTTLSeconds > 0 {
 		seconds := min(int64(value.CyberSessionBlockTTLSeconds), maxCyberSessionBlockTTLSeconds)
@@ -69,7 +69,7 @@ func PrepareAdminSettings(value AdminSettings) (AdminSettings, map[string]string
 // errors stop preparation before the coordinator persists the returned values.
 func SettingsParticipant(onApplied ...func()) settings.Participant {
 	fields := []string{"risk_control_enabled", "cyber_session_block_enabled", "cyber_session_block_ttl_seconds"}
-	keys := []string{SettingKeyRiskControlEnabled, SettingKeyCyberSessionBlockEnabled, SettingKeyCyberSessionBlockTTLSeconds}
+	keys := []string{settings.SettingKeyRiskControlEnabled, SettingKeyCyberSessionBlockEnabled, SettingKeyCyberSessionBlockTTLSeconds}
 	return settings.Participant{Module: "moderation", Fields: fields, Keys: keys, Prepare: func(_ context.Context, input settings.Fields, _ map[string]string) (settings.PreparedChange, error) {
 		if len(input) == 0 {
 			return settings.PreparedChange{}, nil
@@ -114,7 +114,7 @@ func SettingsParticipant(onApplied ...func()) settings.Participant {
 // otherwise displays one hour, including when the key is absent.
 func ReadAdminSettings(values map[string]string) *AdminSettings {
 	result := &AdminSettings{}
-	result.RiskControlEnabled = values[SettingKeyRiskControlEnabled] == "true"
+	result.RiskControlEnabled = values[settings.SettingKeyRiskControlEnabled] == "true"
 	result.CyberSessionBlockEnabled = values[SettingKeyCyberSessionBlockEnabled] == "true"
 	result.CyberSessionBlockTTLSeconds = int(parseCyberSessionBlockTTL(values[SettingKeyCyberSessionBlockTTLSeconds]) / time.Second)
 	return result

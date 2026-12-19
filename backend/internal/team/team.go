@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	pkgcurrency "github.com/TokenFlux/TokenRouter/internal/pkg/currency"
@@ -1597,7 +1598,7 @@ func (s *TeamService) requireMembershipIncludingSuspended(ctx context.Context, u
 		return nil, err
 	}
 	if teamCtx == nil || teamCtx.Team == nil || teamCtx.Membership == nil {
-		return nil, ErrTeamMembershipRequired
+		return nil, billing.ErrTeamMembershipRequired
 	}
 	return teamCtx, nil
 }

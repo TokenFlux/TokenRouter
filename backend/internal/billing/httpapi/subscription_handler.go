@@ -6,6 +6,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
+	billingdto "github.com/TokenFlux/TokenRouter/internal/billing/httpapi/dto"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/locale"
 	response "github.com/TokenFlux/TokenRouter/internal/server/httpx"
@@ -32,7 +33,7 @@ import (
 // list only. The mutation rechecks eligibility under lock after window resets.
 // @project-doc docs/interfaces/http_api.md#subscription_self_revoke_api
 type SubscriptionListItem struct {
-	UserSubscription
+	billingdto.UserSubscription
 	CanSelfRevoke bool `json:"can_self_revoke"` // current eligibility for the owner
 }
 
@@ -64,7 +65,7 @@ type SubscriptionProgressInfo struct {
 	// Subscription and Progress identify the same grant but come from separate
 	// reads. GetProgress omits the pair if progress lookup fails and localizes
 	// only the listed subscription view here.
-	Subscription *UserSubscription             `json:"subscription"` // localized listed subscription view
+	Subscription *billingdto.UserSubscription  `json:"subscription"` // localized listed subscription view
 	Progress     *billing.SubscriptionProgress `json:"progress"`     // separately fetched quota progress
 }
 
@@ -145,7 +146,7 @@ func (h *SubscriptionHandler) GetActive(c *gin.Context) {
 	}
 	h.subscriptionService.EnrichSubscriptionPlanGroups(c.Request.Context(), subscriptions)
 
-	out := make([]UserSubscription, 0, len(subscriptions))
+	out := make([]billingdto.UserSubscription, 0, len(subscriptions))
 	for i := range subscriptions {
 		out = append(out, *UserSubscriptionFromService(&subscriptions[i], locale.FromContext(c.Request.Context())))
 	}

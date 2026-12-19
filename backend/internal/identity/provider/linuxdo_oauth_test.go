@@ -32,7 +32,7 @@ func TestBuildBearerAuthorization(t *testing.T) {
 // identifier with no email. Parsing retains the subject, username, display name,
 // and avatar while deriving the expected synthetic address from that subject.
 func TestLinuxDoParseUserInfoParsesIDAndUsername(t *testing.T) {
-	cfg := LinuxDoOptions{
+	cfg := identity.LinuxDoOAuthOptions{
 		UserInfoURL: "https://connect.linux.do/api/user",
 	}
 
@@ -49,7 +49,7 @@ func TestLinuxDoParseUserInfoParsesIDAndUsername(t *testing.T) {
 // profile fields. The parser derives the synthetic email, username, and display
 // name while leaving the absent avatar empty.
 func TestLinuxDoParseUserInfoDefaultsUsername(t *testing.T) {
-	cfg := LinuxDoOptions{
+	cfg := identity.LinuxDoOAuthOptions{
 		UserInfoURL: "https://connect.linux.do/api/user",
 	}
 
@@ -66,7 +66,7 @@ func TestLinuxDoParseUserInfoDefaultsUsername(t *testing.T) {
 // and an identifier beyond the allowed subject length. Both supplied profiles
 // return errors; the overlong input is constructed from the published subject limit.
 func TestLinuxDoParseUserInfoRejectsUnsafeSubject(t *testing.T) {
-	cfg := LinuxDoOptions{
+	cfg := identity.LinuxDoOAuthOptions{
 		UserInfoURL: "https://connect.linux.do/api/user",
 	}
 

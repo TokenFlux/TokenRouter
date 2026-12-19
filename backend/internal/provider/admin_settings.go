@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	"github.com/TokenFlux/TokenRouter/internal/identity/contact"
-	"github.com/TokenFlux/TokenRouter/internal/settings"
+	settingscore "github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
 // admin_settings.go converts provider notification and scheduling settings
@@ -26,13 +26,6 @@ import (
 // addresses. Storage applies the prepared values after this module finishes
 // validation.
 
-const (
-	// Notification keys store the enablement switch and recipient records consumed
-	// by provider quota notification settings and administrator reads.
-	SettingKeyProviderQuotaNotifyEnabled = "provider_quota_notify_enabled"
-	SettingKeyProviderQuotaNotifyEmails  = "provider_quota_notify_emails"
-)
-
 // AdminSettings contains typed provider notification and scheduling values for
 // administration reads and settings preparation.
 type AdminSettings struct {
@@ -47,7 +40,7 @@ type AdminSettings struct {
 // settings storage. A nil threshold map omits that key; a supplied map must
 // contain supported platforms and percentages from one through one hundred.
 func PrepareAdminSettings(value AdminSettings) (map[string]string, error) {
-	values := map[string]string{SettingKeyProviderQuotaNotifyEnabled: strconv.FormatBool(value.ProviderQuotaNotifyEnabled), SettingKeyProviderQuotaNotifyEmails: contact.MarshalNotifyEmails(value.ProviderQuotaNotifyEmails)}
+	values := map[string]string{settingscore.SettingKeyProviderQuotaNotifyEnabled: strconv.FormatBool(value.ProviderQuotaNotifyEnabled), settingscore.SettingKeyProviderQuotaNotifyEmails: contact.MarshalNotifyEmails(value.ProviderQuotaNotifyEmails)}
 	if value.ProviderSchedulingThresholds != nil {
 		normalized, err := ValidateAndNormalizeProviderSchedulingThresholds(value.ProviderSchedulingThresholds)
 		if err != nil {
@@ -69,8 +62,8 @@ func PrepareAdminSettings(value AdminSettings) (map[string]string, error) {
 func ReadAdminSettings(settings map[string]string) *AdminSettings {
 	result := &AdminSettings{}
 
-	result.ProviderQuotaNotifyEnabled = settings[SettingKeyProviderQuotaNotifyEnabled] == "true"
-	if raw := strings.TrimSpace(settings[SettingKeyProviderQuotaNotifyEmails]); raw != "" {
+	result.ProviderQuotaNotifyEnabled = settings[settingscore.SettingKeyProviderQuotaNotifyEnabled] == "true"
+	if raw := strings.TrimSpace(settings[settingscore.SettingKeyProviderQuotaNotifyEmails]); raw != "" {
 		result.ProviderQuotaNotifyEmails = contact.ParseNotifyEmails(raw)
 	}
 	if result.ProviderQuotaNotifyEmails == nil {
@@ -99,23 +92,23 @@ func ReadAdminSettings(settings map[string]string) *AdminSettings {
 // the prepared map using the original input keys retains the distinction
 // between omission and an explicit value. An empty input returns an empty
 // prepared change, and a null threshold map produces no threshold write.
-func SettingsParticipant() settings.Participant {
-	keys := []string{SettingKeyProviderQuotaNotifyEnabled, SettingKeyProviderQuotaNotifyEmails, SettingKeyProviderSchedulingThresholds}
-	return settings.Participant{Module: "provider", Fields: keys, Keys: keys, Prepare: func(_ context.Context, input settings.Fields, _ map[string]string) (settings.PreparedChange, error) {
+func SettingsParticipant() settingscore.Participant {
+	keys := []string{settingscore.SettingKeyProviderQuotaNotifyEnabled, settingscore.SettingKeyProviderQuotaNotifyEmails, SettingKeyProviderSchedulingThresholds}
+	return settingscore.Participant{Module: "provider", Fields: keys, Keys: keys, Prepare: func(_ context.Context, input settingscore.Fields, _ map[string]string) (settingscore.PreparedChange, error) {
 		if len(input) == 0 {
-			return settings.PreparedChange{}, nil
+			return settingscore.PreparedChange{}, nil
 		}
 		raw, err := json.Marshal(input)
 		if err != nil {
-			return settings.PreparedChange{}, err
+			return settingscore.PreparedChange{}, err
 		}
 		var value AdminSettings
 		if err = json.Unmarshal(raw, &value); err != nil {
-			return settings.PreparedChange{}, err
+			return settingscore.PreparedChange{}, err
 		}
 		values, err := PrepareAdminSettings(value)
 		if err != nil {
-			return settings.PreparedChange{}, err
+			return settingscore.PreparedChange{}, err
 		}
 		// Typed decoding supplies defaults for omitted fields. Restrict output
 		// to the submitted keys so partial settings writes retain the other
@@ -125,6 +118,6 @@ func SettingsParticipant() settings.Participant {
 				delete(values, key)
 			}
 		}
-		return settings.PreparedChange{Values: values}, nil
+		return settingscore.PreparedChange{Values: values}, nil
 	}}
 }

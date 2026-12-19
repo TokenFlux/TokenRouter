@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"sort"
+
+	"github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
 // ignored_status.go normalizes client-status exclusions and resolves persisted
@@ -41,7 +43,7 @@ func resolveOpsIgnoredStatusCodesFromRepo(ctx context.Context, repo SettingValue
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	raw, err := repo.GetValue(ctx, SettingKeyOpsAdvancedSettings)
+	raw, err := repo.GetValue(ctx, settings.SettingKeyOpsAdvancedSettings)
 	// Any unavailable persisted policy selects fresh default exclusions for this
 	// query. This path deliberately reads storage independently of the service's
 	// published advanced snapshot.

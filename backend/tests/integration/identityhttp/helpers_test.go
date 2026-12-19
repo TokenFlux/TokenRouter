@@ -34,6 +34,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
 	identitycore "github.com/TokenFlux/TokenRouter/internal/identity"
+	"github.com/TokenFlux/TokenRouter/internal/identity/authconfig"
 	identityhttp "github.com/TokenFlux/TokenRouter/internal/identity/httpapi"
 	identitypostgres "github.com/TokenFlux/TokenRouter/internal/identity/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/identity/provider"
@@ -47,6 +48,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
 	"github.com/TokenFlux/TokenRouter/internal/promotion"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
+	"github.com/TokenFlux/TokenRouter/internal/server/httpx"
 	"github.com/TokenFlux/TokenRouter/internal/server/middleware"
 	"github.com/TokenFlux/TokenRouter/internal/server/runtimeconfig"
 	"github.com/TokenFlux/TokenRouter/internal/settings"
@@ -415,9 +417,9 @@ CREATE TABLE IF NOT EXISTS user_avatars (
 		},
 	}
 	settingValues := map[string]string{
-		identitycore.SettingKeyRegistrationEnabled: "true",
-		promotion.SettingKeyInvitationCodeEnabled:  boolSettingValue(options.invitationEnabled),
-		identitycore.SettingKeyEmailVerifyEnabled:  boolSettingValue(options.emailVerifyEnabled),
+		settings.SettingKeyRegistrationEnabled:   "true",
+		settings.SettingKeyInvitationCodeEnabled: boolSettingValue(options.invitationEnabled),
+		settings.SettingKeyEmailVerifyEnabled:    boolSettingValue(options.emailVerifyEnabled),
 	}
 	maps.Copy(settingValues, options.settingValues)
 	settingSvc := newAuthSettingsFixture(&oauthPendingFlowSettingRepoStub{values: settingValues}, cfg)
@@ -430,7 +432,7 @@ CREATE TABLE IF NOT EXISTS user_avatars (
 	if options.emailCache != nil {
 		emailService = identitycore.NewEmailChallenges(options.emailCache, notification.NewMailer(&oauthPendingFlowSettingRepoStub{
 			values: map[string]string{
-				identitycore.SettingKeyEmailVerifyEnabled: boolSettingValue(options.emailVerifyEnabled),
+				settings.SettingKeyEmailVerifyEnabled: boolSettingValue(options.emailVerifyEnabled),
 			},
 		}, smtp.New()))
 	}
@@ -1006,7 +1008,7 @@ func (r *oauthPendingFlowUserRepo) GetByID(ctx context.Context, id int64) (*iden
 	entity, err := r.client.User.Get(ctx, id)
 	if err != nil {
 		if dbent.IsNotFound(err) {
-			return nil, identitycore.ErrUserNotFound
+			return nil, billing.ErrUserNotFound
 		}
 		return nil, err
 	}
@@ -1021,7 +1023,7 @@ func (r *oauthPendingFlowUserRepo) GetByEmail(ctx context.Context, email string)
 	entity, err := r.client.User.Query().Where(dbuser.EmailEQ(email)).Only(ctx)
 	if err != nil {
 		if dbent.IsNotFound(err) {
-			return nil, identitycore.ErrUserNotFound
+			return nil, billing.ErrUserNotFound
 		}
 		return nil, err
 	}
@@ -1250,13 +1252,13 @@ func (r *oauthPendingFlowUserRepo) DeductBalance(ctx context.Context, id int64, 
 
 // AdjustBalance rejects unsupported reported balance adjustments by panicking
 // in this test fixture.
-func (r *oauthPendingFlowUserRepo) AdjustBalance(ctx context.Context, id int64, delta float64) (identitycore.BalanceChange, error) {
+func (r *oauthPendingFlowUserRepo) AdjustBalance(ctx context.Context, id int64, delta float64) (billing.BalanceChange, error) {
 	panic("unexpected AdjustBalance call")
 }
 
 // SetBalance rejects unsupported reported absolute balance writes by panicking
 // in this test fixture.
-func (r *oauthPendingFlowUserRepo) SetBalance(ctx context.Context, id int64, value float64) (identitycore.BalanceChange, error) {
+func (r *oauthPendingFlowUserRepo) SetBalance(ctx context.Context, id int64, value float64) (billing.BalanceChange, error) {
 	panic("unexpected SetBalance call")
 }
 
@@ -1475,7 +1477,7 @@ func newOAuthPendingFlowAffiliateRepo() *oauthPendingFlowAffiliateRepo {
 // mutations of this fixture.
 func (r *oauthPendingFlowAffiliateRepo) EnsureUserAffiliate(_ context.Context, userID int64) (*promotion.AffiliateSummary, error) {
 	if userID <= 0 {
-		return nil, identitycore.ErrUserNotFound
+		return nil, billing.ErrUserNotFound
 	}
 	if profile := r.profiles[userID]; profile != nil {
 		cloned := *profile
@@ -1976,8 +1978,8 @@ func newWeChatOAuthTestHandlerWithSettings(t *testing.T, invitationEnabled bool,
 		},
 	}
 	values := map[string]string{
-		identitycore.SettingKeyRegistrationEnabled: "true",
-		promotion.SettingKeyInvitationCodeEnabled:  boolSettingValue(invitationEnabled),
+		settings.SettingKeyRegistrationEnabled:   "true",
+		settings.SettingKeyInvitationCodeEnabled: boolSettingValue(invitationEnabled),
 	}
 	maps.Copy(values, wechatOAuthTestSettings("open", "wx-open-app", "wx-open-secret", "/auth/wechat/callback"))
 	maps.Copy(values, extraSettings)
@@ -2210,7 +2212,7 @@ func bindAuthHTTPFixture(t *testing.T, h *authHTTPFixture) {
 		}
 		return h.settingSvc.IsBackendModeEnabled(ctx)
 	}, ClearPendingCookies: func(c *gin.Context) {
-		secure := identityhttp.IsRequestHTTPS(c)
+		secure := httpx.IsRequestHTTPS(c)
 		identityhttp.ClearOAuthPendingSessionCookie(c, secure)
 		identityhttp.ClearOAuthPendingBrowserCookie(c, secure)
 	}, LogoutPending: func(c *gin.Context) {
@@ -2322,7 +2324,7 @@ func bindAuthHTTPFixture(t *testing.T, h *authHTTPFixture) {
 				return strings.TrimSpace(v.FrontendRedirectURL)
 			}
 		}
-		return identityhttp.WechatOAuthDefaultFrontendCB
+		return authconfig.DefaultWeChatConnectFrontendRedirect
 	}}
 	if h.settingSvc != nil {
 		wechatOptions.LoadConfig = func(ctx context.Context, mode string) (identitycore.WeChatOAuthOptions, error) {
@@ -2359,7 +2361,7 @@ func bindAuthHTTPFixture(t *testing.T, h *authHTTPFixture) {
 // audience and context to it. Nil injection selects GoogleAPIIDTokenVerifier,
 // allowing tests to install a fixture after the enclosing HTTP handler has been
 // built.
-func (v googleVerifierFixture) Verify(ctx context.Context, credential, audience string) (*provider.GoogleIDTokenClaims, error) {
+func (v googleVerifierFixture) Verify(ctx context.Context, credential, audience string) (*identitycore.GoogleIDTokenClaims, error) {
 	verifier := v.h.googleIDTokenVerifier
 	if verifier == nil {
 		verifier = provider.GoogleAPIIDTokenVerifier{}

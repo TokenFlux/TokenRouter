@@ -7,8 +7,10 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/identity/contact"
 	"github.com/TokenFlux/TokenRouter/internal/notification/contract"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
+	settingscore "github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
 // Quota dimension labels identify the daily, weekly and lifetime windows
@@ -44,8 +46,8 @@ func TestCheckBalanceAfterDeduction_NilUser(t *testing.T) {
 // fixture protects the user switch's suppression of that alert.
 func TestCheckBalanceAfterDeduction_UserNotifyDisabled(t *testing.T) {
 	s, repo := newBalanceNotifyServiceForTest()
-	repo.data[SettingKeyBalanceLowNotifyEnabled] = "true"
-	repo.data[SettingKeyBalanceLowNotifyThreshold] = "10"
+	repo.data[settingscore.SettingKeyBalanceLowNotifyEnabled] = "true"
+	repo.data[settingscore.SettingKeyBalanceLowNotifyThreshold] = "10"
 	u := &UserSummary{ID: 1, BalanceNotifyEnabled: false}
 	s.CheckBalanceAfterDeduction(context.Background(), u, 20, 15)
 }
@@ -56,7 +58,7 @@ func TestCheckBalanceAfterDeduction_UserNotifyDisabled(t *testing.T) {
 // observation.
 func TestCheckBalanceAfterDeduction_GlobalDisabled(t *testing.T) {
 	s, repo := newBalanceNotifyServiceForTest()
-	repo.data[SettingKeyBalanceLowNotifyEnabled] = "false"
+	repo.data[settingscore.SettingKeyBalanceLowNotifyEnabled] = "false"
 	u := &UserSummary{ID: 1, BalanceNotifyEnabled: true}
 	s.CheckBalanceAfterDeduction(context.Background(), u, 20, 15)
 }
@@ -66,8 +68,8 @@ func TestCheckBalanceAfterDeduction_GlobalDisabled(t *testing.T) {
 // a deduction when no positive threshold is available.
 func TestCheckBalanceAfterDeduction_ThresholdZero(t *testing.T) {
 	s, repo := newBalanceNotifyServiceForTest()
-	repo.data[SettingKeyBalanceLowNotifyEnabled] = "true"
-	repo.data[SettingKeyBalanceLowNotifyThreshold] = "0"
+	repo.data[settingscore.SettingKeyBalanceLowNotifyEnabled] = "true"
+	repo.data[settingscore.SettingKeyBalanceLowNotifyThreshold] = "0"
 	u := &UserSummary{ID: 1, BalanceNotifyEnabled: true}
 	s.CheckBalanceAfterDeduction(context.Background(), u, 20, 15)
 }
@@ -77,8 +79,8 @@ func TestCheckBalanceAfterDeduction_ThresholdZero(t *testing.T) {
 // at five, and the panic-on-dispatch fixture requires no send for this input.
 func TestCheckBalanceAfterDeduction_UserThresholdOverride(t *testing.T) {
 	s, repo := newBalanceNotifyServiceForTest()
-	repo.data[SettingKeyBalanceLowNotifyEnabled] = "true"
-	repo.data[SettingKeyBalanceLowNotifyThreshold] = "100" // global default
+	repo.data[settingscore.SettingKeyBalanceLowNotifyEnabled] = "true"
+	repo.data[settingscore.SettingKeyBalanceLowNotifyThreshold] = "100" // global default
 	customThreshold := 5.0
 	u := &UserSummary{
 		ID:                     1,
@@ -93,8 +95,8 @@ func TestCheckBalanceAfterDeduction_UserThresholdOverride(t *testing.T) {
 // protects suppression of both non-crossing observations.
 func TestCheckBalanceAfterDeduction_NoCrossingNotFired(t *testing.T) {
 	s, repo := newBalanceNotifyServiceForTest()
-	repo.data[SettingKeyBalanceLowNotifyEnabled] = "true"
-	repo.data[SettingKeyBalanceLowNotifyThreshold] = "10"
+	repo.data[settingscore.SettingKeyBalanceLowNotifyEnabled] = "true"
+	repo.data[settingscore.SettingKeyBalanceLowNotifyThreshold] = "10"
 	u := &UserSummary{ID: 1, BalanceNotifyEnabled: true}
 
 	s.CheckBalanceAfterDeduction(context.Background(), u, 100, 5)
@@ -133,7 +135,7 @@ func TestCheckProviderQuotaAfterIncrement_NegativeCost(t *testing.T) {
 // crossing.
 func TestCheckProviderQuotaAfterIncrement_GlobalDisabled(t *testing.T) {
 	s, repo := newBalanceNotifyServiceForTest()
-	repo.data[SettingKeyProviderQuotaNotifyEnabled] = "false"
+	repo.data[settingscore.SettingKeyProviderQuotaNotifyEnabled] = "false"
 	a := &QuotaNotifyProvider{
 		ID:       1,
 		Platform: capability.PlatformAnthropic,
@@ -149,9 +151,9 @@ func TestCheckProviderQuotaAfterIncrement_GlobalDisabled(t *testing.T) {
 // settings read supplies the intended alert configuration.
 func TestGetBalanceNotifyConfig_AllFields(t *testing.T) {
 	s, repo := newBalanceNotifyServiceForTest()
-	repo.data[SettingKeyBalanceLowNotifyEnabled] = "true"
-	repo.data[SettingKeyBalanceLowNotifyThreshold] = "12.5"
-	repo.data[SettingKeyBalanceLowNotifyRechargeURL] = "https://example.com/pay"
+	repo.data[settingscore.SettingKeyBalanceLowNotifyEnabled] = "true"
+	repo.data[settingscore.SettingKeyBalanceLowNotifyThreshold] = "12.5"
+	repo.data[settingscore.SettingKeyBalanceLowNotifyRechargeURL] = "https://example.com/pay"
 
 	enabled, threshold, url := s.GetBalanceNotifyConfig(context.Background())
 	require.True(t, enabled)
@@ -164,7 +166,7 @@ func TestGetBalanceNotifyConfig_AllFields(t *testing.T) {
 // the other fields are absent.
 func TestGetBalanceNotifyConfig_Disabled(t *testing.T) {
 	s, repo := newBalanceNotifyServiceForTest()
-	repo.data[SettingKeyBalanceLowNotifyEnabled] = "false"
+	repo.data[settingscore.SettingKeyBalanceLowNotifyEnabled] = "false"
 
 	enabled, _, _ := s.GetBalanceNotifyConfig(context.Background())
 	require.False(t, enabled)
@@ -175,8 +177,8 @@ func TestGetBalanceNotifyConfig_Disabled(t *testing.T) {
 // unusable threshold becomes zero for later suppression.
 func TestGetBalanceNotifyConfig_InvalidThreshold(t *testing.T) {
 	s, repo := newBalanceNotifyServiceForTest()
-	repo.data[SettingKeyBalanceLowNotifyEnabled] = "true"
-	repo.data[SettingKeyBalanceLowNotifyThreshold] = "not-a-number"
+	repo.data[settingscore.SettingKeyBalanceLowNotifyEnabled] = "true"
+	repo.data[settingscore.SettingKeyBalanceLowNotifyThreshold] = "not-a-number"
 
 	enabled, threshold, _ := s.GetBalanceNotifyConfig(context.Background())
 	require.True(t, enabled)
@@ -191,10 +193,10 @@ func TestIsProviderQuotaNotifyEnabled(t *testing.T) {
 
 	require.False(t, s.IsProviderQuotaNotifyEnabled(context.Background()))
 
-	repo.data[SettingKeyProviderQuotaNotifyEnabled] = "false"
+	repo.data[settingscore.SettingKeyProviderQuotaNotifyEnabled] = "false"
 	require.False(t, s.IsProviderQuotaNotifyEnabled(context.Background()))
 
-	repo.data[SettingKeyProviderQuotaNotifyEnabled] = "true"
+	repo.data[settingscore.SettingKeyProviderQuotaNotifyEnabled] = "true"
 	require.True(t, s.IsProviderQuotaNotifyEnabled(context.Background()))
 }
 
@@ -204,7 +206,7 @@ func TestIsProviderQuotaNotifyEnabled(t *testing.T) {
 func TestGetSiteName_FallsBackToDefault(t *testing.T) {
 	s, _ := newBalanceNotifyServiceForTest()
 	name := s.GetSiteName(context.Background())
-	require.Equal(t, defaultSiteName, name)
+	require.Equal(t, settingscore.DefaultSiteName, name)
 }
 
 // TestGetSiteName_Configured stores a custom site name for alert branding. It
@@ -212,7 +214,7 @@ func TestGetSiteName_FallsBackToDefault(t *testing.T) {
 // configured name.
 func TestGetSiteName_Configured(t *testing.T) {
 	s, repo := newBalanceNotifyServiceForTest()
-	repo.data[SettingKeySiteName] = "My Site"
+	repo.data[settingscore.SettingKeySiteName] = "My Site"
 	require.Equal(t, "My Site", s.GetSiteName(context.Background()))
 }
 
@@ -448,7 +450,7 @@ func TestCollectBalanceNotifyRecipients_Empty(t *testing.T) {
 func TestCollectBalanceNotifyRecipients_FiltersDisabledAndUnverified(t *testing.T) {
 	s := &BalanceNotifyService{}
 	u := &UserSummary{
-		BalanceNotifyExtraEmails: []NotifyEmailSummary{
+		BalanceNotifyExtraEmails: []contact.Entry{
 			{Email: "a@example.com", Verified: true, Disabled: false},
 			{Email: "b@example.com", Verified: true, Disabled: true},   // disabled
 			{Email: "c@example.com", Verified: false, Disabled: false}, // unverified
@@ -465,7 +467,7 @@ func TestCollectBalanceNotifyRecipients_FiltersDisabledAndUnverified(t *testing.
 func TestCollectBalanceNotifyRecipients_DeduplicatesCaseInsensitive(t *testing.T) {
 	s := &BalanceNotifyService{}
 	u := &UserSummary{
-		BalanceNotifyExtraEmails: []NotifyEmailSummary{
+		BalanceNotifyExtraEmails: []contact.Entry{
 			{Email: "User@Example.com", Verified: true},
 			{Email: "user@example.com", Verified: true},
 			{Email: "USER@EXAMPLE.COM", Verified: true},
@@ -482,7 +484,7 @@ func TestCollectBalanceNotifyRecipients_DeduplicatesCaseInsensitive(t *testing.T
 func TestCollectBalanceNotifyRecipients_SkipsEmpty(t *testing.T) {
 	s := &BalanceNotifyService{}
 	u := &UserSummary{
-		BalanceNotifyExtraEmails: []NotifyEmailSummary{
+		BalanceNotifyExtraEmails: []contact.Entry{
 			{Email: "  ", Verified: true},
 			{Email: "", Verified: true},
 			{Email: "valid@example.com", Verified: true},
@@ -498,7 +500,7 @@ func TestCollectBalanceNotifyRecipients_SkipsEmpty(t *testing.T) {
 func TestCollectBalanceNotifyRecipients_TrimsWhitespace(t *testing.T) {
 	s := &BalanceNotifyService{}
 	u := &UserSummary{
-		BalanceNotifyExtraEmails: []NotifyEmailSummary{
+		BalanceNotifyExtraEmails: []contact.Entry{
 			{Email: "  trimmed@example.com  ", Verified: true},
 		},
 	}

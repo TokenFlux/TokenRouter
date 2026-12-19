@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 
-	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/locale"
@@ -41,13 +40,13 @@ type planGroupValidator struct {
 // GetByID returns the routing record through API-Key group conversion.
 func (p keyGroups) GetByID(ctx context.Context, id int64) (*routing.Group, error) {
 	v, e := p.Repository.GetByID(ctx, id)
-	return apikey.GroupFromRouting(v), e
+	return routing.CloneGroup(v), e
 }
 
 // GetByIDLite converts a lightweight routing read for API-Key policy.
 func (p keyGroups) GetByIDLite(ctx context.Context, id int64) (*routing.Group, error) {
 	v, e := p.Repository.GetByIDLite(ctx, id)
-	return apikey.GroupFromRouting(v), e
+	return routing.CloneGroup(v), e
 }
 
 // ListActive converts active routing groups using API-Key copying rules. Nil
@@ -60,7 +59,7 @@ func (p keyGroups) ListActive(ctx context.Context) ([]routing.Group, error) {
 	}
 	out := make([]routing.Group, len(v))
 	for i := range v {
-		out[i] = *apikey.GroupFromRouting(&v[i])
+		out[i] = *routing.CloneGroup(&v[i])
 	}
 	return out, e
 }

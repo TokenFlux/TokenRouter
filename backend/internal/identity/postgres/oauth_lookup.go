@@ -9,6 +9,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/ent/authidentity"
 	"github.com/TokenFlux/TokenRouter/ent/authidentitychannel"
 	dbuser "github.com/TokenFlux/TokenRouter/ent/user"
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	identitycore "github.com/TokenFlux/TokenRouter/internal/identity"
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 )
@@ -87,7 +88,7 @@ func (d *PendingFlowDatabase) FindOIDCCompatEmailUser(ctx context.Context, email
 		// Compatibility email supplies an optional account-choice observation. An
 		// absent normalized address leaves no local candidate, allowing pending
 		// proof to continue without a compatibility storage failure.
-		if errors.Is(err, identitycore.ErrUserNotFound) {
+		if errors.Is(err, billing.ErrUserNotFound) {
 			return nil, nil
 		}
 		return nil, infraerrors.InternalServer("COMPAT_EMAIL_LOOKUP_FAILED", "failed to look up compat email user").WithCause(err)

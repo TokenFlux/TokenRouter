@@ -228,7 +228,7 @@ func defaultTokenPrices(base *pricing.ModelPricing, raw *pricing.CatalogModelPri
 			gate++
 		}
 	}
-	quote := func(tokens UsageTokens) *CostBreakdown {
+	quote := func(tokens pricing.UsageTokens) *pricing.CostBreakdown {
 		tokens.InputTokens += gate
 		return pricing.ComputeTokenBreakdownAt(base, tokens, 1, tier, applyLongCtx, at)
 	}
@@ -248,22 +248,22 @@ func defaultTokenPrices(base *pricing.ModelPricing, raw *pricing.CatalogModelPri
 			prices = append(prices, pricing.DefaultPriceValue{Key: prefix + key, Unit: "USD/MTok"})
 		}
 	}
-	add(prefix+"input", perMTok(quote(UsageTokens{InputTokens: 1}).InputCost, 1+gate), "USD/MTok")
+	add(prefix+"input", perMTok(quote(pricing.UsageTokens{InputTokens: 1}).InputCost, 1+gate), "USD/MTok")
 	// Output display uses the same million-token amount unit.
-	addOptional("output", quote(UsageTokens{OutputTokens: 1}).OutputCost, raw == nil || raw.OutputPricePresent || base.OutputPricePerToken > 0)
+	addOptional("output", quote(pricing.UsageTokens{OutputTokens: 1}).OutputCost, raw == nil || raw.OutputPricePresent || base.OutputPricePerToken > 0)
 	readPresent := base.CacheReadPricePerToken > 0 || raw != nil && raw.CacheReadPricePresent
 	writePresent := base.CacheCreationPricePerToken > 0 || base.SupportsCacheBreakdown || raw != nil && raw.CacheCreationPricePresent
-	addOptional("cache_read", quote(UsageTokens{CacheReadTokens: 1}).CacheReadCost, readPresent)
-	addOptional("cache_write", quote(UsageTokens{CacheCreationTokens: 1, CacheCreation5mTokens: 1}).CacheCreationCost, writePresent)
-	addOptional("cache_write_1h", quote(UsageTokens{CacheCreationTokens: 1, CacheCreation1hTokens: 1}).CacheCreationCost, base.SupportsCacheBreakdown)
+	addOptional("cache_read", quote(pricing.UsageTokens{CacheReadTokens: 1}).CacheReadCost, readPresent)
+	addOptional("cache_write", quote(pricing.UsageTokens{CacheCreationTokens: 1, CacheCreation5mTokens: 1}).CacheCreationCost, writePresent)
+	addOptional("cache_write_1h", quote(pricing.UsageTokens{CacheCreationTokens: 1, CacheCreation1hTokens: 1}).CacheCreationCost, base.SupportsCacheBreakdown)
 	if base.CacheCreation30mPrice != nil || base.CacheCreation12hPrice != nil {
-		addOptional("cache_write_30m", quote(UsageTokens{CacheCreationTokens: 1, CacheCreation30mTokens: new(1), CacheCreation12hTokens: new(0)}).CacheCreationCost, true)
-		addOptional("cache_write_12h", quote(UsageTokens{CacheCreationTokens: 1, CacheCreation30mTokens: new(0), CacheCreation12hTokens: new(1)}).CacheCreationCost, true)
+		addOptional("cache_write_30m", quote(pricing.UsageTokens{CacheCreationTokens: 1, CacheCreation30mTokens: new(1), CacheCreation12hTokens: new(0)}).CacheCreationCost, true)
+		addOptional("cache_write_12h", quote(pricing.UsageTokens{CacheCreationTokens: 1, CacheCreation30mTokens: new(0), CacheCreation12hTokens: new(1)}).CacheCreationCost, true)
 	}
-	addOptional("image_input", quote(UsageTokens{InputTokens: 1, ImageInputTokens: 1}).ImageInputCost, base.ImageInputPricePerToken > 0 || raw != nil && (raw.SupportsVision || raw.ImageInputPricePresent))
+	addOptional("image_input", quote(pricing.UsageTokens{InputTokens: 1, ImageInputTokens: 1}).ImageInputCost, base.ImageInputPricePerToken > 0 || raw != nil && (raw.SupportsVision || raw.ImageInputPricePresent))
 	if raw != nil && raw.ImageCacheReadPricePresent {
-		addOptional("image_cache_read", quote(UsageTokens{CacheReadTokens: 1, ImageCacheReadTokens: 1}).CacheReadCost, true)
+		addOptional("image_cache_read", quote(pricing.UsageTokens{CacheReadTokens: 1, ImageCacheReadTokens: 1}).CacheReadCost, true)
 	}
-	addOptional("image_output", quote(UsageTokens{OutputTokens: 1, ImageOutputTokens: 1}).ImageOutputCost, base.ImageOutputPricePerToken > 0 || raw != nil && raw.ImageOutputPricePresent)
+	addOptional("image_output", quote(pricing.UsageTokens{OutputTokens: 1, ImageOutputTokens: 1}).ImageOutputCost, base.ImageOutputPricePerToken > 0 || raw != nil && raw.ImageOutputPricePresent)
 	return prices
 }

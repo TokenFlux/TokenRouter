@@ -11,6 +11,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/locale"
+	settingscore "github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
 // configuration.go translates stored payment settings into checkout
@@ -39,8 +40,6 @@ import (
 // parser/draft defaults when configured duration or count is absent or
 // unusable.
 const (
-	// checkout system enable setting.
-	SettingPaymentEnabled = "payment_enabled"
 	// minimum balance principal setting.
 	SettingMinRechargeAmount = "MIN_RECHARGE_AMOUNT"
 	// maximum balance principal setting.
@@ -434,7 +433,7 @@ type ProviderDraftTestResult struct {
 // GetByID reads a plan and localizes its display using the request context
 // language. It returns the plan read error with the localized observation;
 // subscription checkout separately requires a nonnil for-sale result.
-func (s *ConfigService) GetByID(ctx context.Context, id int64) (*SubscriptionPlan, error) {
+func (s *ConfigService) GetByID(ctx context.Context, id int64) (*billing.SubscriptionPlan, error) {
 	plan, err := s.plans.GetPlan(ctx, id)
 	return billing.LocalizePlan(plan, locale.FromContext(ctx)), err
 }
@@ -452,7 +451,7 @@ func (s *ConfigService) GetByID(ctx context.Context, id int64) (*SubscriptionPla
 // its stored normalized list.
 func (s *ConfigService) GetPaymentConfig(ctx context.Context) (*PaymentConfig, error) {
 	keys := []string{
-		SettingPaymentEnabled, SettingMinRechargeAmount, SettingMaxRechargeAmount,
+		settingscore.SettingKeyPaymentEnabled, SettingMinRechargeAmount, SettingMaxRechargeAmount,
 		SettingDailyRechargeLimit, SettingOrderTimeoutMinutes, SettingMaxPendingOrders,
 		SettingEnabledPaymentTypes, SettingBalancePayDisabled, SettingBalanceRechargeMult,
 		SettingPaymentBaseCurrency, SettingPaymentExchangeRates, SettingSubscriptionUSDToCNYRate,
@@ -507,7 +506,7 @@ func (s *ConfigService) ConfigParsePaymentConfig(vals map[string]string) *Paymen
 		exchangeRates = ConfigParseExchangeRateSettings(rawExchangeRates, baseCurrency)
 	}
 	cfg := &PaymentConfig{
-		Enabled:                   vals[SettingPaymentEnabled] == "true",
+		Enabled:                   vals[settingscore.SettingKeyPaymentEnabled] == "true",
 		MinAmount:                 ConfigPcParseFloat(vals[SettingMinRechargeAmount], 1),
 		MaxAmount:                 ConfigPcParseFloat(vals[SettingMaxRechargeAmount], 0),
 		DailyLimit:                ConfigPcParseFloat(vals[SettingDailyRechargeLimit], 0),
@@ -952,7 +951,7 @@ func PreparePaymentConfigWithCurrent(req UpdatePaymentConfigRequest, current map
 	}
 	m := make(map[string]string)
 	if req.Enabled != nil {
-		m[SettingPaymentEnabled] = ConfigFormatBoolOrEmpty(req.Enabled)
+		m[settingscore.SettingKeyPaymentEnabled] = ConfigFormatBoolOrEmpty(req.Enabled)
 	}
 	if req.MinAmount != nil {
 		m[SettingMinRechargeAmount] = configFormatPositiveCurrencyAmount(req.MinAmount, effectiveBase)
