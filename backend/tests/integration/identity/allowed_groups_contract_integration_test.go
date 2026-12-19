@@ -174,7 +174,7 @@ func TestGroupRepository_DeleteCascade_PreservesApiKeyGroupID(t *testing.T) {
 	}
 	require.NoError(t, apiKeyRepo.Create(ctx, key))
 
-	_, err = groupRepo.DeleteCascade(ctx, targetGroup.ID)
+	err = groupRepo.DeleteCascade(ctx, targetGroup.ID)
 	require.NoError(t, err)
 
 	// Default queries hide soft-deleted groups.

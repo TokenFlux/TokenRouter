@@ -46,4 +46,20 @@ func TestDownloadEnforcesURLPolicyAndSupportsSOCKS5H(t *testing.T) {
 	req, err := http.NewRequest(http.MethodGet, "https://169.254.169.254/latest/meta-data", nil)
 	require.NoError(t, err)
 	require.Error(t, download.client.CheckRedirect(req, nil))
+
+	_, err = newDownloader(DownloadOptions{URLPrefix: "https://127.0.0.1/mirror/", AllowPrivateHosts: true})
+	require.Error(t, err)
+
+	_, err = newDownloader(DownloadOptions{HTTPClient: &http.Client{}})
+	require.Error(t, err)
+
+	loopback := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer loopback.Close()
+	local, err := newDownloader(DownloadOptions{URLPrefix: loopback.URL + "/mirror/", HTTPClient: loopback.Client(), AllowPrivateHosts: true})
+	require.NoError(t, err)
+	resp, err := local.get(t.Context(), loopback.URL+"/archive.tar.gz")
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
 }

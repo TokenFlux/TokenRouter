@@ -45,7 +45,14 @@ type IndexClient struct {
 // Empty official keys are allowed for unprovisioned deployments and custom indexes.
 // Malformed supplied keys fail construction rather than weakening built-in verification.
 func NewIndexClient(proxyURL string, officialKeys []string) (*IndexClient, error) {
-	download, err := newDownloader(DownloadOptions{ProxyURL: proxyURL})
+	return NewIndexClientWithOptions(DownloadOptions{ProxyURL: proxyURL}, officialKeys)
+}
+
+// NewIndexClientWithOptions creates a catalog verifier using explicit download
+// options, allowing integration fixtures to supply a local TLS HTTP client
+// without mutating process-wide defaults.
+func NewIndexClientWithOptions(options DownloadOptions, officialKeys []string) (*IndexClient, error) {
+	download, err := newDownloader(options)
 	if err != nil {
 		return nil, err
 	}

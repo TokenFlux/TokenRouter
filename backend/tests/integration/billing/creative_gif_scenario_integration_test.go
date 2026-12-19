@@ -158,9 +158,9 @@ func TestCreativeGIFActualFramesSettlement(t *testing.T) {
 			usageStore := usagepg.NewUsageLogRepositoryWithSQL(client, directUsageExecutor{integrationDB}, timezone.NewCalendar(time.UTC))
 			results := &creative.Results{
 				Repo: repo, Funding: funding, TransientStore: transient, TransientTTL: time.Minute,
-				RecordUsage: func(ctx context.Context, record *usage.UsageLog) {
+				RecordUsage: func(ctx context.Context, record *usage.UsageLog) error {
 					_, err := usageStore.Create(ctx, record)
-					require.NoError(t, err)
+					return err
 				},
 			}
 			data := creativeGIFBytes(t, test.actual)

@@ -29,6 +29,12 @@ import (
 type DownloadOptions struct {
 	URLPrefix string // optional GitHub artifact mirror prefix
 	ProxyURL  string // optional HTTP HTTPS or SOCKS5 proxy
+	// HTTPClient optionally overrides the shared httpclient pool (intended for
+	// local integration-test fixtures supplying a custom TLS transport).
+	HTTPClient *http.Client
+	// AllowPrivateHosts permits localhost and nonpublic literal IP hosts in
+	// URLPrefix, outbound requests, and redirects when HTTPClient is also set.
+	AllowPrivateHosts bool
 }
 
 // downloader owns a bounded client and the permitted GitHub URL transformation.
@@ -46,7 +52,8 @@ type contextReader struct {
 // pluginURLPolicyTransport enforces urlpolicy.ValidateHTTPSURL on every outbound
 // request without rewriting req.URL, and forwards CloseIdleConnections when supported.
 type pluginURLPolicyTransport struct {
-	base http.RoundTripper
+	base    http.RoundTripper
+	options urlpolicy.ValidationOptions
 }
 
 // newDownloader validates transfer options and constructs a shallow-cloned client
@@ -54,33 +61,41 @@ type pluginURLPolicyTransport struct {
 // URL-policy validation on every hop; proxied requests support http, https,
 // socks5, and socks5h without exposing proxy credentials in returned errors.
 func newDownloader(options DownloadOptions) (*downloader, error) {
+	policyOpts := urlpolicy.ValidationOptions{AllowPrivate: options.AllowPrivateHosts && options.HTTPClient != nil}
 	if options.URLPrefix != "" {
 		if !index.HTTPSURL(options.URLPrefix) {
 			return nil, fmt.Errorf("plugin download prefix must use HTTPS")
 		}
-		if _, err := urlpolicy.ValidateHTTPSURL(options.URLPrefix, urlpolicy.ValidationOptions{}); err != nil {
+		if _, err := urlpolicy.ValidateHTTPSURL(options.URLPrefix, policyOpts); err != nil {
 			return nil, fmt.Errorf("plugin download prefix host is not allowed")
 		}
 	}
-	proxyURL := strings.TrimSpace(options.ProxyURL)
-	baseClient, err := httpclient.GetClient(httpclient.Options{
-		ProxyURL:           proxyURL,
-		Timeout:            120 * time.Second,
-		ValidateResolvedIP: proxyURL == "",
-	})
-	if err != nil {
-		if proxyURL != "" {
-			return nil, fmt.Errorf("invalid plugin download proxy")
+	baseClient := options.HTTPClient
+	if baseClient == nil {
+		proxyURL := strings.TrimSpace(options.ProxyURL)
+		var err error
+		baseClient, err = httpclient.GetClient(httpclient.Options{
+			ProxyURL:           proxyURL,
+			Timeout:            120 * time.Second,
+			ValidateResolvedIP: proxyURL == "",
+		})
+		if err != nil {
+			if proxyURL != "" {
+				return nil, fmt.Errorf("invalid plugin download proxy")
+			}
+			return nil, fmt.Errorf("create plugin download client: %w", err)
 		}
-		return nil, fmt.Errorf("create plugin download client: %w", err)
+	}
+	if baseClient.Transport == nil {
+		return nil, fmt.Errorf("plugin download HTTPClient requires a non-nil transport")
 	}
 	client := *baseClient
-	client.Transport = &pluginURLPolicyTransport{base: baseClient.Transport}
+	client.Transport = &pluginURLPolicyTransport{base: baseClient.Transport, options: policyOpts}
 	client.CheckRedirect = func(request *http.Request, via []*http.Request) error {
 		if len(via) >= 10 || request.URL == nil || !index.HTTPSURL(request.URL.String()) {
 			return fmt.Errorf("plugin download redirect rejected")
 		}
-		if _, err := urlpolicy.ValidateHTTPSURL(request.URL.String(), urlpolicy.ValidationOptions{}); err != nil {
+		if _, err := urlpolicy.ValidateHTTPSURL(request.URL.String(), policyOpts); err != nil {
 			return fmt.Errorf("plugin download redirect rejected")
 		}
 		return nil
@@ -174,7 +189,7 @@ func (t *pluginURLPolicyTransport) RoundTrip(req *http.Request) (*http.Response,
 	if req == nil || req.URL == nil {
 		return nil, fmt.Errorf("plugin download request URL is missing")
 	}
-	if _, err := urlpolicy.ValidateHTTPSURL(req.URL.String(), urlpolicy.ValidationOptions{}); err != nil {
+	if _, err := urlpolicy.ValidateHTTPSURL(req.URL.String(), t.options); err != nil {
 		return nil, fmt.Errorf("plugin download URL rejected: %w", err)
 	}
 	return t.base.RoundTrip(req)

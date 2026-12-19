@@ -102,15 +102,12 @@ func TestSignedCatalogInstallationAndFailedUpdate(t *testing.T) {
 	signature, err := index.Sign(raw, private)
 	require.NoError(t, err)
 	files["/index.json"], files["/index.json.sig"] = raw, signature
-	// Constructors clone the transport, so fixture trust is captured before the
-	// process-wide default is restored and background catalog work can begin.
-	previousTransport := http.DefaultTransport
-	http.DefaultTransport = origin.Client().Transport
-	t.Cleanup(func() { http.DefaultTransport = previousTransport })
 	directory := t.TempDir()
-	packages, packageErr := provider.NewPackageFiles(directory, provider.DownloadOptions{URLPrefix: origin.URL + "/mirror/"})
-	fetcher, fetchErr := provider.NewIndexClient("", nil)
-	http.DefaultTransport = previousTransport
+	downloadOpts := provider.DownloadOptions{HTTPClient: origin.Client(), AllowPrivateHosts: true}
+	packageOpts := downloadOpts
+	packageOpts.URLPrefix = origin.URL + "/mirror/"
+	packages, packageErr := provider.NewPackageFiles(directory, packageOpts)
+	fetcher, fetchErr := provider.NewIndexClientWithOptions(downloadOpts, nil)
 	require.NoError(t, packageErr)
 	require.NoError(t, fetchErr)
 	cipher, err := crypto.NewAESEncryptor(bytes.Repeat([]byte{8}, 32))

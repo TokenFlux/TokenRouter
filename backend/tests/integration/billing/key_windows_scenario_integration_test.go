@@ -30,8 +30,10 @@ func TestKeyRateLimitWindowWrites(t *testing.T) {
 				ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 				defer cancel()
 				db := integrationDB
-				var before time.Time
-				require.NoError(t, db.QueryRowContext(ctx, `SELECT NOW()`).Scan(&before))
+				cal := timezone.NewCalendar(time.UTC)
+				// Writers anchor spending windows using the host clock, and PostgreSQL
+				// connects with TimeZone=UTC and microsecond timestamp precision.
+				before := time.Now().UTC().Truncate(time.Microsecond)
 				var start sql.NullTime
 				used, want := 0.0, 1.25
 				switch state {
@@ -50,10 +52,10 @@ func TestKeyRateLimitWindowWrites(t *testing.T) {
 					(user_id,key,name,usage_5h,usage_1d,usage_7d,window_5h_start,window_1d_start,window_7d_start)
 					VALUES($1,$2,'fixture',$3,$3,$3,$4,$4,$4) RETURNING id`, userID, t.Name(), used, start).Scan(&keyID))
 				if writer == "key_store" {
-					anchors := billing.APIKeyRateLimitAnchors(time.Now(), timezone.NewCalendar(time.Local))
+					anchors := billing.APIKeyRateLimitAnchors(time.Now().UTC(), cal)
 					require.NoError(t, postgres.NewKeyUsageStore(nil, db).IncrementRateLimitUsageAt(ctx, keyID, 1.25, anchors))
 				} else {
-					result, err := newSettlementFixture(db).Apply(ctx, &billing.UsageBillingCommand{
+					result, err := newSettlementFixtureWithCalendar(db, cal).Apply(ctx, &billing.UsageBillingCommand{
 						RequestID: t.Name(), APIKeyID: keyID, UserID: userID,
 						APIKeyBillingMode: billing.APIKeyBillingModeBalance,
 						BillableAmountUSD: 1.25, APIKeyRateLimitCost: 1.25,
@@ -61,8 +63,7 @@ func TestKeyRateLimitWindowWrites(t *testing.T) {
 					require.NoError(t, err)
 					require.True(t, result.Applied)
 				}
-				var after time.Time
-				require.NoError(t, db.QueryRowContext(ctx, `SELECT NOW()`).Scan(&after))
+				after := time.Now().UTC().Truncate(time.Microsecond).Add(time.Microsecond)
 				var usage5h, usage1d, usage7d float64
 				var start5h, start1d, start7d time.Time
 				var dailyAtMidnight, weeklyAtMidnight bool

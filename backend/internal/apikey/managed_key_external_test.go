@@ -1,4 +1,4 @@
-package apikey
+package apikey_test
 
 import (
 	"context"
@@ -6,15 +6,16 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/creative"
 )
 
 // creativeFakeManagedKeyRepo retains one provisioned Key and counts fixture
 // creation calls.
 type creativeFakeManagedKeyRepo struct {
-	key     *APIKey // retained provisioned Key pointer
-	getErr  error   // configured lookup failure result
-	createN int     // counted fixture creation attempts
+	key     *apikey.APIKey // retained provisioned Key pointer
+	getErr  error          // configured lookup failure result
+	createN int            // counted fixture creation attempts
 }
 
 // TestEnsureCreativeManagedKey provisions a hidden execution Key twice for the
@@ -22,14 +23,14 @@ type creativeFakeManagedKeyRepo struct {
 // name and binding, and reuse after one creation.
 func TestEnsureCreativeManagedKey(t *testing.T) {
 	repo := &creativeFakeManagedKeyRepo{}
-	manager := ManagedKeys{Store: repo, Prefix: "sk-", ManagedBy: creative.CreativeManagedBy, NamePrefix: "creative-studio"}
+	manager := apikey.ManagedKeys{Store: repo, Prefix: "sk-", ManagedBy: creative.CreativeManagedBy, NamePrefix: "creative-studio"}
 	ctx := context.Background()
 
 	key, err := manager.Ensure(ctx, 7, 12)
 	require.NoError(t, err)
 	require.NotNil(t, key.ManagedBy)
 	require.Equal(t, creative.CreativeManagedBy, *key.ManagedBy)
-	require.Equal(t, APIKeyBillingModeAuto, key.BillingMode)
+	require.Equal(t, apikey.APIKeyBillingModeAuto, key.BillingMode)
 	require.Equal(t, int64(12), *key.GroupID)
 	require.Equal(t, "creative-studio:12", key.Name)
 
@@ -42,20 +43,20 @@ func TestEnsureCreativeManagedKey(t *testing.T) {
 // GetManagedKeyByUserAndGroup returns the configured error or retained Key,
 // ignoring lookup identifiers. An empty fixture returns ErrAPIKeyNotFound;
 // successful reads share the stored pointer with the test caller.
-func (r *creativeFakeManagedKeyRepo) GetManagedKeyByUserAndGroup(ctx context.Context, userID, groupID int64, managedBy string) (*APIKey, error) {
+func (r *creativeFakeManagedKeyRepo) GetManagedKeyByUserAndGroup(ctx context.Context, userID, groupID int64, managedBy string) (*apikey.APIKey, error) {
 	if r.getErr != nil {
 		return nil, r.getErr
 	}
 	if r.key != nil {
 		return r.key, nil
 	}
-	return nil, ErrAPIKeyNotFound
+	return nil, apikey.ErrAPIKeyNotFound
 }
 
 // CreateManagedKey records the supplied pointer and counts the fixture creation
 // attempt. A zero ID receives a synthetic ID derived from that count; the
 // retained record shares all data with the caller.
-func (r *creativeFakeManagedKeyRepo) CreateManagedKey(ctx context.Context, key *APIKey) error {
+func (r *creativeFakeManagedKeyRepo) CreateManagedKey(ctx context.Context, key *apikey.APIKey) error {
 	r.createN++
 	if key.ID == 0 {
 		// Allocate a nonzero fixture ID for later reuse assertions.
