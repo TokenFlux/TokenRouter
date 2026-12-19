@@ -268,15 +268,6 @@ export const defaultNumberLocale: Readonly<Ref<string>> = customRef<string>((tra
 })
 
 /**
- * resolveDefaultNumberLocale returns the cached runtime default Intl.NumberFormat
- * locale. Reactive callers reading through this helper subscribe to default-locale
- * invalidation without constructing a fresh formatter on repeated lookups.
- */
-export function resolveDefaultNumberLocale(): string {
-  return defaultNumberLocale.value
-}
-
-/**
  * numberFormatLocaleKey builds a collision-free cache prefix for explicit or default
  * locale inputs. Undefined locales share the single active default slot cleared on
  * languagechange, while locale lists are JSON-encoded to preserve array boundaries.

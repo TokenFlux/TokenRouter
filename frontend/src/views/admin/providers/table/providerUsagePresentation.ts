@@ -218,39 +218,6 @@ export function resolveAntigravityPlanType(
 }
 
 /**
- * getAntigravityTierLabelKey maps a recognized Antigravity tier ID to its i18n key.
- */
-export function getAntigravityTierLabelKey(tierId: string | null): string | null {
-  switch (tierId) {
-    case 'free-tier':
-      return 'admin.providers.tier.free'
-    case 'g1-pro-tier':
-      return 'admin.providers.tier.pro'
-    case 'g1-ultra-tier':
-      return 'admin.providers.tier.ultra'
-    default:
-      return null
-  }
-}
-
-/**
- * getAntigravityTierBadgeClass selects the badge color classes for a recognized
- * Antigravity tier ID.
- */
-export function getAntigravityTierBadgeClass(tierId: string | null): string {
-  switch (tierId) {
-    case 'free-tier':
-      return 'bg-surface-badge text-gray-600 dark:text-dark-200'
-    case 'g1-pro-tier':
-      return 'bg-blue-100 text-blue-600 dark:bg-blue-900/40 dark:text-blue-300'
-    case 'g1-ultra-tier':
-      return 'bg-purple-100 text-purple-600 dark:bg-purple-900/40 dark:text-purple-300'
-    default:
-      return ''
-  }
-}
-
-/**
  * hasAntigravityIneligibleTiers reports whether saved Code Assist metadata lists
  * at least one ineligible subscription tier.
  */

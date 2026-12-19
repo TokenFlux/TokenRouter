@@ -1,11 +1,11 @@
 import { formatBytes } from '@/utils/format'
 
-// opsFormatters.ts formats numeric summaries, timestamps, and severity styling
-// for Ops views. Missing measurements remain visibly absent where appropriate,
-// and API memory values are converted from binary megabyte units before the
-// shared byte formatter chooses a display unit.
+// opsFormatters.ts formats numeric summaries and timestamps for Ops views.
+// Missing measurements remain visibly absent where appropriate, and API memory
+// values are converted from binary megabyte units before the shared byte
+// formatter chooses a display unit.
 
-export { formatDateTime, getSeverityClass } from '@/components/ops/opsErrorFormatting'
+export { formatDateTime } from '@/components/ops/opsErrorFormatting'
 
 // sumNumbers adds finite numeric observations and treats missing or invalid
 // entries as zero. It accepts nullable series from API results and returns zero

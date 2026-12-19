@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
-import { formatDateTimeLocalInput, getBrowserTimeZone, parseDateTimeLocalInput } from '../format'
+import { formatDateTimeLocalInput, parseDateTimeLocalInput } from '../format'
+import { getBrowserTimezone } from '../timezone'
 
 /**
  * formatDateTimeLocalInput.spec.ts tests local datetime parsing and minute-level
@@ -62,13 +63,13 @@ describe('parseDateTimeLocalInput', () => {
   })
 })
 
-describe('getBrowserTimeZone', () => {
+describe('getBrowserTimezone', () => {
   /**
    * The running environment resolves its browser timezone through Intl. The helper
    * returns nonempty text, covering the ordinary identifier-or-UTC result without
    * assuming a particular host timezone.
    */
   it('returns a timezone identifier or the UTC fallback', () => {
-    expect(getBrowserTimeZone()).toBeTruthy()
+    expect(getBrowserTimezone()).toBeTruthy()
   })
 })

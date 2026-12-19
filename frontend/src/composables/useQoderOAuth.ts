@@ -22,24 +22,19 @@ import type { QoderPollResponse, QoderSite, QoderTokenInfo } from '@/api/admin/q
 // form lifetime changes and schedule device polling themselves. Each
 // operation captures the generation that may publish its result. Reset
 // advances that generation before clearing fields, so late responses cannot
-// repopulate a discarded session. Before replacing a pending poll with URL
-// generation or code exchange, call invalidatePendingRequests to clear its
-// polling flag; those operations otherwise leave that flag set.
+// repopulate a discarded session.
 export function useQoderOAuth() {
   const appStore = useAppStore()
   const { t } = useI18n()
 
   // Session refs hold the currently accepted authorization response.
-  // requestGeneration owns permission to publish asynchronous results;
-  // loading tracks request activity, while polling is cleared by a current
-  // poll's completion or invalidation. Superseding a pending poll with URL
-  // generation or exchange alone can leave polling true after completion.
+  // requestGeneration owns permission to publish asynchronous results and
+  // loading tracks request activity.
   const authUrl = ref('') // Displayed authorization URL.
   const sessionId = ref('') // Current backend session.
   const state = ref('') // Current callback state.
   const pollInterval = ref(2) // Polling interval seconds.
   const loading = ref(false) // Request activity indicator.
-  const polling = ref(false) // Poll activity indicator.
   const error = ref('') // Current form feedback.
   let requestGeneration = 0 // Current publication generation.
 
@@ -57,12 +52,11 @@ export function useQoderOAuth() {
   const isCurrentRequest = (generation: number) => generation === requestGeneration
 
   // invalidatePendingRequests makes every captured request generation stale
-  // and clears activity flags. In-flight HTTP requests continue, but their
+  // and clears the activity flag. In-flight HTTP requests continue, but their
   // guarded completion paths cannot publish feedback after this invalidation.
   const invalidatePendingRequests = () => {
     requestGeneration += 1
     loading.value = false
-    polling.value = false
   }
 
   // resetState invalidates pending authorization work before clearing the
@@ -75,7 +69,6 @@ export function useQoderOAuth() {
     state.value = ''
     pollInterval.value = 2
     loading.value = false
-    polling.value = false
     error.value = ''
   }
 
@@ -85,8 +78,7 @@ export function useQoderOAuth() {
   // returns false and leaves the current operation's fields untouched.
   // Current success publishes the server session and polling interval
   // together, while current failure shows feedback. Completion clears loading
-  // only while its generation remains current. Invalidate a pending poll
-  // before this call because URL generation does not clear polling.
+  // only while its generation remains current.
   const generateAuthUrl = async (
     proxyId: number | null | undefined,
     site: QoderSite = 'global',
@@ -139,9 +131,7 @@ export function useQoderOAuth() {
   // invalidates previous operations through a fresh generation. A stale
   // response returns null, and stale failures leave current feedback
   // untouched. Current errors show a toast and return null, while completion
-  // clears loading only for the generation that owns the request. Invalidate
-  // a pending poll before this call because code exchange does not clear
-  // polling.
+  // clears loading only for the generation that owns the request.
   const exchangeAuthCode = async (params: {
     code?: string // Pasted authorization code.
     callbackUrl?: string // Pasted callback URL.
@@ -197,7 +187,7 @@ export function useQoderOAuth() {
   // subsequent polls themselves. Each poll captures a fresh generation, which
   // makes older authorization work stale. Results and failures from a stale
   // generation return null. Current failures show feedback, and the owning
-  // generation clears both loading and polling when its request completes.
+  // generation clears loading when its request completes.
   const pollAuthorization = async (params: {
     sessionId: string // Backend session identifier.
     state: string // Callback correlation state.
@@ -208,7 +198,6 @@ export function useQoderOAuth() {
     }
 
     const generation = beginRequest()
-    polling.value = true
     loading.value = true
     error.value = ''
 
@@ -238,7 +227,6 @@ export function useQoderOAuth() {
       // the generation before clearing activity to avoid hiding that request.
       if (isCurrentRequest(generation)) {
         loading.value = false
-        polling.value = false
       }
     }
   }
@@ -270,7 +258,6 @@ export function useQoderOAuth() {
     state,
     pollInterval,
     loading,
-    polling,
     error,
     invalidatePendingRequests,
     resetState,

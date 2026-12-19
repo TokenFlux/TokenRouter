@@ -4,7 +4,6 @@ import type { UsageLogTiming } from '@/api/usage.types'
  * requestTiming.ts converts recorded ingress offsets to non-overlapping intervals for
  * request lookup and usage inspection. Admission counters, nested preprocessing work
  * and delivery observations describe the intervals without extending the elapsed time.
- * Export always retains the original observations.
  */
 
 /**
@@ -497,17 +496,4 @@ export function formatRequestSize(bytes: number | null | undefined): string {
   if (bytes < 1024) return `${bytes}B`
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)}KB`
   return `${(bytes / (1024 * 1024)).toFixed(2)}MB`
-}
-
-/**
- * formatRequestTimingForExport serializes all present timing fields in object entry
- * order. Nullish fields are omitted, missing objects produce empty text, and names
- * ending in _ms append the milliseconds suffix.
- */
-export function formatRequestTimingForExport(timing?: UsageLogTiming | null): string {
-  if (!timing) return ''
-  const fields = Object.entries(timing).filter(([, value]) => value != null)
-  return fields
-    .map(([key, value]) => `${key}=${value}${key.endsWith('_ms') ? 'ms' : ''}`)
-    .join('; ')
 }

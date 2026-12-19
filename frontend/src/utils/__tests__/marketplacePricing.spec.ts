@@ -1,13 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { computed } from 'vue'
 import {
+  defaultNumberLocale,
   formatPriceNumber,
   getCachedNumberFormat,
   pricingKind,
   requestPricingEntries,
   requestUnitRowLabel,
   requestUnitSuffix,
-  resolveDefaultNumberLocale,
   videoPricingEntries,
 } from '../marketplacePricing'
 
@@ -122,10 +122,12 @@ describe('video marketplace prices', () => {
       maximumFractionDigits: 2,
     }).format(1234.5)
     const countAfterWarmup = spy.mock.calls.length
+    let lastLocale = ''
     for (let index = 0; index < 1000; index++) {
       expect(formatPriceNumber(1234.5)).toBe(expectedWarm)
-      resolveDefaultNumberLocale()
+      lastLocale = defaultNumberLocale.value
     }
+    expect(lastLocale).toBeTruthy()
     expect(spy.mock.calls.length).toBe(countAfterWarmup)
   })
 
@@ -183,7 +185,7 @@ describe('video marketplace prices', () => {
       getCachedNumberFormat('tlh', 2, 2).format(1234.5),
     )
 
-    expect(resolveDefaultNumberLocale()).toBe('en-US')
+    expect(defaultNumberLocale.value).toBe('en-US')
     expect(formatPriceNumber(1234.5)).toBe('1,234.50')
     expect(getCachedNumberFormat(undefined, 0, 1).format(12.5)).toBe('12.5')
     expect(getCachedNumberFormat([], 2, 2).format(1234.5)).toBe('1,234.50')
@@ -193,7 +195,7 @@ describe('video marketplace prices', () => {
     activeDefaultLocale = 'de-DE'
     window.dispatchEvent(new Event('languagechange'))
 
-    expect(resolveDefaultNumberLocale()).toBe('de-DE')
+    expect(defaultNumberLocale.value).toBe('de-DE')
     expect(formatPriceNumber(1234.5)).toBe('1.234,50')
     expect(getCachedNumberFormat(undefined, 0, 1).format(12.5)).toBe('12,5')
     expect(getCachedNumberFormat([], 2, 2).format(1234.5)).toBe('1.234,50')

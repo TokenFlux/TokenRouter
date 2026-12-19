@@ -1357,8 +1357,6 @@ defineExpose({
   virtualizer: rowVirtualizer,
   shouldVirtualize,
   sortedData,
-  resolveRowKey,
-  tableWrapperEl: tableWrapperRef,
 })
 </script>
 

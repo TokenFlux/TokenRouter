@@ -3,9 +3,9 @@ import { useAppStore } from '@/stores/app'
 import { adminAPI } from '@/api/admin'
 
 // useProviderOAuth.ts handles provider OAuth and setup-token authorization
-// forms. The selected add method chooses matching generation and exchange
-// endpoints, while manual codes and cookie sessions share status reporting
-// and return token metadata for the caller to save.
+// URL generation, session-key parsing, and account metadata extraction for
+// provider dialogs. The selected add method chooses the generation endpoint,
+// while callers perform code exchange and cookie submission directly.
 
 // AddMethod selects OAuth or setup-token endpoints for provider
 // authorization.
@@ -45,9 +45,7 @@ export function useProviderOAuth() {
   // loading and error for the form, and URL generation publishes the session
   // fields used for exchange.
   const authUrl = ref('') // Displayed authorization URL.
-  const authCode = ref('') // Pasted authorization code.
   const sessionId = ref('') // Current backend session.
-  const sessionKey = ref('') // Entered cookie credential.
   const loading = ref(false) // Request activity indicator.
   const error = ref('') // Current form feedback.
 
@@ -56,9 +54,7 @@ export function useProviderOAuth() {
   // and may subsequently publish their results.
   const resetState = () => {
     authUrl.value = ''
-    authCode.value = ''
     sessionId.value = ''
-    sessionKey.value = ''
     loading.value = false
     error.value = ''
   }
@@ -98,88 +94,6 @@ export function useProviderOAuth() {
     }
   }
 
-  // exchangeAuthCode submits the current form code and session to the
-  // selected authorization endpoint. Missing input returns null locally;
-  // request failures show an error toast and return null to the form.
-  const exchangeAuthCode = async (
-    addMethod: AddMethod,
-    proxyId?: number | null,
-  ): Promise<TokenInfo | null> => {
-    if (!authCode.value.trim() || !sessionId.value) {
-      error.value = 'Missing auth code or session ID'
-      return null
-    }
-
-    loading.value = true
-    error.value = ''
-
-    try {
-      const proxyConfig = proxyId ? { proxy_id: proxyId } : {}
-      const endpoint =
-        addMethod === 'oauth'
-          ? '/admin/providers/exchange-code'
-          : '/admin/providers/exchange-setup-token-code'
-
-      const tokenInfo = await adminAPI.providers.exchangeCode(endpoint, {
-        session_id: sessionId.value,
-        code: authCode.value.trim(),
-        ...proxyConfig,
-      })
-
-      return tokenInfo as TokenInfo
-    } catch (err: any) {
-      // The server detail supplies exchange feedback when present. The form
-      // keeps its current inputs while a fixed message covers failures
-      // without response detail.
-      error.value = err.response?.data?.detail || 'Failed to exchange auth code'
-      appStore.showError(error.value)
-      return null
-    } finally {
-      loading.value = false
-    }
-  }
-
-  // cookieAuth submits a trimmed session key to the selected cookie
-  // authorization endpoint. Blank input and request failures return null with
-  // local feedback, allowing callers to report individual batch failures.
-  const cookieAuth = async (
-    addMethod: AddMethod,
-    sessionKeyValue: string,
-    proxyId?: number | null,
-  ): Promise<TokenInfo | null> => {
-    if (!sessionKeyValue.trim()) {
-      error.value = 'Please enter sessionKey'
-      return null
-    }
-
-    loading.value = true
-    error.value = ''
-
-    try {
-      const proxyConfig = proxyId ? { proxy_id: proxyId } : {}
-      const endpoint =
-        addMethod === 'oauth'
-          ? '/admin/providers/cookie-auth'
-          : '/admin/providers/setup-token-cookie-auth'
-
-      const tokenInfo = await adminAPI.providers.exchangeCode(endpoint, {
-        session_id: '',
-        code: sessionKeyValue.trim(),
-        ...proxyConfig,
-      })
-
-      return tokenInfo as TokenInfo
-    } catch (err: any) {
-      // Cookie authorization can run for several submitted session keys.
-      // Keep each failure in local state so the caller can summarize the
-      // batch results.
-      error.value = err.response?.data?.detail || 'Cookie authorization failed'
-      return null
-    } finally {
-      loading.value = false
-    }
-  }
-
   // parseSessionKeys returns trimmed nonempty session keys from newline-separated input.
   const parseSessionKeys = (input: string): string[] => {
     return input
@@ -207,15 +121,11 @@ export function useProviderOAuth() {
 
   return {
     authUrl,
-    authCode,
     sessionId,
-    sessionKey,
     loading,
     error,
     resetState,
     generateAuthUrl,
-    exchangeAuthCode,
-    cookieAuth,
     parseSessionKeys,
     buildExtraInfo,
   }

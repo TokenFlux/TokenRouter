@@ -360,8 +360,6 @@ watch(
   },
   { flush: 'post' },
 )
-
-defineExpose({ focusRow })
 </script>
 
 <style scoped>

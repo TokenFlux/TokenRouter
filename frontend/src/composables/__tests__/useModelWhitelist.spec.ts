@@ -5,7 +5,6 @@ vi.mock('@/api/admin/providers', () => ({
 }))
 
 import {
-  buildCombinedModelMappingObject,
   buildEffortModelMappingObject,
   buildModelMappingObject,
   buildPersistedModelRestriction,
@@ -70,26 +69,6 @@ describe('useModelWhitelist', () => {
     })
   })
 
-  // A combined mapping includes one concrete whitelist model and three aliases pointing to
-  // it. The resulting object must contain the self-mapping and all requested aliases.
-  it('combined 模式支持 Grok 4.5 官方别名映射', () => {
-    const mapping = buildCombinedModelMappingObject(
-      ['grok-4.5'],
-      [
-        { from: 'grok-latest', to: 'grok-4.5' },
-        { from: 'grok-4.5-latest', to: 'grok-4.5' },
-        { from: 'grok-build-latest', to: 'grok-4.5' },
-      ],
-    )
-
-    expect(mapping).toEqual({
-      'grok-4.5': 'grok-4.5',
-      'grok-latest': 'grok-4.5',
-      'grok-4.5-latest': 'grok-4.5',
-      'grok-build-latest': 'grok-4.5',
-    })
-  })
-
   // Whitelist mode receives one wildcard name and one concrete model name. The resulting
   // object must contain only the concrete model's exact self-mapping.
   it('whitelist 模式会忽略通配符条目', () => {
@@ -134,21 +113,6 @@ describe('useModelWhitelist', () => {
       { from: 'gpt-5.3-codex', to: 'gpt-5.3-codex-spark' },
       { from: 'claude-*', to: 'claude-sonnet-4-5' },
     ])
-  })
-
-  // The combined builder receives concrete whitelist members and an explicit alias to one
-  // member. The saved object must represent both whitelist self-mappings and the alias.
-  it('buildCombinedModelMappingObject 会同时保存最终白名单和显式映射', () => {
-    const mapping = buildCombinedModelMappingObject(
-      ['gpt-5.3-codex-spark', 'gpt-5.4'],
-      [{ from: 'gpt-5.3-codex', to: 'gpt-5.3-codex-spark' }],
-    )
-
-    expect(mapping).toEqual({
-      'gpt-5.3-codex-spark': 'gpt-5.3-codex-spark',
-      'gpt-5.4': 'gpt-5.4',
-      'gpt-5.3-codex': 'gpt-5.3-codex-spark',
-    })
   })
 
   // Separate persistence receives no whitelist members but one explicit self-mapping. The

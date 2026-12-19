@@ -873,7 +873,6 @@ export function usePaymentCheckout(inputs: CheckoutInputs) {
     errorHintMessage,
     paymentPhase,
     paymentState,
-    resetPayment,
     onPaymentDone,
     onPaymentSuccess,
     onPaymentSettled,

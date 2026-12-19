@@ -27,7 +27,6 @@ export interface UsageExportIndicator {
   activeExportCount: Ref<number> // Count of pending or running export tasks for the toolbar badge.
   handleDialogTasksChanged: (count: number) => void // Applies active-count updates emitted by the open dialog.
   handleDialogActiveIdsChanged: (ids: number[]) => void // Synchronizes active task IDs observed by the open dialog.
-  refreshActiveExports: (notifyTransitions?: boolean) => Promise<void> // Fetches page one of export tasks when closed.
 }
 
 // isTaskActive reports whether a persisted export task is still queued or running.
@@ -262,6 +261,5 @@ export function useUsageExportIndicator(
     activeExportCount,
     handleDialogTasksChanged,
     handleDialogActiveIdsChanged,
-    refreshActiveExports,
   }
 }

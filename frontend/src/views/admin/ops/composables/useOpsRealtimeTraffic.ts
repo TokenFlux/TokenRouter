@@ -28,7 +28,6 @@ export interface UseOpsRealtimeTrafficOptions {
  */
 export function useOpsRealtimeTraffic(options: UseOpsRealtimeTrafficOptions) {
   const realtimeTrafficSummary = ref<OpsRealtimeTrafficSummary | null>(null)
-  const realtimeTrafficLoading = ref(false)
 
   let requestSeq = 0
   let activeController: AbortController | null = null
@@ -64,21 +63,19 @@ export function useOpsRealtimeTraffic(options: UseOpsRealtimeTrafficOptions) {
   /**
    * loadRealtimeTrafficSummary cancels any superseded request and fetches the
    * latest window, platform, and group summary. Only the newest non-disposed
-   * request generation updates display or loading state.
+   * request generation updates display state.
    */
   async function loadRealtimeTrafficSummary(): Promise<void> {
     const seq = ++requestSeq
     abortInFlight()
 
     if (!options.isMonitoringEnabled()) {
-      realtimeTrafficLoading.value = false
       realtimeTrafficSummary.value = makeZeroRealtimeTrafficSummary()
       return
     }
 
     const controller = new AbortController()
     activeController = controller
-    realtimeTrafficLoading.value = true
 
     try {
       const res = await opsAPI.getRealtimeTrafficSummary(
@@ -99,7 +96,6 @@ export function useOpsRealtimeTraffic(options: UseOpsRealtimeTrafficOptions) {
       realtimeTrafficSummary.value = null
     } finally {
       if (!disposed && seq === requestSeq) {
-        realtimeTrafficLoading.value = false
         activeController = null
       }
     }
@@ -112,7 +108,6 @@ export function useOpsRealtimeTraffic(options: UseOpsRealtimeTrafficOptions) {
   function applyDisabledMonitoringState() {
     requestSeq++
     abortInFlight()
-    realtimeTrafficLoading.value = false
     realtimeTrafficSummary.value = makeZeroRealtimeTrafficSummary()
   }
 
@@ -124,9 +119,7 @@ export function useOpsRealtimeTraffic(options: UseOpsRealtimeTrafficOptions) {
 
   return {
     realtimeTrafficSummary,
-    realtimeTrafficLoading,
     loadRealtimeTrafficSummary,
     applyDisabledMonitoringState,
-    makeZeroRealtimeTrafficSummary,
   }
 }

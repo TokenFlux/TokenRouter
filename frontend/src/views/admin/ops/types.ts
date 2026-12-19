@@ -14,12 +14,7 @@ export type {
   MetricType,
   Operator,
   EmailNotificationConfig,
-  OpsDistributedLockSettings,
   OpsAlertRuntimeSettings,
   OpsMetricThresholds,
   OpsAdvancedSettings,
-  OpsDataRetentionSettings,
-  OpsRuntimeLogConfig,
-  OpsSystemLog,
-  OpsSystemLogSinkHealth,
 } from '@/api/admin/ops'

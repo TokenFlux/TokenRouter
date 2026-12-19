@@ -299,7 +299,7 @@
 
 ## 图表主题
 
-- 响应式主题：`composables/useChartTheme.ts` 提供响应式 `colors`（`text`/`muted`/`grid`，zinc 色系）与 `onThemeChange`；门禁拦截 `classList.contains('dark')`，命令式组件（如 Stripe Elements）用 `watch` 更新外观。
+- 响应式主题：`composables/useChartTheme.ts` 提供响应式 `colors`（`text`/`muted`/`grid`，zinc 色系）；门禁拦截 `classList.contains('dark')`，命令式组件（如 Stripe Elements）用 `watch` 更新外观。
 - 调色板与字号：分布图统一用 `CHART_PALETTE`（12 色按序取色），“Others”用 `CHART_OTHER_COLOR`，token 趋势序列用 `CHART_SERIES_COLORS`；刻度字号 `CHART_TICK_FONT_SIZE`（10），图例字号 `CHART_LEGEND_FONT_SIZE`（11）。
 - 饼图与环图：扇区按原始值绘制，不做对数压缩、不设最小占比、零值不占区，“其他”按实际值计算。分组、端点、成员消费与运维请求时长分布用环形饼图（分组与端点旁留明细表，成员与时长用图例 + tooltip）。
 - 分布表悬停：模型、分组与端点分布表的名称与箭头固定用中性主色（`text-gray-900 dark:text-white`），可展开行通过整行悬停底色（`hover:bg-surface-hover`）提供交互反馈；关闭明细或分组 ID `<= 0` 的行无悬停底色。

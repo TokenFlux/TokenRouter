@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { formatCompactTokenCount, formatCompactTokenRange } from '../formatters'
+import { formatCompactTokenCount } from '../format'
+import { formatCompactTokenRange } from '../formatters'
 
 /**
  * formatCompactTokenRange.spec.ts tests lowercase compact token counts and range

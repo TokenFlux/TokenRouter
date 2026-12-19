@@ -763,6 +763,4 @@ export function useSwipeSelect(
     document.removeEventListener('selectstart', onSelectStart)
     cleanupDrag()
   })
-
-  return { isDragging }
 }

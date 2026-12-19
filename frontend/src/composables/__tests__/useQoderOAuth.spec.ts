@@ -156,8 +156,8 @@ describe('useQoderOAuth', () => {
   })
 
   // A device session reports completed authorization and machine
-  // credentials. A single poll returns that result and clears both activity
-  // flags after the request settles.
+  // credentials. A single poll returns that result and clears the loading
+  // flag after the request settles.
   it('polls the device authorization session', async () => {
     vi.mocked(adminAPI.qoder.poll).mockResolvedValueOnce({
       status: 'completed',
@@ -180,7 +180,6 @@ describe('useQoderOAuth', () => {
       state: 'state-value',
     })
     expect(oauth.loading.value).toBe(false)
-    expect(oauth.polling.value).toBe(false)
   })
 
   // A Qoder token response contains machine, account, site, and refresh

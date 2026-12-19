@@ -271,9 +271,6 @@ export type ProviderFormDraft = ReturnType<typeof createProviderFormDraft>
 // createProviderEditDraft preserves the edit-mode factory signature for callers and tests.
 export const createProviderEditDraft = () => createProviderFormDraft('edit')
 
-// ProviderEditDraft aliases ProviderFormDraft for edit-dialog consumers.
-export type ProviderEditDraft = ProviderFormDraft
-
 // resetQuotaScheduleDraft clears local spending limits and their reset schedule fields.
 export function resetQuotaScheduleDraft(draft: ProviderFormDraft) {
   draft.editQuotaLimit.value = null

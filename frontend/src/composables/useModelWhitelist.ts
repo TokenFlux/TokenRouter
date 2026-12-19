@@ -17,9 +17,8 @@ import { getAntigravityDefaultModelMapping } from '@/api/admin/providers'
 // Mapping builders trim explicit rules, separate ordinary mappings from
 // effort-scoped overrides, reject invalid source wildcards and wildcard targets,
 // and let later entries replace earlier keys. Whitelist normalization keeps
-// concrete model names and removes duplicates. Qoder reads its whitelist
-// independently, while the combined legacy builder lets explicit rules override
-// whitelist self-mappings.
+// concrete model names and removes duplicates, while Qoder reads its whitelist
+// independently.
 
 // EFFORT_MODEL_MAPPING_CREDENTIAL_KEY identifies effort-scoped model overrides
 // stored inside provider credentials.
@@ -76,8 +75,6 @@ export const commonErrorCodes = [
   { value: 503, label: 'Unavailable' },
   { value: 529, label: 'Overloaded' },
 ]
-
-export { isValidWildcardPattern }
 
 // buildModelMappingObject builds the API mapping for whitelist or explicit-mapping
 // mode. Whitelist entries become exact self-mappings unless they contain a
@@ -404,33 +401,5 @@ export function splitQoderPersistedModelRestriction(
   return {
     allowedModels: normalizeModelWhitelist(rawWhitelist),
     modelMappings: [...modelMappings, ...splitEffortModelMappingObject(rawEffortMapping)],
-  }
-}
-
-// buildCombinedModelMappingObject combines legacy whitelist self-mappings with
-// explicit request rules. Both groups use buildModelMappingObject validation, and
-// the function returns null when neither group contributes a valid entry.
-//
-// The spread order gives explicit mappings priority when both groups name the same
-// source. Callers using separate whitelist storage should use
-// buildPersistedModelRestriction because a combined object cannot distinguish an
-// intentional self-mapping from a whitelist member when the record is read again.
-export function buildCombinedModelMappingObject(
-  allowedModels: string[],
-  modelMappings: {
-    from: string // Request model source pattern.
-    to: string // Concrete upstream model name.
-  }[],
-): Record<string, string> | null {
-  const whitelistMapping = buildModelMappingObject('whitelist', allowedModels, [])
-  const explicitMapping = buildModelMappingObject('mapping', [], modelMappings)
-
-  if (!whitelistMapping && !explicitMapping) {
-    return null
-  }
-
-  return {
-    ...(whitelistMapping || {}),
-    ...(explicitMapping || {}),
   }
 }

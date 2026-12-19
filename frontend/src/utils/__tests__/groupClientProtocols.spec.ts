@@ -2,7 +2,6 @@ import { useProtocolCatalogFixture } from '@/__tests__/helpers/protocolCatalog'
 import { describe, expect, it } from 'vitest'
 import { protocolCatalog } from '@/api/admin/protocolCapabilities'
 import {
-  defaultGroupClientProtocols,
   effectiveGroupClientProtocols,
   sanitizeGroupProtocolFallbacks,
   setGroupClientProtocol,
@@ -19,21 +18,15 @@ import {
 useProtocolCatalogFixture()
 describe('通用分组协议', () => {
   /**
-   * The loaded fixture supplies a common group protocol catalog and its defaults.
-   * Supported choices follow client entries, while default choices contain the three
-   * configured text entrypoints.
+   * The loaded fixture supplies a common group protocol catalog. Supported choices
+   * follow client entries in catalog order while excluding upstream-only protocols.
    */
-  it('所有分组使用统一入口目录，新组只默认开放三个文本入口', () => {
+  it('所有分组使用统一入口目录', () => {
     expect(supportedGroupClientProtocols()).toEqual(
       protocolCatalog
         .value!.protocols.filter((protocol) => !protocol.upstream_only)
         .map((protocol) => protocol.id),
     )
-    expect(defaultGroupClientProtocols()).toEqual([
-      'anthropic_messages',
-      'openai_responses',
-      'openai_chat_completions',
-    ])
   })
   /**
    * Both omitted configuration and an explicit empty selection reach the

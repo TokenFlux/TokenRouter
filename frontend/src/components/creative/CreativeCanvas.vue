@@ -3073,16 +3073,13 @@ function onCropCancel(): void {
 
 defineExpose({
   placeOutput,
-  placeOutputAt,
   addUploadedImage,
   getSelectedImageBlob,
   getEditRefBlobs,
   getMaskBlob,
   resetCanvas,
   resetScene,
-  clearMask,
   openFilePicker: () => fileInputRef.value?.click(),
-  hasMaskStrokes,
   guideKey,
   imageCount,
   sceneReady,

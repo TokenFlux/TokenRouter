@@ -1,12 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { effectScope, nextTick } from 'vue'
-import { setTheme } from '@/composables/useTheme'
+import { effectScope } from 'vue'
+import { setThemeMode } from '@/composables/useTheme'
 import { useChartTheme, CHART_PALETTE, CHART_SERIES_COLORS } from '@/composables/useChartTheme'
 
 // useChartTheme.spec.ts checks shared chart palettes and reactive theme integration. The
-// cases exercise actual theme changes and watcher disposal, and retain exact color
-// assertions so chart consumers can rely on stable semantic series and distribution
-// colors.
+// cases exercise actual theme changes and retain exact color assertions so chart
+// consumers can rely on stable semantic series and distribution colors.
 
 describe('useChartTheme', () => {
   // A chart theme is created inside a disposable effect scope before light and dark
@@ -16,40 +15,14 @@ describe('useChartTheme', () => {
     const scope = effectScope()
     const theme = scope.run(() => useChartTheme())!
 
-    setTheme(false)
+    setThemeMode('light')
     expect(theme.colors.value).toEqual({ text: '#3F3F46', muted: '#71717A', grid: '#E4E4E7' })
 
-    setTheme(true)
+    setThemeMode('dark')
     expect(theme.colors.value).toEqual({ text: '#DEE0E2', muted: '#A1A1AA', grid: '#27272A' })
 
     scope.stop()
-    setTheme(false)
-  })
-
-  // A subscribed chart observes two theme changes before its watcher is stopped. Later
-  // changes must leave the recorded notifications unchanged after explicit watcher
-  // disposal.
-  it('onThemeChange 回调在切换时触发,返回的停止函数可断开', async () => {
-    const scope = effectScope()
-    const theme = scope.run(() => useChartTheme())!
-    const seen: boolean[] = []
-    const stop = theme.onThemeChange((dark) => seen.push(dark))
-
-    setTheme(true)
-    // Theme notifications use Vue's queued watcher execution, so advance the reactive
-    // flush before checking which callbacks were delivered.
-    await nextTick()
-    setTheme(false)
-    await nextTick()
-    expect(seen).toEqual([true, false])
-
-    stop()
-    setTheme(true)
-    await nextTick()
-    expect(seen).toEqual([true, false])
-
-    scope.stop()
-    setTheme(false)
+    setThemeMode('light')
   })
 
   // Distribution charts share a twelve-entry palette whose first ten colors have a defined

@@ -4,18 +4,34 @@ import {
   buildModelsListConfig,
   createModelsListState,
   getAvailabilityProbeCandidateModels,
-  hydrateModelsListState,
   invertModelsListSelection,
   moveModelsListItem,
   selectAllModelsListItems,
   setModelsListCandidates,
-  toggleModelsListItem,
+  type ModelsListConfig,
+  type ModelsListState,
 } from '../groupsModelsList'
 
 // groupsModelsList.spec.ts checks custom model selection reconciliation and probe candidates
 // through the shared state helpers. Saved choices, candidate refreshes, and display order
 // affect serialized models, while probe targets remain restricted to currently requestable
 // backend candidates.
+
+const hydrateModelsListState = (
+  config: Partial<ModelsListConfig> | null | undefined,
+  candidates: string[],
+): ModelsListState => {
+  const state = createModelsListState(config)
+  setModelsListCandidates(state, candidates)
+  return state
+}
+
+const toggleModelsListItem = (state: ModelsListState, modelID: string) => {
+  const item = state.items.find((item) => item.id === modelID)
+  if (item) {
+    item.selected = !item.selected
+  }
+}
 
 describe('groupsModelsList', () => {
   // A new disabled custom list receives backend model candidates. Saving the group keeps its

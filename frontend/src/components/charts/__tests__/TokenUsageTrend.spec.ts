@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 
 import TokenUsageTrend from '../TokenUsageTrend.vue'
-import { setTheme } from '@/composables/useTheme'
+import { setThemeMode } from '@/composables/useTheme'
 
 // TokenUsageTrend.spec.ts verifies cache-read percentages, date labels, tooltip costs,
 // and reactive chart colors. The Line substitute exposes data and options while invoking
@@ -42,7 +42,7 @@ vi.mock('vue-chartjs', () => ({
 
 describe('TokenUsageTrend', () => {
   beforeEach(() => {
-    setTheme(false)
+    setThemeMode('light')
   })
 
   // A bucket contains ordinary input and cache-read tokens. The cache percentage must
@@ -149,7 +149,7 @@ describe('TokenUsageTrend', () => {
   // The component mounts in dark mode before the theme switches to light. Reactive
   // legend and axis options must update to the light theme text color after Vue flushes.
   it('updates chart text colors after switching from dark to light mode', async () => {
-    setTheme(true)
+    setThemeMode('dark')
     const wrapper = mount(TokenUsageTrend, {
       props: {
         trendData: [
@@ -176,7 +176,7 @@ describe('TokenUsageTrend', () => {
       '#DEE0E2',
     )
 
-    setTheme(false)
+    setThemeMode('light')
     await wrapper.vm.$nextTick()
 
     const lightOptions = JSON.parse(wrapper.find('.chart-options').text())

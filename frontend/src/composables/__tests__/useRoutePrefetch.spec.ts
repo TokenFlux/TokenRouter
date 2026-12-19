@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { RouteLocationNormalized, Router, RouteRecordNormalized } from 'vue-router'
 
-import { useRoutePrefetch, _adminPrefetchMap, _userPrefetchMap } from '../useRoutePrefetch'
+import { useRoutePrefetch } from '../useRoutePrefetch'
 
 // useRoutePrefetch.spec.ts checks lazy route lookup, idle scheduling, cancellation, and
 // processed-origin tracking with a mock router. Tests provide timer-backed idle callbacks
@@ -77,61 +77,6 @@ describe('useRoutePrefetch', () => {
     window.cancelIdleCallback = originalCancelIdleCallback
   })
 
-  describe('_isAdminRoute', () => {
-    // The classifier receives several administrator paths from the supported adjacency
-    // table. Each path must be recognized as administrative by its shared prefix rule.
-    it('应该正确识别管理员路由', () => {
-      const { _isAdminRoute } = useRoutePrefetch(mockRouter)
-      expect(_isAdminRoute('/admin/dashboard')).toBe(true)
-      expect(_isAdminRoute('/admin/users')).toBe(true)
-      expect(_isAdminRoute('/admin/providers')).toBe(true)
-    })
-
-    // The classifier receives dashboard, keys, and usage paths outside the administrator
-    // namespace. Each must remain classified as a non-administrator route for prefetch
-    // configuration consumers.
-    it('应该正确识别非管理员路由', () => {
-      const { _isAdminRoute } = useRoutePrefetch(mockRouter)
-      expect(_isAdminRoute('/dashboard')).toBe(false)
-      expect(_isAdminRoute('/keys')).toBe(false)
-      expect(_isAdminRoute('/usage')).toBe(false)
-    })
-  })
-
-  describe('_getPrefetchConfig', () => {
-    // The administrator dashboard has two configured neighboring routes available in the
-    // mock router. Configuration lookup must return two lazy import functions for those
-    // neighbors.
-    it('管理员 dashboard 应该返回正确的预加载配置', () => {
-      const { _getPrefetchConfig } = useRoutePrefetch(mockRouter)
-      const route = createMockRoute('/admin/dashboard')
-      const config = _getPrefetchConfig(route)
-
-      expect(config).toHaveLength(2)
-    })
-
-    // The user dashboard has two configured neighboring routes available in the mock
-    // router. Configuration lookup must return two entries for that dashboard's prefetch
-    // configuration.
-    it('普通用户 dashboard 应该返回正确的预加载配置', () => {
-      const { _getPrefetchConfig } = useRoutePrefetch(mockRouter)
-      const route = createMockRoute('/dashboard')
-      const config = _getPrefetchConfig(route)
-
-      expect(config).toHaveLength(2)
-    })
-
-    // A route outside the adjacency table is passed to configuration lookup. Its result
-    // must be an empty list even though the router contains other lazy components.
-    it('未定义的路由应该返回空数组', () => {
-      const { _getPrefetchConfig } = useRoutePrefetch(mockRouter)
-      const route = createMockRoute('/unknown-route')
-      const config = _getPrefetchConfig(route)
-
-      expect(config).toHaveLength(0)
-    })
-  })
-
   describe('triggerPrefetch', () => {
     // An administrator dashboard prefetch is scheduled through the timer-backed idle
     // callback. After dispatch and import completion, the originating path must appear in
@@ -191,40 +136,6 @@ describe('useRoutePrefetch', () => {
       await new Promise((resolve) => setTimeout(resolve, 100))
 
       expect(prefetchedRoutes.value.has('/admin/users')).toBe(true)
-    })
-  })
-
-  describe('resetPrefetchState', () => {
-    // A route completes its import batch before reset is invoked. Reset must clear the
-    // recorded processed routes so the scheduler has no retained completed origin.
-    it('应该重置所有预加载状态', async () => {
-      const { triggerPrefetch, resetPrefetchState, prefetchedRoutes } = useRoutePrefetch(mockRouter)
-      const route = createMockRoute('/admin/dashboard')
-
-      triggerPrefetch(route)
-      await new Promise((resolve) => setTimeout(resolve, 100))
-
-      expect(prefetchedRoutes.value.size).toBeGreaterThan(0)
-
-      resetPrefetchState()
-
-      expect(prefetchedRoutes.value.size).toBe(0)
-    })
-  })
-
-  describe('预加载映射表', () => {
-    // The exported administrator adjacency map is read directly by path. It must expose
-    // the dashboard entry with its expected pair of neighboring routes.
-    it('管理员预加载映射表应该包含正确的路由', () => {
-      expect(_adminPrefetchMap).toHaveProperty('/admin/dashboard')
-      expect(_adminPrefetchMap['/admin/dashboard']).toHaveLength(2)
-    })
-
-    // The exported user adjacency map is read directly by path. It must expose the user
-    // dashboard entry with its expected pair of neighboring routes.
-    it('用户预加载映射表应该包含正确的路由', () => {
-      expect(_userPrefetchMap).toHaveProperty('/dashboard')
-      expect(_userPrefetchMap['/dashboard']).toHaveLength(2)
     })
   })
 

@@ -963,12 +963,7 @@ defineExpose({
   authCode: authCodeInput,
   oauthState,
   projectId,
-  sessionKey: sessionKeyInput,
   refreshToken: refreshTokenInput,
-  sessionToken: sessionTokenInput,
-  codexSession: codexSessionInput,
-  codexPAT: codexPATInput,
-  ssoCookie: ssoCookieInput,
   inputMethod,
   // reset clears every exposed credential draft and callback state, restores the initial
   // input method, and closes help. The owning dialog invokes it when its authorization

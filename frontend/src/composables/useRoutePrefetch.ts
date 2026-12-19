@@ -8,9 +8,7 @@ import type { RouteLocationNormalized, Router } from 'vue-router'
 //
 // Completed import batches mark the originating route as processed, including batches
 // whose individual import failures were caught. That set suppresses later scheduling for
-// the same origin until reset. Reset cancels pending callbacks and clears the set but does
-// not cancel active imports, which can repopulate it when they finish. Callers own
-// lifecycle cancellation.
+// the same origin. Callers own lifecycle cancellation.
 
 // ComponentImportFn represents a lazy route component import returning a promise.
 type ComponentImportFn = () => Promise<unknown>
@@ -68,12 +66,10 @@ const cancelScheduledCallback = (handle: IdleCallbackHandle): void => {
 //
 // Each trigger replaces only the pending idle callback. In-progress import batches finish
 // independently and mark their originating path processed even when individual imports
-// fail. Reset clears completed origins but cannot stop active imports from recording
-// completion later, so its effects concern currently retained scheduler state.
+// fail.
 export function useRoutePrefetch(router?: Router) {
   // pendingPrefetchHandle owns queued idle work, while prefetchedRoutes records completed
-  // originating routes; already dispatched imports can update that set after cancellation
-  // or reset.
+  // originating routes; already dispatched imports can update that set after cancellation.
   const pendingPrefetchHandle = ref<IdleCallbackHandle | null>(null)
 
   const prefetchedRoutes = ref<Set<string>>(new Set())
@@ -136,8 +132,8 @@ export function useRoutePrefetch(router?: Router) {
   //
   // A nonempty batch runs concurrently and records its originating path after every import
   // wrapper resolves. Individual failures are swallowed by that wrapper, so the recorded
-  // set represents completed attempts. Cancellation or reset after dispatch does not stop
-  // that completion callback.
+  // set represents completed attempts. Cancellation after dispatch does not stop that
+  // completion callback.
   const triggerPrefetch = (route: RouteLocationNormalized): void => {
     // Replace the scheduled callback before choosing neighbors so a route with no
     // neighbors also cancels obsolete queued work.
@@ -171,43 +167,9 @@ export function useRoutePrefetch(router?: Router) {
     )
   }
 
-  // resetPrefetchState cancels scheduled idle work and clears recorded origin paths.
-  // Already dispatched imports retain their promises and can add their origin again when
-  // their batch completes.
-  const resetPrefetchState = (): void => {
-    cancelPendingPrefetch()
-    prefetchedRoutes.value.clear()
-  }
-
-  // isAdminRoute reports whether a path begins with the administrator prefix.
-  const isAdminRoute = (path: string): boolean => {
-    return path.startsWith('/admin')
-  }
-
-  // getPrefetchConfig returns available lazy import functions for the route's configured
-  // neighbors. It skips missing or eager components and resolves functions on demand
-  // without executing any imports.
-  const getPrefetchConfig = (route: RouteLocationNormalized): ComponentImportFn[] => {
-    const paths = getPrefetchPaths(route)
-    const importFns: ComponentImportFn[] = []
-    for (const path of paths) {
-      const importFn = getComponentImporter(path)
-      if (importFn) importFns.push(importFn)
-    }
-    return importFns
-  }
-
   return {
     prefetchedRoutes: readonly(prefetchedRoutes),
     triggerPrefetch,
     cancelPendingPrefetch,
-    resetPrefetchState,
-    _getPrefetchConfig: getPrefetchConfig,
-    _isAdminRoute: isAdminRoute,
   }
 }
-
-// _adminPrefetchMap and _userPrefetchMap expose the shared adjacency object for
-// compatibility with existing route-prefetch tests.
-export const _adminPrefetchMap = PREFETCH_ADJACENCY
-export const _userPrefetchMap = PREFETCH_ADJACENCY

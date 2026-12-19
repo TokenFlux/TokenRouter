@@ -159,7 +159,6 @@ describe('opsDiagnosis and useOpsRealtimeTraffic', () => {
 
     expect(api.realtimeTrafficSummary.value?.platform).toBe('anthropic')
     expect(api.realtimeTrafficSummary.value?.qps.current).toBe(12)
-    expect(api.realtimeTrafficLoading.value).toBe(false)
     wrapper.unmount()
   })
 })

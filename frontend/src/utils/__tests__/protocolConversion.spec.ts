@@ -6,7 +6,6 @@ import {
   getProtocolConversionBadgeClass,
   getProtocolConversionLossItems,
   getProtocolConversionModeLabel,
-  getProtocolConversionTotalLosses,
   getProtocolDisplayName,
   protocolConversionsEqual,
 } from '@/utils/protocolConversion'
@@ -89,9 +88,9 @@ describe('protocolConversion utilities', () => {
   })
 
   // Unsorted loss_counts maps can also contain zero or nonpositive entries from
-  // synthetic fixtures. Sorting positive entries lexicographically and summing
-  // only positive counts keeps table tooltips and detail cards deterministic.
-  it('sums positive loss counts and sorts loss entries lexicographically by LossKind', () => {
+  // synthetic fixtures. Sorting positive entries lexicographically keeps table
+  // tooltips and detail cards deterministic.
+  it('filters positive loss counts and sorts loss entries lexicographically by LossKind', () => {
     const sample: ProtocolConversion = {
       mode: 'ir_converted',
       client_protocol: 'anthropic_messages',
@@ -105,9 +104,6 @@ describe('protocolConversion utilities', () => {
         replay_token_dropped: 1,
       },
     }
-
-    expect(getProtocolConversionTotalLosses(null)).toBe(0)
-    expect(getProtocolConversionTotalLosses(sample)).toBe(6)
 
     const items = getProtocolConversionLossItems(sample, resolveEn)
     expect(items).toEqual([

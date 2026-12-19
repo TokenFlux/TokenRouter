@@ -48,18 +48,6 @@ export const createModelsListState = (
   items: [],
 })
 
-// hydrateModelsListState creates a draft and reconciles the supplied backend candidates. Saved
-// choices determine initial selection, and candidates absent from those choices start unchecked
-// until the administrator selects individual rows or uses the select-all action.
-export const hydrateModelsListState = (
-  config: Partial<ModelsListConfig> | null | undefined,
-  candidates: string[],
-): ModelsListState => {
-  const state = createModelsListState(config)
-  setModelsListCandidates(state, candidates)
-  return state
-}
-
 // setModelsListCandidates replaces candidates and reconciles editable model rows in place.
 // Existing row order precedes saved identifiers and new candidates, with duplicate and blank
 // identifiers removed. Once rows exist, their current selection takes precedence over the saved
@@ -91,16 +79,6 @@ export const setModelsListCandidates = (state: ModelsListState, candidates: stri
       selected,
     }
   })
-}
-
-// toggleModelsListItem reverses selection for a matching model in the mutable draft. Unknown
-// identifiers leave the list unchanged, allowing callers to handle rows that disappeared during
-// a refresh.
-export const toggleModelsListItem = (state: ModelsListState, modelID: string) => {
-  const item = state.items.find((item) => item.id === modelID)
-  if (item) {
-    item.selected = !item.selected
-  }
 }
 
 // selectAllModelsListItems marks every editable model row as selected in place.

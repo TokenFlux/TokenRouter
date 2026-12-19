@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { initTheme, setTheme } from '../useTheme'
+import { initTheme, setThemeMode } from '../useTheme'
 
 // useTheme.spec.ts checks document theme application and temporary transition suppression
 // using controlled frame callbacks. System-following behavior reloads the module against a
@@ -33,7 +33,7 @@ describe('useTheme', () => {
   // dark colors immediately while transition suppression remains until the second callback
   // finishes.
   it('temporarily disables transitions while switching themes', () => {
-    setTheme(true)
+    setThemeMode('dark')
 
     expect(document.documentElement.classList.contains('dark')).toBe(true) // check-ui-allow: theme primitive tests assert the document class
     expect(document.documentElement.classList.contains('theme-switching')).toBe(true)

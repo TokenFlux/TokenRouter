@@ -252,9 +252,9 @@ function onTourReveal(event: Event) {
 
 /**
  * The exposed helpers let containing forms select panels, reveal fields, and await
- * native validation while observing the active tab key.
+ * native validation.
  */
-defineExpose({ validate, revealField, selectTab, activeTab })
+defineExpose({ validate, revealField, selectTab })
 </script>
 
 <style scoped>

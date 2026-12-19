@@ -4,9 +4,4 @@
  * module while preserving existing import paths.
  */
 
-export {
-  formatCacheTokens,
-  formatCompactTokenCount,
-  formatCompactTokenRange,
-  formatMultiplier,
-} from './format'
+export { formatCacheTokens, formatCompactTokenRange, formatMultiplier } from './format'

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import UsagePerformanceCharts from '../UsagePerformanceCharts.vue'
-import { setTheme } from '@/composables/useTheme'
+import { setThemeMode } from '@/composables/useTheme'
 import type { PerformanceTrendPoint } from '@/api/admin/usage'
 
 // UsagePerformanceCharts.spec.ts verifies sparse local buckets, sample labels,
@@ -42,7 +42,7 @@ const mountCharts = (points: PerformanceTrendPoint[]) =>
 
 describe('UsagePerformanceCharts', () => {
   it('aligns both cards, preserves measured zero and reports the correct denominators', async () => {
-    setTheme(false)
+    setThemeMode('light')
     const wrapper = mountCharts([first, { ...first, bucket: '2026-01-02 01:00' }])
     const [latency, speed] = wrapper.findAllComponents({ name: 'Line' })
     const data = latency.props('data')
@@ -72,10 +72,10 @@ describe('UsagePerformanceCharts', () => {
         .props('options')
         .plugins.tooltip.callbacks.label({ dataIndex: 0, datasetIndex: 0, raw: 21 }),
     ).toContain('21.0 tok/s · 2')
-    setTheme(true)
+    setThemeMode('dark')
     await nextTick()
     expect(latency.props('options').scales.y.grid.color).not.toBe(options.scales.y.grid.color)
-    setTheme(false)
+    setThemeMode('light')
     wrapper.unmount()
   })
 

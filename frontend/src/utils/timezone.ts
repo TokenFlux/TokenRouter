@@ -441,17 +441,6 @@ export function formatInstantRFC3339InTimezone(instant: Date, timeZone: string):
   return `${resolvedLocal}${offset}`
 }
 
-// formatZonedRFC3339 converts a local picker timestamp and IANA timezone into an
-// explicit-offset RFC3339 string suitable for usage export task creation payloads.
-// Invalid timestamps or timezone names return null.
-export function formatZonedRFC3339(localValue: string, timeZone: string): string | null {
-  const instant = zonedDateTimeToInstant(localValue, timeZone)
-  if (!instant) {
-    return null
-  }
-  return formatInstantRFC3339InTimezone(instant, timeZone)
-}
-
 // formatInstantInTimezoneDisplay formats an ISO timestamp or Date as YYYY-MM-DD HH:mm:ss
 // in timeZone for task cards and boundary previews. Unparsable inputs return an empty string.
 export function formatInstantInTimezoneDisplay(
@@ -540,14 +529,4 @@ export function parseFlexibleTimestamp(
     return null
   }
   return { localValue, instant }
-}
-
-// parseFlexibleTimestampInput parses pasted Unix seconds, Unix milliseconds, offset ISO
-// timestamps, or wall-clock date-time strings into YYYY-MM-DDTHH:mm:ss in targetTimezone.
-// Unrecognized or out-of-range strings return null so callers can surface validation feedback.
-export function parseFlexibleTimestampInput(
-  rawInput: string,
-  targetTimezone: string,
-): string | null {
-  return parseFlexibleTimestamp(rawInput, targetTimezone)?.localValue ?? null
 }

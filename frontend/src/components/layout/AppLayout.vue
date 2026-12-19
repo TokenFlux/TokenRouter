@@ -201,8 +201,6 @@ onMounted(() => {
 onBeforeUnmount(() => {
   restoreDocumentScroll()
 })
-
-defineExpose({ replayTour })
 </script>
 
 <!--

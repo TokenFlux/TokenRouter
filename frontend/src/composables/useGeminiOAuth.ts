@@ -10,8 +10,6 @@ import type { GeminiOAuthCapabilities, GeminiTokenInfo } from '@/api/admin/gemin
 // storage and optional capability lookup failures leave capability data
 // unavailable.
 
-export type { GeminiTokenInfo }
-
 // useGeminiOAuth exposes reactive authorization fields and request helpers
 // for the provider form. Call it during component setup with an active
 // application store and i18n context. The caller saves returned token

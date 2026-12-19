@@ -67,21 +67,6 @@ export function formatProtocolConversionRoute(
   return `${client} -> ${upstream}`
 }
 
-// getProtocolConversionTotalLosses sums positive occurrence counts across
-// loss_counts and returns zero when no losses were recorded.
-export function getProtocolConversionTotalLosses(
-  conversion: ProtocolConversion | null | undefined,
-): number {
-  if (!conversion?.loss_counts) return 0
-  let total = 0
-  for (const count of Object.values(conversion.loss_counts)) {
-    if (typeof count === 'number' && Number.isFinite(count) && count > 0) {
-      total += count
-    }
-  }
-  return total
-}
-
 // getProtocolConversionLossItems converts positive loss_counts entries into
 // lexicographically sorted display items so repeated renders keep stable order.
 export function getProtocolConversionLossItems(

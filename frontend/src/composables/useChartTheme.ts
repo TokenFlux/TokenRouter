@@ -1,10 +1,9 @@
-import { computed, watch } from 'vue'
+import { computed } from 'vue'
 import { useTheme } from './useTheme'
 
-// useChartTheme.ts provides shared chart colors, typography sizes, and reactive theme
-// observations. Chart configuration consumers use semantic text and grid colors, while
-// distribution and token-series palettes keep their assigned colors across light and dark
-// themes.
+// useChartTheme.ts provides shared chart colors and typography sizes. Chart
+// configuration consumers use semantic text and grid colors, while distribution and
+// token-series palettes keep their assigned colors across light and dark themes.
 
 // CHART_PALETTE assigns distribution slice colors by rank so charts share a consistent
 // ordered palette.
@@ -43,9 +42,8 @@ export const CHART_TICK_FONT_SIZE = 10
 // CHART_LEGEND_FONT_SIZE sets the shared pixel size used for chart series legend text.
 export const CHART_LEGEND_FONT_SIZE = 11
 
-// useChartTheme exposes reactive theme colors and a chart redraw subscription. Consumers
-// rebuild chart options or update their chart when notified; the returned watcher stop
-// function permits early disposal.
+// useChartTheme exposes reactive dark-mode state and semantic chart colors for
+// text, muted labels, and grid lines.
 export function useChartTheme() {
   const { isDark } = useTheme()
 
@@ -55,12 +53,5 @@ export function useChartTheme() {
       : { text: '#3F3F46', muted: '#71717A', grid: '#E4E4E7' },
   )
 
-  // onThemeChange subscribes a callback to changes in the resolved dark theme. It returns
-  // Vue's stop function, and a watcher created during setup also follows that component's
-  // disposal.
-  const onThemeChange = (callback: (dark: boolean) => void) => {
-    return watch(isDark, (dark) => callback(dark))
-  }
-
-  return { isDark, colors, onThemeChange }
+  return { isDark, colors }
 }

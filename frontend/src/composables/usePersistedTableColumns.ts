@@ -189,7 +189,6 @@ export function usePersistedTableColumns(options: UsePersistedTableColumnsOption
   return {
     hiddenColumns,
     loadSavedColumns,
-    saveColumnsToStorage,
     toggleColumn,
     isColumnVisible,
   }

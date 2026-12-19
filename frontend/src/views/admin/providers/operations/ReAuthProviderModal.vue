@@ -210,7 +210,6 @@ interface OAuthFlowExposed {
   authCode: string // entered authorization code text
   oauthState: string // entered callback state text
   projectId: string // entered Code Assist project
-  sessionKey: string // entered Claude session cookie
   inputMethod: AuthInputMethod // selected authorization input method
   /**
    * Clears the embedded authorization inputs when the owning dialog resets its platform session

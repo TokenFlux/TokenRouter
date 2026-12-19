@@ -127,12 +127,6 @@ export function setThemeMode(mode: ThemeMode) {
   applyTheme(nextIsDark)
 }
 
-// setTheme selects explicit dark or light mode from a boolean. It delegates persistence
-// and palette transition handling to setThemeMode, so it replaces any previous system-following preference.
-export function setTheme(nextIsDark: boolean) {
-  setThemeMode(nextIsDark ? 'dark' : 'light')
-}
-
 // useTheme returns the module-shared reactive theme state and mutation functions.
 // Consumers should initialize the browser theme through initTheme first; toggling chooses
 // an explicit palette rather than system mode.
@@ -140,8 +134,7 @@ export function useTheme() {
   return {
     isDark,
     themeMode,
-    setTheme,
     setThemeMode,
-    toggleTheme: () => setTheme(!isDark.value),
+    toggleTheme: () => setThemeMode(isDark.value ? 'light' : 'dark'),
   }
 }

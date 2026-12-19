@@ -1,15 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { useNavigationLoading } from '../useNavigationLoading'
 
-// useNavigationLoading.spec.ts checks navigation progress phases using controlled time and
-// explicit navigation identifiers. Delayed completion and animation callbacks are
-// exercised against newer navigation so the visible indicator follows the current route
-// operation and its finishing animation.
+// useNavigationLoading.spec.ts checks navigation progress phases using explicit
+// navigation identifiers. Delayed completion and animation callbacks are exercised
+// against newer navigation so the visible indicator follows the current route operation
+// and its finishing animation.
 
 describe('导航加载反馈', () => {
-  beforeEach(() => vi.useFakeTimers())
-  afterEach(() => vi.useRealTimers())
-
   // Navigation begins and completes before its finishing animation callback arrives. The
   // indicator must remain visible through completion and disappear only after
   // finishNavigation receives its identifier.
@@ -54,28 +51,12 @@ describe('导航加载反馈', () => {
     expect(state.isLoading.value).toBe(false)
   })
 
-  // The current navigation is cancelled through its cancellation alias. It must leave the
-  // navigating phase and allow the matching finishing callback to hide the indicator.
-  it('取消导航也能正常收尾', () => {
+  // Resetting returns the indicator to idle and advances the navigation identifier so
+  // callbacks holding the earlier identifier cannot reactivate it.
+  it('重置使旧回调失效', () => {
     const state = useNavigationLoading()
     const id = state.startNavigation()
-    state.cancelNavigation(id)
-    expect(state.isNavigating.value).toBe(false)
-    state.finishNavigation(id)
-    expect(state.isLoading.value).toBe(false)
-  })
-
-  // Fake time advances during a navigation before completion and reset occur. Duration
-  // must exist only while navigating, and reset must invalidate callbacks holding the
-  // earlier identifier.
-  it('只记录正在进行的导航时长，重置使旧回调失效', () => {
-    const state = useNavigationLoading()
-    expect(state.getNavigationDuration()).toBeNull()
-    const id = state.startNavigation()
-    vi.advanceTimersByTime(500)
-    expect(state.getNavigationDuration()).toBe(500)
     state.endNavigation(id)
-    expect(state.getNavigationDuration()).toBeNull()
     state.resetState()
     state.endNavigation(id)
     expect(state.isLoading.value).toBe(false)

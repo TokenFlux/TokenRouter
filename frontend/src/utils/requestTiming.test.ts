@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
   formatRequestSize,
-  formatRequestTimingForExport,
   formatTimingMs,
   requestTimeline,
   timingBreakdown,
@@ -9,10 +8,9 @@ import {
 } from './requestTiming'
 
 /**
- * requestTiming.test.ts tests timing observation grouping, units, and export
- * text. Fixtures distinguish measured zero from absence, complete admission
- * totals from partial rows, independent stream applicability, positive retry
- * waits, and raw field-name retention during export.
+ * requestTiming.test.ts tests timing observation grouping and display units.
+ * Fixtures distinguish measured zero from absence, complete admission totals
+ * from partial rows, independent stream applicability, and positive retry waits.
  */
 
 describe('request timing breakdown', () => {
@@ -153,17 +151,6 @@ describe('request timing breakdown', () => {
     expect(historical.compressed).toBeNull()
     expect(historical.preprocessSubstages).toEqual([])
     expect(historical.providerPrepare).toBeNull()
-  })
-
-  /**
-   * A timing object contains a measured zero duration and a provider admission offset.
-   * Export retains both raw names and units, while a missing object yields empty text.
-   */
-  it('exports available raw metrics without inventing durations', () => {
-    expect(
-      formatRequestTimingForExport({ user_slot_wait_ms: 0, provider_slot_acquired_ms: 118235 }),
-    ).toBe('user_slot_wait_ms=0ms; provider_slot_acquired_ms=118235ms')
-    expect(formatRequestTimingForExport()).toBe('')
   })
 })
 

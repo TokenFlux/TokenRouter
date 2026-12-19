@@ -1,5 +1,4 @@
 import { i18n, getLocale } from '@/i18n'
-import { getBrowserTimezone } from './timezone'
 
 /**
  * format.ts formats dates, elapsed time, numeric counts, and reasoning effort for
@@ -10,9 +9,8 @@ import { getBrowserTimezone } from './timezone'
  *
  * Local form values carry calendar components without a timezone. Parsing validates
  * those components before constructing a local Date, checks calendar overflow
- * afterward, and returns whole Unix seconds. Reasoning-effort mapping separately
- * compares normalized values and their display labels so missing historical values
- * remain readable alongside requested and forwarded settings.
+ * afterward, and returns whole Unix seconds. Reasoning-effort helpers normalize and
+ * compare reasoning settings and format display labels across separator variants.
  *
  * The formatting approach references the CRS project's format.js implementation.
  */
@@ -275,14 +273,6 @@ export function parseDateTimeLocalInput(value: string): number | null {
 }
 
 /**
- * getBrowserTimeZone delegates to getBrowserTimezone so timezone resolution and
- * UTC fallback remain defined in one place.
- */
-export function getBrowserTimeZone(): string {
-  return getBrowserTimezone()
-}
-
-/**
  * formatReasoningEffort turns known reasoning settings into usage labels after trimming
  * and normalizing separators. Empty, none, and minimal values display a dash; unknown
  * nonempty values retain their spelling with the first letter uppercased.
@@ -339,31 +329,6 @@ export function reasoningEffortValuesEqual(
   const a = normalize(left)
   const b = normalize(right)
   return a !== '' && a === b
-}
-
-/**
- * formatReasoningEffortMapping renders requested and forwarded settings as one label or
- * an arrow-separated pair. Each side first receives formatReasoningEffort's
- * missing-value and compatibility handling; a missing side displays the other side's
- * label.
- *
- * Comparison uses normalized raw values so separator variants such as x-high and xhigh
- * collapse to one forwarded label. When both formatted labels are absent the result is
- * a dash. Two remaining different values retain their requested-to-forwarded order for
- * usage exports.
- */
-export function formatReasoningEffortMapping(
-  requested: string | null | undefined,
-  forwarded: string | null | undefined,
-): string {
-  const requestedLabel = formatReasoningEffort(requested)
-  const forwardedLabel = formatReasoningEffort(forwarded)
-  if (requestedLabel === '-' && forwardedLabel === '-') return '-'
-  if (requestedLabel === '-' || reasoningEffortValuesEqual(requested, forwarded)) {
-    return forwardedLabel === '-' ? requestedLabel : forwardedLabel
-  }
-  if (forwardedLabel === '-') return requestedLabel
-  return `${requestedLabel} → ${forwardedLabel}`
 }
 
 /**

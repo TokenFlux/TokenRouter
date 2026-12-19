@@ -578,8 +578,6 @@ import {
 // Downloads exchange a short-lived signed ticket and trigger native browser streaming
 // without buffering CSV bytes in JavaScript memory.
 
-export type { UsageExportFilterLabel }
-
 // Props defines the visibility, authorization mode, and inherited filter context passed
 // from the user or administrator UsageView host page.
 interface Props {

@@ -3,8 +3,8 @@ import { protocolCatalog } from '@/api/admin/protocolCapabilities'
 
 /**
  * groupClientProtocols.ts selects group client protocols and sanitizes configured
- * conversion targets against the loaded protocol catalog. Supported and default
- * selections use the first group profile and the catalog's global protocol order.
+ * conversion targets against the loaded protocol catalog. Supported selections use
+ * the first group profile and the catalog's global protocol order.
  * Upstream-only protocols are removed from client selections, and a missing catalog
  * preserves supplied values until catalog information is available.
  *
@@ -34,15 +34,6 @@ function orderedProtocols(protocols: Iterable<ProtocolID>): ProtocolID[] {
  */
 export function supportedGroupClientProtocols(): ProtocolID[] {
   return orderedProtocols(protocolCatalog.value?.groups[0]?.protocols ?? [])
-}
-
-/**
- * defaultGroupClientProtocols returns the first group profile's default client
- * protocols in catalog order. Missing catalog or profile data yields an empty list
- * after the shared upstream-only filter.
- */
-export function defaultGroupClientProtocols(): ProtocolID[] {
-  return orderedProtocols(protocolCatalog.value?.groups[0]?.defaults ?? [])
 }
 
 /**

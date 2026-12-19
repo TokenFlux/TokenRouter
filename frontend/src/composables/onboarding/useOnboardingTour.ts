@@ -624,13 +624,7 @@ export function useOnboardingTour(options: OnboardingOptions) {
   })
 
   return {
-    startTour,
     replayTour,
     startTeamTour,
-    nextStep,
-    isCurrentStep,
-    hasSeen,
-    markAsSeen,
-    clearSeen,
   }
 }

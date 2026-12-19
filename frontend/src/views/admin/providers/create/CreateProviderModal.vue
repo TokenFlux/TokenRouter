@@ -2108,12 +2108,7 @@ interface OAuthFlowExposed {
   authCode: string // pasted authorization input
   oauthState: string // pasted callback state
   projectId: string // selected Google project
-  sessionKey: string // pasted session keys
   refreshToken: string // pasted refresh tokens
-  sessionToken: string // retained session input
-  codexSession: string // pasted session document
-  codexPAT: string // personal access token
-  ssoCookie: string // pasted Grok cookies
   inputMethod: AuthInputMethod // selected authorization method
   reset: () => void // clears child drafts
 }

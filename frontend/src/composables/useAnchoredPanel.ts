@@ -76,6 +76,5 @@ export function useAnchoredPanel(
 
   return {
     panelStyle: readonly(panelStyle),
-    updatePosition,
   }
 }
