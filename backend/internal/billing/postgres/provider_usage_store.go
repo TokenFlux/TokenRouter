@@ -28,9 +28,7 @@ type ProviderUsageOptions struct {
 	// total-limit crossing. Its returned error is observed and suppressed by this
 	// store.
 	Changed func(context.Context, int64) error // optional provider change event
-	// Sync runs after reset change handling when supplied. IncrementQuotaUsed
-	// does not invoke it, so ordinary total-limit crossings rely on their Changed
-	// event.
+	// Sync runs after reset change handling when supplied.
 	Sync func(context.Context, int64) // optional reset snapshot synchronization
 	// Observe records Changed callback failures after successful usage
 	// statements. NewProviderUsageStore installs a no-op when absent so optional
@@ -57,26 +55,6 @@ func NewProviderUsageStore(exec postgresinfra.Executor, options ProviderUsageOpt
 		options.Observe = func(string, ...any) {}
 	}
 	return &ProviderUsageStore{exec: exec, options: options}
-}
-
-// IncrementQuotaUsed applies the provider increment and invokes Changed when
-// its returned total-limit crossing is true. Statement errors return; Changed
-// errors are observed and suppressed, and this method does not invoke Sync.
-// The executor controls statement transaction completion.
-func (s *ProviderUsageStore) IncrementQuotaUsed(ctx context.Context, id int64, amount float64) error {
-	crossed, err := ProviderUsageInTx(s.exec).Increment(ctx, id, amount)
-	if err != nil {
-		return err
-	}
-	// The statement reported a total-ceiling crossing; request its optional
-	// scheduler event now, logging a callback failure while retaining the
-	// successful usage write.
-	if crossed && s.options.Changed != nil {
-		if err := s.options.Changed(ctx, id); err != nil {
-			s.options.Observe("[SchedulerOutbox] enqueue quota exceeded failed: provider=%d err=%v", id, err)
-		}
-	}
-	return nil
 }
 
 // ResetQuotaUsedAndClearRateLimitCooldown resets quota/rate-limit state before

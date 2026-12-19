@@ -229,14 +229,6 @@ func (r *executionProviderStore) UpdateUsageMonitorSnapshotCAS(
 	return r.data.UpdateUsageMonitorSnapshotCAS(ctx, providerID, expectedUpdatedAt, snapshot, clearExtraKey)
 }
 
-// IncrementQuotaUsed delegates provider consumption to billing usage storage
-// and its period rules. The store invokes its change callback when the
-// increment reports a total-limit crossing; this adapter returns the store
-// error.
-func (r *executionProviderStore) IncrementQuotaUsed(ctx context.Context, id int64, amount float64) error {
-	return r.usage.IncrementQuotaUsed(ctx, id, amount)
-}
-
 // BulkUpdate delegates shared fields and protocol patches for selected provider
 // IDs. It returns the affected count; empty IDs or an effective empty patch
 // produce zero through the store.

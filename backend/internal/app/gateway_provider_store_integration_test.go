@@ -44,7 +44,8 @@ func TestExecutionStoreUsesNativeStateAndOuterTransaction(t *testing.T) {
 	another, err := store.GetByID(ctx, row.ID)
 	require.NoError(t, err)
 	require.Equal(t, "fixture-key", another.View().GetCredential("api_key"))
-	require.NoError(t, store.IncrementQuotaUsed(ctx, row.ID, 2.5))
+	_, err = billingpostgres.ProviderUsageInTx(f.db).Increment(ctx, row.ID, 2.5)
+	require.NoError(t, err)
 	writer, ok := store.(interface {
 		// UpdateConfiguration participates in the supplied Ent transaction while
 		// merging only declared configuration fields, retaining current credentials and funding counters.
