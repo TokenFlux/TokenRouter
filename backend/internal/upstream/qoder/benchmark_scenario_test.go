@@ -28,7 +28,7 @@ import (
 
 // benchmark_scenario_test.go benchmarks Qoder IR request parsing and streaming
 // response conversion across payload.go, payload_converted.go,
-// stream_conversion.go, stream_tool_text.go, response_converted.go,
+// stream_conversion.go, response_converted.go,
 // output_observation.go, thinking.go, and execute.go on all three Qoder client
 // routes (messages_to_qoder, responses_to_qoder, and chat_to_qoder).
 //

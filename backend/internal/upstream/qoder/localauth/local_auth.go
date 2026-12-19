@@ -1,3 +1,5 @@
+//go:build qoder_localauth
+
 package localauth
 
 import (
@@ -52,7 +54,6 @@ func ReadLocalAuth(authDir string) (*qoder.AuthInfo, error) {
 	if err != nil {
 		return nil, fmt.Errorf("qoder: read machine_id: %w", err)
 	}
-	machineID = []byte(string(machineID))[:len(machineID)]
 	// The machine file may end with CR or LF. Remove those bytes before deriving
 	// the AES key so line endings cannot alter the decryption identity.
 	for len(machineID) > 0 && (machineID[len(machineID)-1] == '\n' || machineID[len(machineID)-1] == '\r') {

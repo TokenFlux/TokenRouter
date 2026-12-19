@@ -1,3 +1,5 @@
+//go:build qoder_localauth
+
 package localauth
 
 import (

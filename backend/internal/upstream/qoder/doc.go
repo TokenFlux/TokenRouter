@@ -14,9 +14,8 @@
 // model controls use site.go, model_catalog.go, and thinking.go; models.go
 // represents opt-in imported identities. Conversation fingerprints and rollback
 // use conversation.go. Responses callers supply their full history.
-// stream_tool_text.go recognizes text-encoded invocations, while
 // response_converted.go, stream_conversion.go, and output_observation.go read
 // converted streams and retain output and usage evidence. Quota metadata uses
-// quota_usage.go; the localauth package isolates manual import and opt-in local
-// tests.
+// quota_usage.go; the localauth package (gated behind //go:build qoder_localauth)
+// isolates manual import and opt-in local tests.
 package qoder

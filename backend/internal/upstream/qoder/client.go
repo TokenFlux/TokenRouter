@@ -1,7 +1,6 @@
 package qoder
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -1637,47 +1636,4 @@ func parseWrappedAPIError(wrapper QoderSSEWrapper) error {
 	applyQoderErrorPayload(apiErr, []byte(wrapper.Body))
 	redactQoderAPIError(apiErr)
 	return apiErr
-}
-
-// StreamEvents starts a scanner goroutine and returns its buffered event
-// channel. The goroutine owns body and channel closure. Callers drain the
-// channel so sends can finish; closing the body can release a blocked read but
-// cannot release a blocked send.
-//
-// A parser failure emits a terminal error event, and a completion event ends
-// scanning. Scanner errors are omitted by this standalone helper. Executor
-// paths use StreamQoderEvents for cancellation-aware sends and scanner error
-// reporting, so early-stopping consumers choose their reader according to
-// those lifetime requirements.
-func StreamEvents(resp *http.Response) <-chan SSEEvent {
-	ch := make(chan SSEEvent, 16)
-	// The returned channel transfers events from a scanner that owns body cleanup.
-	// Drain it so a blocked send can reach its completion and close the response.
-	go func() {
-		defer close(ch)
-		defer func() { _ = resp.Body.Close() }()
-
-		scanner := bufio.NewScanner(resp.Body)
-		// Bound each line while permitting large wrapped tool arguments.
-		scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
-		for scanner.Scan() {
-			line := scanner.Text()
-			events, err := ParseSSELine(line)
-			if err != nil {
-				ch <- SSEEvent{
-					Type:   "error",
-					Text:   err.Error(),
-					IsDone: true,
-				}
-				return
-			}
-			for _, evt := range events {
-				ch <- evt
-				if evt.IsDone {
-					return
-				}
-			}
-		}
-	}()
-	return ch
 }

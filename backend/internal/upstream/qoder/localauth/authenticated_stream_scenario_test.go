@@ -1,6 +1,9 @@
+//go:build qoder_localauth
+
 package localauth
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -115,41 +118,45 @@ func TestRealAPI(t *testing.T) {
 	}
 }
 
-// collectStream collects visible events until completion, channel closure, or
-// context cancellation. The caller supplies a usable response and collection
-// budget. A goroutine closes the body after cancellation so blocked reads can
-// end.
-//
-// StreamEvents owns its scanner channel and body cleanup, while this helper
-// stops collecting on DONE or returns false when cancellation is observed.
-// Stream error events are logged and scanning continues; channel closure reports
-// true, so that flag represents either a completion marker or exhausted event
-// delivery.
+// collectStream collects visible events until completion, EOF, or context
+// cancellation. The caller supplies a usable response and collection budget.
+// A goroutine closes the body after cancellation so blocked reads can end.
 func collectStream(ctx context.Context, resp *http.Response, t *testing.T) ([]string, bool) {
 	t.Helper()
 	var textParts []string
+	defer func() { _ = resp.Body.Close() }()
 
-	// StreamEvents can be blocked reading upstream while this collection budget
-	// expires. Closing the response body releases that read even before another
-	// event arrives.
+	done := make(chan struct{})
+	defer close(done)
 	go func() {
-		<-ctx.Done()
-		_ = resp.Body.Close()
-	}()
-
-	for event := range qoder.StreamEvents(resp) {
 		select {
 		case <-ctx.Done():
-			return textParts, false
-		default:
+			_ = resp.Body.Close()
+		case <-done:
 		}
-		if event.Type == "text_delta" && event.Text != "" {
-			textParts = append(textParts, event.Text)
-		} else if event.Type == "error" {
-			t.Logf("SSE error: %s", event.Text)
-		} else if event.IsDone {
+	}()
+
+	scanner := bufio.NewScanner(resp.Body)
+	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	for scanner.Scan() {
+		if ctx.Err() != nil {
+			return textParts, false
+		}
+		events, err := qoder.ParseSSELine(scanner.Text())
+		if err != nil {
+			t.Logf("SSE error: %s", err)
 			return textParts, true
 		}
+		for _, event := range events {
+			if event.Type == "text_delta" && event.Text != "" {
+				textParts = append(textParts, event.Text)
+			} else if event.IsDone {
+				return textParts, true
+			}
+		}
+	}
+	if ctx.Err() != nil {
+		return textParts, false
 	}
 	return textParts, true
 }

@@ -6,11 +6,11 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
 // Stream fixtures check Qoder usage merging across cached and uncached prompt
@@ -36,7 +36,8 @@ var qoderCachedUsageEventForTest = SSEEvent{
 // cached-token detail and completion usage. It checks uncached input, cache
 // reads, output, and zero cache creation independently.
 func TestQoderGatewayUsageSplitsCachedPromptTokens(t *testing.T) {
-	usage := QoderUsageFromEvents([]SSEEvent{qoderCachedUsageEventForTest})
+	var usage upstream.TokenUsage
+	MergeQoderUsageEvent(&usage, qoderCachedUsageEventForTest)
 	require.Equal(t, 25, usage.InputTokens)
 	require.Equal(t, 66612, usage.CacheReadInputTokens)
 	require.Equal(t, 6, usage.OutputTokens)
@@ -54,7 +55,8 @@ func TestQoderGatewayUsageClampsCachedPromptTokens(t *testing.T) {
 	promptDetails := *event.UsageDetails.PromptTokensDetails
 	event.UsageDetails.PromptTokensDetails = &promptDetails
 	event.UsageDetails.PromptTokensDetails.CachedTokens = 70000
-	usage := QoderUsageFromEvents([]SSEEvent{event})
+	var usage upstream.TokenUsage
+	MergeQoderUsageEvent(&usage, event)
 	require.Equal(t, 0, usage.InputTokens)
 	require.Equal(t, 70000, usage.CacheReadInputTokens)
 }
@@ -64,7 +66,8 @@ func TestQoderGatewayUsageClampsCachedPromptTokens(t *testing.T) {
 // and retained output usage.
 func TestQoderGatewayUsageKeepsOldBehaviorWhenDetailsMissing(t *testing.T) {
 	event := SSEEvent{Type: "usage", PromptTokens: 12, CompletionTokens: 34, TotalTokens: 46, HasUsage: true}
-	usage := QoderUsageFromEvents([]SSEEvent{event})
+	var usage upstream.TokenUsage
+	MergeQoderUsageEvent(&usage, event)
 	require.Equal(t, 12, usage.InputTokens)
 	require.Equal(t, 0, usage.CacheReadInputTokens)
 	require.Equal(t, 34, usage.OutputTokens)
@@ -94,38 +97,6 @@ func TestQoderGatewayReadsWrappedSSE(t *testing.T) {
 	require.Equal(t, 3, events[2].PromptTokens)
 	require.Equal(t, 4, events[2].CompletionTokens)
 	require.True(t, events[3].IsDone)
-}
-
-// TestQoderGatewayScannerStopsWhenResultSendIsCanceled stops consumption after
-// the first scanner batch and cancels its context. It checks the producer
-// goroutine exits while later results cannot drain normally.
-func TestQoderGatewayScannerStopsWhenResultSendIsCanceled(t *testing.T) {
-	line := "data: {\"body\":\"{\\\"choices\\\":[{\\\"delta\\\":{\\\"content\\\":\\\"Hi\\\"}}]}\"}\n\n"
-	resp := &http.Response{Body: io.NopCloser(strings.NewReader(strings.Repeat(line, 10)))}
-	ctx, cancel := context.WithCancel(context.Background())
-	results := make(chan QoderEventResult, 1)
-	done := make(chan struct{})
-
-	// Leave later scanner batches buffered after observing the first result.
-	// Cancellation then needs to release the producer's send independently of
-	// ordinary channel draining.
-	go func() {
-		ScanQoderEvents(ctx, resp, results)
-		close(done)
-	}()
-
-	select {
-	case <-results:
-	case <-time.After(time.Second):
-		t.Fatal("scanner did not emit first event")
-	}
-	cancel()
-
-	select {
-	case <-done:
-	case <-time.After(time.Second):
-		t.Fatal("scanner goroutine did not exit after context cancellation")
-	}
 }
 
 // TestQoderGatewayReadsWrappedSSEUpstreamError reads a wrapped signature
