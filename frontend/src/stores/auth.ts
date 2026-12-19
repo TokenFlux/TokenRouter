@@ -1,8 +1,25 @@
 import { getLocale, setLocale } from '@/i18n'
 import { defineStore } from 'pinia'
-import { ref, computed, readonly } from 'vue'
+import { ref, computed, readonly, onScopeDispose } from 'vue'
 import { authAPI, isTotp2FARequired, passkeyAPI, type LoginResponse } from '@/api'
 import { setAuthSessionClearedHandler } from '@/api/client'
+import {
+  AUTH_TOKEN_KEY,
+  AUTH_USER_KEY,
+  REFRESH_TOKEN_KEY,
+  TOKEN_EXPIRES_AT_KEY,
+  clearAuthSessionStorage,
+  isAuthStorageKey,
+  persistAuthSession,
+  readAuthToken,
+  readAuthUserRaw,
+  readRefreshToken,
+  readTokenExpiresAt,
+  removeAuthUser,
+  writeAuthToken,
+  writeAuthUser,
+} from '@/api/authSessionStorage'
+import { setAuthTokensRefreshedHandler, type RefreshTokenResponse } from '@/api/tokenRefresh'
 import type { User } from '@/api/identity.types'
 import type {
   LoginRequest,
@@ -23,12 +40,8 @@ import type {
 // already in flight are not cancelled here, and their completion follows the
 // corresponding API and locale implementation.
 
-// Authentication storage keys name the persisted session records read during initial
-// navigation and removed by local logout.
-const AUTH_TOKEN_KEY = 'auth_token'
-const AUTH_USER_KEY = 'auth_user'
-const REFRESH_TOKEN_KEY = 'refresh_token'
-const TOKEN_EXPIRES_AT_KEY = 'token_expires_at' // Absolute expiry timestamp key.
+// Pending external sign-in context and timer intervals owned by useAuthStore.
+// The four active-session localStorage keys are owned by api/authSessionStorage.ts.
 const PENDING_AUTH_SESSION_KEY = 'pending_auth_session'
 const AUTO_REFRESH_INTERVAL = 60 * 1000 // 60 seconds for user data refresh
 const TOKEN_REFRESH_BUFFER = 120 * 1000 // 120 seconds before expiry to refresh token
@@ -110,6 +123,21 @@ function clearPendingAuthSessionStorage(): void {
   localStorage.removeItem(PENDING_AUTH_SESSION_KEY)
 }
 
+// detachActiveStorageListener keeps at most one window storage listener active
+// when tests construct fresh Pinia instances without disposing earlier ones.
+let detachActiveStorageListener: (() => void) | null = null
+
+// parseStoredUser parses a serialized user record, returning null on invalid JSON
+// or non-object payloads.
+function parseStoredUser(raw: string): User | null {
+  try {
+    const parsed = JSON.parse(raw) as unknown
+    return parsed && typeof parsed === 'object' ? (parsed as User) : null
+  } catch {
+    return null
+  }
+}
+
 // useAuthStore exposes the browser session, account identity, and authentication
 // actions. Install Pinia before calling it; session restoration is initiated separately
 // through checkAuth, and logout clears locally owned refresh timers.
@@ -117,6 +145,13 @@ export const useAuthStore = defineStore('auth', () => {
   // localeUserID records the last account whose language was applied; failed locale
   // loading clears the marker so later profile refreshes can retry.
   let localeUserID: number | null = null
+  // sessionGeneration advances on every login, callback token adoption, account
+  // switch, or logout so late profile/refresh responses cannot mutate newer state.
+  let sessionGeneration = 0
+  // lastSyncedAccessToken records the most recent access token accepted through
+  // token rotation so in-flight refreshUser calls remain valid across same-session
+  // 401 refresh while still rejecting direct token replacement.
+  let lastSyncedAccessToken: string | null = null
 
   // syncUserLocale applies the account preference once for each observed user
   // identifier. It records that identifier before awaiting locale loading so repeated
@@ -166,18 +201,20 @@ export const useAuthStore = defineStore('auth', () => {
   // Profile request failures are logged asynchronously and do not block initial route
   // matching.
   function checkAuth(): void {
-    const savedToken = localStorage.getItem(AUTH_TOKEN_KEY)
-    const savedUser = localStorage.getItem(AUTH_USER_KEY)
-    const savedRefreshToken = localStorage.getItem(REFRESH_TOKEN_KEY)
-    const savedExpiresAt = localStorage.getItem(TOKEN_EXPIRES_AT_KEY)
+    const savedToken = readAuthToken()
+    const savedUser = readAuthUserRaw()
+    const savedRefreshToken = readRefreshToken()
+    const savedExpiresAt = readTokenExpiresAt()
     pendingAuthSession.value = getPersistedPendingAuthSession()
 
     if (savedToken && savedUser) {
       try {
+        sessionGeneration++
         token.value = savedToken
+        lastSyncedAccessToken = savedToken
         user.value = JSON.parse(savedUser)
         refreshTokenValue.value = savedRefreshToken
-        tokenExpiresAt.value = savedExpiresAt ? parseInt(savedExpiresAt, 10) : null
+        tokenExpiresAt.value = savedExpiresAt
         // Restore cached identity immediately for route checks; refresh it
         // asynchronously so network latency does not block initial navigation.
         refreshUser().catch((error) => {
@@ -248,38 +285,35 @@ export const useAuthStore = defineStore('auth', () => {
     }, refreshInMs)
   }
 
-  // scheduleTokenRefresh converts a relative expiry in seconds to an absolute
-  // millisecond deadline. It publishes that deadline in reactive state before writing
-  // browser storage, then delegates timeout replacement to scheduleTokenRefreshAt. A
-  // reload can therefore restore the same stored deadline used for scheduling. Storage
-  // failure propagates before scheduling begins, and already elapsed or near-expiry
-  // deadlines are handled by the delegated immediate-refresh path rather than by this
-  // conversion.
-  function scheduleTokenRefresh(expiresInSeconds: number): void {
-    const expiresAtMs = Date.now() + expiresInSeconds * 1000
-    // Publish and persist the same absolute deadline before scheduling, so a reload can
-    // restore the timestamp used by this renewal.
+  // applyRefreshedTokens updates reactive credentials and the renewal timer after
+  // token rotation completes without rewriting localStorage out of order.
+  function applyRefreshedTokens(tokens: RefreshTokenResponse, expiresAtMs: number): void {
+    token.value = tokens.access_token
+    lastSyncedAccessToken = tokens.access_token
+    refreshTokenValue.value = tokens.refresh_token
     tokenExpiresAt.value = expiresAtMs
-    localStorage.setItem(TOKEN_EXPIRES_AT_KEY, String(expiresAtMs))
     scheduleTokenRefreshAt(expiresAtMs)
   }
 
   // performTokenRefresh requests replacement credentials when a refresh token is
-  // present. The API owns credential persistence; this store publishes returned tokens
-  // and schedules their next expiry, logging failures while HTTP authentication handling
-  // remains responsible for rejection.
+  // present. The refresh coordinator owns ordered credential persistence; this store
+  // adopts the returned tokens only if the session generation has not changed.
   async function performTokenRefresh(): Promise<void> {
     if (!refreshTokenValue.value) {
       return
     }
 
+    const startGeneration = sessionGeneration
     try {
       const response = await authAPI.refreshToken()
-      // Publish the renewed access and refresh tokens before scheduling their expiry;
-      // credential storage is handled by the API request implementation.
-      token.value = response.access_token
-      refreshTokenValue.value = response.refresh_token
-      scheduleTokenRefresh(response.expires_in)
+      if (startGeneration !== sessionGeneration) {
+        return
+      }
+      const storedExpiresAt =
+        readRefreshToken() === response.refresh_token ? readTokenExpiresAt() : null
+      const expiresAtMs =
+        storedExpiresAt !== null ? storedExpiresAt : Date.now() + response.expires_in * 1000
+      applyRefreshedTokens(response, expiresAtMs)
     } catch (error) {
       // Keep the current local session after renewal failure; HTTP authentication
       // handling decides whether a rejected credential requires sign-out.
@@ -344,29 +378,36 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   // setAuthFromResponse publishes credentials and the authenticated user from a
-  // successful login response. The access token becomes reactive first, followed by an
-  // optional persisted refresh token and the user. Locale synchronization starts before
-  // access-token and user persistence, then pending authentication is cleared. Profile
-  // polling starts after storage updates, and token renewal is scheduled only when both
-  // refresh credentials and a nonzero relative expiry are supplied.
+  // successful login response. Persisted keys are written once in strict
+  // auth_user -> auth_token -> token_expires_at -> refresh_token order so peer tabs
+  // never observe a new refresh token paired with stale companion values.
   function setAuthFromResponse(response: AuthResponse): void {
+    sessionGeneration++
+    const userData = response.user
+    const expiresAtMs = response.expires_in ? Date.now() + response.expires_in * 1000 : null
+
     token.value = response.access_token
+    lastSyncedAccessToken = response.access_token
     if (response.refresh_token) {
       refreshTokenValue.value = response.refresh_token
-      localStorage.setItem(REFRESH_TOKEN_KEY, response.refresh_token)
     }
-
-    // Publish the response user before starting locale synchronization, then persist
-    // access credentials and clear the pending external authentication context.
-    const userData = response.user
+    if (expiresAtMs !== null) {
+      tokenExpiresAt.value = expiresAtMs
+    }
     user.value = userData
     void syncUserLocale(userData)
-    localStorage.setItem(AUTH_TOKEN_KEY, response.access_token)
-    localStorage.setItem(AUTH_USER_KEY, JSON.stringify(userData))
+
+    persistAuthSession({
+      user: userData,
+      accessToken: response.access_token,
+      expiresAtMs,
+      refreshToken: response.refresh_token || undefined,
+    })
+
     clearPendingAuthSession()
     startAutoRefresh()
-    if (response.refresh_token && response.expires_in) {
-      scheduleTokenRefresh(response.expires_in)
+    if (response.refresh_token && expiresAtMs !== null) {
+      scheduleTokenRefreshAt(expiresAtMs)
     }
   }
 
@@ -392,37 +433,48 @@ export const useAuthStore = defineStore('auth', () => {
   // polling and renewal restart. Failure clears authentication while retaining pending
   // external-session state when present; in-flight requests are not cancelled here.
   async function setToken(newToken: string): Promise<User> {
-    // Stop owned timers before replacing session identity; callback-written refresh
-    // credentials remain in storage for the new access token to adopt.
+    // Stop owned timers and advance the session generation before replacing identity;
+    // callback-written refresh credentials remain in storage for adoption.
+    const startGeneration = ++sessionGeneration
     stopAutoRefresh()
     stopTokenRefresh()
     token.value = null
+    lastSyncedAccessToken = null
     localeUserID = null
     user.value = null
 
+    if (readAuthToken() !== newToken) {
+      removeAuthUser()
+      writeAuthToken(newToken)
+    }
     token.value = newToken
-    localStorage.setItem(AUTH_TOKEN_KEY, newToken)
-    const savedRefreshToken = localStorage.getItem(REFRESH_TOKEN_KEY)
-    const savedExpiresAt = localStorage.getItem(TOKEN_EXPIRES_AT_KEY)
+    lastSyncedAccessToken = newToken
+    const savedRefreshToken = readRefreshToken()
+    const savedExpiresAt = readTokenExpiresAt()
 
     if (savedRefreshToken) {
       refreshTokenValue.value = savedRefreshToken
     }
-    if (savedExpiresAt) {
-      tokenExpiresAt.value = parseInt(savedExpiresAt, 10)
+    if (savedExpiresAt !== null) {
+      tokenExpiresAt.value = savedExpiresAt
     }
 
     try {
       const userData = await refreshUser()
+      if (startGeneration !== sessionGeneration) {
+        return userData
+      }
       startAutoRefresh()
-      if (savedRefreshToken && tokenExpiresAt.value !== null) {
+      if (refreshTokenValue.value && tokenExpiresAt.value !== null) {
         scheduleTokenRefreshAt(tokenExpiresAt.value)
       }
 
       clearPendingAuthSession()
       return userData
     } catch (error) {
-      clearAuth({ preservePendingAuthSession: pendingAuthSession.value !== null })
+      if (startGeneration === sessionGeneration) {
+        clearAuth({ preservePendingAuthSession: pendingAuthSession.value !== null })
+      }
       throw error
     }
   }
@@ -469,63 +521,76 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   // refreshUser loads the current profile using the active authentication token and
-  // returns that user. It rejects when no token exists. Success publishes the user,
-  // starts account-locale synchronization, and persists the profile in that order. An
-  // error carrying status 401 clears authentication while retaining pending external
-  // state; other errors propagate with existing state intact. Responses already in
-  // flight are not checked against a captured account identifier here.
+  // returns that user. It captures the session generation, token, and user ID before
+  // awaiting so responses or 401 errors from an earlier session cannot overwrite a
+  // logout or account switch. Same-session token rotation remains valid via
+  // lastSyncedAccessToken.
   async function refreshUser(): Promise<User> {
-    if (!token.value) {
+    const startToken = token.value
+    if (!startToken) {
       throw new Error('Not authenticated')
     }
+    const startGeneration = sessionGeneration
+    const startUserId = user.value?.id ?? null
 
     try {
       const response = await authAPI.getCurrentUser()
       const userData = response.data
+      const tokenMatches =
+        token.value === startToken ||
+        (token.value !== null && token.value === lastSyncedAccessToken)
+      const userMatches =
+        startUserId === null || (user.value?.id === startUserId && userData.id === startUserId)
+      if (startGeneration !== sessionGeneration || !token.value || !tokenMatches || !userMatches) {
+        return userData
+      }
       // Publish the returned profile before applying its account locale and persisting
       // it, preserving the order observed by reactive consumers.
       user.value = userData
       void syncUserLocale(userData)
-      localStorage.setItem(AUTH_USER_KEY, JSON.stringify(userData))
+      writeAuthUser(userData)
 
       return userData
     } catch (error) {
-      // A rejected current-user credential invalidates the local access session, while
-      // pending external authentication remains available for its separate completion
-      // flow.
-      if ((error as { status?: number }).status === 401) {
+      // A rejected current-user credential invalidates only the session that issued
+      // it, preventing a stale 401 from wiping a later login.
+      const stillSameSession =
+        startGeneration === sessionGeneration &&
+        token.value !== null &&
+        (token.value === startToken || token.value === lastSyncedAccessToken)
+      if (stillSameSession && (error as { status?: number }).status === 401) {
         clearAuth({ preservePendingAuthSession: pendingAuthSession.value !== null })
       }
       throw error
     }
   }
 
+  // resetLocalSession clears reactive credentials and timers without modifying
+  // localStorage. Cross-tab storage events use it so observing a logout does not
+  // emit redundant removals.
+  function resetLocalSession(): void {
+    sessionGeneration++
+    stopAutoRefresh()
+    stopTokenRefresh()
+    token.value = null
+    lastSyncedAccessToken = null
+    refreshTokenValue.value = null
+    tokenExpiresAt.value = null
+    localeUserID = null
+    user.value = null
+  }
+
   // clearAuth stops profile and renewal timers before removing reactive and persisted
   // credentials. The optional preservePendingAuthSession flag reloads valid pending
   // external authentication after access-session storage has been cleared. Without that
-  // flag, both the pending reactive summary and its storage entry are removed. Timer
-  // cleanup does not cancel requests already in flight, and browser storage operations
-  // retain their normal failure behavior rather than providing a transaction across
-  // keys.
+  // flag, both the pending reactive summary and its storage entry are removed.
   function clearAuth(options?: {
     // preservePendingAuthSession reloads valid pending external authentication after
     // clearing access credentials; omission clears that pending context as well.
     preservePendingAuthSession?: boolean
   }): void {
-    // Release owned refresh timers before clearing credentials so future timer ticks
-    // cannot start new profile or token work for the cleared session.
-    stopAutoRefresh()
-    stopTokenRefresh()
-
-    token.value = null
-    refreshTokenValue.value = null
-    tokenExpiresAt.value = null
-    localeUserID = null
-    user.value = null
-    localStorage.removeItem(AUTH_TOKEN_KEY)
-    localStorage.removeItem(AUTH_USER_KEY)
-    localStorage.removeItem(REFRESH_TOKEN_KEY)
-    localStorage.removeItem(TOKEN_EXPIRES_AT_KEY)
+    resetLocalSession()
+    clearAuthSessionStorage()
 
     if (options?.preservePendingAuthSession) {
       pendingAuthSession.value = getPersistedPendingAuthSession()
@@ -536,11 +601,105 @@ export const useAuthStore = defineStore('auth', () => {
     clearPendingAuthSessionStorage()
   }
 
-  // Register this store's cleanup with the HTTP client so session-invalid 401
-  // responses clear reactive state and timers without importing Pinia from api/.
-  setAuthSessionClearedHandler(() => {
+  // handleStorageEvent keeps this tab's reactive session synchronized when another
+  // tab rotates tokens, updates user metadata, switches accounts, or logs out.
+  function handleStorageEvent(event: StorageEvent): void {
+    if (event.storageArea && event.storageArea !== localStorage) {
+      return
+    }
+    if (event.key === PENDING_AUTH_SESSION_KEY || event.key === null) {
+      pendingAuthSession.value = getPersistedPendingAuthSession()
+    }
+    if (event.key !== null && !isAuthStorageKey(event.key)) {
+      return
+    }
+
+    const savedToken = readAuthToken()
+    const savedUserRaw = readAuthUserRaw()
+    const savedRefreshToken = readRefreshToken()
+    const savedExpiresAt = readTokenExpiresAt()
+
+    if (!savedToken) {
+      if (token.value !== null || user.value !== null || refreshTokenValue.value !== null) {
+        resetLocalSession()
+      }
+      return
+    }
+
+    if (!savedUserRaw) {
+      return
+    }
+
+    const parsedUser = parseStoredUser(savedUserRaw)
+    if (!parsedUser) {
+      return
+    }
+
+    const wasAuthenticated = isAuthenticated.value
+    const userChanged = user.value?.id !== parsedUser.id
+    const expiresChanged = tokenExpiresAt.value !== savedExpiresAt
+    const refreshChanged = refreshTokenValue.value !== savedRefreshToken
+
+    if (userChanged) {
+      sessionGeneration++
+      localeUserID = null
+    }
+    user.value = parsedUser
+    token.value = savedToken
+    lastSyncedAccessToken = savedToken
+    refreshTokenValue.value = savedRefreshToken
+    tokenExpiresAt.value = savedExpiresAt
+
+    if (!wasAuthenticated) {
+      startAutoRefresh()
+    }
+    const publicationComplete =
+      event.key === REFRESH_TOKEN_KEY ||
+      event.key === TOKEN_EXPIRES_AT_KEY ||
+      event.key === null ||
+      (event.key === AUTH_TOKEN_KEY && savedExpiresAt !== null && savedExpiresAt > Date.now()) ||
+      (event.key === AUTH_USER_KEY && savedExpiresAt !== null && savedExpiresAt > Date.now())
+    if (
+      savedRefreshToken &&
+      savedExpiresAt !== null &&
+      publicationComplete &&
+      (refreshChanged || expiresChanged || tokenRefreshTimeoutId === null)
+    ) {
+      scheduleTokenRefreshAt(savedExpiresAt)
+    } else if (!savedRefreshToken) {
+      stopTokenRefresh()
+    }
+  }
+
+  // Register cleanup and refresh handlers with the API layer so 401 rotation and
+  // invalidation keep reactive state synchronized without importing Pinia from api/.
+  const handleSessionCleared = (): void => {
     clearAuth({ preservePendingAuthSession: true })
-  })
+  }
+  const handleTokensRefreshed = (tokens: RefreshTokenResponse, expiresAtMs: number): void => {
+    if (token.value === null && refreshTokenValue.value === null) {
+      return
+    }
+    if (readAuthToken() !== tokens.access_token || readRefreshToken() !== tokens.refresh_token) {
+      return
+    }
+    applyRefreshedTokens(tokens, expiresAtMs)
+  }
+  setAuthSessionClearedHandler(handleSessionCleared)
+  setAuthTokensRefreshedHandler(handleTokensRefreshed)
+
+  if (typeof window !== 'undefined') {
+    detachActiveStorageListener?.()
+    window.addEventListener('storage', handleStorageEvent)
+    const detach = (): void => {
+      window.removeEventListener('storage', handleStorageEvent)
+      if (detachActiveStorageListener === detach) {
+        detachActiveStorageListener = null
+      }
+    }
+    detachActiveStorageListener = detach
+    onScopeDispose(detach)
+  }
 
   return {
     user,

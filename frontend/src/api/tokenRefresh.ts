@@ -1,5 +1,12 @@
 import axios from 'axios'
 import type { ApiResponse } from '@/api/common.types'
+import {
+  persistAuthSession,
+  readAuthToken,
+  readRefreshToken,
+  readStoredAuthUserID,
+  readTokenExpiresAt,
+} from './authSessionStorage'
 import { buildApiUrl } from './url'
 
 /**
@@ -15,30 +22,6 @@ import { buildApiUrl } from './url'
  * and expiry before refresh token, which acts as the completion marker. A logout
  * or changed user prevents an old response from restoring that session.
  */
-
-/**
- * AUTH_TOKEN_KEY names the access-token storage entry read by browser request
- * interceptors before dispatch.
- */
-const AUTH_TOKEN_KEY = 'auth_token'
-
-/**
- * AUTH_USER_KEY names the serialized user entry parsed to associate refresh
- * attempts with their starting identity.
- */
-const AUTH_USER_KEY = 'auth_user'
-
-/**
- * REFRESH_TOKEN_KEY names the rotation credential and final publication marker
- * observed by peer refresh attempts.
- */
-const REFRESH_TOKEN_KEY = 'refresh_token'
-
-/**
- * TOKEN_EXPIRES_AT_KEY names the absolute millisecond expiry checked before
- * accepting a peer-published token pair.
- */
-const TOKEN_EXPIRES_AT_KEY = 'token_expires_at'
 
 /**
  * TOKEN_REFRESH_LOCK_NAME identifies the origin-wide Web Lock used to serialize
@@ -117,39 +100,27 @@ interface AuthSnapshot {
 }
 
 /**
+ * AuthTokensRefreshedHandler notifies the active auth store when a token pair
+ * is rotated locally or adopted from a peer tab so in-memory tokens and renewal
+ * timers stay synchronized with storage without importing Pinia from api/.
+ */
+export type AuthTokensRefreshedHandler = (tokens: RefreshTokenResponse, expiresAtMs: number) => void
+
+let authTokensRefreshedHandler: AuthTokensRefreshedHandler | null = null
+
+/**
+ * setAuthTokensRefreshedHandler registers the callback invoked after a refresh
+ * succeeds or adopts a peer-published token pair. Pass null to clear it.
+ */
+export function setAuthTokensRefreshedHandler(handler: AuthTokensRefreshedHandler | null): void {
+  authTokensRefreshedHandler = handler
+}
+
+/**
  * inFlightRefresh holds the current document's shared rotation promise until
  * that exact attempt settles.
  */
 let inFlightRefresh: Promise<RefreshTokenResponse> | null = null
-
-/**
- * getStoredUserID reads the numeric identity from the serialized browser user.
- * Missing, malformed, nonfinite and nonpositive identifiers yield null, so
- * refresh comparisons share one representation for unavailable user identity.
- */
-function getStoredUserID(): number | null {
-  const rawUser = localStorage.getItem(AUTH_USER_KEY)
-  if (!rawUser) {
-    return null
-  }
-
-  try {
-    /**
-     * Parse the stored user defensively because malformed identity JSON must
-     * disable matching by a positive ID rather than break reconciliation.
-     */
-    const id = Number(
-      (
-        JSON.parse(rawUser) as {
-          id?: unknown // Record identifier value.
-        }
-      ).id,
-    )
-    return Number.isFinite(id) && id > 0 ? id : null
-  } catch {
-    return null
-  }
-}
 
 /**
  * readAuthSnapshot captures the current credentials, expiry and parsed user
@@ -157,16 +128,16 @@ function getStoredUserID(): number | null {
  * fields retain their stored or parsed values for subsequent checks.
  */
 function readAuthSnapshot(): AuthSnapshot {
-  const refreshToken = localStorage.getItem(REFRESH_TOKEN_KEY)
+  const refreshToken = readRefreshToken()
   if (!refreshToken) {
     throw new Error('No refresh token available')
   }
 
   return {
-    accessToken: localStorage.getItem(AUTH_TOKEN_KEY),
+    accessToken: readAuthToken(),
     refreshToken,
-    expiresAt: Number(localStorage.getItem(TOKEN_EXPIRES_AT_KEY)),
-    userID: getStoredUserID(),
+    expiresAt: readTokenExpiresAt() ?? Number.NaN,
+    userID: readStoredAuthUserID(),
   }
 }
 
@@ -179,16 +150,16 @@ function readAuthSnapshot(): AuthSnapshot {
  * response.
  */
 function readStoredTokenPair(snapshot: AuthSnapshot): RefreshTokenResponse | null {
-  const accessToken = localStorage.getItem(AUTH_TOKEN_KEY)
-  const refreshToken = localStorage.getItem(REFRESH_TOKEN_KEY)
-  const expiresAt = Number(localStorage.getItem(TOKEN_EXPIRES_AT_KEY))
+  const accessToken = readAuthToken()
+  const refreshToken = readRefreshToken()
+  const expiresAt = readTokenExpiresAt()
 
   if (
     !accessToken ||
     !refreshToken ||
-    !Number.isFinite(expiresAt) ||
+    expiresAt === null ||
     expiresAt <= Date.now() ||
-    getStoredUserID() !== snapshot.userID
+    readStoredAuthUserID() !== snapshot.userID
   ) {
     return null
   }
@@ -271,14 +242,14 @@ async function waitForPeerRefresh(
  * alongside stale companion values. Storage failures propagate and can leave
  * preceding writes visible to other readers.
  */
-function persistTokenPair(tokens: RefreshTokenResponse): void {
-  localStorage.setItem(AUTH_TOKEN_KEY, tokens.access_token)
-  localStorage.setItem(TOKEN_EXPIRES_AT_KEY, String(Date.now() + tokens.expires_in * 1000))
-  /**
-   * Publish the refresh token last so peer tabs can interpret its change as
-   * completion of the access-token and expiry writes.
-   */
-  localStorage.setItem(REFRESH_TOKEN_KEY, tokens.refresh_token)
+function persistTokenPair(tokens: RefreshTokenResponse): number {
+  const expiresAtMs =
+    persistAuthSession({
+      accessToken: tokens.access_token,
+      expiresInSeconds: tokens.expires_in,
+      refreshToken: tokens.refresh_token,
+    }) ?? Date.now() + tokens.expires_in * 1000
+  return expiresAtMs
 }
 
 /**
@@ -317,8 +288,8 @@ async function requestTokenPair(
     }
 
     if (
-      localStorage.getItem(REFRESH_TOKEN_KEY) !== snapshot.refreshToken ||
-      getStoredUserID() !== snapshot.userID
+      readRefreshToken() !== snapshot.refreshToken ||
+      readStoredAuthUserID() !== snapshot.userID
     ) {
       const peerResult = readPeerRefreshResult(snapshot, failedAccessToken)
       if (peerResult) {
@@ -413,7 +384,19 @@ export function refreshAuthTokens(
     return inFlightRefresh
   }
 
-  const pending = runRefresh(options)
+  const pending = runRefresh(options).then((tokens) => {
+    if (authTokensRefreshedHandler) {
+      const storedExpiresAt = readTokenExpiresAt()
+      const expiresAtMs =
+        storedExpiresAt !== null ? storedExpiresAt : Date.now() + tokens.expires_in * 1000
+      try {
+        authTokensRefreshedHandler(tokens, expiresAtMs)
+      } catch {
+        // Keep returning the refreshed token pair even if a listener fails.
+      }
+    }
+    return tokens
+  })
   /**
    * Publish the attempt promise before returning it so concurrent callers join
    * the same refresh and observe the same outcome.
