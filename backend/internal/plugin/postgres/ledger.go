@@ -49,7 +49,7 @@ func (s *Store) Transact(ctx context.Context, id string, operation func(context.
 	defer func() { _ = tx.Rollback() }()
 	bound := ent.NewTxContext(ctx, tx)
 	client := tx.Client()
-	if _, err := client.ExecContext(bound, "SELECT pg_advisory_xact_lock(hashtext('plugin-ledger:' || $1)::bigint)", id); err != nil {
+	if _, err := client.ExecContext(bound, "SELECT pg_advisory_xact_lock(hashtextextended('plugin-ledger:' || $1, 0))", id); err != nil {
 		return err
 	}
 	if err := operation(bound, &ledgerTransaction{client: client, pluginID: id}); err != nil {

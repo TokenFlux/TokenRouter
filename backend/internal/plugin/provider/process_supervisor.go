@@ -262,6 +262,10 @@ func (s *supervisor) stop(ctx context.Context) error {
 			s.mu.Unlock()
 			return err
 		}
+		// Once done closes, cleanup has finished and all host callbacks have returned.
+		// Subsequent callers (such as Stop retries or Replace, which inspect the
+		// retained entry in Processes.entries) observe nil rather than inheriting an
+		// earlier caller's drain-timeout error.
 		return nil
 	case <-ctx.Done():
 		s.mu.Lock()

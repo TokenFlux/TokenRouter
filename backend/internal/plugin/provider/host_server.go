@@ -13,6 +13,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/plugin"
 	"github.com/TokenFlux/TokenRouter/plugin-sdk/go/pluginpb/v1"
+	"github.com/TokenFlux/TokenRouter/plugin-sdk/go/sdk"
 )
 
 // host_server.go installs permission and rate checks around the authenticated
@@ -44,7 +45,7 @@ func (g *hostGate) server(options []grpc.ServerOption, implementation pluginpb.H
 		// Observation wraps admission so permission, rate, and draining rejections receive the same bounded audit record as executed write calls.
 		interceptors = append([]grpc.UnaryServerInterceptor{observed.observeWrite}, interceptors...)
 	}
-	options = append(options, grpc.MaxRecvMsgSize(16<<20), grpc.MaxSendMsgSize(16<<20), grpc.ChainUnaryInterceptor(interceptors...))
+	options = append(options, grpc.MaxRecvMsgSize(sdk.MaxMessageBytes), grpc.MaxSendMsgSize(sdk.MaxMessageBytes), grpc.ChainUnaryInterceptor(interceptors...))
 	server := grpc.NewServer(options...)
 	if implementation == nil {
 		implementation = &pluginpb.UnimplementedHostServer{}
