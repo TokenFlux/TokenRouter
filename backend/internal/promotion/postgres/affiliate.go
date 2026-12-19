@@ -670,12 +670,10 @@ func (r *affiliateRepository) ListAffiliateRebateRecords(ctx context.Context, fi
 	})
 	baseJoin := `
 FROM user_affiliate_ledger ual
-JOIN payment_orders po ON po.id = ual.source_order_id
-LEFT JOIN subscription_plans sp ON sp.id = po.plan_id
+LEFT JOIN payment_orders po ON po.id = ual.source_order_id
 JOIN users invitee ON invitee.id = ual.source_user_id
 JOIN users inviter ON inviter.id = ual.user_id
-WHERE ual.action = 'accrue'
-  AND ual.source_order_id IS NOT NULL`
+WHERE ual.action = 'accrue'`
 	// The base query already restricts accrual actions, so append optional
 	// predicates with AND while retaining their numbered arguments and their
 	// original values.
@@ -704,30 +702,36 @@ WHERE ual.action = 'accrue'
 	// whitespace-only text remains selected. Order fields supply monetary
 	// observations independently of the ledger's granted quota.
 	rows, err := client.QueryContext(ctx, `
-SELECT po.id,
-       po.out_trade_no,
+SELECT COALESCE(po.id, 0),
+       COALESCE(po.out_trade_no, ''),
        ual.user_id,
        COALESCE(inviter.email, ''),
        COALESCE(inviter.username, ''),
        ual.source_user_id,
        COALESCE(invitee.email, ''),
        COALESCE(invitee.username, ''),
-       po.amount::double precision,
-       po.pay_amount::double precision,
-       COALESCE(NULLIF(po.order_type, ''), 'balance'),
+       COALESCE(po.amount, 0)::double precision,
+       COALESCE(po.pay_amount, 0)::double precision,
+       CASE
+           WHEN po.id IS NULL THEN ''
+           ELSE COALESCE(NULLIF(po.order_type, ''), 'balance')
+       END,
        CASE
            WHEN COALESCE(NULLIF(po.order_type, ''), 'balance') = 'subscription'
            THEN COALESCE(
                NULLIF(UPPER(po.plan_snapshot->>'currency'), ''),
-               NULLIF(UPPER(sp.currency), ''),
-               'USD'
+               NULLIF(UPPER(po.provider_snapshot->>'currency'), ''),
+               'CNY'
            )
            ELSE ''
        END,
-       COALESCE(NULLIF(UPPER(po.provider_snapshot->>'currency'), ''), 'CNY'),
+       CASE
+           WHEN po.id IS NULL THEN ''
+           ELSE COALESCE(NULLIF(UPPER(po.provider_snapshot->>'currency'), ''), 'CNY')
+       END,
        ual.amount::double precision,
-       po.payment_type,
-       po.status,
+       COALESCE(po.payment_type, ''),
+       COALESCE(po.status, ''),
        ual.created_at
 `+baseJoin+where+`
 `+orderBy+`

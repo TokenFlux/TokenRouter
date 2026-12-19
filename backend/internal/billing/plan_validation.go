@@ -8,6 +8,7 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
+	pkgcurrency "github.com/TokenFlux/TokenRouter/internal/pkg/currency"
 )
 
 // plan_validation.go validates plan terms and normalizes group, currency and
@@ -32,7 +33,7 @@ import (
 const (
 	// PlanPriceCeiling is the exclusive upper bound for plan prices and optional
 	// comparison prices validated before storage or checkout.
-	PlanPriceCeiling = 1e12
+	PlanPriceCeiling = pkgcurrency.AmountCeiling
 )
 
 // ComputeValidityDays converts exact week/weeks and month/months
@@ -67,7 +68,7 @@ func ValidatePlanQuotas(daily, weekly, monthly *float64) error {
 		{value: weekly, code: "PLAN_WEEKLY_LIMIT_INVALID", label: "weekly limit"},
 		{value: monthly, code: "PLAN_MONTHLY_LIMIT_INVALID", label: "monthly limit"},
 	} {
-		if item.value != nil && *item.value < 0 {
+		if item.value != nil && (math.IsNaN(*item.value) || math.IsInf(*item.value, 0) || *item.value < 0) {
 			return apperror.BadRequest(item.code, item.label+" must be >= 0")
 		}
 	}
@@ -79,22 +80,11 @@ func ValidatePlanQuotas(daily, weekly, monthly *float64) error {
 // nonletter content returns a structured error; valid syntax does
 // not imply lookup in a currency-membership registry.
 func NormalizePlanCurrency(raw string) (string, error) {
-	currency := strings.ToUpper(strings.TrimSpace(raw))
-	if currency == "" {
-		return "", nil
-	}
-	// Check the three-letter ASCII format while retaining an empty
-	// unspecified currency above; callers do not obtain registry membership
-	// validation from this text normalization.
-	if valid := len(currency) == 3; !valid {
+	code, err := pkgcurrency.Normalize(raw)
+	if err != nil {
 		return "", apperror.BadRequest("PLAN_CURRENCY_INVALID", "currency must be a 3-letter ISO currency code")
 	}
-	for _, r := range currency {
-		if r < 'A' || r > 'Z' {
-			return "", apperror.BadRequest("PLAN_CURRENCY_INVALID", "currency must be a 3-letter ISO currency code")
-		}
-	}
-	return currency, nil
+	return code, nil
 }
 
 // PlanCurrencyMaxFractionDigits returns the maximum fractional digits accepted
@@ -103,18 +93,7 @@ func NormalizePlanCurrency(raw string) (string, error) {
 // up to three decimals for inherited base currencies, and other explicit codes
 // use two decimals.
 func PlanCurrencyMaxFractionDigits(currency string) int {
-	normalized := strings.ToUpper(strings.TrimSpace(currency))
-	if normalized == "" {
-		return 3
-	}
-	switch normalized {
-	case "BIF", "CLP", "DJF", "GNF", "ISK", "JPY", "KMF", "KRW", "MGA", "PYG", "RWF", "UGX", "VND", "VUV", "XAF", "XOF", "XPF":
-		return 0
-	case "BHD", "IQD", "JOD", "KWD", "LYD", "OMR", "TND":
-		return 3
-	default:
-		return 2
-	}
+	return pkgcurrency.MaxFractionDigits(currency, 3)
 }
 
 // ValidatePlanCurrencyAmounts checks that price and any positive originalPrice
@@ -193,7 +172,7 @@ func NormalizePlanGroupRateMultipliers(groupIDs []int64, rates map[int64]float64
 		if _, ok := selected[groupID]; !ok {
 			continue
 		}
-		if rate <= 0 {
+		if math.IsNaN(rate) || math.IsInf(rate, 0) || rate <= 0 {
 			return nil, apperror.BadRequest("PLAN_GROUP_RATE_INVALID", "plan group rate multiplier must be > 0")
 		}
 		out[groupID] = rate
@@ -262,7 +241,7 @@ func ValidatePlanQuotaPatch(req UpdatePlanRequest) error {
 		{field: req.WeeklyLimitUSD, code: "PLAN_WEEKLY_LIMIT_INVALID", label: "weekly limit"},
 		{field: req.MonthlyLimitUSD, code: "PLAN_MONTHLY_LIMIT_INVALID", label: "monthly limit"},
 	} {
-		if item.field.Present && item.field.Value != nil && *item.field.Value < 0 {
+		if item.field.Present && item.field.Value != nil && (math.IsNaN(*item.field.Value) || math.IsInf(*item.field.Value, 0) || *item.field.Value < 0) {
 			return apperror.BadRequest(item.code, item.label+" must be >= 0")
 		}
 	}

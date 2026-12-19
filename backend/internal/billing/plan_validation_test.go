@@ -15,6 +15,21 @@ func TestValidatePlanRequired_AllValid(t *testing.T) {
 	require.NoError(t, err)
 }
 
+// TestValidatePlanQuotas_RejectsNonFinite checks that NaN and +/-Inf are
+// rejected in ValidatePlanQuotas, ValidatePlanQuotaPatch, and
+// NormalizePlanGroupRateMultipliers.
+func TestValidatePlanQuotas_RejectsNonFinite(t *testing.T) {
+	for _, bad := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
+		v := bad
+		require.Error(t, ValidatePlanQuotas(&v, nil, nil))
+		require.Error(t, ValidatePlanQuotas(nil, &v, nil))
+		require.Error(t, ValidatePlanQuotas(nil, nil, &v))
+		require.Error(t, ValidatePlanQuotaPatch(UpdatePlanRequest{DailyLimitUSD: NullableFloat64Patch{Present: true, Value: &v}}))
+		_, err := NormalizePlanGroupRateMultipliers([]int64{1}, map[int64]float64{1: bad})
+		require.Error(t, err)
+	}
+}
+
 // TestValidatePlanRequired_EmptyName supplies an empty name with other
 // required creation terms populated. It checks that validation returns
 // an error whose message identifies the plan-name requirement.

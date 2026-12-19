@@ -6,6 +6,7 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
+	pkgcurrency "github.com/TokenFlux/TokenRouter/internal/pkg/currency"
 )
 
 // amount_rules.go calculates credited recharge amounts and proportional
@@ -33,7 +34,7 @@ const (
 	ProviderAmountTolerance          = 0.01 // legacy absolute payment margin
 	// BalanceCreditCeiling is exclusive because redemption values and wallet
 	// balances use numeric(20,8), leaving twelve integer digits for credited units.
-	BalanceCreditCeiling = 1e12
+	BalanceCreditCeiling = pkgcurrency.AmountCeiling
 	// PaymentAmountCeiling is exclusive for checkout principals and gateway
 	// charges, keeping three-decimal currency amounts exact in float64 and well
 	// inside DECIMAL(22,4) storage and int64 minor-unit scaling.
@@ -135,10 +136,10 @@ func CalculateGatewayRefundAmount(orderAmount, payAmount, refundAmount float64, 
 		return 0
 	}
 	fractionDigits := int32(CurrencyMaxFractionDigits(currency))
-	// A tolerated difference from the full entitlement amount selects the
-	// complete channel charge, so a near-full request does not leave a
-	// proportional fraction of that charge behind.
-	if math.Abs(refundAmount-orderAmount) <= PaymentAmountToleranceForCurrency(currency) {
+	// Compare refundAmount and orderAmount using the two-decimal entitlement
+	// credit tolerance rather than the settlement currency's tolerance (e.g.
+	// 3-decimal KWD or 0-decimal JPY), since both operands are credited points.
+	if math.Abs(refundAmount-orderAmount) <= ProviderAmountTolerance {
 		return decimal.NewFromFloat(payAmount).Round(fractionDigits).InexactFloat64()
 	}
 	// Scale the original channel charge by the entitlement refund fraction

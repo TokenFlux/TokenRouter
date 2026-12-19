@@ -14,6 +14,19 @@ import (
 // optional plan labels, and enabled conversion so later order rendering can
 // use saved facts after global settings change.
 
+// TestOrderDailyLimitAmountInBaseCurrency_ExcludesFeeForSameCurrency ensures
+// legacy same-currency balance orders without a base_amount snapshot deduct
+// FeeAmount just like foreign-currency balance orders.
+func TestOrderDailyLimitAmountInBaseCurrency_ExcludesFeeForSameCurrency(t *testing.T) {
+	got, err := orderDailyLimitAmountInBaseCurrency(&Order{
+		OrderType: OrderTypeBalance,
+		PayAmount: 103.50,
+		FeeAmount: 3.50,
+	}, "CNY", nil)
+	require.NoError(t, err)
+	require.InDelta(t, 100.0, got, 1e-12)
+}
+
 // TestBuildCheckoutDraftCapturesSubscriptionPriceCurrency prepares subscriptions
 // with explicit and unspecified price labels across single-currency and
 // cross-currency settlements. Unlabeled plans record legacy USD when only

@@ -224,10 +224,10 @@ func orderDailyLimitAmountInBaseCurrency(o *Order, base string, rates ExchangeRa
 	}
 	if o.OrderType == OrderTypeBalance {
 		orderCcy := PaymentOrderCurrency(o)
-		if orderCcy == "" || strings.EqualFold(orderCcy, base) {
-			return o.PayAmount, nil
-		}
 		principal := math.Max(0, o.PayAmount-o.FeeAmount)
+		if orderCcy == "" || strings.EqualFold(orderCcy, base) {
+			return principal, nil
+		}
 		converted, _, err := ConvertCurrencyAmount(principal, orderCcy, base, base, rates)
 		if err != nil {
 			return 0, apperror.BadRequest(CodePaymentCurrencyRateMissing, "exchange rate is not configured for daily limit evaluation").

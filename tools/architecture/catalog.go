@@ -213,11 +213,11 @@ internal/infra/telemetry/... internal/notification/contract internal/ops/... int
 internal/scheduler internal/server/httpx internal/server/middleware internal/settings
 internal/settings/preaggregation`, Tests: `internal/testutil/rediscontainer ent/... internal/notification internal/notification/smtp internal/notification/testkit
 internal/routing/capability internal/testutil/assertion migrations`},
-		"internal/payment": {Production: `internal/server/adminapi ent/... internal/billing internal/billing/httpapi internal/billing/postgres internal/identity
+		"internal/payment": {Production: `internal/server/adminapi ent/... internal/billing internal/billing/httpapi internal/billing/postgres internal/idempotency/httpapi internal/identity
 internal/identity/httpapi internal/identity/httpapi/authctx internal/payment/... internal/pkg/
 internal/promotion internal/server/httpx internal/settings`, Tests: "internal/testutil/assertion internal/testutil/sqlite"},
 		"internal/pkg": {Production: "internal/pkg/...", Tests: ""},
-		"internal/promotion": {Production: `internal/server/adminapi ent/... internal/identity internal/identity/contact internal/identity/httpapi/authctx
+		"internal/promotion": {Production: `internal/server/adminapi ent/... internal/idempotency/httpapi internal/identity internal/identity/contact internal/identity/httpapi/authctx
 internal/identity/httpapi/dto internal/pkg/ internal/promotion/... internal/server/httpx
 internal/settings`, Tests: ""},
 		"internal/protocol": {Production: "internal/protocol/...", Tests: "internal/testutil/assertion"},
@@ -314,6 +314,7 @@ internal/infra/telemetry internal/infra/telemetry/timing`, Tests: ""},
 		"internal/notification/contract":    {Production: "internal/notification/contract internal/pkg/apperror", Tests: ""},
 		"internal/notification/httpapi/dto": {Production: "internal/notification/httpapi/dto", Tests: ""},
 		"internal/pkg/apperror":             {Production: "internal/pkg/apperror", Tests: ""},
+		"internal/pkg/currency":             {Production: "internal/pkg/currency", Tests: ""},
 		"internal/pkg/ipmatch":              {Production: "internal/pkg/ipmatch", Tests: ""},
 		"internal/pkg/logredact":            {Production: "internal/pkg/logredact", Tests: ""},
 		"internal/pkg/oauthpkce":            {Production: "internal/pkg/oauthpkce", Tests: ""},

@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/shopspring/decimal"
+
+	pkgcurrency "github.com/TokenFlux/TokenRouter/internal/pkg/currency"
 )
 
 // currency.go converts payment amounts between decimal text, integer API units,
@@ -46,37 +48,8 @@ var (
 	// source or target currency has no positive rate relative to the base currency.
 	ErrCurrencyExchangeRateMissing = errors.New("payment currency exchange rate is not configured")
 
-	zeroDecimalAmountUnit  = paymentCurrencyAmountUnit{apiMinorUnit: 0, maxFractionDigits: 0}
 	twoDecimalAmountUnit   = paymentCurrencyAmountUnit{apiMinorUnit: 2, maxFractionDigits: 2}
-	threeDecimalAmountUnit = paymentCurrencyAmountUnit{apiMinorUnit: 3, maxFractionDigits: 3}
 	stripeLegacyZeroAmount = paymentCurrencyAmountUnit{apiMinorUnit: 2, maxFractionDigits: 0}
-
-	paymentCurrencyAmountUnits = map[string]paymentCurrencyAmountUnit{
-		"BIF": zeroDecimalAmountUnit,
-		"CLP": zeroDecimalAmountUnit,
-		"DJF": zeroDecimalAmountUnit,
-		"GNF": zeroDecimalAmountUnit,
-		"JPY": zeroDecimalAmountUnit,
-		"KMF": zeroDecimalAmountUnit,
-		"KRW": zeroDecimalAmountUnit,
-		"MGA": zeroDecimalAmountUnit,
-		"PYG": zeroDecimalAmountUnit,
-		"RWF": zeroDecimalAmountUnit,
-		"VND": zeroDecimalAmountUnit,
-		"VUV": zeroDecimalAmountUnit,
-		"XAF": zeroDecimalAmountUnit,
-		"XOF": zeroDecimalAmountUnit,
-		"XPF": zeroDecimalAmountUnit,
-		"ISK": stripeLegacyZeroAmount,
-		"UGX": stripeLegacyZeroAmount,
-		"BHD": threeDecimalAmountUnit,
-		"IQD": threeDecimalAmountUnit,
-		"JOD": threeDecimalAmountUnit,
-		"KWD": threeDecimalAmountUnit,
-		"LYD": threeDecimalAmountUnit,
-		"OMR": threeDecimalAmountUnit,
-		"TND": threeDecimalAmountUnit,
-	}
 )
 
 // ExchangeRateSettings maps three-letter ISO currency codes to how many units
@@ -99,19 +72,14 @@ type paymentCurrencyAmountUnit struct {
 // returns an error; accepted text is syntactically checked and is not
 // looked up in an ISO membership registry.
 func NormalizePaymentCurrency(raw string) (string, error) {
-	currency := strings.ToUpper(strings.TrimSpace(raw))
-	if currency == "" {
-		return DefaultPaymentCurrency, nil
-	}
-	if len(currency) != 3 {
+	code, err := pkgcurrency.Normalize(raw)
+	if err != nil {
 		return "", fmt.Errorf("payment currency must be a 3-letter ISO currency code")
 	}
-	for _, ch := range currency {
-		if ch < 'A' || ch > 'Z' {
-			return "", fmt.Errorf("payment currency must be a 3-letter ISO currency code")
-		}
+	if code == "" {
+		return DefaultPaymentCurrency, nil
 	}
-	return currency, nil
+	return code, nil
 }
 
 // CurrencyMinorUnit returns the exponent used to encode one currency
@@ -144,19 +112,14 @@ func FormatAmountForCurrency(amount float64, currency string) string {
 // use that same default.
 func paymentCurrencyAmountUnitFor(currency string) paymentCurrencyAmountUnit {
 	normalized, err := NormalizePaymentCurrency(currency)
-	// Precision lookup supports formatting even when a caller supplied
-	// invalid currency text. Conversion entry points separately normalize
-	// and reject that text before using a scale.
 	if err != nil {
 		return twoDecimalAmountUnit
 	}
-	if amountUnit, ok := paymentCurrencyAmountUnits[normalized]; ok {
-		return amountUnit
+	if normalized == "ISK" || normalized == "UGX" {
+		return stripeLegacyZeroAmount
 	}
-	// Unlisted syntactically valid codes use the ordinary two-decimal
-	// preset; normalization alone accepts their names and supplies no
-	// currency-specific exponent for this table.
-	return twoDecimalAmountUnit
+	digits := pkgcurrency.MaxFractionDigits(normalized, 2)
+	return paymentCurrencyAmountUnit{apiMinorUnit: digits, maxFractionDigits: digits}
 }
 
 // AmountToMinorUnit parses a signed decimal amount and returns its
