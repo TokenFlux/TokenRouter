@@ -28,7 +28,7 @@ type MessagesPrompt interface {
 // typed-nil pointer returns nil with true, allowing callers to retain optional
 // funding.
 func SubscriptionFromContext(c *gin.Context) (*billing.UserSubscription, bool) {
-	value, exists := c.Get("subscription")
+	value, exists := c.Get(ContextKeySubscription)
 	if !exists {
 		return nil, false
 	}

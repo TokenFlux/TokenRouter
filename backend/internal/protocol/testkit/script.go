@@ -166,20 +166,6 @@ func (s Scenario) SupportsRoute(client, upstream protocol.ProtocolID) bool {
 	return true
 }
 
-// LoadScenarios reads all *.json scenario definitions from DefaultCorpus's
-// scenarios/ directory in deterministic name order. Missing scenarios/ returns
-// nil without error, whereas malformed JSON files return an error.
-func LoadScenarios() ([]Scenario, error) {
-	return DefaultCorpus().LoadScenarios()
-}
-
-// LoadScenario reads a single named scenario ("<name>.json") from
-// DefaultCorpus's scenarios/ directory and populates its Name stem. Empty
-// names, missing files, or JSON syntax errors return a non-nil error.
-func LoadScenario(name string) (Scenario, error) {
-	return DefaultCorpus().LoadScenario(name)
-}
-
 // LoadScenarios reads all *.json scenario definitions from c's scenarios/
 // directory in deterministic name order. Missing scenarios/ returns nil without
 // an error so early test stages run cleanly before scenarios are populated.

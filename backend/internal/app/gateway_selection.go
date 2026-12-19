@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/TokenFlux/TokenRouter/internal/app/lifecycle"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
@@ -75,9 +76,20 @@ func provideGatewayRuntimeReaders(store *settings.Store, gatewayRuntime *gateway
 }
 
 // provideModerationSettings binds gateway moderation policy to the shared
-// settings store.
-func provideModerationSettings(store *settings.Store) *moderation.RuntimeSettings {
-	return moderation.NewRuntimeSettings(store, settings.ErrSettingNotFound)
+// settings store and registers unsubscribe cleanup when manager is provided.
+func provideModerationSettings(store *settings.Store, manager *lifecycle.Manager) *moderation.RuntimeSettings {
+	rs := moderation.NewRuntimeSettings(store, settings.ErrSettingNotFound)
+	if manager != nil {
+		manager.Register(lifecycle.Hook{
+			Name:      "ModerationRuntimeSettings",
+			StopOrder: shutdownStageSettings,
+			Stop: func(context.Context) error {
+				rs.Close()
+				return nil
+			},
+		})
+	}
+	return rs
 }
 
 // provideSelectionReads groups provider, group, and snapshot reads for

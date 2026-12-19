@@ -158,7 +158,7 @@ type pendingMsg struct {
 	fromMissingToolResultID bool            // whether this RoleUser turn came from a missing_tool_call_id tool_result
 }
 
-// SupportedLossKinds returns all ir.LossKind values handled by ApplyLoss and
+// SupportedLossKinds returns all ir.LossKind values handled by ApplyLosses and
 // VerifyEssence in deterministic lexical order.
 func SupportedLossKinds() []ir.LossKind {
 	kinds := make([]ir.LossKind, 0, len(lossDispatch))
@@ -167,13 +167,6 @@ func SupportedLossKinds() []ir.LossKind {
 	}
 	slices.Sort(kinds)
 	return kinds
-}
-
-// ApplyLoss returns an independent copy of doc after applying a single Loss
-// entry without mutating caller-owned slices or nested pointers. Unknown
-// LossKind values or out-of-range IR paths return descriptive errors.
-func ApplyLoss(doc ir.EssenceDoc, loss ir.Loss) (ir.EssenceDoc, error) {
-	return ApplyLosses(doc, []ir.Loss{loss})
 }
 
 // ApplyLosses returns an independent copy of doc after recording and

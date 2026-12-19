@@ -5,6 +5,7 @@ import (
 	"errors"
 	"maps"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -87,26 +88,26 @@ func TestStoreUnsubscribeDuringNotification(t *testing.T) {
 	store.NotifyUpdated()
 }
 
-// TestStoreVersionAndSubscriptionConcurrency repeatedly registers, publishes, and
-// removes callbacks while changing the version from concurrent workers. After all
-// workers finish, the stored version retains their common published text.
-func TestStoreVersionAndSubscriptionConcurrency(t *testing.T) {
+// TestStoreSubscriptionConcurrency repeatedly registers, notifies, and removes
+// callbacks from concurrent workers so lock handoffs and active-flag transitions
+// execute cleanly under overlapping notifications.
+func TestStoreSubscriptionConcurrency(t *testing.T) {
 	store := New(nil)
+	var calls atomic.Int64
 	var wg sync.WaitGroup
-	// Overlap registration, version access, and notification across multiple workers
-	// so callback reads exercise the same lock and active-flag transitions during publication.
+	// Overlap registration, notification, and removal across multiple workers
+	// so callback execution exercises the same lock and active-flag transitions.
 	for range 12 {
 		wg.Go(func() {
 			for range 40 {
-				cancel := store.Subscribe(func() { _ = store.Version() })
-				store.SetVersion("v-test")
+				cancel := store.Subscribe(func() { calls.Add(1) })
 				store.NotifyUpdated()
 				cancel()
 			}
 		})
 	}
 	wg.Wait()
-	require.Equal(t, "v-test", store.Version())
+	require.Positive(t, calls.Load())
 }
 
 // TestStoreGetConfigurationValuesChecksDelegationAndFallback exercises both a

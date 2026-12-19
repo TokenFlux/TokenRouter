@@ -598,10 +598,30 @@ func TestSettingService_GetGoogleOneTapConfigRequiresIndependentSwitch(t *testin
 	require.Equal(t, "google-client-secret", settings.ClientSecret)
 }
 
+// TestProvideSitePublic_InjectsBuildVersion builds the public settings service
+// with an explicit BuildInfo version. It checks HTML injection exposes that
+// build version rather than an empty string.
+func TestProvideSitePublic_InjectsBuildVersion(t *testing.T) {
+	store := settingscore.New(&settingPublicRepoStub{values: map[string]string{}})
+	cfg := &config.Config{}
+	svc := provideSitePublic(store, provideOAuthSettings(store, cfg), cfg, timezone.NewCalendar(time.Local), BuildInfo{Version: "v1.2.3-embed"})
+
+	payload, err := svc.GetPublicSettingsForInjection(context.Background())
+	require.NoError(t, err)
+	encoded, err := json.Marshal(payload)
+	require.NoError(t, err)
+
+	var injected struct {
+		Version string `json:"version"` // injected build version
+	}
+	require.NoError(t, json.Unmarshal(encoded, &injected))
+	require.Equal(t, "v1.2.3-embed", injected.Version)
+}
+
 // newSitePublicSettingsFixture constructs OAuth and public data readers over
 // the same Store. The supplied configuration is required by production site
 // assembly, and date handling uses a calendar captured from time.Local.
 func newSitePublicSettingsFixture(repo settingscore.Repository, cfg *config.Config) *site.PublicService {
 	store := settingscore.New(repo)
-	return provideSitePublic(store, provideOAuthSettings(store, cfg), cfg, timezone.NewCalendar(time.Local))
+	return provideSitePublic(store, provideOAuthSettings(store, cfg), cfg, timezone.NewCalendar(time.Local), BuildInfo{Version: "test-version"})
 }

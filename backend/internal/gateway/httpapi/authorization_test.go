@@ -292,7 +292,7 @@ func TestAPIKeyAuthorizationParityAndVideoReadBypass(t *testing.T) {
 
 		NewGoogleAPIKeyAuthorization(keys, subs, APIKeyAuthorizationOptions{})(c)
 		require.False(t, c.IsAborted(), rec.Body.String())
-		raw, ok := c.Get("api_key_billing")
+		raw, ok := c.Get(ContextKeyAPIKeyBilling)
 		require.True(t, ok)
 		bc, ok := raw.(*billing.APIKeyBillingContext)
 		require.True(t, ok)

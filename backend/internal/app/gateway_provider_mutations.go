@@ -11,10 +11,10 @@ import (
 // gateway_provider_mutations.go adapts gateway provider mutations and copies
 // updated records back into their execution targets.
 // Execution targets contain a provider record plus request-specific route and
-// capability data. Configuration and full-record updates send a provider-module
-// copy to storage, then copy the returned record back into the existing
-// execution target so callbacks bound to that target see its resulting state.
-// That transfer runs even when persistence returns an error.
+// capability data. Full-record updates send a provider-module copy to storage,
+// then copy the returned record back into the existing execution target so
+// callbacks bound to that target see its resulting state. That transfer runs
+// even when persistence returns an error.
 //
 // Other adapters delegate conditional recovery, health windows, usage
 // observations, and bulk edits to the provider store. Quota consumption uses
@@ -22,24 +22,6 @@ import (
 // completion, matching predicates, outbox delivery, and snapshot
 // synchronization; callers retain responsibility for synchronizing access to
 // mutable execution targets.
-
-// UpdateConfiguration converts the target record for a declared configuration
-// edit and applies the resulting record back to the target. Storage owns
-// locking and transaction participation; callers synchronize this target with
-// its bound callbacks.
-//
-// ApplyExecutionRecord runs after the store call even on error. It retains the
-// target's existing Record address, Route, and Capabilities, so later execution
-// reads the resulting provider fields without losing request-specific routing
-// data.
-func (r *executionProviderStore) UpdateConfiguration(ctx context.Context, value *gatewayprovider.ExecutionProvider, change providercore.ConfigurationChange) error {
-	v := gatewayprovider.ExecutionRecord(value)
-	err := r.data.UpdateConfiguration(ctx, v, change)
-	// Publish the store-returned record into the existing target even on error.
-	// Bound callbacks retain its address, and request Route and Capabilities stay attached.
-	gatewayprovider.ApplyExecutionRecord(value, v)
-	return err
-}
 
 // ApplyManagedRecoveryStep delegates one recovery step using its observed
 // provider version. False reports an unapplied conditional step, and earlier

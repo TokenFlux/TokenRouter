@@ -63,9 +63,9 @@ func provideSitePages(cfg *config.Config, settings *site.DisplaySettings) *siteh
 
 // provideSitePublic binds public authentication, team, and ranking
 // interpretation to shared settings. cfg, oauth, and store are required;
-// version comes from the store, while timezone display uses the supplied
+// version comes from info.Version, while timezone display uses the supplied
 // calendar and configured timezone text.
-func provideSitePublic(store *settings.Store, oauth *identity.OAuthSettings, cfg *config.Config, calendar timezone.Calendar) *site.PublicService {
+func provideSitePublic(store *settings.Store, oauth *identity.OAuthSettings, cfg *config.Config, calendar timezone.Calendar, info BuildInfo) *site.PublicService {
 	p := site.NewPublicService(site.NewInputSource(store, site.PublicInputOptions{
 		FrontendURL: func() string { return cfg.Site.FrontendURL },
 		Auth: func(raw map[string]string) site.PublicAuth {
@@ -75,7 +75,7 @@ func provideSitePublic(store *settings.Store, oauth *identity.OAuthSettings, cfg
 		}, Usage: func(raw map[string]string) site.PublicUsage {
 			value := usage.ParseRankingSettings(raw)
 			return site.PublicUsage{Limit: value.Limit, Enabled: value.Enabled, SortBy: string(value.SortBy), ShowTotalTokens: value.ShowTotalTokens, ShowRequests: value.ShowRequests, ShowActualCost: value.ShowActualCost}
-		}, Version: store.Version,
+		}, Version: func() string { return info.Version },
 	}), calendar, cfg.Timezone)
 	return p
 }

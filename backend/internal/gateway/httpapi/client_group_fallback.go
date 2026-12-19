@@ -94,12 +94,12 @@ func resolveClientGroupForRequest(c *gin.Context, backend any, key *apikey.APIKe
 func PublishTextFunding(c *gin.Context, resolved *apikey.APIKey, subscription *billing.UserSubscription) {
 	c.Set("gateway_effective_key", resolved)
 	c.Set(string(keyhttp.ContextKeyAPIKey), resolved)
-	c.Set("subscription", subscription)
+	c.Set(ContextKeySubscription, subscription)
 	funds := &billing.APIKeyBillingContext{Mode: apikey.APIKeyEffectiveBillingMode(resolved), Source: admission.FundingSourceBalance, Available: true, Subscription: subscription}
 	if subscription != nil {
 		funds.Source = admission.FundingSourceSubscription
 	}
-	c.Set("api_key_billing", funds)
+	c.Set(ContextKeyAPIKeyBilling, funds)
 }
 
 // groupAllowsRequestClaudeCodeClient reports whether group admits the request's

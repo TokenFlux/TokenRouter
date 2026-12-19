@@ -107,7 +107,7 @@ const (
 
 	// DefaultLoadBalanceStrategy selects the configured round-robin label when
 	// payment settings omit their strategy; the selector owns actual candidate ordering.
-	DefaultLoadBalanceStrategy = "round-robin"
+	DefaultLoadBalanceStrategy = string(StrategyRoundRobin)
 
 	// ConfigKeyPublishableKey names the Stripe public credential read from a
 	// selected enabled instance for checkout configuration responses.

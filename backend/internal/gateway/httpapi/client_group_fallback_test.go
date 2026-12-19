@@ -86,7 +86,7 @@ func TestClientGroupFallbackPrecedesPoliciesAndExecution(t *testing.T) {
 			target.Group = &routing.Group{ID: targetID, Status: "active", AllowedProtocols: []protocol.ProtocolID{tc.source}}
 			sub := &billing.UserSubscription{ID: 77}
 			c.Set(string(keyhttp.ContextKeyAPIKey), key)
-			c.Set("subscription", &billing.UserSubscription{ID: 11})
+			c.Set(ContextKeySubscription, &billing.UserSubscription{ID: 11})
 			ctx := requeststate.WithClientProtocol(c.Request.Context(), tc.source)
 			ctx = requeststate.WithGroup(ctx, key.Group)
 			ctx = apikey.WithAccessSnapshot(ctx, apikey.AccessSnapshot{KeyID: key.ID, OwnerUserID: 42, PayerUserID: 42, ActorUserID: 43})

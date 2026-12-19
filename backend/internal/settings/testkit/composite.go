@@ -170,7 +170,7 @@ func NewComposite(repo settings.Repository, cfg *config.Config) *Composite {
 	}, Usage: func(raw map[string]string) site.PublicUsage {
 		v := usage.ParseRankingSettings(raw)
 		return site.PublicUsage{Limit: v.Limit, Enabled: v.Enabled, SortBy: string(v.SortBy), ShowTotalTokens: v.ShowTotalTokens, ShowRequests: v.ShowRequests, ShowActualCost: v.ShowActualCost}
-	}, Version: store.Version}), timezone.NewCalendar(time.Local), "")
+	}, Version: func() string { return "" }}), timezone.NewCalendar(time.Local), "")
 	return result
 }
 

@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/suite"
 	"golang.org/x/net/http2"
 
+	"github.com/TokenFlux/TokenRouter/internal/egress"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
 	upstreamcore "github.com/TokenFlux/TokenRouter/internal/upstream"
@@ -676,7 +677,7 @@ func (s *HTTPUpstreamSuite) TestOpenAIProfileDefaultsToHTTP2AndNoHeaderTimeout()
 	require.True(s.T(), ok, "expected *http.Transport")
 	require.Equal(s.T(), time.Duration(0), transport.ResponseHeaderTimeout, "OpenAI profile should not inherit generic header timeout")
 	require.True(s.T(), transport.ForceAttemptHTTP2, "OpenAI profile should prefer HTTP/2")
-	require.Equal(s.T(), upstreamProtocolModeOpenAIH2, entry.protocolMode)
+	require.Equal(s.T(), egress.TransportOpenAIH2, entry.protocolMode)
 }
 
 // TestOpenAIProfileCustomHeaderTimeout supplies generic and OpenAI-specific
@@ -714,7 +715,7 @@ func (s *HTTPUpstreamSuite) TestOpenAIProfileTLSFingerprintDoesNotInheritGeneric
 	transport, ok := entry.client.Transport.(*http.Transport)
 	require.True(s.T(), ok, "expected *http.Transport")
 	require.Equal(s.T(), time.Duration(0), transport.ResponseHeaderTimeout, "OpenAI TLS path should not inherit generic header timeout")
-	require.Equal(s.T(), upstreamProtocolModeOpenAIH1, entry.protocolMode, "未声明 h2 的 TLS 模板应保持 HTTP/1.1")
+	require.Equal(s.T(), egress.TransportOpenAIH1, entry.protocolMode, "未声明 h2 的 TLS 模板应保持 HTTP/1.1")
 }
 
 // TestOpenAIProfileTLSFingerprintUsesHTTP2WhenALPNAllowsH2 supplies h2 ALPN in
@@ -739,7 +740,7 @@ func (s *HTTPUpstreamSuite) TestOpenAIProfileTLSFingerprintUsesHTTP2WhenALPNAllo
 	require.NotNil(s.T(), transport.DialTLSContext)
 	require.Equal(s.T(), 15*time.Second, transport.ReadIdleTimeout, "TLS 指纹 H2 也必须启用空闲 PING")
 	require.Equal(s.T(), 15*time.Second, transport.PingTimeout, "TLS 指纹 H2 的 PING 必须有超时")
-	require.Equal(s.T(), upstreamProtocolModeOpenAIH2, entry.protocolMode)
+	require.Equal(s.T(), egress.TransportOpenAIH2, entry.protocolMode)
 }
 
 // TestOpenAIProfileTLSFingerprintHTTP2HeaderTimeout resolves options for an
@@ -794,12 +795,12 @@ func (s *HTTPUpstreamSuite) TestTLSFingerprintHTTP2FallbackSplitsClientCache() {
 
 	entryH2, err := svc.getClientEntryWithTLS(proxyURL, 1, 1, profile, upstreamcore.HTTPUpstreamProfileOpenAI, false, false)
 	require.NoError(s.T(), err)
-	svc.recordOpenAIHTTP2Failure(upstreamcore.HTTPUpstreamProfileOpenAI, upstreamProtocolModeOpenAIH2, entryH2.proxyKey, errors.New("http2: protocol error"))
+	svc.recordOpenAIHTTP2Failure(upstreamcore.HTTPUpstreamProfileOpenAI, egress.TransportOpenAIH2, entryH2.proxyKey, errors.New("http2: protocol error"))
 	entryH1, err := svc.getClientEntryWithTLS(proxyURL, 1, 1, profile, upstreamcore.HTTPUpstreamProfileOpenAI, false, false)
 	require.NoError(s.T(), err)
 
 	require.NotSame(s.T(), entryH2.client.Transport, entryH1.client.Transport, "H2 回退后应重建 TLS 指纹 transport")
-	require.Equal(s.T(), upstreamProtocolModeOpenAIH1Fallback, entryH1.protocolMode)
+	require.Equal(s.T(), egress.TransportOpenAIH1Fallback, entryH1.protocolMode)
 	transport, ok := entryH1.client.Transport.(*http.Transport)
 	require.True(s.T(), ok, "回退到 HTTP/1.1 时应使用普通 http.Transport")
 	require.False(s.T(), transport.ForceAttemptHTTP2)
@@ -816,7 +817,7 @@ func (s *HTTPUpstreamSuite) TestTLSFingerprintDefaultProfileStripsH2ALPNOutsideO
 	entry, err := svc.getClientEntryWithTLS("", 1, 1, profile, upstreamcore.HTTPUpstreamProfileDefault, false, false)
 	require.NoError(s.T(), err)
 
-	require.Equal(s.T(), upstreamProtocolModeDefault, entry.protocolMode)
+	require.Equal(s.T(), egress.TransportDefault, entry.protocolMode)
 	transport, ok := entry.client.Transport.(*http.Transport)
 	require.True(s.T(), ok, "非 OpenAI H2 模式应保持 HTTP/1.1 transport")
 	require.False(s.T(), transport.ForceAttemptHTTP2)
@@ -837,7 +838,7 @@ func (s *HTTPUpstreamSuite) TestOpenAIProfileHTTP2DisabledUsesHTTP1Transport() {
 	require.True(s.T(), ok, "expected *http.Transport")
 	require.False(s.T(), transport.ForceAttemptHTTP2, "OpenAI HTTP/2 disabled should not force H2")
 	require.NotNil(s.T(), transport.TLSNextProto, "HTTP/1 mode should disable automatic H2 negotiation")
-	require.Equal(s.T(), upstreamProtocolModeOpenAIH1, entry.protocolMode)
+	require.Equal(s.T(), egress.TransportOpenAIH1, entry.protocolMode)
 }
 
 // TestOpenAIHeaderTimeoutChangeRebuildsClient changes the OpenAI wait after the
@@ -875,7 +876,7 @@ func (s *HTTPUpstreamSuite) TestOpenAIHTTP2TimeoutDoesNotActivateProxyFallback()
 	}
 	svc := s.newService()
 	proxyURL := "http://proxy.local:8080"
-	svc.recordOpenAIHTTP2Failure(upstreamcore.HTTPUpstreamProfileOpenAI, upstreamProtocolModeOpenAIH2, proxyURL, errors.New("http2: timeout awaiting response headers"))
+	svc.recordOpenAIHTTP2Failure(upstreamcore.HTTPUpstreamProfileOpenAI, egress.TransportOpenAIH2, proxyURL, errors.New("http2: timeout awaiting response headers"))
 	require.False(s.T(), svc.transportPolicy.Active(proxyURL, time.Now()), "header timeout should not be treated as H2 compatibility failure")
 }
 
@@ -894,7 +895,7 @@ func (s *HTTPUpstreamSuite) TestOpenAIHTTP2ProxyCompatibilityErrorActivatesFallb
 	}
 	svc := s.newService()
 	proxyURL := "http://proxy.local:8080"
-	svc.recordOpenAIHTTP2Failure(upstreamcore.HTTPUpstreamProfileOpenAI, upstreamProtocolModeOpenAIH2, proxyURL, errors.New("http2: protocol error"))
+	svc.recordOpenAIHTTP2Failure(upstreamcore.HTTPUpstreamProfileOpenAI, egress.TransportOpenAIH2, proxyURL, errors.New("http2: protocol error"))
 	require.True(s.T(), svc.transportPolicy.Active(proxyURL, time.Now()))
 
 	entry, err := svc.getClientEntry(proxyURL, 1, 1, upstreamcore.HTTPUpstreamProfileOpenAI, false, false)
@@ -903,7 +904,7 @@ func (s *HTTPUpstreamSuite) TestOpenAIHTTP2ProxyCompatibilityErrorActivatesFallb
 	require.True(s.T(), ok, "expected *http.Transport")
 	require.False(s.T(), transport.ForceAttemptHTTP2)
 	require.NotNil(s.T(), transport.TLSNextProto)
-	require.Equal(s.T(), upstreamProtocolModeOpenAIH1Fallback, entry.protocolMode)
+	require.Equal(s.T(), egress.TransportOpenAIH1Fallback, entry.protocolMode)
 }
 
 // TestNormalizeProxyURL_Canonicalizes normalizes proxy URLs that differ by a

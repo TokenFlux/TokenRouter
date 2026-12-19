@@ -122,7 +122,7 @@ func (o APIKeyAuthorizationOptions) loaded(c *gin.Context, k *apikey.APIKey) {
 // the more specific ingress reason before protocol error output.
 func (o APIKeyAuthorizationOptions) business(c *gin.Context) {
 	if o.Authentication.BusinessLimited != nil {
-		o.Authentication.BusinessLimited(c, "api_key_group_unavailable")
+		o.Authentication.BusinessLimited(c, OpsClientBusinessLimitedReasonAPIKeyGroupUnavailable)
 	}
 }
 
@@ -262,10 +262,10 @@ func newAPIKeyAuthorization(apiKeyService *apikey.APIKeyService, subscriptionSer
 		}
 
 		if billingContext != nil {
-			c.Set("api_key_billing", billingContext)
+			c.Set(ContextKeyAPIKeyBilling, billingContext)
 		}
 		if subscription != nil {
-			c.Set("subscription", subscription)
+			c.Set(ContextKeySubscription, subscription)
 		}
 		c.Set("api_key", apiKey)
 		c.Set("user", authctx.AuthSubject{

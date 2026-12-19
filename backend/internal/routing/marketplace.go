@@ -963,7 +963,10 @@ func (s *Marketplace) ModelModalities(modelDef RequestableModel) ([]string, []st
 // route, while definitions without targets retain unrestricted quotes.
 // @project-doc docs/interfaces/model_catalog_and_marketplace.md#marketplace_service_tiers
 func (s *Marketplace) RequestableModelPricing(ctx context.Context, group *Group, model RequestableModel) pricing.ModelDisplayPricing {
-	return s.requestableModelPricing(ctx, group, model, s.serviceTierPolicy(ctx))
+	if s.prices == nil {
+		return pricing.UnknownDisplayPricing()
+	}
+	return s.requestableModelPricingWithGroupState(ctx, group, group.EffectiveOpenAIFastSettings(), group.EffectiveAnthropicPolicySettings(), model, nil, s.serviceTierPolicy(ctx), s.prices.Quote)
 }
 
 // serviceTierPolicy loads one policy snapshot for the entire quote batch.
@@ -974,17 +977,6 @@ func (s *Marketplace) serviceTierPolicy(ctx context.Context) MarketplaceTierPoli
 		return nil
 	}
 	return s.prices.ServiceTierPolicy(ctx)
-}
-
-// requestableModelPricing quotes one definition against the supplied listing
-// snapshot. A mixed group can advertise a price when one of its routes
-// supports that tier. The billing reader applies the resulting union to its
-// resolved price, preserving unpriced and explicitly free amounts.
-func (s *Marketplace) requestableModelPricing(ctx context.Context, group *Group, model RequestableModel, policy MarketplaceTierPolicy) pricing.ModelDisplayPricing {
-	if s.prices == nil {
-		return pricing.UnknownDisplayPricing()
-	}
-	return s.requestableModelPricingWithGroupState(ctx, group, group.EffectiveOpenAIFastSettings(), group.EffectiveAnthropicPolicySettings(), model, nil, policy, s.prices.Quote)
 }
 
 // requestableModelPricingWithGroupState quotes one definition using the group's

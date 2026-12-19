@@ -10,6 +10,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	response "github.com/TokenFlux/TokenRouter/internal/server/httpx"
+	"github.com/TokenFlux/TokenRouter/internal/server/middleware"
 )
 
 // ops_ingress_reject_handler.go validates ingress-rejection query dimensions
@@ -33,11 +34,19 @@ var (
 	// ingressRejectReasons contains the rejection classifications selectable
 	// through the reason query parameter.
 	ingressRejectReasons = map[string]struct{}{
-		"query_api_key_deprecated": {}, "api_key_required": {}, "invalid_api_key": {},
-		"invalid_auth_rate_limited": {},
-		"api_key_auth_overloaded":   {},
-		"api_key_disabled":          {}, "ip_restricted": {}, "user_inactive": {}, "group_deleted": {},
-		"group_disabled": {}, "group_not_allowed": {}, "group_unassigned": {}, "other": {},
+		string(middleware.IngressRejectQueryAPIKeyDeprecated):  {},
+		string(middleware.IngressRejectAPIKeyRequired):         {},
+		string(middleware.IngressRejectInvalidAPIKey):          {},
+		string(middleware.IngressRejectInvalidAuthRateLimited): {},
+		string(middleware.IngressRejectAPIKeyAuthOverloaded):   {},
+		string(middleware.IngressRejectAPIKeyDisabled):         {},
+		string(middleware.IngressRejectIPRestricted):           {},
+		string(middleware.IngressRejectUserInactive):           {},
+		string(middleware.IngressRejectGroupDeleted):           {},
+		string(middleware.IngressRejectGroupDisabled):          {},
+		string(middleware.IngressRejectGroupNotAllowed):        {},
+		string(middleware.IngressRejectGroupUnassigned):        {},
+		"other": {},
 	}
 
 	// ingressRejectRouteFamilies contains route categories selectable

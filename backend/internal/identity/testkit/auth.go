@@ -8,7 +8,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	identitypostgres "github.com/TokenFlux/TokenRouter/internal/identity/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
-	"github.com/TokenFlux/TokenRouter/internal/notification"
 	"github.com/TokenFlux/TokenRouter/internal/promotion"
 )
 
@@ -88,26 +87,6 @@ func Auth(client *dbent.Client, deps *identity.AuthDependencies) *identity.AuthS
 // interface. A nil pointer becomes a nil interface, so callers can use
 // ordinary interface absence checks for optional mail support.
 func Email(value *identity.EmailChallenges) identity.AuthEmail {
-	if value == nil {
-		return nil
-	}
-	return value
-}
-
-// EmailQueue returns the concrete mail queue as an authentication queue
-// interface. A nil pointer becomes a nil interface, so optional queue absence
-// is visible to authentication callers.
-func EmailQueue(value *notification.EmailQueueService) identity.AuthEmailQueue {
-	if value == nil {
-		return nil
-	}
-	return value
-}
-
-// Promo returns the concrete signup-promotion service as the authentication
-// promotion interface. A nil pointer becomes a nil interface, retaining the
-// optional capability check used by the core service.
-func Promo(value *promotion.PromoService) identity.AuthPromo {
 	if value == nil {
 		return nil
 	}

@@ -28,7 +28,8 @@ func TestSettingsReadersSharePublishedState(t *testing.T) {
 	gatewayRuntime := provideGatewaySettings(store)
 	provider := provideProviderSettings(store)
 	quota := provideQuotaSettings(store)
-	moderation := provideModerationSettings(store)
+	moderation := provideModerationSettings(store, nil)
+	t.Cleanup(moderation.Close)
 	searchRuntime := search.NewConfigService(store, nil, nil, search.NewRegistry())
 	readers := provideGatewayRuntimeReaders(store, gatewayRuntime, provider, quota, moderation, searchRuntime, nil)
 	t.Cleanup(func() {

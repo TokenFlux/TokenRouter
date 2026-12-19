@@ -81,8 +81,8 @@ func provideRedis(ctx context.Context, cfg *config.Config, manager *lifecycle.Ma
 	return client, nil
 }
 
-// provideSettingsStore constructs shared settings storage, version,
-// notifications, and update coordination.
+// provideSettingsStore constructs shared settings storage, notifications, and
+// update coordination.
 // @project-doc docs/interfaces/configuration.md#runtime_settings
 func provideSettingsStore(client *ent.Client) *settings.Store {
 	return settings.New(settingspostgres.NewSettingRepository(client))

@@ -16,7 +16,7 @@ import (
 // store delegates persistence and lets those modules decide defaults, validation,
 // and runtime cache changes; successful writes themselves do not invoke subscribers.
 // The same store also exposes a coordinator for combined updates spanning several
-// modules and a version value for public settings responses.
+// modules.
 //
 // Notification takes a snapshot of registrations while holding the store mutex,
 // then executes selected callbacks outside it. Unsubscribe can remove pending
@@ -121,11 +121,10 @@ type Store struct {
 	// repo is retained from New. Persistence methods require this dependency;
 	// application assembly owns its lifecycle through shutdown of active update sessions.
 	repo Repository
-	// mu protects version, nextID, and subscribers. Notifications copy the
+	// mu protects nextID and subscribers. Notifications copy the
 	// subscriber slice under mu and release it before callback execution; each
 	// subscription's active flag remains atomic for those unlocked checks.
-	mu          sync.RWMutex    // version and registration lock
-	version     string          // application version display text
+	mu          sync.RWMutex    // registration lock
 	nextID      uint64          // next registration sequence counter
 	subscribers []*subscription // callbacks in registration order
 }
@@ -143,7 +142,7 @@ func IsNonConfigurationKey(key string) bool {
 
 // New wraps a repository with setting reads, update coordination, and local
 // subscriptions, or returns an existing Store directly. A nil repository supports
-// version and subscription operations; persistence calls require an installed
+// subscription operations; persistence calls require an installed
 // repository owned by application assembly.
 func New(repo Repository) *Store {
 	if store, ok := repo.(*Store); ok {
@@ -227,20 +226,6 @@ func (s *Store) DeleteExpiredByPrefix(ctx context.Context, prefix string, cutoff
 		return 0, nil
 	}
 	return expiring.DeleteExpiredByPrefix(ctx, prefix, cutoff, limit)
-}
-
-// SetVersion publishes the supplied application-version text under the store lock.
-func (s *Store) SetVersion(version string) {
-	s.mu.Lock()
-	s.version = version
-	s.mu.Unlock()
-}
-
-// Version returns the application-version text currently protected by the store lock.
-func (s *Store) Version() string {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.version
 }
 
 // Subscribe registers a synchronous callback and returns an idempotent removal

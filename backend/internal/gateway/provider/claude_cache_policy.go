@@ -135,21 +135,6 @@ func IsClaudeCachePolicyEligibleWithResolution(
 		(target.View().IsAnthropic() && target.Record.Type == capability.ProviderTypeServiceAccount)
 }
 
-// ResolveAnthropicCacheTTLAction returns the effective TTL rewrite action for
-// ctx, target, and models: "5m", "1h", or "" when incoming TTLs stay unchanged.
-// Ineligible platforms and non-Claude models always return "".
-//
-// Group-level explicit TTL locks (5m or 1h) take precedence over the API Key's
-// force_claude_1h_cache flag so administrators can cap cache-write pricing per
-// group; follow_request honors the API Key's 1h preference.
-// @project-doc docs/interfaces/anthropic_upstream.md#claude_cache_ttl_policy
-func ResolveAnthropicCacheTTLAction(ctx context.Context, target *ExecutionProvider, models ...string) string {
-	if !IsClaudeCachePolicyEligibleWithResolution(ctx, target, nil, models...) {
-		return ""
-	}
-	return resolveEligibleAnthropicCacheTTLAction(ctx)
-}
-
 // resolveEligibleAnthropicCacheTTLAction selects the effective TTL rewrite
 // label after target and model eligibility has already been confirmed.
 func resolveEligibleAnthropicCacheTTLAction(ctx context.Context) string {

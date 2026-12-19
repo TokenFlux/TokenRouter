@@ -98,14 +98,6 @@ func TestIsClaudeCachePolicyEligible(t *testing.T) {
 // force_claude_1h_cache. Group 5m must override API Key 1h while
 // follow_request preserves API Key 1h selection.
 func TestResolveAnthropicCacheTTLAction_GroupPrecedence(t *testing.T) {
-	target := &ExecutionProvider{
-		Record: providercore.Record{
-			LoadLocation: time.LoadLocation,
-			Platform:     capability.PlatformAnthropic,
-			Type:         capability.ProviderTypeAPIKey,
-		},
-	}
-
 	makeCtx := func(groupTTL string, key1h bool) context.Context {
 		ctx := requeststate.WithGroup(context.Background(), &routing.Group{
 			ID:                      1,
@@ -116,12 +108,12 @@ func TestResolveAnthropicCacheTTLAction_GroupPrecedence(t *testing.T) {
 		return apikey.WithForceClaude1hCache(ctx, key1h)
 	}
 
-	require.Equal(t, "", ResolveAnthropicCacheTTLAction(makeCtx(routing.GroupAnthropicCacheTTLPolicyFollowRequest, false), target, "claude-sonnet-4-6"))
-	require.Equal(t, routing.GroupAnthropicCacheTTLPolicy1h, ResolveAnthropicCacheTTLAction(makeCtx(routing.GroupAnthropicCacheTTLPolicyFollowRequest, true), target, "claude-sonnet-4-6"))
-	require.Equal(t, routing.GroupAnthropicCacheTTLPolicy5m, ResolveAnthropicCacheTTLAction(makeCtx(routing.GroupAnthropicCacheTTLPolicy5m, false), target, "claude-sonnet-4-6"))
-	require.Equal(t, routing.GroupAnthropicCacheTTLPolicy5m, ResolveAnthropicCacheTTLAction(makeCtx(routing.GroupAnthropicCacheTTLPolicy5m, true), target, "claude-sonnet-4-6"))
-	require.Equal(t, routing.GroupAnthropicCacheTTLPolicy1h, ResolveAnthropicCacheTTLAction(makeCtx(routing.GroupAnthropicCacheTTLPolicy1h, false), target, "claude-sonnet-4-6"))
-	require.Equal(t, routing.GroupAnthropicCacheTTLPolicy1h, ResolveAnthropicCacheTTLAction(makeCtx(routing.GroupAnthropicCacheTTLPolicy1h, true), target, "claude-sonnet-4-6"))
+	require.Equal(t, "", resolveEligibleAnthropicCacheTTLAction(makeCtx(routing.GroupAnthropicCacheTTLPolicyFollowRequest, false)))
+	require.Equal(t, routing.GroupAnthropicCacheTTLPolicy1h, resolveEligibleAnthropicCacheTTLAction(makeCtx(routing.GroupAnthropicCacheTTLPolicyFollowRequest, true)))
+	require.Equal(t, routing.GroupAnthropicCacheTTLPolicy5m, resolveEligibleAnthropicCacheTTLAction(makeCtx(routing.GroupAnthropicCacheTTLPolicy5m, false)))
+	require.Equal(t, routing.GroupAnthropicCacheTTLPolicy5m, resolveEligibleAnthropicCacheTTLAction(makeCtx(routing.GroupAnthropicCacheTTLPolicy5m, true)))
+	require.Equal(t, routing.GroupAnthropicCacheTTLPolicy1h, resolveEligibleAnthropicCacheTTLAction(makeCtx(routing.GroupAnthropicCacheTTLPolicy1h, false)))
+	require.Equal(t, routing.GroupAnthropicCacheTTLPolicy1h, resolveEligibleAnthropicCacheTTLAction(makeCtx(routing.GroupAnthropicCacheTTLPolicy1h, true)))
 }
 
 // TestApplyAnthropicCachePolicy_Matrix runs representative Claude and
