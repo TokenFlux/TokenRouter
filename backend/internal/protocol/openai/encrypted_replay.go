@@ -7,6 +7,8 @@ import (
 	"io"
 	"slices"
 	"strings"
+
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
 
 // encrypted_replay.go removes rejected encrypted reasoning and compaction state
@@ -187,12 +189,14 @@ func SanitizeEncryptedReasoningInputItem(item any) (next any, changed bool, keep
 // using ordered jsontext members and reports whether body changed. Empty,
 // malformed, or already unencrypted payloads return body unchanged and false.
 //
-// Reasoning items that still carry a non-empty summary array or non-empty
-// content value keep their visible reasoning text (dropping synthetic id fields
-// when top-level store is false), whereas reasoning items left without visible
-// summary or content are removed from input[] completely. Emptying input[]
-// retains an empty JSON array rather than deleting the required input field,
-// and untouched sibling members and 64-bit integer literals survive verbatim.
+// Reasoning items that still carry non-empty plaintext summary or content AND
+// are followed by an associated assistant message or tool call (skipping
+// intervening reasoning items) drop encrypted_content and literal null content
+// (plus synthetic id fields when top-level store is false). Empty or dangling
+// reasoning items are removed from input[] completely via the shared rule in
+// protocol.StripResponsesReasoningReplayState. Emptying input[] retains an
+// empty JSON array rather than deleting the required input field, and untouched
+// sibling members and 64-bit integer literals survive verbatim.
 func StripResponsesEncryptedReasoningBytes(body []byte) ([]byte, bool) {
 	rewritten, changed, _ := StripResponsesEncryptedReasoningWithCount(body)
 	return rewritten, changed
@@ -240,8 +244,8 @@ func StripResponsesEncryptedReasoningWithCount(body []byte) ([]byte, bool, int) 
 	kept := make([]jsontext.Value, 0, len(items))
 	changed := false
 	dropped := 0
-	for _, elem := range items {
-		rebuilt, elemChanged, keepElem, elemErr := stripEncryptedReplayInputItemBytes(elem, storeFalse, &dropped)
+	for idx, elem := range items {
+		rebuilt, elemChanged, keepElem, elemErr := stripEncryptedReplayInputItemBytes(items, idx, elem, storeFalse, &dropped)
 		if elemErr != nil {
 			// Abort the rewrite when an input item contains truncated JSON so callers
 			// never dispatch a partially reconstructed transcript upstream.
@@ -273,7 +277,7 @@ func StripResponsesEncryptedReasoningWithCount(body []byte) ([]byte, bool, int) 
 // stripEncryptedReplayInputItemBytes strips encrypted state from one raw input
 // item value and reports the updated JSON value, whether it changed, and
 // whether the item remains in input[]. Non-object values return unchanged.
-func stripEncryptedReplayInputItemBytes(elem jsontext.Value, storeFalse bool, dropped *int) (jsontext.Value, bool, bool, error) {
+func stripEncryptedReplayInputItemBytes(items []jsontext.Value, idx int, elem jsontext.Value, storeFalse bool, dropped *int) (jsontext.Value, bool, bool, error) {
 	if len(elem) == 0 || elem.Kind() != '{' {
 		return elem, false, true, nil
 	}
@@ -295,68 +299,14 @@ func stripEncryptedReplayInputItemBytes(elem jsontext.Value, storeFalse bool, dr
 		return elem, false, true, nil
 
 	case itemType == "reasoning":
-		changed := false
-		if _, hasEnc := findEncryptedReplayMember(members, "encrypted_content"); hasEnc {
-			members = deleteEncryptedReplayMember(members, "encrypted_content")
-			changed = true
-		}
-		if rawContent, hasContent := findEncryptedReplayMember(members, "content"); hasContent && bytes.Equal(bytes.TrimSpace(rawContent), []byte("null")) {
-			members = deleteEncryptedReplayMember(members, "content")
-			changed = true
-		}
-		if !changed {
-			return elem, false, true, nil
-		}
-		if !hasVisibleReasoningContentBytes(members) {
-			// Drop emptied reasoning skeletons that carry neither visible summary nor
-			// plaintext content so upstream validators never reject orphan reasoning IDs.
-			return nil, true, false, nil
-		}
-		if storeFalse {
-			// Stateless store=false requests reject synthetic reasoning item IDs once
-			// encrypted_content is removed, so strip id alongside the ciphertext.
-			members = deleteEncryptedReplayMember(members, "id")
-		}
-		rebuilt, encErr := encodeEncryptedReplayObject(members)
-		if encErr != nil {
-			return nil, false, false, encErr
-		}
-		return rebuilt, true, true, nil
+		return protocol.StripResponsesReasoningReplayState(
+			elem,
+			storeFalse,
+			protocol.ResponsesReasoningHasFollower(items, idx),
+		)
 
 	default:
 		return elem, false, true, nil
-	}
-}
-
-// hasVisibleReasoningContentBytes reports whether a reasoning object's members
-// retain a non-empty summary array or a non-empty content string or array.
-func hasVisibleReasoningContentBytes(members []rawEncryptedReplayMember) bool {
-	if rawSummary, ok := findEncryptedReplayMember(members, "summary"); ok && isNonEmptyJSONContentValue(rawSummary) {
-		return true
-	}
-	if rawContent, ok := findEncryptedReplayMember(members, "content"); ok && isNonEmptyJSONContentValue(rawContent) {
-		return true
-	}
-	return false
-}
-
-// isNonEmptyJSONContentValue reports whether raw encodes a non-blank JSON
-// string, an object/scalar value, or a JSON array with at least one element.
-// Empty slices, literal null, whitespace-only strings, and malformed arrays return false.
-func isNonEmptyJSONContentValue(raw jsontext.Value) bool {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-		return false
-	}
-	switch trimmed[0] {
-	case '[':
-		elems, err := parseEncryptedReplayArray(trimmed)
-		return err == nil && len(elems) > 0
-	case '"':
-		var s string
-		return jsonv2.Unmarshal(trimmed, &s, jsontext.AllowInvalidUTF8(true)) == nil && strings.TrimSpace(s) != ""
-	default:
-		return true
 	}
 }
 
@@ -510,18 +460,6 @@ func setEncryptedReplayMember(members []rawEncryptedReplayMember, name string, v
 	}
 	if !replaced {
 		out = append(out, rawEncryptedReplayMember{name: name, value: val})
-	}
-	return out
-}
-
-// deleteEncryptedReplayMember returns a newly allocated slice with all members
-// matching name removed. Surviving entries retain their original relative order.
-func deleteEncryptedReplayMember(members []rawEncryptedReplayMember, name string) []rawEncryptedReplayMember {
-	out := make([]rawEncryptedReplayMember, 0, len(members))
-	for _, m := range members {
-		if m.name != name {
-			out = append(out, m)
-		}
 	}
 	return out
 }

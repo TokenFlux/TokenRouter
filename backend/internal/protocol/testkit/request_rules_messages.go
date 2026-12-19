@@ -140,6 +140,10 @@ func ValidateMessagesRequest(body []byte, opts RequestValidationOptions) []RuleV
 		}
 	}
 
+	if !thinkingEnabled && !passback {
+		validateMessagesContextManagementWithoutThinking(root, add)
+	}
+
 	validateMessagesSystem(root, add)
 	validateMessagesTools(root, opts, add)
 
@@ -206,6 +210,28 @@ func ValidateMessagesRequest(body []byte, opts RequestValidationOptions) []RuleV
 	}
 
 	return violations
+}
+
+// validateMessagesContextManagementWithoutThinking rejects clear_thinking_20251015
+// entries in context_management.edits when top-level thinking is absent or disabled,
+// matching Anthropic Messages validation.
+func validateMessagesContextManagementWithoutThinking(root map[string]jsonNode, add func(string, string, string)) {
+	cmObj, hasCM, okCM := nodeObjectField(root, "context_management")
+	if !hasCM || !okCM {
+		return
+	}
+	edits, hasEdits, okEdits := nodeArrayField(cmObj, "edits")
+	if !hasEdits || !okEdits {
+		return
+	}
+	for i, edit := range edits {
+		if edit.kind != nodeObject {
+			continue
+		}
+		if editType, _, _ := nodeStringField(edit.objVal, "type"); editType == "clear_thinking_20251015" {
+			add("MSG-THINKING", fmt.Sprintf("$.context_management.edits[%d].type", i), "clear_thinking_20251015 requires top-level thinking to be enabled")
+		}
+	}
 }
 
 // validateMessagesSystem checks top-level system string or block array for empty text blocks.

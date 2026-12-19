@@ -108,4 +108,21 @@ func TestValidateMessagesRequest(t *testing.T) {
 	require.Len(t, v, 1)
 	require.Equal(t, "MSG-TOOL-PAIRING", v[0].RuleID)
 	require.Equal(t, "$.messages[0].content[0]", v[0].Path)
+
+	// clear_thinking_20251015 is allowed when thinking is enabled and rejected when thinking is absent or disabled.
+	clearThinkingEnabled := []byte(`{"model":"claude-sonnet-4-5","max_tokens":2048,"thinking":{"type":"enabled","budget_tokens":1024},"context_management":{"edits":[{"type":"clear_thinking_20251015","keep":"all"}]},"messages":[{"role":"user","content":"hi"}]}`)
+	require.Empty(t, ValidateMessagesRequest(clearThinkingEnabled, RequestValidationOptions{StrictTopLevel: true}))
+
+	clearThinkingNoThinking := []byte(`{"model":"claude-sonnet-4-5","max_tokens":2048,"context_management":{"edits":[{"type":"clear_thinking_20251015","keep":"all"}]},"messages":[{"role":"user","content":"hi"}]}`)
+	v = ValidateMessagesRequest(clearThinkingNoThinking, RequestValidationOptions{StrictTopLevel: true})
+	require.Len(t, v, 1)
+	require.Equal(t, "MSG-THINKING", v[0].RuleID)
+	require.Equal(t, "$.context_management.edits[0].type", v[0].Path)
+
+	clearThinkingDisabled := []byte(`{"model":"claude-sonnet-4-5","max_tokens":2048,"thinking":{"type":"disabled"},"context_management":{"edits":[{"type":"compact_20260112"},{"type":"clear_thinking_20251015"}]},"messages":[{"role":"user","content":"hi"}]}`)
+	v = ValidateMessagesRequest(clearThinkingDisabled, RequestValidationOptions{StrictTopLevel: true})
+	require.Len(t, v, 1)
+	require.Equal(t, "MSG-THINKING", v[0].RuleID)
+	require.Equal(t, "$.context_management.edits[1].type", v[0].Path)
+	require.Empty(t, ValidateMessagesRequest(clearThinkingNoThinking, RequestValidationOptions{StrictTopLevel: true, DialectRules: []string{"passback"}}))
 }

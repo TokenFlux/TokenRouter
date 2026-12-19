@@ -253,8 +253,8 @@ flowchart LR
 | 原生目标路径 | 方案或账号不匹配时的原地处理 |
 | --- | --- |
 | `passback` Messages | 信封携带文本 `t` 时保留 `thinking` 块并清空 `signature`，无文本时删除该块 |
-| 常规 Messages | 删除对应思考块；assistant `content` 变空时填入 `(assistant content removed)` 文本块；若启用了 `thinking` 且当前工具循环末条 assistant 失去前导思考块，将剩余 `thinking` 块降级为文本块并移除顶层 `thinking` |
-| Responses HTTP 与 WS | 仍有非空 `summary` 或 `content` 时仅删除 `encrypted_content`（`store: false` 同步移除合成 `id`），无可见内容时删除整条 `reasoning` 条目 |
+| 常规 Messages | 删除对应思考块；assistant `content` 变空时填入 `(assistant content removed)` 文本块；若启用了 `thinking` 且当前工具循环末条 assistant 失去前导思考块，将剩余 `thinking` 块降级为文本块，并移除顶层 `thinking` 及 `context_management.edits` 中的 `clear_thinking_20251015` |
+| Responses HTTP 与 WS | 仍有非空可见 `summary` 或 `content` 且其后存在关联助手消息或工具调用（可跳过相邻 `reasoning`）时，删除 `encrypted_content` 与 `"content": null`（`store: false` 同步移除合成 `id`），否则删除整条 `reasoning` 条目；密文失败重试复用同一剥离规则 |
 | Gemini GenerateContent | `antigravity_claude` 方案将含可见文本的异源或 `plain` `thought` 部件降级为普通文本并移除 `generationConfig.thinkingConfig`，其余 Gemini 方言删除异源或 `plain` `thought` 部件（`parts` 变空时补 `(assistant content removed)` 文本部件）；普通文本剥离异源 `thoughtSignature`，失去异源信封或原本无签名的步骤首个 `functionCall` 在非计数请求上补方言占位签名 |
 
 <a id="tool_adaptation"></a>

@@ -225,6 +225,37 @@ func TestStripResponsesEncryptedReasoningBytes_LosslessCleanup(t *testing.T) {
 		assert.Equal(t, `{"model":"grok-4.5","input":[]}`, string(stripped))
 	})
 
+	t.Run("drops dangling visible reasoning and blank summary entries without an assistant follower", func(t *testing.T) {
+		raw := []byte(`{` +
+			`"model":"grok-4.5",` +
+			`"store":false,` +
+			`"input":[` +
+			`{"type":"reasoning","id":"rs_blank","summary":[{"type":"summary_text","text":""}],"content":null,"encrypted_content":"enc_blank"},` +
+			`{"type":"reasoning","id":"rs_kept_1","summary":[{"type":"summary_text","text":"step 1"}],"content":null,"encrypted_content":"enc_1"},` +
+			`{"type":"reasoning","id":"rs_kept_2","summary":[{"type":"summary_text","text":"step 2"}],"encrypted_content":"enc_2"},` +
+			`{"type":"function_call","call_id":"call_1","name":"lookup","arguments":"{}"},` +
+			`{"type":"function_call_output","call_id":"call_1","output":"ok"},` +
+			`{"type":"reasoning","id":"rs_before_user","summary":[{"type":"summary_text","text":"before user"}],"encrypted_content":"enc_3"},` +
+			`{"type":"message","role":"user","content":"next"},` +
+			`{"type":"reasoning","id":"rs_trailing","summary":[{"type":"summary_text","text":"trailing"}],"encrypted_content":"enc_4"}` +
+			`]` +
+			`}`)
+
+		stripped, changed, dropped := StripResponsesEncryptedReasoningWithCount(raw)
+		require.True(t, changed)
+		require.Equal(t, 5, dropped)
+		assert.Contains(t, string(stripped), `"step 1"`)
+		assert.Contains(t, string(stripped), `"step 2"`)
+		assert.NotContains(t, string(stripped), `"rs_blank"`)
+		assert.NotContains(t, string(stripped), `"text":""`)
+		assert.NotContains(t, string(stripped), `"rs_kept_1"`)
+		assert.NotContains(t, string(stripped), `"rs_kept_2"`)
+		assert.NotContains(t, string(stripped), `"content":null`)
+		assert.NotContains(t, string(stripped), `"before user"`)
+		assert.NotContains(t, string(stripped), `"trailing"`)
+		assert.NotContains(t, string(stripped), "encrypted_content")
+	})
+
 	t.Run("returns original slice unchanged when no encrypted reasoning exists", func(t *testing.T) {
 		raw := []byte(`{"model":"grok-4.5","input":[{"type":"message","role":"user","content":"literal encrypted_content mention"}]}`)
 		stripped, changed := StripResponsesEncryptedReasoningBytes(raw)

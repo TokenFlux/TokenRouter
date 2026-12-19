@@ -8,7 +8,8 @@ import (
 	"unsafe"
 
 	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
+
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
 
 // repair.go repairs empty text and incompatible thinking or tool history in
@@ -223,67 +224,6 @@ func isRecordableSignatureRejection(errBody []byte) bool {
 	return true
 }
 
-// RemoveThinkingDependentContextStrategies removes clear_thinking_20251015
-// from context_management.edits after the caller disables thinking. Missing,
-// nonarray, and unchanged edits return the supplied body, as do failed encoding
-// or patch operations.
-//
-// Other edits retain their order and raw JSON values, keeping unknown strategy
-// fields outside map decoding. When every edit is removed, the edits key is
-// deleted while its surrounding context_management object remains. Retry callers
-// invoke this cleanup after mode deletion so the corresponding thinking-specific
-// edit is removed alongside that option; unrelated strategies remain available
-// for subsequent request validation.
-func RemoveThinkingDependentContextStrategies(body []byte) []byte {
-	jsonStr := *(*string)(unsafe.Pointer(&body))
-	editsRes := gjson.Get(jsonStr, "context_management.edits")
-	if !editsRes.Exists() || !editsRes.IsArray() {
-		return body
-	}
-
-	var filtered []json.RawMessage
-	hasRemoved := false
-	editsRes.ForEach(func(_, v gjson.Result) bool {
-		// Mode-removal callers drop this thinking-specific strategy alongside the
-		// top-level option. Keep every other raw edit for its own preparation and
-		// upstream validation rules.
-		if v.Get("type").String() == "clear_thinking_20251015" {
-			hasRemoved = true
-			return true
-		}
-		filtered = append(filtered, json.RawMessage(v.Raw))
-		return true
-	})
-
-	if !hasRemoved {
-		return body
-	}
-
-	if len(filtered) == 0 {
-		// No strategy remains after removal. Delete the edits key rather than
-		// emitting an empty strategy list, leaving other context-management fields in the request.
-		if b, err := sjson.DeleteBytes(body, "context_management.edits"); err == nil {
-			return b
-		}
-		// A failed key deletion leaves the supplied context object available.
-		// Return the input so callers retain the complete request for their recovery decision.
-		return body
-	}
-
-	filteredBytes, err := json.Marshal(filtered)
-	if err != nil {
-		// Failed encoding cannot supply the retained strategy list. Keep the
-		// original context edits together instead of exposing only part of their ordered configuration.
-		return body
-	}
-	if b, err := sjson.SetRawBytes(body, "context_management.edits", filteredBytes); err == nil {
-		return b
-	}
-	// A failed strategy-list patch leaves the retained raw edits unpublished.
-	// Return the supplied body so later recovery still sees its complete context configuration.
-	return body
-}
-
 // FilterSignatureSensitiveBlocksForRetry downgrades reasoning, tool calls,
 // and results when recovery requires abandoning their signed representations.
 // Readable reasoning and decoded tool details become ordinary text, while
@@ -337,7 +277,7 @@ func FilterSignatureSensitiveBlocksForRetry(body []byte) []byte {
 				filtered := make([]any, 0, len(edits))
 				for _, edit := range edits {
 					if editMap, ok := edit.(map[string]any); ok {
-						if editMap["type"] == "clear_thinking_20251015" {
+						if editMap["type"] == protocol.ClearThinkingStrategyType {
 							continue
 						}
 					}

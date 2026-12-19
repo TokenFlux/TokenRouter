@@ -12,6 +12,8 @@ import (
 	"unsafe"
 
 	"github.com/tidwall/gjson"
+
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
 
 // signature_json.go strips rejected historical thinking signatures and blocks
@@ -35,10 +37,6 @@ const (
 	// empty message content arrays with HTTP 400.
 	signatureRetryAssistantPlaceholder = `{"type":"text","text":"(assistant content removed)"}` // placeholder for emptied assistant turns
 	signatureRetryUserPlaceholder      = `{"type":"text","text":"(content removed)"}`           // placeholder for emptied non-assistant turns
-
-	// clearThinkingStrategyType names the context_management edit strategy that
-	// Anthropic rejects when top-level thinking is disabled or removed on retry.
-	clearThinkingStrategyType = "clear_thinking_20251015"
 )
 
 // rawSignatureMember holds one JSON object key and its cloned raw value bytes in
@@ -193,23 +191,7 @@ func StripMessagesRejectedSignatures(
 // preserving all other request fields verbatim. Payloads without a top-level
 // thinking member or malformed JSON return body and false.
 func DisableMessagesTopThinkingBytes(body []byte) ([]byte, bool) {
-	if len(body) == 0 || (!bytes.Contains(body, []byte("thinking")) && !bytes.Contains(body, []byte(`\u`))) {
-		return body, false
-	}
-	rootMembers, err := parseOrderedSignatureObject(body)
-	if err != nil {
-		return body, false
-	}
-	if _, hasThinking := findSignatureMember(rootMembers, "thinking"); !hasThinking {
-		return body, false
-	}
-	rootMembers = deleteSignatureMember(rootMembers, "thinking")
-	rootMembers = stripClearThinkingContextStrategyMembers(rootMembers)
-	out, err := encodeOrderedSignatureObject(rootMembers)
-	if err != nil {
-		return body, false
-	}
-	return out, true
+	return protocol.DisableMessagesThinkingBytes(body)
 }
 
 // rewriteMessagesSignaturePayload executes ordered jsontext message rewriting
@@ -281,7 +263,7 @@ func rewriteMessagesSignaturePayload(
 		}
 	}
 
-	topChanged := false
+	disableTopThinking := false
 	if !passback && isSignatureTopThinkingEnabled(rootMembers) {
 		lacksLeading, loopErr := signatureTrailingTurnLacksLeadingThinking(rebuiltMsgs)
 		if loopErr != nil {
@@ -291,25 +273,35 @@ func rewriteMessagesSignaturePayload(
 			// Trailing assistant prefills and active [assistant(tool_use), user(tool_result)]
 			// loops fail Anthropic validation when thinking remains enabled without a
 			// leading thinking block.
-			rootMembers = deleteSignatureMember(rootMembers, "thinking")
-			rootMembers = stripClearThinkingContextStrategyMembers(rootMembers)
-			topChanged = true
+			disableTopThinking = true
 		}
 	}
 
-	if !anyMsgChanged && !topChanged {
+	if !anyMsgChanged && !disableTopThinking {
 		return body, false, nil, SignatureRetryLosses{}
 	}
-	if anyMsgChanged {
-		encodedMsgs, encErr := encodeSignatureArray(rebuiltMsgs)
-		if encErr != nil {
+	if !anyMsgChanged {
+		out, ok := protocol.DisableMessagesThinkingBytes(body)
+		if !ok {
 			return body, false, nil, SignatureRetryLosses{}
 		}
-		rootMembers = setSignatureMember(rootMembers, "messages", encodedMsgs)
+		return out, true, removed, losses
 	}
+	encodedMsgs, encErr := encodeSignatureArray(rebuiltMsgs)
+	if encErr != nil {
+		return body, false, nil, SignatureRetryLosses{}
+	}
+	rootMembers = setSignatureMember(rootMembers, "messages", encodedMsgs)
 	out, err := encodeOrderedSignatureObject(rootMembers)
 	if err != nil {
 		return body, false, nil, SignatureRetryLosses{}
+	}
+	if disableTopThinking {
+		stripped, ok := protocol.DisableMessagesThinkingBytes(out)
+		if !ok {
+			return body, false, nil, SignatureRetryLosses{}
+		}
+		out = stripped
 	}
 	return out, true, removed, losses
 }
@@ -887,72 +879,6 @@ func inspectSignatureMessageBlocks(msgMembers []rawSignatureMember) (bool, bool,
 		}
 	}
 	return hasToolResult, hasToolUse, startsWithThinking, nil
-}
-
-// stripClearThinkingContextStrategyMembers removes clear_thinking_20251015 edit
-// entries from context_management.edits when top-level thinking is deleted on
-// retry. When every edit is removed, edits is deleted (or context_management is
-// deleted when no sibling keys remain) so Anthropic never sees an empty edits list.
-func stripClearThinkingContextStrategyMembers(rootMembers []rawSignatureMember) []rawSignatureMember {
-	rawCM, ok := findSignatureMember(rootMembers, "context_management")
-	if !ok || len(rawCM) == 0 || rawCM.Kind() != '{' {
-		return rootMembers
-	}
-	cmMembers, err := parseOrderedSignatureObject(rawCM)
-	if err != nil {
-		return rootMembers
-	}
-	rawEdits, hasEdits := findSignatureMember(cmMembers, "edits")
-	if !hasEdits || len(rawEdits) == 0 || rawEdits.Kind() != '[' {
-		return rootMembers
-	}
-	edits, err := parseSignatureArray(rawEdits)
-	if err != nil {
-		return rootMembers
-	}
-	kept := make([]jsontext.Value, 0, len(edits))
-	removed := false
-	for _, edit := range edits {
-		if len(edit) == 0 || edit.Kind() != '{' {
-			kept = append(kept, edit)
-			continue
-		}
-		eMembers, eErr := parseOrderedSignatureObject(edit)
-		if eErr != nil {
-			return rootMembers
-		}
-		if eType, _ := readSignatureMemberString(eMembers, "type"); eType == clearThinkingStrategyType {
-			// Anthropic rejects clear_thinking_20251015 edits when top-level thinking
-			// is absent, so drop only that dependent strategy while keeping others.
-			removed = true
-			continue
-		}
-		kept = append(kept, edit)
-	}
-	if !removed {
-		return rootMembers
-	}
-	if len(kept) == 0 {
-		if len(cmMembers) == 1 {
-			return deleteSignatureMember(rootMembers, "context_management")
-		}
-		cmMembers = deleteSignatureMember(cmMembers, "edits")
-		rebuiltCM, encErr := encodeOrderedSignatureObject(cmMembers)
-		if encErr != nil {
-			return rootMembers
-		}
-		return setSignatureMember(rootMembers, "context_management", rebuiltCM)
-	}
-	encEdits, err := encodeSignatureArray(kept)
-	if err != nil {
-		return rootMembers
-	}
-	cmMembers = setSignatureMember(cmMembers, "edits", encEdits)
-	rebuiltCM, err := encodeOrderedSignatureObject(cmMembers)
-	if err != nil {
-		return rootMembers
-	}
-	return setSignatureMember(rootMembers, "context_management", rebuiltCM)
 }
 
 // parseOrderedSignatureObject decodes one top-level JSON object into ordered raw

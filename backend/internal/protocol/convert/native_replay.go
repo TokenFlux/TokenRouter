@@ -841,15 +841,17 @@ func rewriteNativeMessagesBody(body []byte, dialect Dialect) ([]byte, []ir.Loss,
 		rebuiltMsgs[mIdx] = rebuiltMsg
 	}
 
+	disableTopThinking := false
 	if !passback && isMessagesThinkingEnabled(rootMembers) {
 		needsDowngrade, err := nativeToolLoopLacksLeadingThinking(rebuiltMsgs)
 		if err != nil {
 			return nil, nil, err
 		}
 		if needsDowngrade {
-			// Downgrade remaining thinking blocks to plain text and strip top-level
-			// thinking when carrier removal left the active tool loop without leading thinking.
-			rootMembers = deleteRawMember(rootMembers, "thinking")
+			// Downgrade remaining thinking blocks to plain text; top-level thinking
+			// and dependent clear_thinking_20251015 edits are removed together once
+			// messages are serialized via the shared protocol helper.
+			disableTopThinking = true
 			rebuiltMsgs, err = downgradeRemainingMessagesThinking(rebuiltMsgs, &losses)
 			if err != nil {
 				return nil, nil, err
@@ -865,6 +867,13 @@ func rewriteNativeMessagesBody(body []byte, dialect Dialect) ([]byte, []ir.Loss,
 	outBytes, err := encodeOrderedObject(rootMembers)
 	if err != nil {
 		return nil, nil, err
+	}
+	if disableTopThinking {
+		stripped, ok := protocol.DisableMessagesThinkingBytes(outBytes)
+		if !ok {
+			return nil, nil, errors.New("strip top-level thinking from native Messages request")
+		}
+		outBytes = stripped
 	}
 	return outBytes, losses, nil
 }
@@ -1102,8 +1111,10 @@ func rewriteNativeResponsesBody(body []byte, dialect Dialect) ([]byte, []ir.Loss
 }
 
 // rewriteNativeResponsesInputArray rewrites reasoning items carrying trc1
-// envelopes inside rawInput, preserving non-empty summary/content items (and
-// removing synthetic IDs when storeFalse is true) while omitting empty items.
+// envelopes inside rawInput via the shared Responses reasoning stripping rule:
+// items with non-empty visible summary/content and an associated assistant
+// follower drop encrypted_content and literal null content (plus synthetic IDs
+// when storeFalse is true), while empty or dangling items are omitted.
 func rewriteNativeResponsesInputArray(
 	rawInput jsontext.Value,
 	dialect Dialect,
@@ -1154,15 +1165,12 @@ func rewriteNativeResponsesInputArray(
 		if carrier.Scheme != ir.SchemePlain {
 			losses = append(losses, ir.Loss{Kind: ir.LossReplayTokenDropped, Path: iPath})
 		}
-		if reasoningItemHasVisibleBody(iMembers) && nativeResponsesHasFollower(items, idx) {
-			iMembers = deleteRawMember(iMembers, "encrypted_content")
-			if storeFalse {
-				iMembers = deleteRawMember(iMembers, "id")
-			}
-			rebuilt, err := encodeOrderedObject(iMembers)
-			if err != nil {
-				return nil, false, nil, err
-			}
+		hasFollower := protocol.ResponsesReasoningHasFollower(items, idx)
+		rebuilt, _, keep, err := protocol.StripResponsesReasoningReplayState(item, storeFalse, hasFollower)
+		if err != nil {
+			return nil, false, nil, err
+		}
+		if keep {
 			kept = append(kept, rebuilt)
 			continue
 		}
@@ -1185,66 +1193,6 @@ func rewriteNativeResponsesInputArray(
 func isStoreExplicitlyFalse(members []rawMember) bool {
 	rawStore, ok := findRawMember(members, "store")
 	return ok && rawStore.Kind() == 'f'
-}
-
-// reasoningItemHasVisibleBody reports whether a Responses reasoning item carries
-// at least one non-empty summary_text or reasoning_text entry.
-func reasoningItemHasVisibleBody(members []rawMember) bool {
-	for _, field := range []string{"summary", "content"} {
-		rawArr, ok := findRawMember(members, field)
-		if !ok || rawArr.Kind() != '[' {
-			continue
-		}
-		elems, err := parseRawArray(rawArr)
-		if err != nil || len(elems) == 0 {
-			continue
-		}
-		for _, el := range elems {
-			if el.Kind() != '{' {
-				continue
-			}
-			elMembers, err := parseOrderedObject(el)
-			if err != nil {
-				continue
-			}
-			if txt, _ := readMemberString(elMembers, "text"); txt != "" {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// nativeResponsesHasFollower reports whether items[start+1:] contains an
-// associated assistant message or tool call before hitting user/output items.
-func nativeResponsesHasFollower(items []jsontext.Value, start int) bool {
-	for j := start + 1; j < len(items); j++ {
-		if items[j].Kind() != '{' {
-			return false
-		}
-		m, err := parseOrderedObject(items[j])
-		if err != nil {
-			return false
-		}
-		typ, _ := readMemberString(m, "type")
-		role, _ := readMemberString(m, "role")
-		if typ == "" && role != "" {
-			typ = "message"
-		}
-		if typ == "reasoning" {
-			continue
-		}
-		switch typ {
-		case "message":
-			return role == "assistant"
-		case "function_call", "custom_tool_call", "tool_search_call",
-			"web_search_call", "mcp_call", "image_generation_call", "local_shell_call":
-			return true
-		default:
-			return false
-		}
-	}
-	return false
 }
 
 // buildRedactedBlockFromThinking constructs a redacted_thinking block preserving optional cache_control.

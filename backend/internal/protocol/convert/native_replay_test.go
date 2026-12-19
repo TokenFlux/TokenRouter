@@ -220,6 +220,66 @@ func TestPrepareNativeReplay_MessagesSubScenarios(t *testing.T) {
 		})
 		require.Empty(t, violations, "passback violations: %v", violations)
 	})
+
+	t.Run("active tool loop downgrade strips clear_thinking_20251015 alongside top-level thinking", func(t *testing.T) {
+		foreignCarrier, err := ir.FormatCarrier(ir.Carrier{
+			Scheme:     ir.SchemeOpenAI,
+			ProviderID: 101,
+			Data:       "gAAAAABnForeignToolLoop",
+		})
+		require.NoError(t, err)
+		route := Route{
+			Client:   protocol.ProtocolAnthropicMessages,
+			Upstream: protocol.ProtocolAnthropicMessages,
+			Dialect:  Dialect{ReplayScheme: ir.SchemeAnthropic},
+		}
+
+		// Sole clear_thinking_20251015 edit removes context_management completely, even when ordered before thinking.
+		soleEdit := []byte(`{
+			"model":"claude-opus-4-6",
+			"max_tokens":4096,
+			"context_management":{"edits":[{"type":"clear_thinking_20251015","keep":"all"}]},
+			"thinking":{"type":"adaptive"},
+			"messages":[
+				{"role":"user","content":"run tool"},
+				{"role":"assistant","content":[
+					{"type":"thinking","thinking":"plan","signature":"` + foreignCarrier + `"},
+					{"type":"tool_use","id":"toolu_1","name":"read_cfg","input":{"seq":9007199254740993}}
+				]},
+				{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"ok"}]}
+			]
+		}`)
+		outSole, _, err := PrepareNativeReplay(route, soleEdit)
+		require.NoError(t, err)
+		require.NotContains(t, string(outSole), `"thinking"`)
+		require.NotContains(t, string(outSole), `"context_management"`)
+		require.NotContains(t, string(outSole), "clear_thinking_20251015")
+		require.Contains(t, string(outSole), "9007199254740993")
+		require.Empty(t, testkit.ValidateMessagesRequest(outSole, testkit.RequestValidationOptions{StrictTopLevel: true}))
+
+		// Mixed edits retain unrelated strategies while removing clear_thinking_20251015.
+		mixedEdits := []byte(`{
+			"model":"claude-opus-4-6",
+			"max_tokens":4096,
+			"thinking":{"type":"enabled","budget_tokens":1024},
+			"context_management":{"edits":[{"type":"clear_thinking_20251015"},{"type":"compact_20260112","threshold":9007199254740995}]},
+			"messages":[
+				{"role":"user","content":"run tool"},
+				{"role":"assistant","content":[
+					{"type":"thinking","thinking":"plan","signature":"` + foreignCarrier + `"},
+					{"type":"tool_use","id":"toolu_1","name":"read_cfg","input":{}}
+				]},
+				{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"ok"}]}
+			]
+		}`)
+		outMixed, _, err := PrepareNativeReplay(route, mixedEdits)
+		require.NoError(t, err)
+		require.NotContains(t, string(outMixed), `"thinking"`)
+		require.NotContains(t, string(outMixed), "clear_thinking_20251015")
+		require.Contains(t, string(outMixed), `"compact_20260112"`)
+		require.Contains(t, string(outMixed), "9007199254740995")
+		require.Empty(t, testkit.ValidateMessagesRequest(outMixed, testkit.RequestValidationOptions{StrictTopLevel: true}))
+	})
 }
 
 // TestPrepareNativeReplay_ResponsesAndWSSubScenarios exercises same-account
@@ -316,6 +376,42 @@ func TestPrepareNativeReplay_ResponsesAndWSSubScenarios(t *testing.T) {
 		require.False(t, strings.Contains(string(outOther), "encrypted_content"))
 		require.False(t, strings.Contains(string(outOther), "rs_ws_1"))
 		require.Contains(t, string(outOther), "kept summary")
+	})
+
+	t.Run("strips literal null content alongside mismatched encrypted_content and drops dangling reasoning", func(t *testing.T) {
+		foreignCarrier, err := ir.FormatCarrier(ir.Carrier{
+			Scheme:     ir.SchemeOpenAI,
+			ProviderID: 101,
+			Data:       "gAAAAABnForeignNullContent",
+		})
+		require.NoError(t, err)
+
+		reqJSON := []byte(`{
+			"model":"grok-4.5",
+			"store":false,
+			"input":[
+				{"type":"message","role":"user","content":[{"type":"input_text","text":"q1"}]},
+				{"id":"rs_keep","type":"reasoning","summary":[{"type":"summary_text","text":"kept summary"}],"content":null,"encrypted_content":"` + foreignCarrier + `"},
+				{"id":"msg_a1","type":"message","role":"assistant","content":[{"type":"output_text","text":"a1"}]},
+				{"id":"rs_orphan","type":"reasoning","summary":[{"type":"summary_text","text":"orphan summary"}],"content":null,"encrypted_content":"` + foreignCarrier + `"},
+				{"type":"message","role":"user","content":[{"type":"input_text","text":"q2"}]}
+			]
+		}`)
+
+		out, losses, err := PrepareNativeReplay(Route{
+			Client:   protocol.ProtocolOpenAIResponses,
+			Upstream: protocol.ProtocolOpenAIResponses,
+			Dialect:  Dialect{ReplayScheme: ir.SchemeOpenAI, ProviderID: 999},
+		}, reqJSON)
+		require.NoError(t, err)
+		require.Len(t, losses, 2)
+		require.Contains(t, string(out), "kept summary")
+		require.NotContains(t, string(out), `"content":null`)
+		require.NotContains(t, string(out), `"rs_keep"`)
+		require.NotContains(t, string(out), "orphan summary")
+		require.NotContains(t, string(out), `"rs_orphan"`)
+		require.NotContains(t, string(out), "encrypted_content")
+		require.Empty(t, testkit.ValidateResponsesRequest(out, testkit.RequestValidationOptions{}))
 	})
 }
 
