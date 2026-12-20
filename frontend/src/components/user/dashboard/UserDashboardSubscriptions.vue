@@ -1,5 +1,5 @@
 <template>
-  <div class="card-header card-header-divided flex flex-wrap items-center justify-between gap-2">
+  <div class="card-header flex flex-wrap items-center justify-between gap-2">
     <h2 class="flex items-center gap-2 text-lg font-semibold text-ink">
       {{ t('subscriptionProgress.title') }}
       <span
@@ -18,7 +18,7 @@
     </router-link>
   </div>
 
-  <ol class="divide-y divide-gray-100 px-4 dark:divide-dark-700">
+  <ol class="divide-y divide-black/6 px-6 dark:divide-dark-700">
     <li
       v-for="{ subscription, windows } in visiblePlans"
       :key="subscription.id"

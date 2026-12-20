@@ -46,11 +46,11 @@
 | `TablePageLayout` 区间 | 组间 8px，末组到表格 16px | API 密钥页和 MCP 管理页的端点条例外，到上方工具栏和到表格均为 8px |
 | `RuleListEditor` 区间 | 卡片 16px，线形 8px | 标题操作区到卡片列表及卡片行之间 16px；线形行到标题操作区 8px |
 | 卡片内边距 | `p-6` / `p-4` | 独立卡片 `p-6`；嵌套面板、网格卡和统计卡 `p-4` |
-| 卡片标题行 | `.card-header`（`px-6 pt-6`） | 默认标题下不画分隔线，卡片主体的顶部内边距就是标题到内容的间距；主体从表格等无内边距内容开始时，在调用处给标题行补 `pb-4`。需要分隔时叠加 `.card-header-divided`，画左右缩进 24px 的内容分隔线（线上下各 24px）。系统设置、个人资料、用户仪表盘和风控页状态卡片使用此形态；标题下直接接表格的卡片不加，避免与表头线重叠 |
+| 卡片标题行 | `.card-header`（`mx-6 border-b py-6`） | 自带左右缩进 24px 的内容分隔线（`border-black/6`、深色 `dark-700`），不到卡片边缘；卡片用更紧边距时在调用处覆盖 `mx-*` 与 `py-*`，同底色内嵌列表的 `divide-y` 容器同步加同档 `px-*` |
 
 其他通用布局规则：
 
-- 通栏分隔线：卡片、面板和弹窗里，从容器左边缘拉到右边缘、把标题行和内容分开的线，以及把内容和底部操作行分开的线都不画，靠留白区分；确实需要分隔时改用左右缩进到内容边距的分隔线（如 `.card-header-divided`）。内容会滚动的面板，这两条线只在内容被遮挡时显示，参照[弹窗](#弹窗)的“滚动分隔线”。内容内部用来划分分区、分组或明细的分隔线（如 `SettingsSection` 分区线、表格与列表行线、键值明细、页签轨道）照常保留。
+- 通栏与缩进分隔线：卡片与静态面板的标题行下方、底部操作行上方不画左右拉到底的通栏线，统一使用缩进到内容边距的分隔线（`.card-header` 或对应 `mx-* border-t`）；滚动弹窗和浮层的首尾分隔线仅在内容被遮挡时淡入，见[弹窗](#弹窗)；分区线、表格行线、页签轨道等结构分隔线保留。
 - 筛选与正文间距：筛选弹层内带标签字段按表单间距排列；分页摘要、正文信息组和卡片区块各自按上下文设间距。
 - 标题行垂直居中：标题带说明文字时，同行的开关、按钮、徽标等操作区与整块标题和说明垂直居中，不对齐标题行或底边（`AppLayout` 页头、`SettingsCard`、`SettingsSection`、`SettingRow` 均用 `items-center`，自绘页头、卡片标题行和设置行同此）。复选框仍与其标签首行对齐。补充信息放进可选 `page-heading-meta` 插槽（说明下方 8px，如用户仪表盘实时状态条），窄屏纵向堆叠时只在横排断点开启居中。
 - 控制台水平内边距：控制台的 header 与 main 共用 `px-4 md:px-6 lg:px-8`，各断点边缘对齐。
@@ -225,7 +225,7 @@
 | `SettingToggleRow` / `SettingRow` | 布尔项用 `SettingToggleRow`（左标题/说明/可选 `HelpTooltip`、右 `Toggle size="md"` inset；风险提示放 `hint` 插槽）；选择框或短输入框用 `SettingRow` + `field`（宽 `sm:w-56`，窄屏上下排）；控件与标题和说明整体垂直居中 |
 | `SettingsSubpanel` | 依赖开关的条件字段放进 `Collapse` 包裹的 `SettingsSubpanel`（`rounded-surface`、淡边框、浅底、`p-4`） |
 | `SettingsSegmented` / `SettingsNotice` | 2-5 互斥项用 `SettingsSegmented`（传 `:ariaLabel` 输出 `aria-label`），带图标说明的类型选卡选中显高对比中性描边（`border-black/30 dark:border-dark-400`）；提示用 `SettingsNotice`（`info`/`warning`/`error`） |
-| `SettingsCard` | 整页设置分组容器：`text-lg` 头部（`.card-header-divided` 缩进分隔线）、`p-6` 内容、分区间隔 24px；卡内不放保存按钮，工具按钮和总开关放 `actions` 插槽 |
+| `SettingsCard` | 整页设置分组容器：`text-lg` 头部（`.card-header` 缩进分隔线）、`p-6` 内容、分区间隔 24px；卡内不放保存按钮，工具按钮和总开关放 `actions` 插槽 |
 | `LocalizedEditor` / `LocalizedFieldsEditor` | 运营多语言文案：表单内仅编原文，标签行右侧 `text-xs` 译文入口（过期或待选原文语言变琥珀色）；点击开 `modal-nested` 贴边分栏翻译弹窗，支持 `placeholder`/`inputClass`/`layout` |
 | `SettingsTagInput` | 逐条录入字符串列表（邮箱后缀、转发 IP 头、模型媒体参数）；组件负责展示与转发事件，分隔、去重和规范化由调用方处理 |
 | `BulkApplyField` | 批量编辑包装器：左侧 `${id}-enabled` 复选框控制是否提交，未勾选时内容区加 `inert` 并置灰；布尔项放 `control` 插槽 |

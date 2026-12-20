@@ -1,7 +1,7 @@
 <template>
   <section class="card" data-testid="balance-notify-card">
     <!-- The header switch is the master control; the body collapses when notifications are off. -->
-    <header class="flex items-center justify-between gap-4 px-6 py-4">
+    <header class="flex items-center justify-between gap-4 p-6">
       <div class="min-w-0">
         <h2 class="text-lg font-medium text-gray-900 dark:text-white">
           {{ t('profile.balanceNotify.title') }}
@@ -20,7 +20,10 @@
     </header>
 
     <Collapse :open="notifyEnabled">
-      <div class="space-y-4 px-6 pb-6 pt-2" data-testid="balance-notify-body">
+      <div
+        class="mx-6 space-y-4 border-t border-black/6 py-6 dark:border-dark-700"
+        data-testid="balance-notify-body"
+      >
         <!-- Delivery only reaches verified, enabled addresses, so an empty recipient set must be visible. -->
         <SettingsNotice
           v-if="!hasActiveRecipient"

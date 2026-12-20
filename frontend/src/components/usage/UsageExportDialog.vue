@@ -302,9 +302,7 @@
       <div
         class="overflow-hidden rounded-surface border border-gray-200 bg-surface dark:border-dark-600"
       >
-        <div
-          class="flex items-center justify-between border-b border-gray-100 px-4 py-3 dark:border-dark-700"
-        >
+        <div class="card-header mx-4 flex items-center justify-between py-3">
           <div class="flex items-center gap-2">
             <h4 class="text-sm font-semibold text-gray-900 dark:text-dark-50">
               {{ t('usage.exportPanel.taskListTitle') }}

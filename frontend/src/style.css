@@ -939,21 +939,12 @@
   }
 
   /*
-   * Card headers separate from the body by spacing alone: the body's own top padding
-   * sets the gap below the title, and a body that starts flush, such as a table,
-   * adds bottom padding to the header at the call site.
+   * Card headers sit above an inset content divider that stops at the card's 24px
+   * horizontal inset instead of running edge to edge. Callers with tighter card
+   * padding override mx-* and py-* with utilities.
    */
   .card-header {
-    @apply px-6 pt-6;
-  }
-
-  /*
-   * Divided card headers draw the inset content divider under the title: the line
-   * stops at the card's 24px inset like section dividers, never at the card edges,
-   * with equal spacing above and below it.
-   */
-  .card-header-divided {
-    @apply mx-6 border-b border-black/6 px-0 pb-6 dark:border-dark-700;
+    @apply mx-6 border-b border-black/6 py-6 dark:border-dark-700;
   }
 
   /*

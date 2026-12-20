@@ -88,7 +88,7 @@ function choose(release: PluginCatalogVersion): void {
 
 <template>
   <section class="card overflow-hidden">
-    <header class="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
+    <header class="card-header mx-5 flex flex-wrap items-center justify-between gap-3 py-3.5">
       <h3 class="text-sm font-semibold text-gray-900 dark:text-dark-50">{{
         t('admin.plugins.detail.tabs.versions')
       }}</h3>
@@ -108,8 +108,8 @@ function choose(release: PluginCatalogVersion): void {
       >
     </header>
 
-    <ul v-if="loading" class="divide-y divide-gray-100 dark:divide-dark-700" aria-busy="true">
-      <li v-for="row in 3" :key="row" class="flex items-center gap-4 px-5 py-4">
+    <ul v-if="loading" class="divide-y divide-black/6 px-5 dark:divide-dark-700" aria-busy="true">
+      <li v-for="row in 3" :key="row" class="flex items-center gap-4 py-4">
         <Skeleton width="72px" height="16px" />
         <Skeleton width="120px" height="12px" />
         <span class="flex-1" />
@@ -117,8 +117,8 @@ function choose(release: PluginCatalogVersion): void {
       </li>
     </ul>
 
-    <ul v-else-if="entry" class="divide-y divide-gray-100 dark:divide-dark-700">
-      <li v-for="release in releases" :key="release.version" class="px-5 py-4">
+    <ul v-else-if="entry" class="divide-y divide-black/6 px-5 dark:divide-dark-700">
+      <li v-for="release in releases" :key="release.version" class="py-4">
         <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
           <span class="font-mono text-sm font-semibold text-gray-900 dark:text-dark-50"
             >v{{ release.version }}</span

@@ -81,7 +81,7 @@
         data-testid="redeem-history"
         class="card flex min-w-0 flex-col overflow-hidden lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:min-h-0"
       >
-        <div class="px-4 py-3 sm:px-6 sm:py-4">
+        <div class="card-header mx-4 py-3 sm:mx-6 sm:py-4">
           <h2 class="text-base font-semibold text-gray-900 dark:text-white">
             {{ t('redeem.recentActivity') }}
           </h2>
@@ -99,14 +99,14 @@
           <ul
             v-else-if="history.length > 0"
             :class="[
-              'divide-y divide-gray-100 transition-opacity dark:divide-dark-700',
+              'divide-y divide-black/6 px-4 transition-opacity dark:divide-dark-700 sm:px-6',
               loadingHistory ? 'opacity-60' : '',
             ]"
           >
             <li
               v-for="item in history"
               :key="item.id"
-              class="flex items-center gap-3 px-4 py-3 sm:gap-4 sm:px-6"
+              class="flex items-center gap-3 py-3 sm:gap-4"
             >
               <div
                 :class="[
@@ -185,7 +185,7 @@
         data-testid="redeem-subscriptions"
         class="card flex min-w-0 flex-col overflow-hidden lg:col-start-1 lg:row-start-2 lg:min-h-0"
       >
-        <div class="flex items-center justify-between gap-4 px-4 py-3 sm:px-6 sm:py-4">
+        <div class="card-header mx-4 flex items-center justify-between gap-4 py-3 sm:mx-6 sm:py-4">
           <h2 class="text-base font-semibold text-gray-900 dark:text-white">
             {{ t('subscriptionProgress.title') }}
           </h2>
@@ -196,9 +196,9 @@
 
         <SubscriptionUsageList
           v-if="activeSubscriptions.length > 0"
-          class="lg:min-h-0 lg:flex-1 lg:overflow-y-auto"
+          class="px-4 sm:px-6 lg:min-h-0 lg:flex-1 lg:overflow-y-auto"
           :subscriptions="activeSubscriptions"
-          item-class="border-b border-gray-100 px-4 py-3 last:border-b-0 dark:border-dark-700 sm:px-6"
+          item-class="border-b border-black/6 py-3 last:border-b-0 dark:border-dark-700"
         />
         <div v-else class="empty-state empty-state-compact lg:flex-1">
           <Icon name="creditCard" size="lg" class="empty-state-icon" />

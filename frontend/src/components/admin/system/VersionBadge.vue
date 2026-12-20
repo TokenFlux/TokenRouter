@@ -33,7 +33,9 @@
           :class="rollbackPanelOpen && isReleaseBuild ? 'w-80' : 'w-64'"
         >
           <!-- Header with refresh button -->
-          <div class="flex items-center justify-between px-4 pt-3">
+          <div
+            class="mx-4 flex items-center justify-between border-b border-black/6 py-3 dark:border-dark-700"
+          >
             <span class="text-sm font-medium text-gray-700 dark:text-dark-300">{{
               t('version.currentVersion')
             }}</span>
@@ -309,7 +311,7 @@
                 </a>
 
                 <!-- Rollback panel trigger. -->
-                <div class="border-t border-gray-100 pt-2 dark:border-dark-700">
+                <div class="border-t border-black/6 pt-2 dark:border-dark-700">
                   <button
                     @click="toggleRollbackPanel"
                     class="group flex w-full items-center justify-between rounded-control px-2 py-1.5 text-xs text-gray-400 transition-colors hover:bg-surface-hover hover:text-gray-600 dark:text-dark-500 dark:hover:text-dark-300"

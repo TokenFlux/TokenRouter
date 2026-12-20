@@ -1,6 +1,6 @@
 <template>
   <div :class="props.embedded ? 'space-y-4' : 'card'">
-    <div v-if="!props.embedded" class="card-header card-header-divided">
+    <div v-if="!props.embedded" class="card-header">
       <h2 class="text-lg font-medium text-gray-900 dark:text-white">
         {{ t('profile.changePassword') }}
       </h2>

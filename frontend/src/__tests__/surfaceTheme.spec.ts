@@ -412,9 +412,17 @@ describe('surface theme', () => {
     ]) {
       expect(cssRules(parsedStyle, selector).flatMap(applyTokens)).toContain('border-black/8')
     }
-    for (const selector of ['.sidebar', '.table td', '.menu-section + .menu-section']) {
+    for (const selector of [
+      '.sidebar',
+      '.table td',
+      '.menu-section + .menu-section',
+      '.card-header',
+    ]) {
       expect(cssRules(parsedStyle, selector).flatMap(applyTokens)).toContain('border-black/6')
     }
+    expect(cssRules(parsedStyle, '.card-header').flatMap(applyTokens)).toEqual(
+      expect.arrayContaining(['mx-6', 'border-b', 'border-black/6', 'dark:border-dark-700']),
+    )
     // Dialog and scrolling panel dividers rest transparent and adopt the separator
     // tone only while the scroll region hides content beyond them.
     for (const selector of [

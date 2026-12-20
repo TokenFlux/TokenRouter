@@ -73,7 +73,9 @@ describe('RedeemView responsive layout', () => {
       parseScript(directive(historyList, 'bind', 'class')!),
       ts.isStringLiteral,
     ).flatMap((node) => node.text.split(/\s+/))
-    expect(classValues).toEqual(expect.arrayContaining(['divide-y', 'divide-gray-100']))
+    expect(classValues).toEqual(
+      expect.arrayContaining(['divide-y', 'divide-black/6', 'px-4', 'sm:px-6']),
+    )
   })
 
   // Active subscriptions occupy the remaining left column below redemption on desktop.

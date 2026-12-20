@@ -1,12 +1,14 @@
 <template>
   <div :class="props.embedded ? 'space-y-4' : 'card overflow-hidden'">
-    <div v-if="!props.embedded" class="card-header card-header-divided">
+    <div v-if="!props.embedded" class="card-header">
       <h2 class="text-lg font-medium text-gray-900 dark:text-white">
         {{ t('profile.authBindings.title') }}
       </h2>
     </div>
 
-    <div :class="props.embedded ? 'space-y-4' : 'divide-y divide-gray-100 dark:divide-dark-700'">
+    <div
+      :class="props.embedded ? 'space-y-4' : 'divide-y divide-black/6 px-6 dark:divide-dark-700'"
+    >
       <div v-if="props.embedded">
         <p class="text-sm font-semibold text-gray-900 dark:text-white">
           {{ t('profile.authBindings.title') }}
@@ -292,7 +294,7 @@ const rowClass = computed(() =>
     ? compact.value
       ? 'rounded-surface border border-gray-100 bg-surface p-4 shadow-sm dark:border-dark-700'
       : 'rounded-surface border border-gray-100 bg-surface-subtle p-4 dark:border-dark-700'
-    : 'px-6 py-5',
+    : 'py-5',
 )
 const emailBound = computed(() => getBindingStatus('email'))
 // userEmailChangeEnabled permits replacing a bound email only when loaded public settings

@@ -1,11 +1,11 @@
 <template>
   <div v-if="contactEntries.length" class="card flex flex-col" data-testid="dashboard-contact">
-    <div class="card-header card-header-divided flex items-center">
+    <div class="card-header flex items-center">
       <h2 class="truncate text-lg font-semibold text-gray-900 dark:text-dark-50">
         {{ t('common.contactSupport') }}
       </h2>
     </div>
-    <div class="space-y-2 p-4">
+    <div class="space-y-2 p-6">
       <template v-for="(entry, idx) in contactEntries" :key="idx">
         <a
           v-if="entry.url"

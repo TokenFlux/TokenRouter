@@ -264,7 +264,7 @@ function shouldShowUsageConversion(usage: UsageEntry): boolean {
 <template>
   <article class="card overflow-hidden">
     <!-- Request state, endpoint, and identifier -->
-    <header class="space-y-4 px-6 pt-4">
+    <header class="card-header space-y-4 py-4">
       <div class="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
         <div class="flex min-w-0 flex-wrap items-center gap-2">
           <span class="badge" :class="stateStyle(item.state).badge">
@@ -294,49 +294,47 @@ function shouldShowUsageConversion(usage: UsageEntry): boolean {
       </div>
     </header>
 
-    <!-- Start time, duration, HTTP status, and model -->
-    <dl class="grid grid-cols-2 gap-4 px-6 py-4 md:grid-cols-4">
-      <div>
-        <dt class="text-xs text-gray-500 dark:text-dark-400">{{
-          t(item.legacy ? 'requests.usageCreatedAt' : 'requests.startedAt')
-        }}</dt>
-        <dd class="mt-1 text-sm font-medium tabular-nums text-gray-900 dark:text-dark-50">{{
-          formatDateTime(item.started_at)
-        }}</dd>
-      </div>
-      <div>
-        <dt class="text-xs text-gray-500 dark:text-dark-400">{{ t('requests.duration') }}</dt>
-        <dd class="mt-1 text-sm font-medium tabular-nums text-gray-900 dark:text-dark-50">{{
-          formatTimingMs(item.duration_ms)
-        }}</dd>
-      </div>
-      <div>
-        <dt class="text-xs text-gray-500 dark:text-dark-400">{{ t('requests.statusCode') }}</dt>
-        <dd class="mt-1 font-mono text-sm font-medium" :class="statusClass(item.status_code)">{{
-          item.status_code ?? '-'
-        }}</dd>
-      </div>
-      <div class="min-w-0">
-        <dt class="text-xs text-gray-500 dark:text-dark-400">{{ t('requests.model') }}</dt>
-        <dd
-          class="mt-1 flex min-w-0 items-center gap-1.5 text-sm font-medium text-gray-900 dark:text-dark-50"
-        >
-          <template v-if="item.model">
-            <ModelIcon :model="item.model" size="16px" class="shrink-0" />
-            <span class="truncate" :title="item.model">{{ item.model }}</span>
-          </template>
-          <span v-else class="text-gray-400 dark:text-dark-500">-</span>
-        </dd>
-      </div>
-    </dl>
+    <div class="mx-6 divide-y divide-black/6 dark:divide-dark-700">
+      <!-- Start time, duration, HTTP status, and model -->
+      <dl class="grid grid-cols-2 gap-4 py-4 md:grid-cols-4">
+        <div>
+          <dt class="text-xs text-gray-500 dark:text-dark-400">{{
+            t(item.legacy ? 'requests.usageCreatedAt' : 'requests.startedAt')
+          }}</dt>
+          <dd class="mt-1 text-sm font-medium tabular-nums text-gray-900 dark:text-dark-50">{{
+            formatDateTime(item.started_at)
+          }}</dd>
+        </div>
+        <div>
+          <dt class="text-xs text-gray-500 dark:text-dark-400">{{ t('requests.duration') }}</dt>
+          <dd class="mt-1 text-sm font-medium tabular-nums text-gray-900 dark:text-dark-50">{{
+            formatTimingMs(item.duration_ms)
+          }}</dd>
+        </div>
+        <div>
+          <dt class="text-xs text-gray-500 dark:text-dark-400">{{ t('requests.statusCode') }}</dt>
+          <dd class="mt-1 font-mono text-sm font-medium" :class="statusClass(item.status_code)">{{
+            item.status_code ?? '-'
+          }}</dd>
+        </div>
+        <div class="min-w-0">
+          <dt class="text-xs text-gray-500 dark:text-dark-400">{{ t('requests.model') }}</dt>
+          <dd
+            class="mt-1 flex min-w-0 items-center gap-1.5 text-sm font-medium text-gray-900 dark:text-dark-50"
+          >
+            <template v-if="item.model">
+              <ModelIcon :model="item.model" size="16px" class="shrink-0" />
+              <span class="truncate" :title="item.model">{{ item.model }}</span>
+            </template>
+            <span v-else class="text-gray-400 dark:text-dark-500">-</span>
+          </dd>
+        </div>
+      </dl>
 
-    <div
-      class="divide-y divide-gray-100 border-t border-gray-100 dark:divide-dark-700 dark:border-dark-700"
-    >
       <!-- Originating request and platform -->
       <div
         v-if="item.parent_request_id || item.platform"
-        class="flex flex-wrap items-center gap-x-8 gap-y-2 px-6 py-3 text-sm"
+        class="flex flex-wrap items-center gap-x-8 gap-y-2 py-3 text-sm"
       >
         <div v-if="item.parent_request_id" class="flex min-w-0 items-center gap-2">
           <span class="shrink-0 text-xs text-gray-500 dark:text-dark-400">{{
@@ -351,7 +349,7 @@ function shouldShowUsageConversion(usage: UsageEntry): boolean {
       </div>
 
       <!-- Timing: one timeline per failure record or usage row, all scaled to the request duration. -->
-      <section v-if="timelines.length" class="px-6 py-5">
+      <section v-if="timelines.length" class="py-5">
         <h3 class="mb-3 text-sm font-semibold text-gray-900 dark:text-dark-50">{{
           timingTitle
         }}</h3>
@@ -368,7 +366,7 @@ function shouldShowUsageConversion(usage: UsageEntry): boolean {
       </section>
 
       <!-- Attempts: a summary line, then details that align with the outcome badge from sm upward. -->
-      <section v-if="attemptRows.length" class="px-6 py-5">
+      <section v-if="attemptRows.length" class="py-5">
         <h3 class="mb-3 text-sm font-semibold text-gray-900 dark:text-dark-50">
           {{ t('requests.attempts') }}
           <span class="ml-1 font-normal text-gray-400 dark:text-dark-400">{{
@@ -516,7 +514,7 @@ function shouldShowUsageConversion(usage: UsageEntry): boolean {
             item.usage_write_state !== 'persisted' &&
             (item.usage_write_state !== 'pending' || !usageRows.length))
         "
-        class="px-6 py-5"
+        class="py-5"
       >
         <SettingsNotice tone="warning">
           {{ t(`requests.usageWriteStates.${item.usage_write_state}`) }}
@@ -525,7 +523,7 @@ function shouldShowUsageConversion(usage: UsageEntry): boolean {
       </section>
 
       <!-- Usage: model, tokens and cost, then the performance of the producing attempt. -->
-      <section v-if="usageRows.length" class="px-6 py-5">
+      <section v-if="usageRows.length" class="py-5">
         <h3 class="mb-3 text-sm font-semibold text-gray-900 dark:text-dark-50">{{
           t('requests.usage')
         }}</h3>
@@ -645,7 +643,7 @@ function shouldShowUsageConversion(usage: UsageEntry): boolean {
       </section>
 
       <!-- Error references open the administrator detail view. -->
-      <section v-if="errorRows.length" class="px-6 py-5">
+      <section v-if="errorRows.length" class="py-5">
         <h3 class="mb-3 text-sm font-semibold text-gray-900 dark:text-dark-50">{{
           t('requests.errors')
         }}</h3>
@@ -686,7 +684,7 @@ function shouldShowUsageConversion(usage: UsageEntry): boolean {
       </section>
 
       <!-- Related identifiers left after attempts show their own IDs; administrators only. -->
-      <section v-if="listedAliases.length" class="px-6 py-5">
+      <section v-if="listedAliases.length" class="py-5">
         <h3 class="mb-3 text-sm font-semibold text-gray-900 dark:text-dark-50">{{
           t('requests.aliases')
         }}</h3>

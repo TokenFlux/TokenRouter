@@ -164,15 +164,11 @@
             class="overflow-hidden rounded-surface border border-gray-200 bg-surface dark:border-dark-700"
             aria-hidden="true"
           >
-            <div class="px-8 py-5">
+            <div class="card-header mx-8 py-5">
               <Skeleton :width="128" :height="16" />
             </div>
-            <div class="divide-y divide-gray-100 dark:divide-dark-800">
-              <div
-                v-for="row in 4"
-                :key="row"
-                class="flex items-center justify-between gap-4 px-8 py-4"
-              >
+            <div class="divide-y divide-black/6 px-8 dark:divide-dark-700">
+              <div v-for="row in 4" :key="row" class="flex items-center justify-between gap-4 py-4">
                 <div class="flex min-w-0 items-center gap-3">
                   <Skeleton :width="32" :height="32" class="shrink-0 rounded-control" />
                   <Skeleton :width="88" :height="14" class="min-w-0" />
@@ -304,18 +300,18 @@
             v-if="detailRows.length > 0"
             class="fade-up fade-up-delay-3 rounded-surface border border-gray-200 bg-surface/90 backdrop-blur-sm overflow-hidden dark:border-dark-700"
           >
-            <div class="px-8 py-5">
+            <div class="card-header mx-8 py-5">
               <h3
                 class="text-sm font-semibold uppercase tracking-wider text-gray-500 dark:text-dark-400"
               >
                 {{ t('keyUsage.detailInfo') }}
               </h3>
             </div>
-            <div class="divide-y divide-gray-100 dark:divide-dark-800">
+            <div class="divide-y divide-black/6 px-8 dark:divide-dark-700">
               <div
                 v-for="(row, i) in detailRows"
                 :key="i"
-                class="px-8 py-4 flex items-center justify-between"
+                class="flex items-center justify-between py-4"
               >
                 <div class="flex items-center gap-3">
                   <div
@@ -353,7 +349,7 @@
             v-if="usageStatCells.length > 0"
             class="fade-up fade-up-delay-3 rounded-surface border border-gray-200 bg-surface/90 backdrop-blur-sm overflow-hidden dark:border-dark-700"
           >
-            <div class="px-8 py-5">
+            <div class="card-header mx-8 py-5">
               <h3
                 class="text-sm font-semibold uppercase tracking-wider text-gray-500 dark:text-dark-400"
               >
@@ -376,7 +372,7 @@
             class="fade-up fade-up-delay-4 rounded-surface border border-gray-200 bg-surface/90 backdrop-blur-sm overflow-hidden dark:border-dark-700"
           >
             <div
-              class="flex flex-col gap-3 px-8 py-5 sm:flex-row sm:items-center sm:justify-between"
+              class="card-header mx-8 flex flex-col gap-3 py-5 sm:flex-row sm:items-center sm:justify-between"
             >
               <h3
                 class="text-sm font-semibold uppercase tracking-wider text-gray-500 dark:text-dark-400"
@@ -496,7 +492,7 @@
             v-if="modelStats.length > 0"
             class="fade-up fade-up-delay-4 rounded-surface border border-gray-200 bg-surface/90 backdrop-blur-sm overflow-hidden dark:border-dark-700"
           >
-            <div class="px-8 py-5">
+            <div class="card-header mx-8 py-5">
               <h3
                 class="text-sm font-semibold uppercase tracking-wider text-gray-500 dark:text-dark-400"
               >

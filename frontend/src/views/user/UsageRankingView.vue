@@ -61,7 +61,9 @@
           class="overflow-hidden rounded-surface border border-black/8 bg-surface dark:border-dark-600"
           aria-hidden="true"
         >
-          <div class="flex flex-col gap-2 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+          <div
+            class="card-header mx-5 flex flex-col gap-2 py-4 sm:flex-row sm:items-center sm:justify-between"
+          >
             <div class="space-y-1.5">
               <Skeleton :width="124" :height="18" />
               <Skeleton :width="186" :height="12" />
@@ -120,7 +122,9 @@
           v-if="ranking.length > 0"
           class="overflow-hidden rounded-surface border border-black/8 bg-surface dark:border-dark-600"
         >
-          <div class="flex flex-col gap-2 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+          <div
+            class="card-header mx-5 flex flex-col gap-2 py-4 sm:flex-row sm:items-center sm:justify-between"
+          >
             <div>
               <h2 class="text-base font-semibold text-gray-900 dark:text-white">
                 {{ t('usageRanking.listTitle') }}

@@ -57,15 +57,15 @@
           </div>
         </div>
         <section class="card overflow-hidden" aria-hidden="true">
-          <div class="flex items-center justify-between gap-4 px-5 py-4">
+          <div class="card-header mx-5 flex items-center justify-between gap-4 py-4">
             <Skeleton :width="96" :height="20" />
             <Skeleton :width="72" :height="14" />
           </div>
-          <div class="divide-y divide-gray-100 dark:divide-dark-700">
+          <div class="divide-y divide-black/6 px-5 dark:divide-dark-700">
             <div
               v-for="member in 3"
               :key="member"
-              class="flex flex-wrap items-center justify-between gap-4 p-5"
+              class="flex flex-wrap items-center justify-between gap-4 py-5"
             >
               <div class="space-y-2">
                 <div class="flex items-center gap-2">
@@ -202,7 +202,7 @@
           </div>
 
           <section v-if="isOwner" class="card overflow-hidden" data-tour="team-members">
-            <div class="flex items-center justify-between gap-4 px-5 py-4">
+            <div class="card-header mx-5 flex items-center justify-between gap-4 py-4">
               <h2 class="text-base font-semibold text-gray-900 dark:text-white">
                 {{ t('team.members') }}
               </h2>
@@ -214,11 +214,11 @@
               <Icon name="users" size="lg" class="empty-state-icon" />
               <p class="empty-state-title">{{ t('team.noMembers') }}</p>
             </div>
-            <div v-else class="divide-y divide-gray-100 dark:divide-dark-700">
+            <div v-else class="divide-y divide-black/6 px-5 dark:divide-dark-700">
               <div
                 v-for="member in members"
                 :key="member.user_id"
-                class="flex flex-wrap items-center justify-between gap-4 p-5"
+                class="flex flex-wrap items-center justify-between gap-4 py-5"
               >
                 <div class="min-w-0">
                   <div class="flex items-center gap-2">
@@ -298,7 +298,12 @@
                 </button>
               </form>
             </div>
-            <div class="card divide-y divide-gray-100 dark:divide-dark-700">
+            <div
+              class="card"
+              :class="
+                invitations.length > 0 ? 'divide-y divide-black/6 px-5 dark:divide-dark-700' : ''
+              "
+            >
               <div v-if="invitations.length === 0" class="empty-state">
                 <Icon name="mail" size="lg" class="empty-state-icon" />
                 <p class="empty-state-title">{{ t('team.noInvitations') }}</p>
@@ -306,7 +311,7 @@
               <div
                 v-for="invitation in invitations"
                 :key="invitation.id"
-                class="flex flex-wrap items-center justify-between gap-4 p-5"
+                class="flex flex-wrap items-center justify-between gap-4 py-5"
               >
                 <div>
                   <p class="font-medium text-gray-900 dark:text-white">{{ invitation.email }}</p>
@@ -332,7 +337,7 @@
 
         <section v-else-if="activeTab === 'keys'" class="space-y-4">
           <div class="card overflow-hidden">
-            <div class="flex items-center justify-between gap-4 px-5 py-4">
+            <div class="card-header mx-5 flex items-center justify-between gap-4 py-4">
               <h2 class="text-base font-semibold text-gray-900 dark:text-white">
                 {{ t('team.keys') }}
               </h2>
@@ -342,11 +347,11 @@
               <Icon name="key" size="lg" class="empty-state-icon" />
               <p class="empty-state-title">{{ t('team.noKeys') }}</p>
             </div>
-            <div v-else class="divide-y divide-gray-100 dark:divide-dark-700">
+            <div v-else class="divide-y divide-black/6 px-5 dark:divide-dark-700">
               <div
                 v-for="key in teamKeys"
                 :key="key.id"
-                class="flex flex-wrap items-center justify-between gap-4 p-5"
+                class="flex flex-wrap items-center justify-between gap-4 py-5"
               >
                 <div class="min-w-0">
                   <div class="flex flex-wrap items-center gap-2">

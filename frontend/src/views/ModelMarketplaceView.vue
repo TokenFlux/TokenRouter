@@ -185,7 +185,7 @@
             data-testid="marketplace-group-section"
           >
             <div
-              class="card-header flex flex-col gap-4 px-4 py-4 md:px-5 xl:flex-row xl:items-center xl:justify-between"
+              class="card-header mx-4 flex flex-col gap-4 py-4 md:mx-5 xl:flex-row xl:items-center xl:justify-between"
             >
               <div class="min-w-0 flex-1 space-y-3">
                 <div class="flex flex-wrap items-center gap-2">
