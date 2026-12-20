@@ -603,7 +603,7 @@
           </div>
 
           <div v-if="activeRecordTab === 'moderation'" class="overflow-x-auto">
-            <table class="min-w-full divide-y divide-gray-200 dark:divide-dark-700">
+            <table class="min-w-full divide-y divide-black/6 dark:divide-dark-700">
               <thead class="bg-surface">
                 <tr>
                   <th
@@ -653,7 +653,7 @@
                 :columns="10"
                 cell-class="px-5 py-3"
               />
-              <tbody v-else class="divide-y divide-gray-100 bg-surface dark:divide-dark-800">
+              <tbody v-else class="divide-y divide-black/6 bg-surface dark:divide-dark-700">
                 <tr v-if="logs.length === 0 && !recordsError">
                   <td colspan="10">
                     <EmptyState compact :title="t('admin.riskControl.emptyLogs')" />
@@ -792,7 +792,7 @@
           </div>
 
           <div v-else class="overflow-x-auto">
-            <table class="min-w-full divide-y divide-gray-200 dark:divide-dark-700">
+            <table class="min-w-full divide-y divide-black/6 dark:divide-dark-700">
               <thead class="bg-surface">
                 <tr>
                   <th
@@ -834,7 +834,7 @@
                 :columns="8"
                 cell-class="px-5 py-3"
               />
-              <tbody v-else class="divide-y divide-gray-100 bg-surface dark:divide-dark-800">
+              <tbody v-else class="divide-y divide-black/6 bg-surface dark:divide-dark-700">
                 <tr v-if="cyberWarnings.length === 0 && !recordsError">
                   <td colspan="8">
                     <EmptyState compact :title="t('admin.riskControl.emptyCyberWarnings')" />

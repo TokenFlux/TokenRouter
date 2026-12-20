@@ -352,7 +352,7 @@ const kindBadgeClass = (kind: string) => {
               <table
                 v-else
                 :aria-busy="loading"
-                class="min-w-full divide-y divide-gray-200 dark:divide-dark-700"
+                class="min-w-full divide-y divide-black/6 dark:divide-dark-700"
               >
                 <thead class="sticky top-0 z-10 bg-surface">
                   <tr>
@@ -399,7 +399,7 @@ const kindBadgeClass = (kind: string) => {
                   </tr>
                 </thead>
                 <TableSkeletonBody v-if="loading" :columns="8" />
-                <tbody v-else class="divide-y divide-gray-200 bg-surface dark:divide-dark-700">
+                <tbody v-else class="divide-y divide-black/6 bg-surface dark:divide-dark-700">
                   <tr v-for="(row, idx) in items" :key="idx" class="hover:bg-surface-hover">
                     <td
                       class="whitespace-nowrap px-4 py-3 text-xs text-gray-600 dark:text-gray-300"

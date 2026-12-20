@@ -395,7 +395,7 @@
             <div v-if="dailyUsageRows.length > 0" class="overflow-x-auto">
               <table class="w-full">
                 <thead>
-                  <tr class="border-b border-gray-200 bg-surface dark:border-dark-700">
+                  <tr class="border-b border-black/6 bg-surface dark:border-dark-700">
                     <th
                       class="px-4 py-3 text-left text-xs font-semibold tracking-wider text-gray-500 dark:text-dark-400"
                     >
@@ -437,7 +437,7 @@
                   <tr
                     v-for="row in dailyUsageRows"
                     :key="row.date"
-                    class="border-b border-gray-100 last:border-b-0 dark:border-dark-800"
+                    class="border-b border-black/6 last:border-b-0 dark:border-dark-700"
                   >
                     <td
                       class="px-4 py-3 text-sm font-medium whitespace-nowrap text-gray-900 dark:text-white"
@@ -502,7 +502,7 @@
             <div class="overflow-x-auto">
               <table class="w-full">
                 <thead>
-                  <tr class="border-b border-gray-200 bg-surface dark:border-dark-700">
+                  <tr class="border-b border-black/6 bg-surface dark:border-dark-700">
                     <th
                       class="px-4 py-3 text-left text-xs font-semibold tracking-wider text-gray-500 dark:text-dark-400"
                     >
@@ -549,7 +549,7 @@
                   <tr
                     v-for="(m, i) in modelStats"
                     :key="i"
-                    class="border-b border-gray-100 last:border-b-0 dark:border-dark-800"
+                    class="border-b border-black/6 last:border-b-0 dark:border-dark-700"
                   >
                     <td
                       class="px-4 py-3 text-sm font-medium whitespace-nowrap text-gray-900 dark:text-white"

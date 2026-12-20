@@ -227,7 +227,7 @@
             <table class="w-full min-w-[560px] text-left text-sm">
               <thead>
                 <tr
-                  class="border-b border-gray-200 text-gray-500 dark:border-dark-700 dark:text-dark-400"
+                  class="border-b border-black/6 text-gray-500 dark:border-dark-700 dark:text-dark-400"
                 >
                   <th class="px-3 py-2 font-medium">{{ t('affiliate.invitees.columns.email') }}</th>
                   <th class="px-3 py-2 font-medium">
@@ -245,7 +245,7 @@
                 <tr
                   v-for="item in detail.invitees"
                   :key="item.user_id"
-                  class="border-b border-gray-100 last:border-b-0 dark:border-dark-800"
+                  class="border-b border-black/6 last:border-b-0 dark:border-dark-700"
                 >
                   <td class="px-3 py-3 text-gray-900 dark:text-white">{{ item.email || '-' }}</td>
                   <td class="px-3 py-3 text-gray-700 dark:text-gray-300">

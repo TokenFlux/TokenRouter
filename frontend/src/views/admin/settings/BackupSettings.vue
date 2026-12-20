@@ -271,7 +271,7 @@
         <tr
           v-for="record in backups"
           :key="record.id"
-          class="border-b border-gray-100 align-top dark:border-dark-700"
+          class="border-b border-black/6 align-top dark:border-dark-700"
         >
           <td class="py-3 pr-4 font-mono text-xs">{{ record.id }}</td>
           <td class="py-3 pr-4">
@@ -441,7 +441,7 @@
                   <tr
                     v-for="(row, i) in r2ConfigRows"
                     :key="i"
-                    class="border-b border-gray-100 dark:border-dark-700 last:border-0"
+                    class="border-b border-black/6 dark:border-dark-700 last:border-0"
                   >
                     <td
                       class="whitespace-nowrap bg-surface px-3 py-2 font-medium text-gray-700 dark:text-gray-300"

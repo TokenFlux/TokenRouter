@@ -82,7 +82,7 @@
           <template v-for="item in displayEndpointStats" :key="item.endpoint">
             <tr
               data-icon-trigger
-              class="border-t border-gray-100 transition-colors dark:border-dark-600"
+              class="border-t border-black/6 transition-colors dark:border-dark-700"
               :class="enableBreakdown ? 'cursor-pointer hover:bg-surface-hover' : ''"
               @click="enableBreakdown && toggleBreakdown(item.endpoint)"
             >

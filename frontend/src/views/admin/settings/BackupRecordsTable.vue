@@ -22,7 +22,7 @@ const { t } = useI18n()
     <table class="w-full min-w-[800px] text-sm" :aria-busy="state === 'loading'">
       <thead>
         <tr
-          class="border-b border-gray-200 text-left text-xs tracking-wide text-gray-500 dark:border-dark-700 dark:text-dark-400"
+          class="border-b border-black/6 text-left text-xs tracking-wide text-gray-500 dark:border-dark-700 dark:text-dark-400"
         >
           <th class="py-2 pr-4">ID</th>
           <th class="py-2 pr-4">{{ t('admin.backup.columns.status') }}</th>

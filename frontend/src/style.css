@@ -1036,13 +1036,13 @@
 
   .table th {
     /*
-     * Headers share DataTable density and primary surface fill so table headers and
-     * data rows stay on the same surface tier separated by a hairline border.
+     * Headers share DataTable density, primary surface fill, and separator border
+     * tone so table headers and data rows stay on one surface tier.
      */
     @apply px-4 py-2 text-left text-xs font-medium tracking-wider;
     @apply text-ink-secondary;
     @apply bg-surface;
-    @apply border-b border-black/8 dark:border-dark-600;
+    @apply border-b border-black/6 dark:border-dark-700;
   }
 
   .table td {

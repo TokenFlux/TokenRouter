@@ -642,7 +642,7 @@ const empty = computed(() => events.value.length === 0 && !loading.value)
         <table
           v-else
           :aria-busy="loading || loadingMore"
-          class="min-w-full divide-y divide-gray-200 dark:divide-dark-700"
+          class="min-w-full divide-y divide-black/6 dark:divide-dark-700"
         >
           <thead class="sticky top-0 z-10 bg-surface">
             <tr>
@@ -689,7 +689,7 @@ const empty = computed(() => events.value.length === 0 && !loading.value)
             </tr>
           </thead>
           <TableSkeletonBody v-if="loading" :columns="8" />
-          <tbody v-else class="divide-y divide-gray-200 bg-surface dark:divide-dark-700">
+          <tbody v-else class="divide-y divide-black/6 bg-surface dark:divide-dark-700">
             <tr
               data-icon-trigger
               v-for="row in events"
@@ -987,7 +987,7 @@ const empty = computed(() => events.value.length === 0 && !loading.value)
             v-else
             class="overflow-hidden rounded-control border border-gray-100 dark:border-dark-700"
           >
-            <table class="min-w-full divide-y divide-gray-100 dark:divide-dark-700">
+            <table class="min-w-full divide-y divide-black/6 dark:divide-dark-700">
               <thead class="bg-surface">
                 <tr>
                   <th
@@ -1010,7 +1010,7 @@ const empty = computed(() => events.value.length === 0 && !loading.value)
                 :rows="4"
                 cell-class="px-3 py-2"
               />
-              <tbody v-else class="divide-y divide-gray-100 bg-surface dark:divide-dark-700">
+              <tbody v-else class="divide-y divide-black/6 bg-surface dark:divide-dark-700">
                 <tr v-for="it in history" :key="it.id" class="hover:bg-surface-hover">
                   <td class="px-3 py-2 text-xs text-gray-600 dark:text-gray-300">{{
                     formatDateTime(it.fired_at || it.created_at)

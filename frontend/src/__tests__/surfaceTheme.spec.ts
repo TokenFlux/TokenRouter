@@ -403,7 +403,6 @@ describe('surface theme', () => {
       '.btn-secondary',
       '.control-surface',
       '.table-container',
-      '.table th',
       '.dropdown',
       '.modal-content',
       '.kbd',
@@ -414,6 +413,7 @@ describe('surface theme', () => {
     }
     for (const selector of [
       '.sidebar',
+      '.table th',
       '.table td',
       '.menu-section + .menu-section',
       '.card-header',

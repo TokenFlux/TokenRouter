@@ -45,7 +45,7 @@
       <div
         class="max-h-80 overflow-auto rounded-control border border-gray-200 dark:border-dark-600"
       >
-        <table class="min-w-full divide-y divide-gray-200 text-sm dark:divide-dark-700">
+        <table class="min-w-full divide-y divide-black/6 text-sm dark:divide-dark-700">
           <thead class="bg-surface text-xs text-gray-500 dark:text-dark-400">
             <tr>
               <th class="whitespace-nowrap px-3 py-2 text-left">
@@ -61,7 +61,7 @@
               <th class="px-3 py-2 text-left">{{ t('admin.proxies.qualityTableMessage') }}</th>
             </tr>
           </thead>
-          <tbody class="divide-y divide-gray-200 bg-surface dark:divide-dark-700">
+          <tbody class="divide-y divide-black/6 bg-surface dark:divide-dark-700">
             <tr v-for="item in report.items" :key="item.target" class="hover:bg-surface-hover">
               <td class="whitespace-nowrap px-3 py-2 text-gray-900 dark:text-white">
                 {{ qualityTargetLabel(item.target) }}

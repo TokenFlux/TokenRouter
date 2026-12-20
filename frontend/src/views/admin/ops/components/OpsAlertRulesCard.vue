@@ -620,7 +620,7 @@ function cancelDelete() {
             </div>
           </div>
         </div>
-        <table v-else class="min-w-full divide-y divide-gray-200 dark:divide-dark-700">
+        <table v-else class="min-w-full divide-y divide-black/6 dark:divide-dark-700">
           <thead class="sticky top-0 z-10 bg-surface">
             <tr>
               <th
@@ -655,7 +655,7 @@ function cancelDelete() {
             :columns="5"
             cell-class="px-4 py-3"
           />
-          <tbody v-else class="divide-y divide-gray-200 bg-surface dark:divide-dark-700">
+          <tbody v-else class="divide-y divide-black/6 bg-surface dark:divide-dark-700">
             <tr v-for="row in sortedRules" :key="row.id" class="hover:bg-surface-hover">
               <td class="px-4 py-3">
                 <div class="text-xs font-bold text-gray-900 dark:text-white">{{ row.name }}</div>

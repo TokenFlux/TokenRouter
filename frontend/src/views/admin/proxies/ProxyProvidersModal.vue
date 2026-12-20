@@ -14,7 +14,7 @@
     <div v-else class="max-h-80 overflow-auto">
       <table
         :aria-busy="loading"
-        class="min-w-full divide-y divide-gray-200 text-sm dark:divide-dark-700"
+        class="min-w-full divide-y divide-black/6 text-sm dark:divide-dark-700"
       >
         <thead class="bg-surface text-xs text-gray-500 dark:text-dark-400">
           <tr>
@@ -24,7 +24,7 @@
           </tr>
         </thead>
         <TableSkeletonBody v-if="loading" :columns="3" cell-class="px-3 py-2" />
-        <tbody v-else class="divide-y divide-gray-200 bg-surface dark:divide-dark-700">
+        <tbody v-else class="divide-y divide-black/6 bg-surface dark:divide-dark-700">
           <tr v-for="provider in providers" :key="provider.id" class="hover:bg-surface-hover">
             <td class="px-4 py-2 font-medium text-gray-900 dark:text-white">
               {{ provider.name }}

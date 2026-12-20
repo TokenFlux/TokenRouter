@@ -119,7 +119,7 @@
             <thead class="sticky top-0 z-[1] bg-surface">
               <!-- check-ui-allow: Sticky column header inside the batch dialog. -->
               <tr
-                class="border-b border-gray-200 text-xs font-medium tracking-wider text-gray-500 dark:border-dark-600 dark:text-dark-400"
+                class="border-b border-black/6 text-xs font-medium tracking-wider text-gray-500 dark:border-dark-700 dark:text-dark-400"
               >
                 <th class="w-11 min-w-11 px-3 py-2 text-center">
                   <input
@@ -143,7 +143,7 @@
                 <th class="w-20 px-4 py-2"></th>
               </tr>
             </thead>
-            <tbody class="divide-y divide-gray-100 bg-surface dark:divide-dark-700">
+            <tbody class="divide-y divide-black/6 bg-surface dark:divide-dark-700">
               <tr
                 v-for="model in visibleModels"
                 :key="model"

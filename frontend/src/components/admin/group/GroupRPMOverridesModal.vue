@@ -120,7 +120,7 @@
             <table :aria-busy="loading" class="w-full min-w-max text-sm">
               <thead class="sticky top-0 z-[1] bg-surface">
                 <!-- check-ui-allow: local sticky header stacking inside the modal -->
-                <tr class="border-b border-gray-200 bg-surface dark:border-dark-600">
+                <tr class="border-b border-black/6 bg-surface dark:border-dark-700">
                   <th
                     class="px-3 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-400"
                     >{{ t('admin.groups.columns.userEmail') }}</th
@@ -150,7 +150,7 @@
                 </tr>
               </thead>
               <TableSkeletonBody v-if="loading" :columns="7" cell-class="px-3 py-2" />
-              <tbody v-else class="divide-y divide-gray-100 bg-surface dark:divide-dark-600">
+              <tbody v-else class="divide-y divide-black/6 bg-surface dark:divide-dark-700">
                 <tr
                   v-for="entry in paginatedLocalEntries"
                   :key="entry.user_id"

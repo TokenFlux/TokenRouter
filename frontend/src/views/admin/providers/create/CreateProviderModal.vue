@@ -1719,7 +1719,7 @@
                 </th>
               </tr>
             </thead>
-            <tbody class="divide-y divide-gray-200 bg-surface dark:divide-dark-600">
+            <tbody class="divide-y divide-black/6 bg-surface dark:divide-dark-700">
               <tr>
                 <td class="px-3 py-2 text-gray-900 dark:text-white">
                   {{ t('admin.providers.gemini.quotaPolicy.rows.gcp.channel') }}

@@ -770,7 +770,7 @@ onMounted(async () => {
         </div>
       </div>
       <div v-else class="overflow-auto">
-        <table class="min-w-full table-fixed divide-y divide-gray-200 dark:divide-dark-700">
+        <table class="min-w-full table-fixed divide-y divide-black/6 dark:divide-dark-700">
           <thead class="bg-surface">
             <tr>
               <th
@@ -791,7 +791,7 @@ onMounted(async () => {
             </tr>
           </thead>
           <TableSkeletonBody v-if="loading && !logs.length" :columns="4" cell-class="px-3 py-2" />
-          <tbody v-else class="divide-y divide-gray-100 bg-surface dark:divide-dark-800">
+          <tbody v-else class="divide-y divide-black/6 bg-surface dark:divide-dark-700">
             <tr v-for="row in logs" :key="row.id" class="align-top">
               <td class="px-3 py-2 text-xs text-gray-700 dark:text-gray-300">{{
                 formatTime(row.created_at)

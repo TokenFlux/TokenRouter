@@ -30,10 +30,7 @@
         v-else
         class="max-h-96 overflow-auto rounded-control border border-gray-200 dark:border-dark-600"
       >
-        <table
-          :aria-busy="loading"
-          class="min-w-full divide-y divide-gray-200 dark:divide-dark-700"
-        >
+        <table :aria-busy="loading" class="min-w-full divide-y divide-black/6 dark:divide-dark-700">
           <thead class="sticky top-0 bg-surface">
             <tr>
               <th class="px-3 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-400">
@@ -60,7 +57,7 @@
             </tr>
           </thead>
           <TableSkeletonBody v-if="loading" :columns="7" cell-class="px-3 py-2" />
-          <tbody v-else class="divide-y divide-gray-200 bg-surface dark:divide-dark-700">
+          <tbody v-else class="divide-y divide-black/6 bg-surface dark:divide-dark-700">
             <tr v-for="rule in rules" :key="rule.id" class="hover:bg-surface-hover">
               <td class="whitespace-nowrap px-3 py-2">
                 <span
