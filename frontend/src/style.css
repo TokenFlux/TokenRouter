@@ -1599,12 +1599,13 @@
 
   .sidebar-link-active {
     /*
-     * Active navigation combines a primary-tinted background with primary text;
-     * hovering keeps that selected emphasis so route state remains visible.
+     * Active navigation combines a primary-tinted background with primary text.
+     * Hover repeats the resting colors, overriding the link hover tint, so a selected
+     * item does not change under the pointer.
      */
     @apply bg-primary-100 dark:bg-primary-500/8;
     @apply text-primary-700 dark:text-primary-500;
-    @apply hover:bg-primary-200 dark:hover:bg-primary-500/8;
+    @apply hover:bg-primary-100 dark:hover:bg-primary-500/8;
   }
 
   .sidebar-section {

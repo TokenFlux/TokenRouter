@@ -637,8 +637,9 @@ onMounted(() => {
 
 /*
  * Both tab rows use the sidebar link states: a borderless control-radius item that
- * tints on hover and becomes a solid primary block when selected. Icons inherit the
- * label color so hover and selection recolor them together.
+ * tints on hover and becomes a solid primary block when selected; a selected item
+ * keeps its colors under the pointer. Icons inherit the label color so hover and
+ * selection recolor them together.
  */
 .settings-tab,
 .gateway-section-tab {
@@ -661,7 +662,7 @@ onMounted(() => {
 
 .settings-tab-active,
 .gateway-section-tab-active {
-  @apply bg-primary-100 text-primary-700 hover:bg-primary-200 dark:bg-primary-500/8 dark:text-primary-500 dark:hover:bg-primary-500/8;
+  @apply bg-primary-100 text-primary-700 hover:bg-primary-100 dark:bg-primary-500/8 dark:text-primary-500 dark:hover:bg-primary-500/8;
 }
 
 .settings-tab-icon {

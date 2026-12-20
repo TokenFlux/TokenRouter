@@ -127,7 +127,7 @@ describe('surface theme', () => {
     expect(cssRules(parsedStyle, '.sidebar-link-active').flatMap(applyTokens)).toEqual(
       expect.arrayContaining([
         'bg-primary-100',
-        'hover:bg-primary-200',
+        'hover:bg-primary-100',
         'dark:bg-primary-500/8',
         'dark:hover:bg-primary-500/8',
       ]),
