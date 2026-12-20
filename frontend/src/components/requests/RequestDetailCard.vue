@@ -264,7 +264,7 @@ function shouldShowUsageConversion(usage: UsageEntry): boolean {
 <template>
   <article class="card overflow-hidden">
     <!-- Request state, endpoint, and identifier -->
-    <header class="space-y-4 border-b border-gray-100 px-6 py-4 dark:border-dark-700">
+    <header class="space-y-4 px-6 pt-4">
       <div class="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
         <div class="flex min-w-0 flex-wrap items-center gap-2">
           <span class="badge" :class="stateStyle(item.state).badge">

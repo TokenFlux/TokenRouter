@@ -10,6 +10,7 @@ import Toggle from '@/components/common/Toggle.vue'
 import SettingsNotice from '@/components/common/settings/SettingsNotice.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { useClipboard } from '@/composables/useClipboard'
+import { useScrollEdges } from '@/composables/useDialogScrollEdges'
 import { vSegmented } from '@/directives/segmented'
 import { formatDateTime } from '@/utils/format'
 import { pluginErrorMessage } from '../pluginErrors'
@@ -47,6 +48,10 @@ const level = ref<LevelFilter>('all')
 const search = ref('')
 const autoRefresh = ref(true)
 const scroller = ref<HTMLElement | null>(null)
+// The toolbar and hint dividers appear only while log lines scroll beyond them.
+const { hiddenAbove: logsHiddenAbove, hiddenBelow: logsHiddenBelow } = useScrollEdges(
+  () => scroller.value,
+)
 let controller: AbortController | null = null
 let generation = 0
 let timer: ReturnType<typeof setInterval> | null = null
@@ -161,7 +166,8 @@ onBeforeUnmount(() => {
 <template>
   <section class="card flex min-h-0 flex-1 flex-col overflow-hidden">
     <div
-      class="flex flex-wrap items-center gap-2 border-b border-gray-100 px-4 py-3 dark:border-dark-700"
+      class="scroll-divider-b flex flex-wrap items-center gap-2 px-4 py-3"
+      :data-clipped="logsHiddenAbove || undefined"
     >
       <div
         v-segmented
@@ -246,7 +252,8 @@ onBeforeUnmount(() => {
       </ol>
     </div>
     <p
-      class="border-t border-gray-100 px-4 py-2 text-xs text-gray-500 dark:border-dark-700 dark:text-dark-400"
+      class="scroll-divider-t px-4 py-2 text-xs text-gray-500 dark:text-dark-400"
+      :data-clipped="logsHiddenBelow || undefined"
       >{{ t('admin.plugins.logsHint') }}</p
     >
   </section>

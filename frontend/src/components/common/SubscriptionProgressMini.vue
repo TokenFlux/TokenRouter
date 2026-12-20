@@ -37,7 +37,7 @@
         v-if="tooltipOpen"
         class="dropdown subscription-progress-popover right-0 z-50 mt-2 w-[340px] overflow-hidden p-0"
       >
-        <div class="border-b border-gray-100 p-3 dark:border-dark-700">
+        <div class="scroll-divider-b p-3" :data-clipped="listHiddenAbove || undefined">
           <h3 class="text-sm font-semibold text-gray-900 dark:text-white">
             {{ t('subscriptionProgress.title') }}
           </h3>
@@ -47,12 +47,13 @@
         </div>
 
         <SubscriptionUsageList
+          ref="usageListRef"
           class="max-h-64 overflow-y-auto"
           :subscriptions="activeSubscriptions"
           item-class="border-b border-gray-50 p-3 last:border-b-0 dark:border-dark-700/50"
         />
 
-        <div class="border-t border-gray-100 p-2 dark:border-dark-700">
+        <div class="scroll-divider-t p-2" :data-clipped="listHiddenBelow || undefined">
           <router-link
             to="/subscriptions"
             class="block w-full py-1 text-center text-xs text-link"
@@ -73,6 +74,7 @@ import { useI18n } from 'vue-i18n'
 import Icon from '@/components/icons/Icon.vue'
 import SubscriptionUsageList from '@/components/common/SubscriptionUsageList.vue'
 import { useSubscriptionUsage } from '@/composables/useSubscriptionUsage'
+import { useScrollEdges } from '@/composables/useDialogScrollEdges'
 import { useSubscriptionStore } from '@/stores/subscriptions'
 
 /**
@@ -121,6 +123,14 @@ const containerRef = ref<HTMLElement | null>(null)
  * clicks, or the full subscription page link.
  */
 const tooltipOpen = ref(false)
+/**
+ * usageListRef locates the scrolling subscription list; the popover header and footer
+ * dividers appear only while that list hides rows beyond them.
+ */
+const usageListRef = ref<InstanceType<typeof SubscriptionUsageList> | null>(null)
+const { hiddenAbove: listHiddenAbove, hiddenBelow: listHiddenBelow } = useScrollEdges(
+  () => (usageListRef.value?.$el as HTMLElement | undefined) ?? null,
+)
 
 /**
  * activeSubscriptions exposes the store list used by both the compact status and

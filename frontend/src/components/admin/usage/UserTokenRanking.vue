@@ -2,9 +2,7 @@
   <!-- The parent usage card supplies this ranking's surface and shared filters; this component owns its rows and limit selector. -->
   <div>
     <!-- Ranking description and result limit -->
-    <div
-      class="flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 px-4 py-3 dark:border-dark-700/50 sm:px-6"
-    >
+    <div class="flex flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
       <p class="text-xs text-gray-400 dark:text-gray-500">{{
         t('admin.usage.tokenRanking.subtitle')
       }}</p>

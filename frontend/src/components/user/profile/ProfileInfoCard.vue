@@ -81,7 +81,7 @@
     <div class="grid grid-cols-1 gap-4 xl:grid-cols-2 xl:items-start">
       <div data-testid="profile-main-column" class="min-w-0 space-y-4">
         <section data-testid="profile-basics-panel" class="card">
-          <div class="border-b border-gray-100 px-6 py-4 dark:border-dark-700">
+          <div class="card-header">
             <h2 class="text-lg font-medium text-gray-900 dark:text-white">
               {{ t('profile.basicsTitle') }}
             </h2>
@@ -121,7 +121,7 @@
         />
 
         <section v-if="sourceHints.length" class="card">
-          <div class="border-b border-gray-100 px-6 py-4 dark:border-dark-700">
+          <div class="card-header">
             <h2 class="text-lg font-medium text-gray-900 dark:text-white">
               {{ t('profile.linkedProfileSources') }}
             </h2>

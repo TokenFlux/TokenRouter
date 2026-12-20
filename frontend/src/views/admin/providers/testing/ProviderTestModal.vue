@@ -261,9 +261,7 @@
       </section>
     </div>
 
-    <footer
-      class="flex shrink-0 items-center justify-end gap-3 rounded-b-surface border-t border-gray-200 bg-surface-subtle px-4 py-3 dark:border-dark-600 sm:rounded-b-dialog sm:px-6"
-    >
+    <footer class="flex shrink-0 items-center justify-end gap-3 px-4 py-3 sm:px-6">
       <button type="button" class="btn btn-secondary" @click="handleClose">
         {{ t('common.close') }}
       </button>

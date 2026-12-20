@@ -81,7 +81,7 @@
         data-testid="redeem-history"
         class="card flex min-w-0 flex-col overflow-hidden lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:min-h-0"
       >
-        <div class="border-b border-gray-100 px-4 py-3 dark:border-dark-700 sm:px-6 sm:py-4">
+        <div class="px-4 py-3 sm:px-6 sm:py-4">
           <h2 class="text-base font-semibold text-gray-900 dark:text-white">
             {{ t('redeem.recentActivity') }}
           </h2>
@@ -185,9 +185,7 @@
         data-testid="redeem-subscriptions"
         class="card flex min-w-0 flex-col overflow-hidden lg:col-start-1 lg:row-start-2 lg:min-h-0"
       >
-        <div
-          class="flex items-center justify-between gap-4 border-b border-gray-100 px-4 py-3 dark:border-dark-700 sm:px-6 sm:py-4"
-        >
+        <div class="flex items-center justify-between gap-4 px-4 py-3 sm:px-6 sm:py-4">
           <h2 class="text-base font-semibold text-gray-900 dark:text-white">
             {{ t('subscriptionProgress.title') }}
           </h2>

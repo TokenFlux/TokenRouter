@@ -1,9 +1,6 @@
 <template>
   <div class="card">
-    <!-- Match the announcement heading while keeping navigation rows compact. -->
-    <div
-      class="flex min-h-[61px] items-center border-b border-gray-100 px-6 py-4 dark:border-dark-700"
-    >
+    <div class="card-header flex items-center">
       <h2 class="truncate text-lg font-semibold text-gray-900 dark:text-dark-50">
         {{ t('dashboard.quickActions') }}
       </h2>

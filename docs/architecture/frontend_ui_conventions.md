@@ -46,9 +46,11 @@
 | `TablePageLayout` 区间 | 组间 8px，末组到表格 16px | API 密钥页和 MCP 管理页的端点条例外，到上方工具栏和到表格均为 8px |
 | `RuleListEditor` 区间 | 卡片 16px，线形 8px | 标题操作区到卡片列表及卡片行之间 16px；线形行到标题操作区 8px |
 | 卡片内边距 | `p-6` / `p-4` | 独立卡片 `p-6`；嵌套面板、网格卡和统计卡 `p-4` |
+| 卡片标题行 | `.card-header`（`px-6 pt-6`） | 标题下不画分隔线，卡片主体的顶部内边距就是标题到内容的间距；主体从表格等无内边距内容开始时，在调用处给标题行补 `pb-4` |
 
 其他通用布局规则：
 
+- 通栏分隔线：卡片、面板和弹窗里，从容器左边缘拉到右边缘、把标题行和内容分开的线，以及把内容和底部操作行分开的线都不画，靠留白区分。内容会滚动的面板，这两条线只在内容被遮挡时显示，参照[弹窗](#弹窗)的“滚动分隔线”。内容内部用来划分分区、分组或明细的分隔线（如 `SettingsSection` 分区线、表格与列表行线、键值明细、页签轨道）照常保留。
 - 筛选与正文间距：筛选弹层内带标签字段按表单间距排列；分页摘要、正文信息组和卡片区块各自按上下文设间距。
 - 标题行底部对齐：页面或卡片标题带说明文字时，同行操作区与整块标题说明底部对齐（`AppLayout` 页头用 `items-end`，自绘页头和带说明卡片标题行同此）。补充信息放进可选 `page-heading-meta` 插槽（说明下方 8px，如用户仪表盘实时状态条），窄屏纵向堆叠时只在横排断点开启底部对齐。
 - 控制台水平内边距：控制台的 header 与 main 共用 `px-4 md:px-6 lg:px-8`，各断点边缘对齐。
@@ -191,8 +193,8 @@
 
 - 默认基类 `BaseDialog`：支持 `narrow`、`normal`、`wide`、`extra-wide`、`full` 五档，内置 Esc、外部点击、焦点与滚动锁。输入法组词期间按 Esc 不关闭；面板内含全部控件时可开 `trapFocus`（默认关，版本更新日志启用并在关闭后回焦版本徽标）。
 - 头部插槽与滚动：头部含 `subtitle`（`text-xs`）、`header-icon`、`header-actions`，滚动区经 `.modal-content` 隐藏滚动条；分页表单设 `bodyScroll=false` 固定头、页签与底栏（分组、提供商与属性配置均用此模式）。
-- 滚动分隔线：头部、内容与底栏靠留白分区（桌面端四周 24px，标题到内容 20px，内容到按钮 24px），静止时不画分隔线。`useScrollEdges` 检测滚动区上下是否有被遮挡的内容，并在 `.modal-content` 上标 `data-overflow-top` / `data-overflow-bottom`，对应的分隔线（`border-black/6`，深色 `dark-700`）以 `--motion-fast` 淡入。`bodyScroll=false` 时内嵌滚动区经 `useDialogScrollRegion` 登记（`SettingsTabs` 已登记内容区），只控制底栏分隔线，页签轨道本身就分隔了头部。`flush` 弹窗的头部分隔线常驻。
-- 贴边分栏工作区：设 `flush` + `bodyScroll=false` 各栏自滚动；侧栏用 `bg-surface-subtle` 加单侧分隔线，底栏配 `rounded-b-surface sm:rounded-b-dialog`。窄屏上下堆叠时 `min-h-0 flex-1` 仅在 `md:` 生效，避免内容被压扁。
+- 滚动分隔线：头部、内容与底栏靠留白分区（桌面端四周 24px，标题到内容 20px，内容到按钮 24px），静止时不画分隔线。`useScrollEdges` 检测滚动区上下是否有被遮挡的内容，并在 `.modal-content` 上标 `data-overflow-top` / `data-overflow-bottom`，对应的分隔线（`border-black/6`，深色 `dark-700`）以 `--motion-fast` 淡入。`bodyScroll=false` 时内嵌滚动区经 `useDialogScrollRegion` 登记（`SettingsTabs` 已登记内容区），只控制底栏分隔线，页签轨道本身就分隔了头部。手写的滚动面板（公告列表、登录协议确认、订阅浮层、插件日志）用 `.scroll-divider-b` / `.scroll-divider-t`，并把 `useScrollEdges` 的结果绑到 `data-clipped`。
+- 贴边分栏工作区：设 `flush` + `bodyScroll=false` 各栏自滚动；侧栏用 `bg-surface-subtle` 加单侧分隔线，底栏与主栏同底、不画顶线。窄屏上下堆叠时 `min-h-0 flex-1` 仅在 `md:` 生效，避免内容被压扁。
 - 提供商连接测试参考实现：共用标题、侧栏宽度、三列指标与 `ProviderTestResultView`（决策测试用 `SystemOneTestAnswers`，格式选择在标签旁，问题标识及条件折叠；批量测试详情复用同一结果组件）。
 - 嵌套层级与安全凭证：嵌套弹窗传 `z-index="modal-nested"`（`Z_INDEX.MODAL_NESTED`），同层按挂载顺序叠放（如余额记录开充值框）。TOTP、登录验证、提权用 `AuthCardDialog`（居中图标头、无关闭按钮、`p-6`、原地渲染、`z-index` 控嵌套）。
 - 公告弹窗：正文用 `AnnouncementArticle`（标题、分钟时间、渐隐 Markdown）。`AnnouncementBell` 定高 `36rem`（未读加粗配青点，7 天内相对时间/更早月日，详情层叠列表并设 `inert`，Esc 先退再关）；`AnnouncementPopup` 随内容高，自动弹出带“知道了”。

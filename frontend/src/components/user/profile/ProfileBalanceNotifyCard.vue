@@ -20,10 +20,7 @@
     </header>
 
     <Collapse :open="notifyEnabled">
-      <div
-        class="space-y-4 border-t border-gray-100 px-6 py-6 dark:border-dark-700"
-        data-testid="balance-notify-body"
-      >
+      <div class="space-y-4 px-6 pb-6 pt-2" data-testid="balance-notify-body">
         <!-- Delivery only reaches verified, enabled addresses, so an empty recipient set must be visible. -->
         <SettingsNotice
           v-if="!hasActiveRecipient"

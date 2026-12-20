@@ -52,7 +52,7 @@
           </div>
         </div>
         <div class="card overflow-hidden" aria-hidden="true">
-          <div class="space-y-4 border-b border-gray-100 px-6 py-4 dark:border-dark-700">
+          <div class="card-header space-y-4 pb-2">
             <div class="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
               <div class="min-w-0 flex-1 space-y-2">
                 <Skeleton :width="144" :height="20" />
@@ -133,7 +133,7 @@
         >
           <div data-test="pre-block-sync-card" class="card">
             <div
-              class="flex flex-col gap-4 border-b border-gray-100 px-6 py-4 dark:border-dark-700 lg:flex-row lg:items-center lg:justify-between"
+              class="card-header flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between"
             >
               <div>
                 <h2 class="text-lg font-semibold text-gray-900 dark:text-white">{{
@@ -176,7 +176,7 @@
 
           <div data-test="pre-block-api-key-load-card" class="card">
             <div
-              class="flex flex-col gap-4 border-b border-gray-100 px-6 py-4 dark:border-dark-700 lg:flex-row lg:items-center lg:justify-between"
+              class="card-header flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between"
             >
               <div>
                 <h2 class="text-lg font-semibold text-gray-900 dark:text-white">{{
@@ -282,7 +282,7 @@
 
         <div v-if="showWorkerRuntimeCard" class="card">
           <div
-            class="flex flex-col gap-4 border-b border-gray-100 px-6 py-4 dark:border-dark-700 lg:flex-row lg:items-center lg:justify-between"
+            class="card-header flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between"
           >
             <div>
               <h2 class="text-lg font-semibold text-gray-900 dark:text-white">{{
@@ -409,7 +409,7 @@
         </div>
 
         <div class="card overflow-hidden">
-          <div class="flex flex-col gap-4 border-b border-gray-100 px-6 py-4 dark:border-dark-700">
+          <div class="card-header flex flex-col gap-4 pb-4">
             <div class="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
               <div>
                 <h2 class="text-lg font-semibold text-gray-900 dark:text-white">{{

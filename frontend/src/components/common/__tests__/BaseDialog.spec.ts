@@ -265,8 +265,8 @@ describe('BaseDialog 滚动分隔线', () => {
   })
 
   // A contained form registers its own scroller below its tab chrome, so scrolling it
-  // reveals only the footer divider; flush panes keep a permanent header divider.
-  it('内嵌滚动区只驱动底栏分隔线，贴边分栏保留头部分隔线', async () => {
+  // reveals only the footer divider.
+  it('内嵌滚动区只驱动底栏分隔线', async () => {
     const ScrollRegion = defineComponent({
       setup() {
         const region = ref<HTMLElement | null>(null)
@@ -281,17 +281,12 @@ describe('BaseDialog 滚动分隔线', () => {
     wrappers.push(wrapper)
     await nextTick()
     const panel = document.body.querySelector<HTMLElement>('.modal-content')!
-    const header = document.body.querySelector<HTMLElement>('.modal-header')!
     const region = document.body.querySelector<HTMLElement>('.inner-region')!
 
     mockScrollBox(region, 900, 400)
     await scrollTo(region, 200)
     expect(panel.hasAttribute('data-overflow-top')).toBe(false)
     expect(panel.hasAttribute('data-overflow-bottom')).toBe(true)
-    expect(header.classList.contains('modal-header-divided')).toBe(false)
-
-    await wrapper.setProps({ flush: true })
-    expect(header.classList.contains('modal-header-divided')).toBe(true)
   })
 })
 

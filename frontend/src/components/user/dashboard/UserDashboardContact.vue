@@ -1,9 +1,6 @@
 <template>
   <div v-if="contactEntries.length" class="card flex flex-col" data-testid="dashboard-contact">
-    <!-- Match the quick-action heading so the stacked sidebar cards align. -->
-    <div
-      class="flex min-h-[61px] items-center border-b border-gray-100 px-6 py-4 dark:border-dark-700"
-    >
+    <div class="card-header flex items-center">
       <h2 class="truncate text-lg font-semibold text-gray-900 dark:text-dark-50">
         {{ t('common.contactSupport') }}
       </h2>

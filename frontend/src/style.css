@@ -938,9 +938,36 @@
     @apply shadow-none;
   }
 
+  /*
+   * Card headers separate from the body by spacing alone: the body's own top padding
+   * sets the gap below the title, and a body that starts flush, such as a table,
+   * adds bottom padding to the header at the call site.
+   */
   .card-header {
-    @apply border-b border-black/8 dark:border-dark-600;
-    @apply px-6 py-4;
+    @apply px-6 pt-6;
+  }
+
+  /*
+   * Scrolling panels outside BaseDialog reuse its edge dividers: the header or footer
+   * keeps a transparent border at rest, and binding data-clipped from useScrollEdges
+   * reveals it while the adjacent scroll region hides content beyond that edge.
+   */
+  .scroll-divider-b,
+  .scroll-divider-t {
+    transition: border-color var(--motion-fast) var(--motion-ease);
+  }
+
+  .scroll-divider-b {
+    @apply border-b border-transparent;
+  }
+
+  .scroll-divider-t {
+    @apply border-t border-transparent;
+  }
+
+  .scroll-divider-b[data-clipped],
+  .scroll-divider-t[data-clipped] {
+    @apply border-black/6 dark:border-dark-700;
   }
 
   /*
@@ -1261,8 +1288,7 @@
   /*
    * Header, body, and footer read as one surface separated by spacing. Their dividers
    * stay transparent until BaseDialog marks hidden content above or below the scroll
-   * region; flush panes keep a permanent header divider because they meet the panel
-   * edges directly.
+   * region.
    */
   .modal-header {
     @apply border-b border-transparent px-4 pb-2 pt-4;
@@ -1272,11 +1298,6 @@
     transition: border-color var(--motion-fast) var(--motion-ease);
   }
 
-  .modal-header-divided {
-    @apply py-3 sm:py-4;
-  }
-
-  .modal-header-divided,
   .modal-content[data-overflow-top] > .modal-header {
     @apply border-black/6 dark:border-dark-700;
   }

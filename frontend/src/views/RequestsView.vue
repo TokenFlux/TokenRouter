@@ -152,7 +152,7 @@ onBeforeUnmount(() => controller?.abort())
         data-loading-skeleton
       >
         <div
-          class="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 border-b border-gray-100 px-6 py-4 dark:border-dark-700"
+          class="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 px-6 pt-4"
           aria-hidden="true"
         >
           <div class="flex min-w-0 items-center gap-2">

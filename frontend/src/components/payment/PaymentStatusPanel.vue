@@ -145,9 +145,7 @@
             {{ t('payment.qr.reopenAlipay') }}
           </button>
         </div>
-        <div
-          class="flex items-center justify-between gap-4 border-t border-gray-100 px-6 py-3 text-sm dark:border-dark-700"
-        >
+        <div class="flex items-center justify-between gap-4 px-6 py-3 text-sm">
           <span class="flex items-center gap-2 text-gray-500 dark:text-dark-400">
             <span
               class="h-2 w-2 animate-pulse rounded-full bg-primary-500"
@@ -261,9 +259,7 @@
           {{ t('payment.qr.openPayWindow') }}
         </button>
       </div>
-      <div
-        class="flex items-center justify-between gap-4 border-t border-gray-100 px-6 py-3 text-sm dark:border-dark-700"
-      >
+      <div class="flex items-center justify-between gap-4 px-6 py-3 text-sm">
         <span class="flex items-center gap-2 text-gray-500 dark:text-dark-400">
           <span class="h-2 w-2 animate-pulse rounded-full bg-primary-500" aria-hidden="true"></span>
           {{ t('payment.qr.waitingPayment') }}
@@ -275,7 +271,7 @@
           }}</span>
         </span>
       </div>
-      <div class="border-t border-gray-100 p-4 dark:border-dark-700">
+      <div class="p-4">
         <button class="btn btn-secondary w-full" :disabled="cancelling" @click="handleCancel">
           {{ cancelling ? t('common.processing') : t('payment.qr.cancelOrder') }}
         </button>
@@ -358,9 +354,7 @@
           {{ t('payment.qr.openPayWindow') }}
         </button>
       </div>
-      <div
-        class="flex items-center justify-between gap-4 border-t border-gray-100 px-6 py-3 text-sm dark:border-dark-700"
-      >
+      <div class="flex items-center justify-between gap-4 px-6 py-3 text-sm">
         <span class="flex items-center gap-2 text-gray-500 dark:text-dark-400">
           <span class="h-2 w-2 animate-pulse rounded-full bg-primary-500" aria-hidden="true"></span>
           {{ t('payment.qr.waitingPayment') }}
@@ -369,7 +363,7 @@
           countdownDisplay
         }}</span>
       </div>
-      <div class="border-t border-gray-100 p-4 dark:border-dark-700">
+      <div class="p-4">
         <button class="btn btn-secondary w-full" :disabled="cancelling" @click="handleCancel">
           {{ cancelling ? t('common.processing') : t('payment.qr.cancelOrder') }}
         </button>

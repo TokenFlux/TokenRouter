@@ -57,9 +57,7 @@
           </div>
         </div>
         <section class="card overflow-hidden" aria-hidden="true">
-          <div
-            class="flex items-center justify-between gap-4 border-b border-gray-200 px-5 py-4 dark:border-dark-700"
-          >
+          <div class="flex items-center justify-between gap-4 px-5 py-4">
             <Skeleton :width="96" :height="20" />
             <Skeleton :width="72" :height="14" />
           </div>
@@ -204,9 +202,7 @@
           </div>
 
           <section v-if="isOwner" class="card overflow-hidden" data-tour="team-members">
-            <div
-              class="flex items-center justify-between gap-4 border-b border-gray-200 px-5 py-4 dark:border-dark-700"
-            >
+            <div class="flex items-center justify-between gap-4 px-5 py-4">
               <h2 class="text-base font-semibold text-gray-900 dark:text-white">
                 {{ t('team.members') }}
               </h2>
@@ -336,9 +332,7 @@
 
         <section v-else-if="activeTab === 'keys'" class="space-y-4">
           <div class="card overflow-hidden">
-            <div
-              class="flex items-center justify-between gap-4 border-b border-gray-200 px-5 py-4 dark:border-dark-700"
-            >
+            <div class="flex items-center justify-between gap-4 px-5 py-4">
               <h2 class="text-base font-semibold text-gray-900 dark:text-white">
                 {{ t('team.keys') }}
               </h2>

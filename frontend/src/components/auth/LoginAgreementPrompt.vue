@@ -79,7 +79,10 @@
         <div
           class="w-full max-w-[600px] overflow-hidden rounded-surface bg-surface shadow-2xl ring-1 ring-black/10 dark:ring-white/10 sm:rounded-dialog"
         >
-          <div class="border-b border-gray-100 bg-surface px-6 py-6 dark:border-dark-800">
+          <div
+            class="scroll-divider-b bg-surface px-6 pb-2 pt-6"
+            :data-clipped="bodyHiddenAbove || undefined"
+          >
             <div class="flex items-start gap-4">
               <span
                 class="flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-control bg-surface-subtle text-gray-600 ring-1 ring-black/8 dark:text-dark-300 dark:ring-dark-600"
@@ -105,7 +108,7 @@
             </div>
           </div>
 
-          <div class="max-h-[58vh] overflow-y-auto px-6 py-5">
+          <div ref="bodyScrollRef" class="max-h-[58vh] overflow-y-auto px-6 py-5">
             <div class="mb-3 flex items-center justify-between gap-3">
               <p class="text-sm font-semibold text-gray-900 dark:text-white">
                 {{ t('legal.documents') }}
@@ -139,7 +142,10 @@
             </div>
           </div>
 
-          <div class="border-t border-gray-100 bg-surface-subtle px-6 py-4 dark:border-dark-800">
+          <div
+            class="scroll-divider-t bg-surface-subtle px-6 py-4"
+            :data-clipped="bodyHiddenBelow || undefined"
+          >
             <div class="grid grid-cols-2 gap-3">
               <button type="button" class="btn btn-secondary" @click="emit('reject')">
                 {{ t('legal.reject') }}
@@ -161,6 +167,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Icon from '@/components/icons/Icon.vue'
 import HelpTooltip from '@/components/common/HelpTooltip.vue'
+import { useScrollEdges } from '@/composables/useDialogScrollEdges'
 import type { LoginAgreementDocument } from '@/api/settings.types'
 
 // LoginAgreementPrompt.vue renders checkbox or modal consent controls for
@@ -216,6 +223,13 @@ const { t } = useI18n() // translated authentication message resolver
 // checkboxRef is the focus target when a blocked authentication action reveals the
 // consent hint. Its DOM handle can be absent until checkbox mode renders.
 const checkboxRef = ref<HTMLInputElement | null>(null) // consent reminder focus target
+
+// bodyScrollRef owns the agreement scrolling; header and footer dividers appear only
+// while it hides content beyond them.
+const bodyScrollRef = ref<HTMLElement | null>(null)
+const { hiddenAbove: bodyHiddenAbove, hiddenBelow: bodyHiddenBelow } = useScrollEdges(
+  () => bodyScrollRef.value,
+)
 watch(
   () => props.hintVisible,
   async (visible) => {

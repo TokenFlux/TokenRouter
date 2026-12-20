@@ -48,7 +48,8 @@
               :inert="selectedAnnouncement ? true : undefined"
             >
               <header
-                class="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-black/6 px-6 dark:border-dark-600"
+                class="scroll-divider-b flex h-14 shrink-0 items-center justify-between gap-3 px-6"
+                :data-clipped="listHiddenAbove || undefined"
               >
                 <div class="flex min-w-0 items-center gap-2.5">
                   <h2 class="truncate text-base font-semibold text-gray-900 dark:text-white">
@@ -88,7 +89,7 @@
                 </div>
               </header>
 
-              <div class="min-h-0 flex-1 overflow-y-auto">
+              <div ref="listScrollRef" class="min-h-0 flex-1 overflow-y-auto">
                 <!-- Placeholder rows repeat the title, date, and summary geometry of loaded rows. -->
                 <div
                   v-if="loading && listRows.length === 0"
@@ -183,9 +184,7 @@
                 data-testid="announcement-detail-view"
                 class="absolute inset-0 flex flex-col bg-surface"
               >
-                <header
-                  class="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-black/6 px-6 dark:border-dark-600"
-                >
+                <header class="flex h-14 shrink-0 items-center justify-between gap-3 px-6">
                   <!-- The negative margin puts the arrow on the 24px inset used by the article. -->
                   <button
                     ref="backButtonRef"
@@ -235,6 +234,7 @@ import {
   summarizeAnnouncementRecord,
 } from '@/components/announcements/announcementDisplay'
 import Icon from '@/components/icons/Icon.vue'
+import { useScrollEdges } from '@/composables/useDialogScrollEdges'
 
 // AnnouncementBell.vue renders the header announcement entry, its list dialog, and the
 // selected announcement inside that same dialog. The announcement store supplies
@@ -305,6 +305,11 @@ const selectedAnnouncement = ref<UserAnnouncement | null>(null)
 // backButtonRef receives focus when the detail opens.
 const listViewRef = ref<HTMLElement | null>(null)
 const backButtonRef = ref<HTMLButtonElement | null>(null)
+
+// listScrollRef owns list scrolling; the list header divider appears only while rows
+// are scrolled beneath it.
+const listScrollRef = ref<HTMLElement | null>(null)
+const { hiddenAbove: listHiddenAbove } = useScrollEdges(() => listScrollRef.value)
 
 // formatRowDate returns elapsed time for announcements published within the last
 // seven days and a calendar date for older ones. Future and invalid timestamps take

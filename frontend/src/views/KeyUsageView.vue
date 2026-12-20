@@ -164,7 +164,7 @@
             class="overflow-hidden rounded-surface border border-gray-200 bg-surface dark:border-dark-700"
             aria-hidden="true"
           >
-            <div class="border-b border-gray-200 px-8 py-5 dark:border-dark-700">
+            <div class="px-8 py-5">
               <Skeleton :width="128" :height="16" />
             </div>
             <div class="divide-y divide-gray-100 dark:divide-dark-800">
@@ -304,7 +304,7 @@
             v-if="detailRows.length > 0"
             class="fade-up fade-up-delay-3 rounded-surface border border-gray-200 bg-surface/90 backdrop-blur-sm overflow-hidden dark:border-dark-700"
           >
-            <div class="px-8 py-5 border-b border-gray-200 dark:border-dark-700">
+            <div class="px-8 py-5">
               <h3
                 class="text-sm font-semibold uppercase tracking-wider text-gray-500 dark:text-dark-400"
               >
@@ -353,7 +353,7 @@
             v-if="usageStatCells.length > 0"
             class="fade-up fade-up-delay-3 rounded-surface border border-gray-200 bg-surface/90 backdrop-blur-sm overflow-hidden dark:border-dark-700"
           >
-            <div class="px-8 py-5 border-b border-gray-200 dark:border-dark-700">
+            <div class="px-8 py-5">
               <h3
                 class="text-sm font-semibold uppercase tracking-wider text-gray-500 dark:text-dark-400"
               >
@@ -376,7 +376,7 @@
             class="fade-up fade-up-delay-4 rounded-surface border border-gray-200 bg-surface/90 backdrop-blur-sm overflow-hidden dark:border-dark-700"
           >
             <div
-              class="flex flex-col gap-3 px-8 py-5 border-b border-gray-200 dark:border-dark-700 sm:flex-row sm:items-center sm:justify-between"
+              class="flex flex-col gap-3 px-8 py-5 sm:flex-row sm:items-center sm:justify-between"
             >
               <h3
                 class="text-sm font-semibold uppercase tracking-wider text-gray-500 dark:text-dark-400"
@@ -496,7 +496,7 @@
             v-if="modelStats.length > 0"
             class="fade-up fade-up-delay-4 rounded-surface border border-gray-200 bg-surface/90 backdrop-blur-sm overflow-hidden dark:border-dark-700"
           >
-            <div class="px-8 py-5 border-b border-gray-200 dark:border-dark-700">
+            <div class="px-8 py-5">
               <h3
                 class="text-sm font-semibold uppercase tracking-wider text-gray-500 dark:text-dark-400"
               >

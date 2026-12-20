@@ -25,10 +25,7 @@
           @click.stop
         >
           <!-- Header -->
-          <div
-            class="modal-header min-w-0 max-w-full gap-3"
-            :class="{ 'modal-header-divided': flush }"
-          >
+          <div class="modal-header min-w-0 max-w-full gap-3">
             <div class="flex min-w-0 flex-1 items-center gap-3">
               <slot name="header-icon"></slot>
               <div class="min-w-0">
