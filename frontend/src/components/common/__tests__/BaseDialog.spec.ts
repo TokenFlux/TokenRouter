@@ -3,7 +3,7 @@ import { mount, type VueWrapper } from '@vue/test-utils'
 import { defineComponent, h, nextTick, ref } from 'vue'
 
 import BaseDialog from '../BaseDialog.vue'
-import { useDialogScrollRegion } from '@/composables/useDialogScrollEdges'
+import { useDialogScrollRegion } from '@/composables/useScrollEdges'
 
 // BaseDialog.spec.ts tests responsive dialog widths, content scrolling across reopening,
 // scroll-dependent dividers, Escape dismissal during text editing, and optional Tab

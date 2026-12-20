@@ -214,19 +214,6 @@ describe('surface theme', () => {
     expect(cssRules(parsedStyle, '.input').flatMap(applyTokens)).toEqual(
       expect.arrayContaining(['disabled:bg-surface-subtle', 'disabled:opacity-60']),
     )
-    expect(cssRules(parsedStyle, '.tabs').flatMap(applyTokens)).toContain('bg-surface-subtle')
-    expect(cssRules(parsedStyle, '.tab-active').flatMap(applyTokens)).toEqual(
-      expect.arrayContaining([
-        'bg-surface',
-        'dark:bg-surface-strong',
-        'text-ink-ui',
-        'dark:text-white',
-        'ring-1',
-        'ring-black/10',
-        'dark:ring-dark-600',
-      ]),
-    )
-    expect(cssRules(parsedStyle, '.dark .tab-active')).toHaveLength(0)
     expect(cssRules(parsedStyle, '.segmented').flatMap(applyTokens)).toContain('bg-surface-subtle')
     expect(cssRules(parsedStyle, '.segmented-item').flatMap(applyTokens)).toEqual(
       expect.arrayContaining(['text-ink-secondary', 'hover:text-ink-ui', 'dark:hover:text-white']),
@@ -360,7 +347,6 @@ describe('surface theme', () => {
       '.btn-secondary',
       '.btn-ghost',
       '.input-label',
-      '.tab-active',
       '.segmented-item-active',
     ]) {
       expect(cssRules(parsedStyle, selector).flatMap(applyTokens)).toContain('text-ink-ui')
@@ -371,7 +357,6 @@ describe('surface theme', () => {
       '.stat-label',
       '.sidebar-section-title',
       '.table th',
-      '.tab',
       '.segmented-item',
     ]) {
       expect(cssRules(parsedStyle, selector).flatMap(applyTokens)).toContain('text-ink-secondary')

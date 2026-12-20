@@ -74,7 +74,7 @@ import { useI18n } from 'vue-i18n'
 import Icon from '@/components/icons/Icon.vue'
 import SubscriptionUsageList from '@/components/common/SubscriptionUsageList.vue'
 import { useSubscriptionUsage } from '@/composables/useSubscriptionUsage'
-import { useScrollEdges } from '@/composables/useDialogScrollEdges'
+import { useScrollEdges } from '@/composables/useScrollEdges'
 import { useSubscriptionStore } from '@/stores/subscriptions'
 
 /**

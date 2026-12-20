@@ -97,7 +97,7 @@
 ### 选择框、分段切换与输入框图标
 
 - 选择框与下拉触发器：统一用 `components/common/Select.vue`，禁用原生 `<select>`（需代码评审把关）；`Select`、`DateRangePicker`、`DateTimePicker` 触发器组合 `input input-trigger` 与状态类。
-- 分段切换：2 到 5 个互斥选项用 `.segmented`、`.segmented-item`、`.segmented-item-active` 加 `v-segmented`（`directives/segmented.ts`），放进 36px 工具栏加 `h-9 items-stretch`。页面级大页签用 `.tabs`。
+- 分段切换：2 到 5 个互斥选项用 `.segmented`、`.segmented-item`、`.segmented-item-active` 加 `v-segmented`（`directives/segmented.ts`），放进 36px 工具栏加 `h-9 items-stretch`。卡片顶部的下划线页签轨道用 `UsageDetailTabs` 这类 `border-b-2` 指示条样式，系统设置页签用侧栏链接状态。
 - 分段视觉细节：选中项保留 1px 描边以保证浅色辨识度；圆角取 `--segmented-item-radius`（`control` 减 1px 边框与 2px 内边距，调整轨道边框或内边距时同步更新）。
 - 输入框图标与前后缀：使用 `style.css` 的 `input-icon-wrap`、`input-icon` / `input-icon-right`（可点操作加 `input-icon-action`）与 `input-has-icon` / `input-has-icon-right`。留白由 `inset + slot` 推算：
 
@@ -244,7 +244,7 @@
 | --- | --- | --- | --- | --- | --- |
 | 0. 画布 | `--surface-canvas`（别名 `--page-bg`） | `bg-surface-canvas` | `#FCFCFE` | `#0A0A0B` | 页面根底色（`html`/`body`/`.ba-theme-shell`/`.settings-tabs-sticky`）、深色 `.sidebar` 与深色 `.site-header` |
 | 1. 主表面 | `--surface-base` | `bg-surface` | `#FFFFFF` | `#0F0F10` | 同级容器与控件统一底色：卡片、表格（`thead`、`tbody`、固定列、分页栏）、`.input`、`.btn-secondary`、下拉/日期/筛选触发器、端点条、全局搜索入口、弹窗、`.dropdown`、`.action-menu`、`.kbd`、未选复选框、浅色 `.sidebar`、浅色 `.site-header`、`.canvas-island`（`/85`） |
-| 2. 静态弱底 | `--surface-subtle` | `bg-surface-subtle` | `#FAFAFA` | `#131315` | 卡片或弹窗内的嵌套子卡与轻度嵌套区域（模型广场模型卡、运维 KPI 与系统状态子卡、`SettingsSubpanel`、贴边弹窗侧栏、展开行、`.segmented`/`.tabs` 轨道、引用块、代码块、禁用输入框、细边框中性 chip） |
+| 2. 静态弱底 | `--surface-subtle` | `bg-surface-subtle` | `#FAFAFA` | `#131315` | 卡片或弹窗内的嵌套子卡与轻度嵌套区域（模型广场模型卡、运维 KPI 与系统状态子卡、`SettingsSubpanel`、贴边弹窗侧栏、展开行、`.segmented` 轨道、引用块、代码块、禁用输入框、细边框中性 chip） |
 | 3. 悬停反馈 | `--surface-hover` | `hover:bg-surface-hover` | `#F4F4F5` | `#17171A` | 全部中性交互悬停态（表格行、可排序表头、次级/幽灵按钮、菜单项、侧栏链接、分页按钮） |
 | 4. 强中性填充 | `--surface-strong` | `bg-surface-strong` | `#E4E4E7` | `#27272A` | 骨架屏 `.skeleton`、进度条轨道 `.progress`、深色分段选中滑块、日期区间端点 |
 | 中性徽章与图标底色 | `--surface-badge` | `bg-surface-badge` | 引用 `--surface-hover` | 引用 `--surface-strong` | 灰色标签（含 `.badge-gray`）、计数、状态标记和菜单或卡片内的灰色图标底。文字、边框与彩色状态分别由组件指定 |
@@ -293,7 +293,7 @@
 - 品牌色边界：`primary-*`（`600` `#12A7E8`、深 `500` `#00D2FF`、`700` `#0B8FD8`）与 `accent-*` 色值固定，限主按钮、激活导航/页签/链接、进度条、角标、开关/复选/焦点环、单选字与勾、`.code` 及图表主线；插件 `--tr-color-*` 映射 `--surface-*`/`--ink-*`。
 - 品牌色保真：凡需品牌色之处须取参考组件在对应主题与交互态下的精确 token，严禁替换、调亮调暗或降低透明度（使用 `oil-ui-pro` 等外部 UI 技能时同样适用）；对比度与可读性一律通过布局、字重或周边表面解决。
 - 品牌与菜单选中态：未选中悬停统一用 `hover:bg-surface-hover`；`.sidebar-link-active` 用 `bg-primary-100 dark:bg-primary-500/8` 配品牌字，悬停时颜色保持不变（系统设置页签同此），单选菜单仅用品牌字配对勾。
-- 柔和中性激活态：分页当前页、紧凑分段（`.tabs`/`.segmented`）、时间窗与日期快捷项统一采用柔和中性激活态（浅色 `bg-surface-hover text-ink`，深色 `dark:bg-surface-strong dark:text-white`）。
+- 柔和中性激活态：分页当前页、紧凑分段（`.segmented`）、时间窗与日期快捷项统一采用柔和中性激活态（浅色 `bg-surface-hover text-ink`，深色 `dark:bg-surface-strong dark:text-white`）。
 - 禁用离散中性色：`check:ui` 拦截 `dark-950`、深色 `gray/slate/zinc/neutral/stone/black` 底、浅色低阶灰底、半透明中性底、`<style>` 硬编码底、`text-primary-900/*` 与 `text-slate/zinc/neutral/stone-*`（品牌例外加 `check-ui-allow`）。
 - 透明度与中性边框：浅色容器/控件边用 `border-black/8`、分隔线 `border-black/6`；深色统一用 `dark-*`（修饰符与档位透明度相乘，如 `dark:border-dark-600/70` 为 3.15%，裸 CSS 用 `theme('borderColor.dark.600')`），禁 `gray`/`slate` 实色边。
 - 页面与导航底色：`html`/`body`/主题壳/滚动条轨道均用 `var(--page-bg)`（无渐变）。`.site-header` 与 `.sidebar` 均用不透明导航底色 `bg-surface dark:bg-surface-canvas`；顶栏与侧栏深色边线用 `dark-800`，控件与卡片用 `dark-600`。

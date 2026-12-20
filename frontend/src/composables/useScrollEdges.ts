@@ -10,10 +10,10 @@ import {
   type ShallowRef,
 } from 'vue'
 
-// useDialogScrollEdges.ts reports whether a dialog's scroll region hides content above
-// or below its viewport, so BaseDialog draws header and footer dividers only while
-// they separate clipped content. Contained dialogs delegate scrolling to embedded
-// content, which registers that inner region through useDialogScrollRegion.
+// useScrollEdges.ts reports whether a scroll region hides content above or below its
+// viewport, so BaseDialog and scrolling panels draw header and footer dividers only
+// while they separate clipped content. Contained dialogs delegate scrolling to
+// embedded content, which registers that inner region through useDialogScrollRegion.
 
 // dialogScrollRegionKey carries the nearest dialog's registered inner scroll region.
 const dialogScrollRegionKey: InjectionKey<ShallowRef<HTMLElement | null>> =

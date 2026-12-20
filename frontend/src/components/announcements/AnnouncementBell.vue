@@ -234,7 +234,7 @@ import {
   summarizeAnnouncementRecord,
 } from '@/components/announcements/announcementDisplay'
 import Icon from '@/components/icons/Icon.vue'
-import { useScrollEdges } from '@/composables/useDialogScrollEdges'
+import { useScrollEdges } from '@/composables/useScrollEdges'
 
 // AnnouncementBell.vue renders the header announcement entry, its list dialog, and the
 // selected announcement inside that same dialog. The announcement store supplies

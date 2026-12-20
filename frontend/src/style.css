@@ -1706,25 +1706,6 @@
     @apply my-4 h-px bg-gray-200 dark:bg-white/8;
   }
 
-  /* Page tabs use a shared subtle track and high-contrast neutral active item. */
-  .tabs {
-    @apply flex gap-1 p-1;
-    @apply rounded-control bg-surface-subtle;
-  }
-
-  .tab {
-    @apply rounded-compact px-4 py-2 text-sm font-medium;
-    @apply text-ink-secondary;
-    @apply transition duration-fast;
-    @apply hover:text-ink-ui dark:hover:text-white;
-  }
-
-  .tab-active {
-    @apply bg-surface dark:bg-surface-strong;
-    @apply text-ink-ui dark:text-white;
-    @apply shadow-none ring-1 ring-black/10 dark:ring-dark-600;
-  }
-
   /* Segmented controls coordinate item styles with the moving selected background. */
   /*
    * The segmented directive positions the selected background, and callers supply

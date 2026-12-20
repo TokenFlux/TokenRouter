@@ -41,7 +41,7 @@
 
 <script setup lang="ts">
 import { vContentReveal } from '@/directives/contentReveal'
-import { useDialogScrollRegion } from '@/composables/useDialogScrollEdges'
+import { useDialogScrollRegion } from '@/composables/useScrollEdges'
 
 import { computed, nextTick, ref, watch } from 'vue'
 

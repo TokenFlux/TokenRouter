@@ -167,7 +167,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Icon from '@/components/icons/Icon.vue'
 import HelpTooltip from '@/components/common/HelpTooltip.vue'
-import { useScrollEdges } from '@/composables/useDialogScrollEdges'
+import { useScrollEdges } from '@/composables/useScrollEdges'
 import type { LoginAgreementDocument } from '@/api/settings.types'
 
 // LoginAgreementPrompt.vue renders checkbox or modal consent controls for

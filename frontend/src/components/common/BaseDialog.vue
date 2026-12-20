@@ -81,7 +81,7 @@ let dialogIdCounter = 0
 import MotionTransition from '@/components/common/MotionTransition.vue'
 import { computed, watch, onMounted, onUnmounted, ref, nextTick } from 'vue'
 import { useDialogLifecycle } from '@/composables/useDialogLifecycle'
-import { provideDialogScrollRegion, useScrollEdges } from '@/composables/useDialogScrollEdges'
+import { provideDialogScrollRegion, useScrollEdges } from '@/composables/useScrollEdges'
 import Icon from '@/components/icons/Icon.vue'
 import { Z_INDEX } from '@/constants/overlay'
 
