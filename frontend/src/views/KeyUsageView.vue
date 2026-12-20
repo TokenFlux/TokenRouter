@@ -349,7 +349,7 @@
             v-if="usageStatCells.length > 0"
             class="fade-up fade-up-delay-3 rounded-surface border border-gray-200 bg-surface/90 backdrop-blur-sm overflow-hidden dark:border-dark-700"
           >
-            <div class="card-header mx-8 py-5">
+            <div class="border-b border-black/6 px-8 py-5 dark:border-dark-700">
               <h3
                 class="text-sm font-semibold uppercase tracking-wider text-gray-500 dark:text-dark-400"
               >
@@ -372,7 +372,7 @@
             class="fade-up fade-up-delay-4 rounded-surface border border-gray-200 bg-surface/90 backdrop-blur-sm overflow-hidden dark:border-dark-700"
           >
             <div
-              class="card-header mx-8 flex flex-col gap-3 py-5 sm:flex-row sm:items-center sm:justify-between"
+              class="flex flex-col gap-3 border-b border-black/6 px-8 py-5 dark:border-dark-700 sm:flex-row sm:items-center sm:justify-between"
             >
               <h3
                 class="text-sm font-semibold uppercase tracking-wider text-gray-500 dark:text-dark-400"
@@ -492,7 +492,7 @@
             v-if="modelStats.length > 0"
             class="fade-up fade-up-delay-4 rounded-surface border border-gray-200 bg-surface/90 backdrop-blur-sm overflow-hidden dark:border-dark-700"
           >
-            <div class="card-header mx-8 py-5">
+            <div class="border-b border-black/6 px-8 py-5 dark:border-dark-700">
               <h3
                 class="text-sm font-semibold uppercase tracking-wider text-gray-500 dark:text-dark-400"
               >

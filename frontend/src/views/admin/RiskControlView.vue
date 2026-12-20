@@ -52,7 +52,7 @@
           </div>
         </div>
         <div class="card overflow-hidden" aria-hidden="true">
-          <div class="card-header space-y-4 pb-5">
+          <div class="space-y-4 border-b border-black/6 px-6 pb-5 pt-6 dark:border-dark-700">
             <div class="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
               <div class="min-w-0 flex-1 space-y-2">
                 <Skeleton :width="144" :height="20" />
@@ -409,7 +409,9 @@
         </div>
 
         <div class="card overflow-hidden">
-          <div class="card-header flex flex-col gap-4 pb-5">
+          <div
+            class="flex flex-col gap-4 border-b border-black/6 px-6 pb-5 pt-6 dark:border-dark-700"
+          >
             <div class="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
               <div>
                 <h2 class="text-lg font-semibold text-gray-900 dark:text-white">{{
