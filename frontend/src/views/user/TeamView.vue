@@ -37,7 +37,7 @@
         data-loading-skeleton
       >
         <div class="space-y-2" aria-hidden="true">
-          <header class="flex flex-wrap items-end justify-between gap-4">
+          <header class="flex flex-wrap items-center justify-between gap-4">
             <div class="min-w-0 space-y-2">
               <div class="flex items-center gap-3">
                 <Skeleton :width="144" :height="28" class="min-w-0" />
@@ -113,7 +113,7 @@
 
       <template v-else>
         <div class="space-y-2">
-          <header class="flex flex-wrap items-end justify-between gap-4">
+          <header class="flex flex-wrap items-center justify-between gap-4">
             <div>
               <div class="flex flex-wrap items-center gap-3">
                 <h1 class="page-title">{{ teamContext.team.name }}</h1>
@@ -445,7 +445,7 @@
           <div class="card overflow-hidden">
             <div
               v-if="isOwner"
-              class="flex flex-col gap-4 px-5 py-5 sm:flex-row sm:items-end sm:justify-between"
+              class="flex flex-col gap-4 px-5 py-5 sm:flex-row sm:items-center sm:justify-between"
             >
               <div class="flex min-w-0 items-start gap-3">
                 <div
@@ -494,7 +494,7 @@
               </button>
             </div>
             <div
-              class="flex flex-col gap-4 bg-surface-subtle px-5 py-5 sm:flex-row sm:items-end sm:justify-between"
+              class="flex flex-col gap-4 bg-surface-subtle px-5 py-5 sm:flex-row sm:items-center sm:justify-between"
               :class="isOwner ? 'border-t border-gray-200 dark:border-dark-700' : ''"
             >
               <div class="flex min-w-0 items-start gap-3">

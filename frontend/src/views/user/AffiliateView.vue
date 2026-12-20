@@ -51,7 +51,7 @@
           </div>
         </div>
         <div class="card p-6" aria-hidden="true">
-          <div class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+          <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div class="min-w-0 flex-1 space-y-2">
               <Skeleton :width="142" :height="18" />
               <Skeleton :width="278" :height="14" class="max-w-full" />
@@ -183,7 +183,7 @@
         </div>
 
         <div class="card p-6">
-          <div class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+          <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <h3 class="text-base font-semibold text-gray-900 dark:text-white">
                 {{ t('affiliate.transfer.title') }}

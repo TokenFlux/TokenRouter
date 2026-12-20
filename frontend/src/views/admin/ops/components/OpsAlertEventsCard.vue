@@ -508,7 +508,7 @@ const empty = computed(() => events.value.length === 0 && !loading.value)
 
 <template>
   <div class="rounded-surface bg-surface p-6 shadow-sm ring-1 ring-gray-900/5 dark:ring-dark-700">
-    <div class="mb-4 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between sm:gap-4">
+    <div class="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
       <div>
         <h3 class="text-sm font-bold text-gray-900 dark:text-white">{{
           t('admin.ops.alertEvents.title')

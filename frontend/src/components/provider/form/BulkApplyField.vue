@@ -21,7 +21,7 @@
       <div
         v-if="$slots.control"
         :id="$slots.default ? undefined : bodyId"
-        class="shrink-0 transition-opacity"
+        class="shrink-0 self-center transition-opacity"
         :class="!active && 'opacity-50'"
         :inert="!active || undefined"
       >

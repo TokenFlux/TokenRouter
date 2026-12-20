@@ -4,7 +4,7 @@
     class="settings-section space-y-4"
     data-testid="ollama-cloud-usage-settings"
   >
-    <div class="flex items-start justify-between gap-4">
+    <div class="flex items-center justify-between gap-4">
       <div class="min-w-0">
         <h4 class="text-sm font-semibold text-ink">
           {{ t('admin.providers.ollamaCloud.title') }}

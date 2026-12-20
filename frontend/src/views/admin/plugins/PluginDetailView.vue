@@ -398,7 +398,7 @@ function uploaded(result: PluginChange): void {
       </div>
 
       <template v-else-if="manifest">
-        <header class="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+        <header class="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div class="flex min-w-0 items-start gap-4">
             <PluginIcon :src="iconSrc" :size="64" />
             <div class="min-w-0 pt-0.5">

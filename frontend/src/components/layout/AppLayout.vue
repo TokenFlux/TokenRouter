@@ -35,7 +35,7 @@
         -->
         <div
           v-if="pageTitle && !hidePageHeading"
-          class="page-heading mb-4 flex flex-shrink-0 flex-wrap items-end justify-between gap-3"
+          class="page-heading mb-4 flex flex-shrink-0 flex-wrap items-center justify-between gap-3"
         >
           <div>
             <h1 class="page-title">{{ pageTitle }}</h1>

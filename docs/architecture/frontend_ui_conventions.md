@@ -52,7 +52,7 @@
 
 - 通栏分隔线：卡片、面板和弹窗里，从容器左边缘拉到右边缘、把标题行和内容分开的线，以及把内容和底部操作行分开的线都不画，靠留白区分。内容会滚动的面板，这两条线只在内容被遮挡时显示，参照[弹窗](#弹窗)的“滚动分隔线”。内容内部用来划分分区、分组或明细的分隔线（如 `SettingsSection` 分区线、表格与列表行线、键值明细、页签轨道）照常保留。
 - 筛选与正文间距：筛选弹层内带标签字段按表单间距排列；分页摘要、正文信息组和卡片区块各自按上下文设间距。
-- 标题行底部对齐：页面或卡片标题带说明文字时，同行操作区与整块标题说明底部对齐（`AppLayout` 页头用 `items-end`，自绘页头和带说明卡片标题行同此）。补充信息放进可选 `page-heading-meta` 插槽（说明下方 8px，如用户仪表盘实时状态条），窄屏纵向堆叠时只在横排断点开启底部对齐。
+- 标题行垂直居中：标题带说明文字时，同行的开关、按钮、徽标等操作区与整块标题和说明垂直居中，不对齐标题行或底边（`AppLayout` 页头、`SettingsCard`、`SettingsSection`、`SettingRow` 均用 `items-center`，自绘页头、卡片标题行和设置行同此）。复选框仍与其标签首行对齐。补充信息放进可选 `page-heading-meta` 插槽（说明下方 8px，如用户仪表盘实时状态条），窄屏纵向堆叠时只在横排断点开启居中。
 - 控制台水平内边距：控制台的 header 与 main 共用 `px-4 md:px-6 lg:px-8`，各断点边缘对齐。
 - 公共顶栏 `AppHeader`：默认首页和控制台共用。左侧为品牌与返回仪表盘图标；右侧依次为[全局搜索](#global_search)入口、文字导航（模型广场、公告、文档、联系我们、当前语言）、访客主题按钮、分隔线、余额与头像。
 - 顶栏导航与首页模式：文字导航末尾不加箭头或下拉标记，公告未读时在文字右上角显示红点。登录用户在头像菜单切主题，访客用顶栏按钮。首页通过 `public-page` 隐藏侧栏开关并预留顶栏高度；自定义 HTML 或 iframe 首页使用全页模式。
@@ -219,7 +219,7 @@
 | --- | --- |
 | `SettingsTabs` | 接收 `tabs`（`key`/`label`/`hidden`）提供同名插槽；面板常驻挂载保留草稿，`hidden` 隐藏当前页签时回首个可见项；切页滚顶，支持方向键/`Home`/`End` |
 | `SettingsSection` | 提供 `text-sm font-semibold` 标题、`.input-hint` 说明与 `actions` 插槽；相邻分区自动加 `border-t pt-6`，分区间距 24px、区内 16px；`.input-label` 专用于字段标签 |
-| `SettingToggleRow` / `SettingRow` | 布尔项用 `SettingToggleRow`（左标题/说明/可选 `HelpTooltip`、右 `Toggle size="md"` inset；风险提示放 `hint` 插槽）；选择框或短输入框用 `SettingRow` + `field`（宽 `sm:w-56`，窄屏上下排）；无说明时垂直居中 |
+| `SettingToggleRow` / `SettingRow` | 布尔项用 `SettingToggleRow`（左标题/说明/可选 `HelpTooltip`、右 `Toggle size="md"` inset；风险提示放 `hint` 插槽）；选择框或短输入框用 `SettingRow` + `field`（宽 `sm:w-56`，窄屏上下排）；控件与标题和说明整体垂直居中 |
 | `SettingsSubpanel` | 依赖开关的条件字段放进 `Collapse` 包裹的 `SettingsSubpanel`（`rounded-surface`、淡边框、浅底、`p-4`） |
 | `SettingsSegmented` / `SettingsNotice` | 2-5 互斥项用 `SettingsSegmented`（传 `:ariaLabel` 输出 `aria-label`），带图标说明的类型选卡选中显高对比中性描边（`border-black/30 dark:border-dark-400`）；提示用 `SettingsNotice`（`info`/`warning`/`error`） |
 | `SettingsCard` | 整页设置分组容器：`text-lg` 头部、`p-6` 内容、分区间隔 24px；卡内不放保存按钮，工具按钮和总开关放 `actions` 插槽 |

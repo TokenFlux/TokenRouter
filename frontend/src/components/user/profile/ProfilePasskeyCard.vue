@@ -1,6 +1,6 @@
 <template>
   <div class="card">
-    <div class="card-header flex items-end justify-between">
+    <div class="card-header flex items-center justify-between">
       <div>
         <h2 class="text-lg font-medium text-gray-900 dark:text-white">
           {{ t('profile.passkey.title') }}

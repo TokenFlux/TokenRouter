@@ -68,7 +68,7 @@ const gatewayCard = computed(() => gatewayCards[props.gatewaySection])
         <div
           v-for="key in ['enableRegistration', 'emailVerification', 'promoCode', 'invitationCode']"
           :key="key"
-          class="flex items-start justify-between gap-4"
+          class="flex items-center justify-between gap-4"
         >
           <div class="min-w-0">
             <p class="text-sm font-medium">{{ t(`admin.settings.registration.${key}`) }}</p>
@@ -123,7 +123,7 @@ const gatewayCard = computed(() => gatewayCards[props.gatewaySection])
       :description="t(`admin.settings.features.${feature}.description`)"
     >
       <SettingsSection>
-        <div class="flex items-start justify-between gap-4">
+        <div class="flex items-center justify-between gap-4">
           <div>
             <p class="text-sm font-medium">{{ t(`admin.settings.features.${feature}.enabled`) }}</p>
             <p class="input-hint">{{ t(`admin.settings.features.${feature}.enabledHint`) }}</p>
@@ -195,7 +195,7 @@ const gatewayCard = computed(() => gatewayCards[props.gatewaySection])
     :description="t('admin.settings.payment.description')"
   >
     <SettingsSection>
-      <div class="flex items-start justify-between gap-4">
+      <div class="flex items-center justify-between gap-4">
         <div>
           <p class="text-sm font-medium">{{ t('admin.settings.payment.enabled') }}</p>
           <p class="input-hint">{{ t('admin.settings.payment.enabledHint') }}</p>
@@ -246,7 +246,7 @@ const gatewayCard = computed(() => gatewayCards[props.gatewaySection])
       :description="t('admin.settings.subscriptionExpiryNotify.description')"
     >
       <SettingsSection>
-        <div class="flex items-start justify-between gap-4">
+        <div class="flex items-center justify-between gap-4">
           <div>
             <p class="text-sm font-medium">{{
               t('admin.settings.subscriptionExpiryNotify.enabled')

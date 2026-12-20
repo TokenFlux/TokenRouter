@@ -31,7 +31,7 @@ const table = ref<InstanceType<typeof PluginSourcesTable> | null>(null)
       class="mb-4 inline-flex w-fit items-center gap-1 text-sm text-link"
       ><Icon name="chevronLeft" size="sm" />{{ t('admin.plugins.title') }}</RouterLink
     >
-    <header class="mb-4 flex flex-wrap items-end justify-between gap-3">
+    <header class="mb-4 flex flex-wrap items-center justify-between gap-3">
       <div>
         <h1 class="page-title">{{ t('admin.plugins.sourcesPage.title') }}</h1>
         <p class="page-description">{{ t('admin.plugins.sourcesPage.description') }}</p>

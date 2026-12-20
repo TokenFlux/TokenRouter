@@ -21,7 +21,7 @@
       <div
         class="rounded-surface border border-gray-200 bg-surface-subtle p-4 dark:border-dark-600"
       >
-        <div class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <div class="flex items-center gap-2">
               <Icon name="beaker" size="sm" class="text-gray-600 dark:text-dark-300" />

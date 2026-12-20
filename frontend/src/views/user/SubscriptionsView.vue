@@ -16,7 +16,7 @@
           aria-hidden="true"
         >
           <header
-            class="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-end sm:justify-between sm:px-6"
+            class="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6"
           >
             <div class="min-w-0 flex-1 space-y-2">
               <div class="flex items-center gap-2">
@@ -73,7 +73,7 @@
           class="card flex flex-col overflow-hidden"
         >
           <header
-            class="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-end sm:justify-between sm:px-6"
+            class="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6"
           >
             <div class="min-w-0">
               <div class="flex flex-wrap items-center gap-2">

@@ -1,6 +1,6 @@
 <template>
   <section class="settings-section space-y-4">
-    <div v-if="title" class="flex flex-wrap items-end justify-between gap-3">
+    <div v-if="title" class="flex flex-wrap items-center justify-between gap-3">
       <div class="min-w-0 flex-1">
         <h4 class="text-sm font-semibold text-ink">
           {{ title }}

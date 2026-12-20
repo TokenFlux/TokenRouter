@@ -60,7 +60,7 @@ const { t } = useI18n()
         <div
           v-for="row in section === 'content' ? 4 : 1"
           :key="row"
-          class="flex items-start justify-between gap-4"
+          class="flex items-center justify-between gap-4"
         >
           <div class="min-w-0 flex-1 space-y-2">
             <Skeleton :width="148" :height="16" class="max-w-full" />

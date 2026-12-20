@@ -98,7 +98,7 @@
         class="rounded-control border border-gray-200 p-4 dark:border-dark-600"
         data-test="advanced-scheduler-live-preview"
       >
-        <div class="flex items-start justify-between gap-3">
+        <div class="flex items-center justify-between gap-3">
           <div>
             <h4 class="text-sm font-semibold text-gray-900 dark:text-white">
               {{ t('admin.groups.advancedSchedulerOverrides.previewTitle') }}

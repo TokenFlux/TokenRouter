@@ -91,7 +91,7 @@ const { t } = useI18n()
         :description="t('admin.settings.usageRanking.description')"
         aria-hidden="true"
       >
-        <div class="flex items-start justify-between gap-4">
+        <div class="flex items-center justify-between gap-4">
           <div class="min-w-0 flex-1 space-y-2">
             <Skeleton :width="124" :height="16" class="max-w-full" />
             <Skeleton :width="280" :height="14" class="max-w-full" />

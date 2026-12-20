@@ -12,7 +12,11 @@
       >
         {{ t(`admin.pricing.billingSettings.platforms.${section.id}`) }}
       </h3>
-      <div v-for="key in section.toggles" :key="key" class="flex items-start justify-between gap-4">
+      <div
+        v-for="key in section.toggles"
+        :key="key"
+        class="flex items-center justify-between gap-4"
+      >
         <div class="min-w-0">
           <label :for="`pricing-${key}`" class="text-sm text-gray-900 dark:text-gray-100">
             {{ t(`admin.pricing.billingSettings.${key}`) }}

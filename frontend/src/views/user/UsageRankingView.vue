@@ -2,7 +2,7 @@
   <AppLayout>
     <div class="space-y-4">
       <!-- The title and date controls share the page toolbar row. -->
-      <section class="flex flex-row items-end justify-between gap-3">
+      <section class="flex flex-row items-center justify-between gap-3">
         <div class="min-w-0">
           <h1 class="page-title">{{ t('usageRanking.title') }}</h1>
           <p class="page-description">{{ t('usageRanking.description') }}</p>

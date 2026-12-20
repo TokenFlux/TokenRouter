@@ -510,7 +510,7 @@ function cancelDelete() {
 
 <template>
   <div class="rounded-surface bg-surface p-6 shadow-sm ring-1 ring-gray-900/5 dark:ring-dark-700">
-    <div class="mb-4 flex flex-wrap items-end justify-between gap-3 sm:gap-4">
+    <div class="mb-4 flex flex-wrap items-center justify-between gap-3 sm:gap-4">
       <div>
         <h3 class="text-sm font-bold text-gray-900 dark:text-white">
           {{ t('admin.ops.alertRules.title') }}

@@ -1,6 +1,6 @@
 <template>
   <section data-testid="advanced-scheduler-gap">
-    <div class="flex flex-wrap items-end justify-between gap-2">
+    <div class="flex flex-wrap items-center justify-between gap-2">
       <div class="min-w-0">
         <h5 class="text-sm font-semibold text-gray-900 dark:text-gray-100">
           {{ t(`${prefix}.title`) }}

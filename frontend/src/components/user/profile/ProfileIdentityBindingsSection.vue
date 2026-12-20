@@ -14,7 +14,7 @@
       </div>
 
       <div v-for="item in visibleProviderItems" :key="item.provider" :class="rowClass">
-        <div class="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+        <div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div class="flex min-w-0 flex-1 items-start gap-4">
             <div
               :class="providerIconClass(item.provider)"
