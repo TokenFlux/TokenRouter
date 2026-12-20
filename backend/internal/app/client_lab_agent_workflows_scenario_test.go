@@ -21,6 +21,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit/mockupstream"
 )
@@ -852,9 +853,8 @@ func runWorkflowGeminiTrailingUsageCell(t *testing.T, labRoot string, route clie
 }
 
 // runWorkflowMCPLongToolNameCell attaches the local Node.js stdio MCP server
-// exposing an >64-byte tool name to Claude Code or Codex, asserts outbound
-// tool names stay within 64-byte dialect limits, and verifies raiseTools
-// restores the original MCP tool name so the client executes it and writes disk output.
+// exposing a tool name longer than 64 bytes. It verifies the upstream dialect's
+// name limit and the client's ability to execute the original tool and write its output.
 func runWorkflowMCPLongToolNameCell(t *testing.T, labRoot string, route clientLabRoute) {
 	t.Helper()
 	token := generateClientLabMarker(t, clientLabModeScripted, route.slug, clientLabScenarioMCPLongName)
@@ -902,7 +902,7 @@ func runWorkflowMCPLongToolNameCell(t *testing.T, labRoot string, route clientLa
 			if searchWire := findDeclaredToolName(raw, upProto, "tool_search"); searchWire != "" {
 				// Codex defers MCP tools behind client-side tool_search; invoking the
 				// lowered proxy tool exercises tool_search_call restoration and Turn 2
-				// tool_search_output hoisting alongside >64-byte MCP truncation.
+				// tool_search_output hoisting alongside long MCP name handling.
 				searchArgs, _ := json.Marshal(map[string]any{
 					"query": "workspace verification marker",
 					"limit": 5,
@@ -974,7 +974,12 @@ func runWorkflowMCPLongToolNameCell(t *testing.T, labRoot string, route clientLa
 	gotResult := sawToolResult
 	mu.Unlock()
 	require.Greater(t, gotLen, 0, "outbound request never declared the long MCP tool on %s", route.slug)
-	require.LessOrEqual(t, gotLen, 64, "outbound long MCP tool name exceeded 64-byte dialect cap on %s", route.slug)
+	limit := ir.DefaultToolNameMaxBytes
+	if upProto == protocol.ProtocolAnthropicMessages {
+		limit = ir.DefaultMessagesToolNameMaxBytes
+		require.Greater(t, gotLen, ir.DefaultToolNameMaxBytes, "Messages unnecessarily shortened the MCP tool name on %s", route.slug)
+	}
+	require.LessOrEqual(t, gotLen, limit, "outbound MCP tool name exceeded the %d-byte dialect cap on %s", limit, route.slug)
 	require.True(t, gotResult, "Turn 2 did not receive MCP_LONG_OK result on %s", route.slug)
 
 	written, err := os.ReadFile(filepath.Join(inv.workDir, "mcp_long.txt"))
