@@ -93,11 +93,6 @@
           >
             <ProfileAvatarCard :user="user" embedded class="shrink-0" />
 
-            <!-- The separator follows the layout, becoming horizontal for stacked controls and vertical for adjacent controls. -->
-            <div
-              class="h-px w-full bg-surface-strong md:h-auto md:w-px md:self-stretch xl:h-px xl:w-full xl:self-auto"
-            />
-
             <ProfileEditForm
               :initial-username="user?.username || ''"
               embedded
