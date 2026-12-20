@@ -1,3 +1,4 @@
+import type { IconName } from '@/components/icons/registry'
 import alipayIcon from '@/assets/icons/alipay.svg'
 import wxpayIcon from '@/assets/icons/wxpay.svg'
 import stripeIcon from '@/assets/icons/stripe.svg'
@@ -38,26 +39,102 @@ export function isBuiltInWxpayMethod(type: string): boolean {
   return type === 'wxpay' || type === 'wxpay_direct'
 }
 
-// METHOD_ICONS holds bundled artwork for built-in methods; each wallet's direct alias
-// resolves to the same asset through paymentMethodIconUrl.
-const METHOD_ICONS = new Map([
-  ['alipay', alipayIcon],
-  ['wxpay', wxpayIcon],
-  ['stripe', stripeIcon],
-  ['airwallex', airwallexIcon],
-  ['infini', infiniIcon],
-])
+// Each method has either a local logo or a semantic icon for compact badges.
+type PaymentMethodAppearance = {
+  badgeClass: string // Background, foreground and inset edge for both themes.
+} & ({ logo: string } | { icon: IconName })
 
-/**
- * paymentMethodIconUrl resolves exact built-in wallet aliases and method codes to their
- * bundled artwork URL. Unmapped codes, including custom EasyPay methods, use the generic
- * payment icon so every method can render an image.
- */
+const METHOD_APPEARANCES = new Map<string, PaymentMethodAppearance>([
+  [
+    'alipay',
+    {
+      logo: alipayIcon,
+      badgeClass:
+        'bg-sky-50 text-sky-800 ring-sky-600/15 dark:bg-sky-500/10 dark:text-sky-300 dark:ring-sky-400/20',
+    },
+  ],
+  [
+    'wxpay',
+    {
+      logo: wxpayIcon,
+      badgeClass:
+        'bg-emerald-50 text-emerald-800 ring-emerald-600/15 dark:bg-emerald-500/10 dark:text-emerald-300 dark:ring-emerald-400/20',
+    },
+  ],
+  [
+    'stripe',
+    {
+      logo: stripeIcon,
+      badgeClass:
+        'bg-violet-50 text-violet-800 ring-violet-600/15 dark:bg-violet-500/10 dark:text-violet-300 dark:ring-violet-400/20',
+    },
+  ],
+  [
+    'airwallex',
+    {
+      logo: airwallexIcon,
+      badgeClass:
+        'bg-orange-50 text-orange-800 ring-orange-600/15 dark:bg-orange-500/10 dark:text-orange-300 dark:ring-orange-400/20',
+    },
+  ],
+  [
+    'infini',
+    {
+      logo: infiniIcon,
+      badgeClass:
+        'bg-cyan-50 text-cyan-800 ring-cyan-600/15 dark:bg-cyan-500/10 dark:text-cyan-300 dark:ring-cyan-400/20',
+    },
+  ],
+  [
+    'epusdt',
+    {
+      icon: 'recharge',
+      badgeClass:
+        'bg-amber-50 text-amber-800 ring-amber-600/15 dark:bg-amber-500/10 dark:text-amber-300 dark:ring-amber-400/20',
+    },
+  ],
+  [
+    'easypay',
+    {
+      logo: paymentIcon,
+      badgeClass:
+        'bg-indigo-50 text-indigo-800 ring-indigo-600/15 dark:bg-indigo-500/10 dark:text-indigo-300 dark:ring-indigo-400/20',
+    },
+  ],
+  [
+    'card',
+    {
+      icon: 'creditCard',
+      badgeClass:
+        'bg-blue-50 text-blue-800 ring-blue-600/15 dark:bg-blue-500/10 dark:text-blue-300 dark:ring-blue-400/20',
+    },
+  ],
+  [
+    'link',
+    {
+      icon: 'link',
+      badgeClass:
+        'bg-teal-50 text-teal-800 ring-teal-600/15 dark:bg-teal-500/10 dark:text-teal-300 dark:ring-teal-400/20',
+    },
+  ],
+])
+const customMethod: PaymentMethodAppearance = {
+  logo: paymentIcon,
+  badgeClass: 'badge-gray ring-black/5 dark:ring-dark-500',
+}
+
+// Direct orders share their wallet's artwork. Keep the original method code
+// for labels and filtering, and never match custom methods by substring.
+export function paymentMethodAppearance(type: string): PaymentMethodAppearance {
+  if (isBuiltInAlipayMethod(type)) type = 'alipay'
+  if (isBuiltInWxpayMethod(type)) type = 'wxpay'
+  return METHOD_APPEARANCES.get(type) ?? customMethod
+}
+
+// Image-only controls use the generic payment asset when no logo is available.
 export function paymentMethodIconUrl(type: string): string {
-  let iconMethod = type
-  if (isBuiltInAlipayMethod(type)) iconMethod = 'alipay'
-  if (isBuiltInWxpayMethod(type)) iconMethod = 'wxpay'
-  return METHOD_ICONS.get(iconMethod) ?? paymentIcon
+  const appearance = paymentMethodAppearance(type)
+  return 'logo' in appearance ? appearance.logo : paymentIcon
 }
 
 // Payment modes distinguish QR waiting, hosted popup launch, and the official Alipay redirect

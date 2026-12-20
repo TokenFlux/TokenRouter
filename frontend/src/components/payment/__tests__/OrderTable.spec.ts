@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import OrderTable from '@/components/payment/OrderTable.vue'
+import PaymentMethodBadge from '@/components/payment/PaymentMethodBadge.vue'
 
 /**
- * OrderTable.spec.ts checks account-unit and gateway-currency rendering in payment order rows.
+ * OrderTable.spec.ts checks method badges, account units and gateway currency in order rows.
  * Mounted table slots use supplied order records and formatter doubles so credited quantities
  * remain distinguishable from the amount collected by a gateway.
  */
@@ -59,6 +60,19 @@ describe('OrderTable', () => {
         dispatchEvent: vi.fn(),
       })),
     })
+  })
+
+  // The shared order table must preserve the exact method in either column layout.
+  it.each([true, false])('renders the recorded payment method with showUser=%s', (showUser) => {
+    const wrapper = mount(OrderTable, {
+      props: {
+        orders: [{ ...baseOrder, payment_type: 'wxpay_direct' }],
+        loading: false,
+        showUser,
+      },
+    })
+    expect(wrapper.getComponent(PaymentMethodBadge).props('method')).toBe('wxpay_direct')
+    wrapper.unmount()
   })
 
   // A balance order uses a custom account unit in its credited amount. The table must invoke the

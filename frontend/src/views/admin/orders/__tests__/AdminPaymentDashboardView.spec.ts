@@ -1,12 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import PaymentMethodBadge from '@/components/payment/PaymentMethodBadge.vue'
 import { resolveRollingRange } from '@/utils/dateRange'
 import AdminPaymentDashboardView from '../AdminPaymentDashboardView.vue'
 
-// AdminPaymentDashboardView.spec.ts checks the dates sent when payment analytics first
-// load and when the date picker changes. A concrete picker event and captured dashboard
-// requests distinguish local-calendar default selection from subsequent administrator-
-// selected date ranges.
+// AdminPaymentDashboardView.spec.ts checks payment method rows and the date ranges
+// sent on the initial load, date picker changes and manual refreshes.
 
 // Hoisted request replacements are shared with imported module mocks so each test can
 // control API outcomes and inspect calls.
@@ -101,6 +100,33 @@ describe('AdminPaymentDashboardView', () => {
         top_users: {},
       },
     })
+  })
+
+  it('pairs each payment badge with its currency totals and order count', async () => {
+    mockGetDashboard.mockResolvedValueOnce({
+      data: {
+        payment_methods: [
+          { type: 'alipay_direct', amount: { USD: 12.5, CNY: 70 }, count: 3 },
+          { type: 'wxpay', amount: { CNY: 25 }, count: 1 },
+        ],
+        top_users: {},
+      },
+    })
+    const wrapper = mountView()
+    await flushPromises()
+
+    const badges = wrapper.findAllComponents(PaymentMethodBadge)
+    expect(badges.map((badge) => badge.props('method'))).toEqual(['alipay_direct', 'wxpay'])
+    const cny = new Intl.NumberFormat(undefined, { style: 'currency', currency: 'CNY' })
+    const usd = new Intl.NumberFormat(undefined, { style: 'currency', currency: 'USD' })
+    const totals = badges.map((badge) =>
+      Array.from(badge.element.nextElementSibling!.children, (item) => item.textContent),
+    )
+    expect(totals).toEqual([
+      [cny.format(70), usd.format(12.5), '(3)'],
+      [cny.format(25), '(1)'],
+    ])
+    wrapper.unmount()
   })
 
   // The dashboard is mounted with no manually selected date range. Its initial API query

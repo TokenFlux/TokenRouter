@@ -201,14 +201,12 @@
               formatGatewayAmount(selectedOrder.pay_amount, selectedOrder.currency)
             }}</p></div
           >
-          <div
-            ><p class="text-xs text-gray-500 dark:text-gray-400">{{
+          <div class="min-w-0">
+            <p class="text-xs text-gray-500 dark:text-gray-400">{{
               t('payment.orders.paymentMethod')
-            }}</p
-            ><p class="text-sm text-gray-700 dark:text-gray-300">{{
-              t('payment.methods.' + selectedOrder.payment_type, selectedOrder.payment_type)
-            }}</p></div
-          >
+            }}</p>
+            <PaymentMethodBadge :method="selectedOrder.payment_type" />
+          </div>
           <div
             ><p class="text-xs text-gray-500 dark:text-gray-400">{{ t('payment.orders.fee') }}</p
             ><p class="text-sm text-gray-700 dark:text-gray-300"
@@ -483,6 +481,7 @@ import type { FilterOption } from '@/components/common/filterPanel'
 import Icon from '@/components/icons/Icon.vue'
 import AdminRefundDialog from '@/components/admin/payment/AdminRefundDialog.vue'
 import OrderStatusBadge from '@/components/payment/OrderStatusBadge.vue'
+import PaymentMethodBadge from '@/components/payment/PaymentMethodBadge.vue'
 import OrderTable from '@/components/payment/OrderTable.vue'
 import { formatPaymentAmount } from '@/utils/payment/currency'
 
