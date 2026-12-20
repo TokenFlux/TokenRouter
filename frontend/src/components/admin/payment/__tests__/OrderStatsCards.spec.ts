@@ -1,99 +1,97 @@
-import { describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
+import { createI18n } from 'vue-i18n'
+import { describe, expect, it, vi } from 'vitest'
+import type { DashboardStats } from '@/api/payment.types'
+import common from '@/i18n/locales/zh/common'
+import misc from '@/i18n/locales/zh/misc'
 import OrderStatsCards from '../OrderStatsCards.vue'
 
-// OrderStatsCards.spec.ts checks payment statistics labels, currency totals, and
-// fractional balance purchase prices. Translation and balance-display replacements make
-// the configured unit name observable, while populated and empty dashboard fixtures
-// exercise the rendered amount cards.
-vi.mock('vue-i18n', async () => {
-  const actual = await vi.importActual<typeof import('vue-i18n')>('vue-i18n')
-  const labels: Record<string, string> = {
-    'payment.admin.todayRevenue': '今日收入',
-    'payment.admin.totalRevenue': '总收入',
-    'payment.admin.todayOrders': '今日订单',
-    'payment.admin.avgAmount': '平均金额',
-    'payment.admin.orders': '订单',
-  }
-  return {
-    ...actual,
-    useI18n: () => ({
-      t: (key: string, params?: Record<string, string>) => {
-        if (key === 'payment.admin.avgBalanceUnitPurchaseUnitPrice') {
-          return `平均${params?.unitName ?? ''}购买单价`
-        }
-        return labels[key] ?? key
-      },
-    }),
-  }
-})
+// OrderStatsCards.spec.ts verifies the alignment of payment currencies, independent
+// order counts and configured balance unit across loading, empty and populated cards.
 
 vi.mock('@/composables/useBalanceDisplay', () => ({
-  useBalanceDisplay: () => ({
-    balanceUnitName: 'AI Credits',
-  }),
+  useBalanceDisplay: () => ({ balanceUnitName: { value: 'AI Credits' } }),
 }))
 
-describe('OrderStatsCards', () => {
-  // The dashboard includes a fractional balance-unit purchase price and a configured unit
-  // name. The card must display the four-decimal price, unit label, and contributing order
-  // count.
-  it('renders average balance unit purchase unit price', () => {
-    const wrapper = mount(OrderStatsCards, {
-      props: {
-        stats: {
-          today_amount: { CNY: 12 },
-          total_amount: { CNY: 120 },
-          today_count: 2,
-          total_count: 6,
-          avg_amount: { CNY: 20 },
-          avg_reasoning_point_purchase_unit_price: { CNY: 0.3125, USD: 0.05 },
-          reasoning_point_purchase_order_count: 4,
-          daily_series: [],
-          payment_methods: [],
-          purchase_distribution: [],
-          top_users: {},
-        },
-      },
-      global: {
-        stubs: {
-          Icon: true,
-        },
-      },
-    })
+// The initial empty response is distinct from an outstanding request.
+const empty: DashboardStats = {
+  today_amount: {},
+  total_amount: {},
+  today_count: 0,
+  total_count: 0,
+  avg_amount: {},
+  avg_reasoning_point_purchase_unit_price: {},
+  reasoning_point_purchase_order_count: 0,
+  daily_series: [],
+  payment_methods: [],
+  purchase_distribution: [],
+  top_users: {},
+}
 
-    expect(wrapper.text()).toContain('平均AI Credits购买单价')
-    expect(wrapper.text()).toContain('CNY 0.3125/AI Credits')
-    expect(wrapper.text()).toContain('USD 0.0500/AI Credits')
-    expect(wrapper.text()).toContain('4 订单')
+// mountCards uses the production messages for the amount and order-count headings.
+function mountCards(stats: DashboardStats | null) {
+  const i18n = createI18n({ legacy: false, locale: 'zh', messages: { zh: { ...common, ...misc } } })
+  return mount(OrderStatsCards, {
+    props: { stats },
+    global: { plugins: [i18n], stubs: { Icon: true } },
+  })
+}
+
+describe('OrderStatsCards', () => {
+  // Currency rows stay in sync even when today's set is smaller than the selected range.
+  it('aligns currencies and distinguishes absent amounts from explicit zeroes', () => {
+    const wrapper = mountCards({
+      ...empty,
+      today_amount: { CNY: 1768.7 },
+      total_amount: { USD: 196.67, CNY: 147082.8 },
+      avg_amount: { CNY: 102.21, USD: 0 },
+      today_count: 41,
+      total_count: 1445,
+      avg_reasoning_point_purchase_unit_price: { USD: 0.05, CNY: 0.0661 },
+      reasoning_point_purchase_order_count: 1042,
+    })
+    const [today, total, orders, average, prices] = wrapper.findAll('section')
+    for (const card of [today, total, average, prices]) {
+      expect(card.findAll('dt').map((item) => item.text())).toEqual(['CNY', 'USD'])
+    }
+    expect(today.findAll('dd').map((item) => item.text())).toEqual(['1,768.70', '—'])
+    expect(total.findAll('dd').map((item) => item.text())).toEqual(['147,082.80', '196.67'])
+    expect(orders.findAll('dd').map((item) => item.text())).toEqual(['41', '1,445'])
+    expect(average.findAll('dd').map((item) => item.text())).toEqual(['102.21', '0.00'])
+    expect(prices.get('h3').text()).toContain('AI Credits')
+    expect(prices.text()).toContain('1,042 笔')
+    expect(prices.findAll('dd').map((item) => item.text())).toEqual(['0.0661', '0.0500'])
+    expect(wrapper.text().match(/AI Credits/g)).toHaveLength(1)
   })
 
-  // The dashboard returns empty currency totals and zero order counts. The cards must
-  // still render a zero amount with the default payment currency symbol.
-  it('shows zero amounts when the dashboard has no orders', () => {
-    const wrapper = mount(OrderStatsCards, {
-      props: {
-        stats: {
-          today_amount: {},
-          total_amount: {},
-          today_count: 0,
-          total_count: 0,
-          avg_amount: {},
-          avg_reasoning_point_purchase_unit_price: {},
-          reasoning_point_purchase_order_count: 0,
-          daily_series: [],
-          payment_methods: [],
-          purchase_distribution: [],
-          top_users: {},
-        },
-      },
-      global: {
-        stubs: {
-          Icon: true,
-        },
-      },
+  // Payment precision follows the currency, while a unit price always has four decimals.
+  it('keeps zero- and three-decimal currencies separate from unit prices', () => {
+    const wrapper = mountCards({
+      ...empty,
+      total_amount: { KWD: 3.125, JPY: 4000 },
+      avg_reasoning_point_purchase_unit_price: { JPY: 0.0123 },
     })
+    const cards = wrapper.findAll('section')
+    expect(cards[1].findAll('dd').map((item) => item.text())).toEqual(['4,000', '3.125'])
+    expect(cards[4].findAll('dd').map((item) => item.text())).toEqual(['0.0123', '—'])
+  })
 
-    expect(wrapper.text()).toContain('¥0.00')
+  // The skeleton keeps all five labels but only a completed request can display zeroes.
+  it('shows default-currency zeroes only after an empty response', async () => {
+    const wrapper = mountCards(null)
+    const titles = wrapper.findAll('h3').map((title) => title.text())
+    expect(titles).toHaveLength(5)
+    expect(wrapper.find('dd').exists()).toBe(false)
+    await wrapper.setProps({ stats: empty })
+    expect(wrapper.findAll('h3').map((title) => title.text())).toEqual(titles)
+    expect(wrapper.get('dt').text()).toBe('CNY')
+    expect(wrapper.findAll('dd').map((item) => item.text())).toEqual([
+      '0.00',
+      '0.00',
+      '0',
+      '0',
+      '0.00',
+      '0.0000',
+    ])
   })
 })

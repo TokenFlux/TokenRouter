@@ -26,18 +26,7 @@
         aria-busy="true"
         data-loading-skeleton
       >
-        <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-4" aria-hidden="true">
-          <div v-for="card in 5" :key="card" class="card p-4">
-            <div class="flex items-start gap-3">
-              <Skeleton :width="36" :height="36" class="shrink-0 rounded-control" />
-              <div class="min-w-0 flex-1 space-y-1.5">
-                <Skeleton :width="92" :height="12" class="max-w-full" />
-                <Skeleton :width="76" :height="24" class="max-w-full" />
-                <Skeleton v-if="card <= 2" :width="54" :height="12" />
-              </div>
-            </div>
-          </div>
-        </div>
+        <OrderStatsCards :stats="null" />
         <DailyRevenueChart :data="[]" :loading="true" />
         <PurchaseDistributionChart :items="[]" loading />
         <div class="grid gap-4 lg:grid-cols-2">
@@ -148,7 +137,6 @@
 </template>
 
 <script setup lang="ts">
-import Skeleton from '@/components/common/Skeleton.vue'
 import ContentSkeleton from '@/components/common/ContentSkeleton.vue'
 import { ref, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
