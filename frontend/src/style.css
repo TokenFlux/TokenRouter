@@ -948,6 +948,15 @@
   }
 
   /*
+   * Divided card headers draw the inset content divider under the title: the line
+   * stops at the card's 24px inset like section dividers, never at the card edges,
+   * with equal spacing above and below it.
+   */
+  .card-header-divided {
+    @apply mx-6 border-b border-black/6 px-0 pb-6 dark:border-dark-700;
+  }
+
+  /*
    * Scrolling panels outside BaseDialog reuse its edge dividers: the header or footer
    * keeps a transparent border at rest, and binding data-clipped from useScrollEdges
    * reveals it while the adjacent scroll region hides content beyond that edge.

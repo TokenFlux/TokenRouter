@@ -1,6 +1,8 @@
 <template>
   <section class="card">
-    <header class="card-header flex flex-wrap items-center justify-between gap-3">
+    <header
+      class="card-header card-header-divided flex flex-wrap items-center justify-between gap-3"
+    >
       <div class="min-w-0 flex-1">
         <h2 class="text-lg font-semibold text-ink">
           {{ title }}
