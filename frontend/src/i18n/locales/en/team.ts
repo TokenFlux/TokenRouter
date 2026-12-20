@@ -10,6 +10,7 @@ export default {
     createTitle: 'Create a team',
     createDescription: "Team keys use the owner's balance, subscription, and group entitlements.",
     name: 'Team name',
+    nameDescription: 'This name appears on the team page and in invitations.',
     create: 'Create team',
     searchPlaceholder: 'Search team name, owner, or ID…',
     editTitle: 'Edit team',

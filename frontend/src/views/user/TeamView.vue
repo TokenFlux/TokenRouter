@@ -400,22 +400,27 @@
               class="flex flex-col gap-3 py-5 xl:flex-row xl:items-center xl:gap-6"
               @submit.prevent="saveSetting('name')"
             >
-              <label
-                for="team-name-input"
-                class="flex items-center gap-3 text-base font-semibold text-ink xl:w-1/3"
-              >
-                <span
-                  class="flex h-10 w-10 shrink-0 items-center justify-center rounded-control bg-primary-50 text-primary-600 dark:bg-primary-900/20 dark:text-primary-400"
+              <div class="flex items-start gap-3 xl:w-1/3">
+                <div
+                  class="flex h-10 w-10 shrink-0 items-center justify-center rounded-control bg-blue-50 text-blue-600 dark:bg-blue-900/30 dark:text-blue-400"
                 >
                   <Icon name="users" size="md" />
-                </span>
-                {{ t('team.name') }}
-              </label>
+                </div>
+                <div>
+                  <h2 class="text-base font-semibold text-ink">
+                    <label for="team-name-input">{{ t('team.name') }}</label>
+                  </h2>
+                  <p id="team-name-hint" class="mt-1 text-sm text-ink-secondary">
+                    {{ t('team.nameDescription') }}
+                  </p>
+                </div>
+              </div>
               <div class="flex min-w-0 flex-1 flex-col gap-3 sm:flex-row sm:items-center">
                 <input
                   id="team-name-input"
                   v-model.trim="renameName"
                   class="input min-w-0 flex-1"
+                  aria-describedby="team-name-hint"
                   required
                   maxlength="100"
                 />
@@ -438,7 +443,7 @@
             >
               <div class="flex items-start gap-3 xl:w-1/3">
                 <div
-                  class="flex h-10 w-10 shrink-0 items-center justify-center rounded-control bg-primary-50 text-primary-600 dark:bg-primary-900/20 dark:text-primary-400"
+                  class="flex h-10 w-10 shrink-0 items-center justify-center rounded-control bg-violet-50 text-violet-600 dark:bg-violet-900/30 dark:text-violet-400"
                 >
                   <Icon name="sliders" size="md" />
                 </div>

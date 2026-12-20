@@ -10,6 +10,7 @@ export default {
     createTitle: '创建团队',
     createDescription: '团队密钥将使用所有者的余额、订阅和分组权益。',
     name: '团队名称',
+    nameDescription: '此名称会显示在团队页面和邀请中。',
     create: '创建团队',
     searchPlaceholder: '搜索团队名称、所有者或 ID…',
     editTitle: '编辑团队',
