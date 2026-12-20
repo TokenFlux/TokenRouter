@@ -402,7 +402,7 @@
               <div class="flex items-start gap-4">
                 <span
                   class="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-gray-200 bg-surface-subtle dark:border-dark-700"
-                  :class="providerIconWrapClass(provider)"
+                  :class="resolveProviderBrand(provider.iconBrand).iconWrapClass"
                 >
                   <ProviderIcon :brand="provider.iconBrand" size="22px" />
                 </span>
@@ -1354,14 +1354,6 @@ watch(
   },
   { immediate: true },
 )
-
-// providerIconWrapClass applies the home-specific Antigravity palette before shared brand styling.
-function providerIconWrapClass(provider: Pick<HomeProviderSummary, 'key' | 'iconBrand'>): string {
-  if (provider.key === 'antigravity') {
-    return 'bg-rose-50 text-rose-700 ring-rose-200 dark:bg-rose-500/15 dark:text-rose-200 dark:ring-rose-400/30'
-  }
-  return resolveProviderBrand(provider.iconBrand).iconWrapClass
-}
 
 // fetchHomeMarketplace replaces public groups and reports its own loading outcome.
 // Failure clears the previous groups and exposes the unavailable state. Concurrent

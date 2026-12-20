@@ -202,8 +202,8 @@ describe('FilterOptions', () => {
         searchable: true,
         options: [
           { value: 1, label: 'Mock Cache TTL' },
-          { value: 2, label: 'Unknown', brand: 'abacusai' },
-          { value: 3, label: 'Claude', brand: 'Anthropic' },
+          { value: 2, label: 'Unknown', brand: 'custom-provider' },
+          { value: 3, label: 'Abacus.AI', brand: 'abacusai' },
         ],
       },
       slots: {

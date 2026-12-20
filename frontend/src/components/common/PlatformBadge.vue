@@ -10,13 +10,11 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import ProviderIcon from '@/components/common/ProviderIcon.vue'
-import { resolveProviderBrand } from '@/utils/providerBrand'
+import { providerServiceLabel, resolveProviderBrand } from '@/utils/providerBrand'
 
 /**
  * PlatformBadge.vue displays a provider platform name beside its resolved brand icon
- * in a pill. The translation catalog supplies known labels and the raw identifier
- * handles unknown labels, while provider brand resolution supplies matching badge
- * colors.
+ * in a pill. Translated platform labels take precedence over catalog names.
  */
 
 /**
@@ -31,11 +29,10 @@ const props = defineProps<{ platform: string /* provider platform identifier */ 
  */
 const { t } = useI18n()
 
-/**
- * label translates the platform identifier and retains the raw identifier when its
- * translation is missing.
- */
-const label = computed(() => t(`admin.groups.platforms.${props.platform}`, props.platform))
+// Keep plan and region identifiers visible when multiple services share a mark.
+const label = computed(() =>
+  t(`admin.groups.platforms.${props.platform}`, providerServiceLabel(props.platform)),
+)
 /**
  * badgeClass combines the shared pill geometry with the resolved provider brand
  * palette and its inset border.

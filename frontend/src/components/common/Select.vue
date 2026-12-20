@@ -21,6 +21,7 @@
       @keydown.up.prevent="onTriggerKeyDown"
       @keydown.esc="isOpen && onDropdownKeyDown($event)"
     >
+      <slot v-if="hasValue" name="icon" :value="modelValue" :option="selectedOption" />
       <span class="select-value">
         <slot name="selected" :option="selectedOption">
           {{ selectedLabel }}
@@ -106,6 +107,7 @@
                   size="sm"
                   class="flex-shrink-0 text-gray-400"
                 />
+                <slot v-else name="icon" :value="getOptionValue(option)" :option="option" />
                 <span
                   class="select-option-label"
                   :class="option._creatable && 'italic text-gray-500 dark:text-dark-300'"

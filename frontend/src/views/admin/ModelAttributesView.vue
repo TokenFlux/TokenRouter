@@ -519,6 +519,7 @@ import FilterOptions from '@/components/common/FilterOptions.vue'
 import { MODEL_CAPABILITY_ICONS } from '@/components/common/modelCapabilityIcons'
 import type { FilterOption } from '@/components/common/filterPanel'
 import ProviderIcon from '@/components/common/ProviderIcon.vue'
+import { providerServiceLabel, providerServiceSearchTerms } from '@/utils/providerBrand'
 import PlatformBadge from '@/components/common/PlatformBadge.vue'
 import GroupBadge from '@/components/common/GroupBadge.vue'
 import Toggle from '@/components/common/Toggle.vue'
@@ -712,7 +713,11 @@ const statusOptions = computed(() => [
 ])
 const providerOptions = computed(() => [
   { value: '', label: t('admin.modelAttributes.allProviders') },
-  ...providers.value.map((value) => ({ value, label: value })),
+  ...providers.value.map((value) => ({
+    value,
+    label: providerServiceLabel(value),
+    search_terms: providerServiceSearchTerms(value),
+  })),
 ])
 const capabilityOptions = computed<FilterOption[]>(() => [
   { value: '', label: t('admin.modelAttributes.allCapabilities') },

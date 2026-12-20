@@ -7,7 +7,7 @@
   />
   <span
     v-else-if="iconInfo?.maskUrl"
-    class="inline-block shrink-0"
+    class="inline-block shrink-0 select-none"
     :style="{
       width: size,
       height: size,
@@ -52,8 +52,8 @@ import { providerBrandDisplayName, resolveProviderBrand } from '@/utils/provider
 /**
  * ProviderIcon.vue renders provider marks from shared brand artwork or an initial.
  * Google uses the same full-color mark as sign-in unless a caller supplies a
- * color override. Other marks use the brand color, then the graphic color and
- * current text color. Unknown providers with no display name use a question mark,
+ * color override. Other marks use the artwork's color, including currentColor
+ * for monochrome logos. Unknown providers with no display name use a question mark,
  * and hideFallback renders nothing in place of the initial or question mark.
  */
 
@@ -90,14 +90,8 @@ const iconInfo = computed(() => {
   const iconKey = brandInfo.value.iconKey
   return iconKey ? modelIconData[iconKey] : null
 })
-/**
- * iconColor selects the fill for single-color marks, masks, and initials. A
- * caller override takes precedence over the brand color, graphic color, and
- * inherited text color.
- */
-const iconColor = computed(
-  () => props.color || brandInfo.value.iconColor || iconInfo.value?.color || 'currentColor',
-)
+// Initials inherit the foreground instead of using a fixed color in both themes.
+const iconColor = computed(() => props.color || iconInfo.value?.color || 'currentColor')
 /**
  * displayName resolves the human readable provider name used to create the initial
  * when no graphic is available.
@@ -115,6 +109,7 @@ const fallbackText = computed(() =>
 <style scoped>
 .provider-icon,
 .provider-icon-fallback {
+  @apply select-none;
   flex-shrink: 0;
 }
 

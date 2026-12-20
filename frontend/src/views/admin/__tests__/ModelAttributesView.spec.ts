@@ -330,6 +330,35 @@ describe('属性管理页面', () => {
     wrapper.unmount()
   })
 
+  // One searchable brand can cover multiple services. Each row keeps the
+  // service ID that the catalog expects even when the icon and aliases match.
+  it('按品牌别名查找不同套餐，选中后用服务标识查询', async () => {
+    vi.mocked(modelAttributesAPI.defaults).mockResolvedValue({
+      items: [
+        { model: 'abacusai/smaug-flash', provider: 'abacus', source: 'models.dev', attributes: {} },
+      ],
+      total: 1,
+      providers: ['abacus', 'stepfun', 'stepfun-ai-step-plan'],
+    })
+    const wrapper = mount(ModelAttributesView, { attachTo: document.body, global: { stubs } })
+    await flushPromises()
+    await wrapper.findAll('[role="tab"]')[1]!.trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-column="provider"] svg.provider-icon').exists()).toBe(true)
+    await wrapper.get('button[aria-label="common.filter"]').trigger('click')
+    const providers = wrapper.findAllComponents({ name: 'FilterOptions' })[0]!
+    await providers.get('input').setValue('阶跃星辰')
+    const rows = providers.findAll('[role="option"]')
+    expect(rows.map((row) => row.text())).toEqual(['StepFun', 'stepfun-ai-step-plan'])
+    expect(rows[0].get('path').attributes('d')).toBe(rows[1].get('path').attributes('d'))
+    await rows[1].trigger('click')
+    await flushPromises()
+    expect(modelAttributesAPI.defaults).toHaveBeenLastCalledWith(
+      expect.objectContaining({ provider: 'stepfun-ai-step-plan' }),
+    )
+    wrapper.unmount()
+  })
+
   // Default-attribute filters are combined, counted, reset, and dismissed. Queries reflect the
   // chosen provider and capability, and the filter badge and panel follow the same selection
   // state.

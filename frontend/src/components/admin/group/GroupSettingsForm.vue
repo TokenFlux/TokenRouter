@@ -30,13 +30,17 @@
               :aria-label="t('admin.groups.form.displayBrand')"
               :id="`${idPrefix}-brand`"
               v-model="form.display_brand"
-              :options="providerBrandOptions"
+              :options="defaultProviderBrandOptions"
               :placeholder="t('admin.groups.displayBrandPlaceholder')"
               :search-placeholder="t('admin.groups.displayBrandPlaceholder')"
               :creatable-prefix="t('admin.groups.displayBrandCreatablePrefix')"
               searchable
               creatable
-            />
+            >
+              <template #icon="{ value }">
+                <ProviderIcon :brand="String(value)" size="16px" />
+              </template>
+            </Select>
           </div>
           <div class="md:col-span-2">
             <LocalizedFieldsEditor
@@ -651,6 +655,7 @@ import LocalizedFieldsEditor from '@/components/common/LocalizedFieldsEditor.vue
 import { computed, nextTick, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Select from '@/components/common/Select.vue'
+import ProviderIcon from '@/components/common/ProviderIcon.vue'
 import Collapse from '@/components/common/Collapse.vue'
 import HelpTooltip from '@/components/common/HelpTooltip.vue'
 import Icon from '@/components/icons/Icon.vue'
@@ -939,10 +944,6 @@ function setRuntimeMetricEnabled(key: MarketplaceRuntimeMetricKey, enabled: bool
     [key]: enabled,
   })
 }
-// providerBrandOptions, statusOptions, schedulerOptions, fastOptions, and
-// fastDisallowedActionOptions supply the supported values shown by the general, scheduling, and
-// request policy controls.
-const providerBrandOptions = defaultProviderBrandOptions
 // statusOptions offers active and inactive values for the existing group editor, using the same
 // translated activation labels as provider controls.
 const statusOptions = computed(() =>

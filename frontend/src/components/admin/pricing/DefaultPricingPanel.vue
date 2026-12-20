@@ -21,13 +21,9 @@
               "
             >
               <FilterField :label="t('admin.pricing.defaults.columns.platform')" icon="cloud">
-                <FilterOptions v-model="platform" :options="platformOptions">
+                <FilterOptions v-model="platform" :options="platformOptions" searchable>
                   <template #icon="{ value }">
-                    <PlatformIcon
-                      :platform="value as ProviderPlatform"
-                      size="md"
-                      :class="platformIconClass(String(value))"
-                    />
+                    <ProviderIcon :brand="String(value)" size="16px" hide-fallback />
                   </template>
                 </FilterOptions>
               </FilterField>
@@ -227,9 +223,8 @@ import FilterDropdown from '@/components/common/FilterDropdown.vue'
 import FilterField from '@/components/common/FilterField.vue'
 import FilterOptions from '@/components/common/FilterOptions.vue'
 import { BILLING_MODE_ICONS, withOptionIcons } from '@/components/common/filterOptionIcons'
-import { platformIconClass } from '@/utils/platformColors'
-import type { ProviderPlatform } from '@/api/admin/providers.types'
-import PlatformIcon from '@/components/common/PlatformIcon.vue'
+import { providerServiceLabel, providerServiceSearchTerms } from '@/utils/providerBrand'
+import ProviderIcon from '@/components/common/ProviderIcon.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import PlatformBadge from '@/components/common/PlatformBadge.vue'
@@ -294,7 +289,8 @@ const platformOptions = computed(() => [
   { value: '', label: t('admin.pricing.defaults.allPlatforms') },
   ...platforms.value.map((value) => ({
     value,
-    label: t(`admin.groups.platforms.${value}`, value),
+    label: t(`admin.groups.platforms.${value}`, providerServiceLabel(value)),
+    search_terms: providerServiceSearchTerms(value),
   })),
 ])
 const modeOptions = computed(() =>

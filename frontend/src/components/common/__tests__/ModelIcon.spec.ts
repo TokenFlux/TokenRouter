@@ -1,6 +1,7 @@
 import { mount } from '@vue/test-utils'
 import ModelIcon from '../ModelIcon.vue'
 import ProviderIcon from '../ProviderIcon.vue'
+import { modelIconData } from '@/utils/modelIconData'
 
 /**
  * ModelIcon.spec.ts checks model and provider brand graphics for known names and Nano
@@ -43,6 +44,21 @@ describe('ModelIcon', () => {
 
     expect(wrapper.find('svg').exists()).toBe(true)
     expect(wrapper.find('.model-icon-fallback').exists()).toBe(false)
+  })
+
+  // Product marks still take precedence over the service hosting the model.
+  it.each([
+    ['abacusai/smaug-flash', 'abacus'],
+    ['abliteration-ai/abliterated-model', 'abliteration-ai'],
+    ['vispark/vision-large', 'vispark'],
+    ['spark-pro', 'spark'],
+    ['amazon-bedrock/anthropic.claude-sonnet-4', 'claude'],
+  ])('%s 使用对应的模型或厂商图标', (model, key) => {
+    const wrapper = mount(ModelIcon, { props: { model, hideFallback: true } })
+    expect(wrapper.findAll('path').map((path) => path.attributes('d'))).toEqual(
+      modelIconData[key].paths,
+    )
+    wrapper.unmount()
   })
 
   /**
@@ -117,10 +133,11 @@ describe('ProviderIcon', () => {
    * brand. The unknown provider renders no letter, while the known brand keeps its mark.
    */
   it('hideFallback 时没有标志的厂商不显示字母占位', () => {
-    const hidden = mount(ProviderIcon, { props: { brand: 'abacusai', hideFallback: true } })
+    const hidden = mount(ProviderIcon, { props: { brand: 'custom-provider', hideFallback: true } })
     expect(hidden.find('.provider-icon-fallback').exists()).toBe(false)
+    expect(hidden.find('svg, span').exists()).toBe(false)
 
-    const known = mount(ProviderIcon, { props: { brand: 'Anthropic', hideFallback: true } })
+    const known = mount(ProviderIcon, { props: { brand: 'abacusai', hideFallback: true } })
     expect(known.find('svg, span').exists()).toBe(true)
     expect(known.find('.provider-icon-fallback').exists()).toBe(false)
   })

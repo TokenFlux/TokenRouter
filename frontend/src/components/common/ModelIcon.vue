@@ -37,7 +37,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { resolveProviderBrandKey } from '@/utils/providerBrand'
+import { resolveProviderBrand } from '@/utils/providerBrand'
 import { modelIconData } from '@/utils/modelIconData'
 
 /**
@@ -72,8 +72,8 @@ const props = withDefaults(
 const fallbackText = computed(() => props.model.charAt(0).toUpperCase())
 
 /**
- * iconKey checks model name patterns in precedence order after the Typesafe override,
- * returning null when no listed brand matches.
+ * iconKey prefers product artwork such as Claude and Gemini over the provider
+ * mark. Qualified names without a dedicated product icon use the shared catalog.
  */
 const iconKey = computed(() => {
   const modelLower = props.model.toLowerCase()
@@ -81,7 +81,8 @@ const iconKey = computed(() => {
    * The Typesafe brand resolver takes precedence over broad model substrings, allowing
    * branded model names to retain their configured graphic.
    */
-  if (resolveProviderBrandKey(props.model) === 'typesafe') return 'typesafe'
+  const brand = resolveProviderBrand(props.model)
+  if (brand.key === 'typesafe') return brand.iconKey
 
   if (
     modelLower.startsWith('gpt') ||
@@ -157,8 +158,6 @@ const iconKey = computed(() => {
 
   if (modelLower.includes('ernie') || modelLower.includes('wenxin')) return 'wenxin'
 
-  if (modelLower.includes('spark')) return 'spark'
-
   if (modelLower.includes('hunyuan')) return 'hunyuan'
 
   if (modelLower.includes('@cf/')) return 'cloudflare'
@@ -181,11 +180,7 @@ const iconKey = computed(() => {
 
   if (modelLower.includes('coze')) return 'coze'
 
-  /**
-   * When no model name pattern matches, leave graphic selection empty so the template
-   * can identify the model by its initial.
-   */
-  return null
+  return brand.iconKey
 })
 
 /**

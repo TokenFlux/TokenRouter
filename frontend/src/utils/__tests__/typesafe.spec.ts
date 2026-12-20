@@ -31,7 +31,11 @@ describe('TypeSafe 品牌与 Jev 平台', () => {
       expect(providerBrandFilterKey(alias)).toBe('brand:typesafe')
     }
     expect(resolveProviderBrandKey('unrelated-model')).toBeNull()
-    expect(defaultProviderBrandOptions).toContainEqual({ value: 'TypeSafe', label: 'TypeSafe' })
+    expect(defaultProviderBrandOptions).toContainEqual({
+      value: 'TypeSafe',
+      label: 'TypeSafe',
+      search_terms: expect.arrayContaining(['jev']),
+    })
   })
 
   /**
