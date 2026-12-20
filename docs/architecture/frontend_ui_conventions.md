@@ -193,7 +193,10 @@
 
 - 默认基类 `BaseDialog`：支持 `narrow`、`normal`、`wide`、`extra-wide`、`full` 五档，内置 Esc、外部点击、焦点与滚动锁。输入法组词期间按 Esc 不关闭；面板内含全部控件时可开 `trapFocus`（默认关，版本更新日志启用并在关闭后回焦版本徽标）。
 - 头部插槽与滚动：头部含 `subtitle`（`text-xs`）、`header-icon`、`header-actions`，滚动区经 `.modal-content` 隐藏滚动条；分页表单设 `bodyScroll=false` 固定头、页签与底栏（分组、提供商与属性配置均用此模式）。
-- 滚动分隔线：头部、内容与底栏靠留白分区（桌面端四周 24px，标题到内容 20px，内容到按钮 24px），静止时不画分隔线。`useScrollEdges` 检测滚动区上下是否有被遮挡的内容，并在 `.modal-content` 上标 `data-overflow-top` / `data-overflow-bottom`，对应的分隔线（`border-black/6`，深色 `dark-700`）以 `--motion-fast` 淡入。`bodyScroll=false` 时内嵌滚动区经 `useDialogScrollRegion` 登记（`SettingsTabs` 已登记内容区），只控制底栏分隔线，页签轨道本身就分隔了头部。手写的滚动面板（公告列表、登录协议确认、订阅浮层、插件日志）用 `.scroll-divider-b` / `.scroll-divider-t`，并把 `useScrollEdges` 的结果绑到 `data-clipped`。
+- 滚动分隔线：头部、内容与底栏靠留白分区（桌面端四周 24px，标题到内容 20px，内容到按钮 24px），静止时不画分隔线。
+  - `useScrollEdges` 检测滚动区上下是否有被遮挡的内容，在 `.modal-content` 上标 `data-overflow-top` / `data-overflow-bottom`，对应分隔线（`border-black/6`，深色 `dark-700`）以 `--motion-fast` 淡入。
+  - `bodyScroll=false` 时内嵌滚动区经 `useDialogScrollRegion` 登记（`SettingsTabs` 已登记内容区），只控制底栏分隔线，页签轨道本身就分隔了头部。
+  - 手写滚动面板（公告列表、登录协议确认、订阅浮层、插件日志）用 `.scroll-divider-b` / `.scroll-divider-t`，把 `useScrollEdges` 的结果绑到 `data-clipped`。
 - 贴边分栏工作区：设 `flush` + `bodyScroll=false` 各栏自滚动；侧栏用 `bg-surface-subtle` 加单侧分隔线，底栏与主栏同底、不画顶线。窄屏上下堆叠时 `min-h-0 flex-1` 仅在 `md:` 生效，避免内容被压扁。
 - 提供商连接测试参考实现：共用标题、侧栏宽度、三列指标与 `ProviderTestResultView`（决策测试用 `SystemOneTestAnswers`，格式选择在标签旁，问题标识及条件折叠；批量测试详情复用同一结果组件）。
 - 嵌套层级与安全凭证：嵌套弹窗传 `z-index="modal-nested"`（`Z_INDEX.MODAL_NESTED`），同层按挂载顺序叠放（如余额记录开充值框）。TOTP、登录验证、提权用 `AuthCardDialog`（居中图标头、无关闭按钮、`p-6`、原地渲染、`z-index` 控嵌套）。
