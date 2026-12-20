@@ -98,12 +98,7 @@ export default {
     transferMessage: 'The target member must confirm within 24 hours.',
     saveLimits: 'Save limits',
     defaultMemberLimits: 'Default member limits',
-    defaultMemberLimitsDescription:
-      'New members inherit these limits when they join. Existing custom limits are unchanged; enter 0 for unlimited.',
-    defaultDailyLimit: 'Default daily limit',
-    defaultWeeklyLimit: 'Default weekly limit',
-    defaultMonthlyLimit: 'Default monthly limit',
-    saveDefaultLimits: 'Save default limits',
+    defaultMemberLimitsDescription: 'Only applies to new members. Enter 0 for no limit.',
     defaultLimitsUpdated: 'Default member limits updated',
     resetPeriods: 'Reset selected periods',
     rename: 'Save name',

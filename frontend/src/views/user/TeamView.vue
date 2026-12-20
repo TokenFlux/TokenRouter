@@ -395,53 +395,105 @@
         </section>
 
         <section v-else class="space-y-4">
-          <div v-if="isOwner" class="card p-6">
-            <h2 class="text-base font-semibold text-gray-900 dark:text-white">
-              {{ t('team.name') }}
-            </h2>
-            <form class="mt-4 flex flex-col gap-3 sm:flex-row" @submit.prevent="renameTeam">
-              <input
-                v-model.trim="renameName"
-                class="input flex-1"
-                required
-                maxlength="100"
-              /><button class="btn btn-primary" :disabled="submitting">
-                {{ t('team.rename') }}
-              </button>
+          <div v-if="isOwner" class="card divide-y divide-black/6 px-5 dark:divide-dark-700">
+            <form
+              class="flex flex-col gap-3 py-5 xl:flex-row xl:items-center xl:gap-6"
+              @submit.prevent="saveSetting('name')"
+            >
+              <label
+                for="team-name-input"
+                class="flex items-center gap-3 text-base font-semibold text-ink xl:w-1/3"
+              >
+                <span
+                  class="flex h-10 w-10 shrink-0 items-center justify-center rounded-control bg-primary-50 text-primary-600 dark:bg-primary-900/20 dark:text-primary-400"
+                >
+                  <Icon name="users" size="md" />
+                </span>
+                {{ t('team.name') }}
+              </label>
+              <div class="flex min-w-0 flex-1 flex-col gap-3 sm:flex-row sm:items-center">
+                <input
+                  id="team-name-input"
+                  v-model.trim="renameName"
+                  class="input min-w-0 flex-1"
+                  required
+                  maxlength="100"
+                />
+                <button
+                  type="submit"
+                  class="btn shrink-0 sm:w-36"
+                  :class="nameChanged ? 'btn-primary' : 'btn-secondary'"
+                  :disabled="submitting || !nameChanged"
+                >
+                  <Icon name="check" size="sm" :animate-on-hover="false" />
+                  {{ t('team.rename') }}
+                </button>
+              </div>
             </form>
-          </div>
-          <div v-if="isOwner" class="card p-6">
-            <h2 class="text-base font-semibold text-gray-900 dark:text-white">
-              {{ t('team.defaultMemberLimits') }}
-            </h2>
-            <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
-              {{ t('team.defaultMemberLimitsDescription') }}
-            </p>
-            <form class="mt-5" @submit.prevent="saveDefaultMemberLimits">
-              <div class="grid gap-4 md:grid-cols-3">
-                <div v-for="field in defaultLimitFields" :key="field.key">
-                  <label class="input-label">{{ field.label }}</label>
-                  <div class="relative">
-                    <span
-                      class="pointer-events-none absolute left-3 top-1/2 inline-flex -translate-y-1/2 items-center text-sm text-gray-400"
-                    >
-                      <BalanceIcon v-if="hasCustomBalanceIcon" size="sm" />
-                      <span v-else>{{ balanceUnitSymbol }}</span>
-                    </span>
-                    <input
-                      v-model.number="defaultLimitForm[field.key]"
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      class="input pl-10"
-                      required
-                    />
-                  </div>
+
+            <form
+              class="flex flex-col gap-3 py-5 xl:flex-row xl:items-center xl:gap-6"
+              aria-labelledby="team-default-limits-title"
+              @submit.prevent="saveSetting('limits')"
+            >
+              <div class="flex items-start gap-3 xl:w-1/3">
+                <div
+                  class="flex h-10 w-10 shrink-0 items-center justify-center rounded-control bg-primary-50 text-primary-600 dark:bg-primary-900/20 dark:text-primary-400"
+                >
+                  <Icon name="sliders" size="md" />
+                </div>
+                <div>
+                  <h2 id="team-default-limits-title" class="text-base font-semibold text-ink">
+                    {{ t('team.defaultMemberLimits') }}
+                  </h2>
+                  <p id="team-default-limits-hint" class="mt-1 text-sm text-ink-secondary">
+                    {{ t('team.defaultMemberLimitsDescription') }}
+                  </p>
                 </div>
               </div>
-              <div class="mt-5 flex justify-end">
-                <button class="btn btn-primary" :disabled="submitting">
-                  {{ t('team.saveDefaultLimits') }}
+              <div class="flex min-w-0 flex-1 flex-col gap-3 sm:flex-row sm:items-end">
+                <div class="grid min-w-0 flex-1 gap-3 sm:grid-cols-3">
+                  <div v-for="field in limitFields" :key="field.key" class="min-w-0">
+                    <label :for="`team-default-${field.key}`" class="input-label">
+                      {{ field.label }}
+                    </label>
+                    <div
+                      class="input-icon-wrap"
+                      :class="{ '[--input-icon-slot:1.5rem]': hasCustomBalanceIcon }"
+                    >
+                      <span
+                        class="input-icon inline-flex items-center text-sm text-ink-secondary"
+                        aria-hidden="true"
+                      >
+                        <BalanceIcon v-if="hasCustomBalanceIcon" size="sm" />
+                        <span v-else>{{ balanceUnitSymbol }}</span>
+                      </span>
+                      <input
+                        :id="`team-default-${field.key}`"
+                        v-model.number="defaultLimitForm[field.defaultKey]"
+                        type="number"
+                        inputmode="decimal"
+                        min="0"
+                        step="0.01"
+                        class="input input-has-icon"
+                        :class="{
+                          'input-icon-text':
+                            !hasCustomBalanceIcon && balanceUnitSymbol.length === 1,
+                        }"
+                        aria-describedby="team-default-limits-hint"
+                        required
+                      />
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="submit"
+                  class="btn shrink-0 sm:w-36"
+                  :class="limitsChanged ? 'btn-primary' : 'btn-secondary'"
+                  :disabled="submitting || !limitsChanged"
+                >
+                  <Icon name="check" size="sm" :animate-on-hover="false" />
+                  {{ t('team.saveLimits') }}
                 </button>
               </div>
             </form>
@@ -679,17 +731,10 @@ const teamContext = ref<TeamContext | null>(null)
 const members = ref<TeamMembership[]>([])
 const invitations = ref<TeamInvitation[]>([])
 const teamKeys = ref<TeamAPIKey[]>([])
-// Tab and form drafts retain page-local editing state; defaultLimitForm sends daily, weekly,
-// and monthly limits when the owner saves team defaults.
+// Tab selection and independent creation and invitation drafts are page-local.
 const activeTab = ref<TeamTab>('overview')
 const createName = ref('')
-const renameName = ref('')
 const inviteEmail = ref('')
-const defaultLimitForm = reactive<Record<LimitKey, number>>({
-  daily_limit_usd: 0,
-  weekly_limit_usd: 0,
-  monthly_limit_usd: 0,
-})
 // Route query tokens select an invitation preview or ownership-transfer confirmation, while
 // isOwner controls management tabs and owner-only requests.
 const invitationToken = computed(() =>
@@ -750,13 +795,45 @@ const visibleTabs = computed(() => {
   tabs.push({ value: 'settings', label: t('team.settings') })
   return tabs
 })
-// defaultLimitFields pairs each editable team default quota with its translated daily,
-// weekly, or monthly label for the settings form.
-const defaultLimitFields = computed(() => [
-  { key: 'daily_limit_usd' as const, label: t('team.defaultDailyLimit') },
-  { key: 'weekly_limit_usd' as const, label: t('team.defaultWeeklyLimit') },
-  { key: 'monthly_limit_usd' as const, label: t('team.defaultMonthlyLimit') },
-])
+
+// limitFields keeps member and new-member default limits in the same period order.
+const limitFields = computed(
+  () =>
+    [
+      { key: 'daily_limit_usd', defaultKey: 'default_daily_limit_usd', label: t('team.daily') },
+      { key: 'weekly_limit_usd', defaultKey: 'default_weekly_limit_usd', label: t('team.weekly') },
+      {
+        key: 'monthly_limit_usd',
+        defaultKey: 'default_monthly_limit_usd',
+        label: t('team.monthly'),
+      },
+    ] as const,
+)
+
+// Name and limit drafts can be edited together but are saved independently.
+const renameName = ref('')
+const defaultLimitForm = reactive({
+  default_daily_limit_usd: 0,
+  default_weekly_limit_usd: 0,
+  default_monthly_limit_usd: 0,
+})
+const nameChanged = computed(
+  () => !!renameName.value && renameName.value !== teamContext.value?.team.name,
+)
+const limitsChanged = computed(() =>
+  limitFields.value.some(
+    ({ defaultKey }) => defaultLimitForm[defaultKey] !== teamContext.value?.team[defaultKey],
+  ),
+)
+
+// setCurrentTeam initializes both drafts on load or creation. Saving one row must preserve the other draft.
+const setCurrentTeam = (context: TeamContext) => {
+  teamContext.value = context
+  renameName.value = context.team.name
+  for (const { defaultKey } of limitFields.value) {
+    defaultLimitForm[defaultKey] = context.team[defaultKey]
+  }
+}
 
 // statusLabel localizes recognized team, membership, and invitation states for the page. An
 // unknown status is returned as supplied so new server states remain visible rather than
@@ -802,16 +879,10 @@ const isNoTeamError = (error: any) =>
   error?.reason === 'TEAM_NOT_FOUND' ||
   error?.reason === 'TEAM_MEMBERSHIP_REQUIRED' ||
   error?.response?.status === 404
-// loadContext loads the current team and copies its editable name and default limits into
-// drafts. Missing membership clears teamContext, while other failures propagate to the page
-// refresh or mount handler.
+// loadContext clears missing membership and propagates other failures to the page.
 const loadContext = async () => {
   try {
-    teamContext.value = await teamAPI.current()
-    renameName.value = teamContext.value.team.name
-    defaultLimitForm.daily_limit_usd = teamContext.value.team.default_daily_limit_usd
-    defaultLimitForm.weekly_limit_usd = teamContext.value.team.default_weekly_limit_usd
-    defaultLimitForm.monthly_limit_usd = teamContext.value.team.default_monthly_limit_usd
+    setCurrentTeam(await teamAPI.current())
   } catch (error) {
     // Missing membership is the page's empty-team state, so clear its context;
     // propagate other failures to the caller's page-level error handling.
@@ -871,7 +942,7 @@ const refreshAll = async () => {
 const createTeam = async () => {
   submitting.value = true
   try {
-    teamContext.value = await teamAPI.create(createName.value)
+    setCurrentTeam(await teamAPI.create(createName.value))
     appStore.showSuccess(t('team.created'))
     await loadTeamData()
   } catch (error: any) {
@@ -880,32 +951,16 @@ const createTeam = async () => {
     submitting.value = false
   }
 }
-// renameTeam saves the name draft and publishes the returned team context. It reports API
-// failure while retaining the draft, and releases the shared submission flag when the
-// request finishes.
-const renameTeam = async () => {
+// saveSetting publishes the server response without replacing either draft during editing.
+const saveSetting = async (setting: 'name' | 'limits') => {
+  if (submitting.value || !(setting === 'name' ? nameChanged.value : limitsChanged.value)) return
   submitting.value = true
   try {
-    teamContext.value = await teamAPI.rename(renameName.value)
-    appStore.showSuccess(t('team.updated'))
-  } catch (error: any) {
-    appStore.showError(error?.message || t('common.error'))
-  } finally {
-    submitting.value = false
-  }
-}
-// saveDefaultMemberLimits saves all three owner-configured default quota values and
-// publishes the returned context. The shared submitting flag covers the request, and
-// failures report an error while retaining the drafts.
-const saveDefaultMemberLimits = async () => {
-  submitting.value = true
-  try {
-    teamContext.value = await teamAPI.updateDefaultMemberLimits({
-      default_daily_limit_usd: defaultLimitForm.daily_limit_usd,
-      default_weekly_limit_usd: defaultLimitForm.weekly_limit_usd,
-      default_monthly_limit_usd: defaultLimitForm.monthly_limit_usd,
-    })
-    appStore.showSuccess(t('team.defaultLimitsUpdated'))
+    teamContext.value =
+      setting === 'name'
+        ? await teamAPI.rename(renameName.value)
+        : await teamAPI.updateDefaultMemberLimits({ ...defaultLimitForm })
+    appStore.showSuccess(t(setting === 'name' ? 'team.updated' : 'team.defaultLimitsUpdated'))
   } catch (error: any) {
     appStore.showError(error?.message || t('common.error'))
   } finally {
@@ -966,13 +1021,7 @@ const resetForm = reactive<Record<ResetKey, boolean>>({
   weekly: false,
   monthly: false,
 })
-// limitFields and resetPeriods pair quota and reset field identities with matching period
-// labels for the member editor.
-const limitFields = computed(() => [
-  { key: 'daily_limit_usd' as const, label: t('team.daily') },
-  { key: 'weekly_limit_usd' as const, label: t('team.weekly') },
-  { key: 'monthly_limit_usd' as const, label: t('team.monthly') },
-])
+// resetPeriods pairs usage reset choices with their translated labels.
 const resetPeriods = computed(() => [
   { key: 'daily' as const, label: t('team.daily') },
   { key: 'weekly' as const, label: t('team.weekly') },

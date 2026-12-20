@@ -96,12 +96,7 @@ export default {
     transferMessage: '目标成员需在 24 小时内确认。',
     saveLimits: '保存限额',
     defaultMemberLimits: '成员默认限额',
-    defaultMemberLimitsDescription:
-      '新成员加入时自动继承这里的限额；已有成员的自定义限额不受影响，填 0 表示不限额。',
-    defaultDailyLimit: '默认日限额',
-    defaultWeeklyLimit: '默认周限额',
-    defaultMonthlyLimit: '默认月限额',
-    saveDefaultLimits: '保存默认限额',
+    defaultMemberLimitsDescription: '仅对新成员生效，填 0 表示不限额。',
     defaultLimitsUpdated: '成员默认限额已更新',
     resetPeriods: '重置所选周期',
     rename: '保存名称',

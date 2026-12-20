@@ -3,18 +3,25 @@ import { flushPromises, mount } from '@vue/test-utils'
 
 import TeamView from '../TeamView.vue'
 
-// TeamView.spec.ts checks restarting the team onboarding guide from different owner tabs.
-// The production page receives an active owner context and controlled management lists,
-// while layout stubs retain its actual tab and guide actions.
+// TeamView.spec.ts checks owner onboarding and independent inline settings updates.
 
-// Team API and onboarding spies provide a stable owner page while capturing the guide entry
-// context from each selected tab.
-const { currentTeam, getMembers, getInvitations, getTeamKeys, startTeamGuide } = vi.hoisted(() => ({
+// Team API and onboarding spies capture the owner actions without changing server state.
+const {
+  currentTeam,
+  getMembers,
+  getInvitations,
+  getTeamKeys,
+  startTeamGuide,
+  rename,
+  updateDefaultMemberLimits,
+} = vi.hoisted(() => ({
   currentTeam: vi.fn(),
   getMembers: vi.fn(),
   getInvitations: vi.fn(),
   getTeamKeys: vi.fn(),
   startTeamGuide: vi.fn(),
+  rename: vi.fn(),
+  updateDefaultMemberLimits: vi.fn(),
 }))
 
 vi.mock('@/api/team', () => ({
@@ -23,6 +30,8 @@ vi.mock('@/api/team', () => ({
     members: getMembers,
     invitations: getInvitations,
     keys: getTeamKeys,
+    rename,
+    updateDefaultMemberLimits,
   },
 }))
 
@@ -57,8 +66,7 @@ vi.mock('vue-i18n', async () => {
   }
 })
 
-// owner and teamContext describe an active team with unlimited member windows, enabling
-// owner tabs and their guide anchors for both scenarios.
+// owner and teamContext describe an active team with unlimited member windows.
 const owner = {
   id: 1,
   team_id: 1,
@@ -120,13 +128,65 @@ const mountTeamView = async () => {
   return wrapper
 }
 
-describe('TeamView 功能引导', () => {
+describe('TeamView', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     currentTeam.mockResolvedValue(teamContext)
     getMembers.mockResolvedValue([owner])
     getInvitations.mockResolvedValue([])
     getTeamKeys.mockResolvedValue([])
+  })
+
+  // Saving a name must leave unsaved limits editable, including after a failed limit update.
+  it('在设置页直接修改名称和限额，分别保存并保留失败的草稿', async () => {
+    const renamed = { ...teamContext, team: { ...teamContext.team, name: 'New team' } }
+    const limits = {
+      default_daily_limit_usd: 1.25,
+      default_weekly_limit_usd: 0,
+      default_monthly_limit_usd: 50,
+    }
+    rename.mockResolvedValueOnce(renamed)
+    updateDefaultMemberLimits
+      .mockRejectedValueOnce(new Error('Update failed'))
+      .mockResolvedValueOnce({ ...renamed, team: { ...renamed.team, ...limits } })
+
+    const wrapper = await mountTeamView()
+    await wrapper.get('[data-tour="team-settings-tab"]').trigger('click')
+    const [nameForm, limitsForm] = wrapper.findAll('form')
+    const name = nameForm.get('input')
+    const [daily, weekly, monthly] = limitsForm.findAll('input')
+    const saveName = nameForm.get('button')
+    const saveLimits = limitsForm.get('button')
+    expect(name.element.value).toBe(teamContext.team.name)
+    expect(saveName.element.disabled).toBe(true)
+    expect(saveLimits.element.disabled).toBe(true)
+
+    await name.setValue(' New team ')
+    expect(saveName.element.disabled).toBe(false)
+    expect(saveLimits.element.disabled).toBe(true)
+    await daily.setValue('1.25')
+    await monthly.setValue('50')
+    await nameForm.trigger('submit')
+    await flushPromises()
+    expect(rename).toHaveBeenCalledWith('New team')
+    expect(updateDefaultMemberLimits).not.toHaveBeenCalled()
+    expect(saveName.element.disabled).toBe(true)
+    expect(saveLimits.element.disabled).toBe(false)
+
+    await limitsForm.trigger('submit')
+    await flushPromises()
+    expect(updateDefaultMemberLimits).toHaveBeenCalledWith(limits)
+    expect([daily, weekly, monthly].map((field) => field.element.value)).toEqual([
+      '1.25',
+      '0',
+      '50',
+    ])
+    expect(saveLimits.element.disabled).toBe(false)
+    await limitsForm.trigger('submit')
+    await flushPromises()
+    expect(updateDefaultMemberLimits).toHaveBeenCalledTimes(2)
+    expect(saveLimits.element.disabled).toBe(true)
+    wrapper.unmount()
   })
 
   // An owner starts onboarding while viewing keys or settings. The parameterized test
