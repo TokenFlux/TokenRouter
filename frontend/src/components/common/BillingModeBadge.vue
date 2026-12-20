@@ -1,36 +1,30 @@
 <template>
   <span
-    class="rounded-full border border-black/6 bg-surface-subtle px-3 py-1 text-xs font-semibold text-gray-700 dark:border-dark-700 dark:text-dark-200"
+    class="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ring-1 ring-inset ring-black/8 dark:ring-dark-500"
+    :class="icon ? getBillingModeBadgeClass(mode) : 'badge-gray'"
   >
-    {{ label }}
+    <Icon v-if="icon" :name="icon" class="size-3.5" :animate-on-hover="false" />
+    <span class="self-baseline">{{ label }}</span>
   </span>
 </template>
 
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
+import Icon from '@/components/icons/Icon.vue'
+import { getBillingModeBadgeClass } from '@/utils/billingMode'
+import { BILLING_MODE_ICONS } from './filterOptionIcons'
 
-/**
- * BillingModeBadge.vue labels a pricing mode in a neutral badge shared by tables and
- * pricing details. Translation keys follow the pricing mode identifier, and the
- * identifier itself supplies the label when the catalog has no matching translation.
- */
+// BillingModeBadge.vue pairs pricing filter icons with usage colors in catalog rows and details.
 
-/**
- * props supplies the pricing mode identifier used to select the translated billing
- * label in the neutral pill.
- */
+// The catalog may return modes that are newer than the client.
 const props = defineProps<{ mode: string /* pricing mode identifier */ }>()
 
-/**
- * The i18n translator resolves this component's message keys using the current
- * application locale and its configured translation catalog.
- */
+// Unknown modes retain their original identifier and a neutral badge.
 const { t } = useI18n()
-
-/**
- * label translates the pricing mode and uses the supplied identifier as its missing
- * translation text.
- */
 const label = computed(() => t(`admin.pricing.defaults.modes.${props.mode}`, props.mode))
+const icon = computed(() => {
+  const name = BILLING_MODE_ICONS[props.mode]
+  return typeof name === 'string' ? name : undefined
+})
 </script>

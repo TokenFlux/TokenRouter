@@ -179,12 +179,8 @@
             <template #cell-protocol="{ value }">
               <span
                 v-if="value"
-                :class="[
-                  'badge',
-                  value.startsWith('socks5')
-                    ? 'border border-black/8 bg-surface-badge text-gray-800 dark:border-dark-600 dark:text-dark-100'
-                    : 'badge-gray',
-                ]"
+                class="badge ring-1 ring-inset"
+                :class="protocolBadgeClasses[value as ProxyProtocol]"
               >
                 {{ value.toUpperCase() }}
               </span>
@@ -957,6 +953,17 @@ const columns = computed<Column[]>(() => [
   { key: 'status', label: t('admin.proxies.columns.status'), sortable: true },
   { key: 'actions', label: t('admin.proxies.columns.actions'), sortable: false },
 ])
+
+// Inset outlines preserve the height of adjacent badges across all four transports.
+const protocolBadgeClasses: Record<ProxyProtocol, string> = {
+  http: 'bg-blue-50 text-blue-700 ring-blue-200 dark:bg-blue-500/15 dark:text-blue-300 dark:ring-blue-400/30',
+  https:
+    'bg-emerald-50 text-emerald-700 ring-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:ring-emerald-400/30',
+  socks5:
+    'bg-violet-50 text-violet-700 ring-violet-200 dark:bg-violet-500/15 dark:text-violet-300 dark:ring-violet-400/30',
+  socks5h:
+    'bg-amber-50 text-amber-800 ring-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:ring-amber-400/30',
+}
 
 // Protocol and status filter choices include unrestricted values, while form selector options
 // restrict the values administrators may persist.

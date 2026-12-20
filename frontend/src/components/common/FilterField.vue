@@ -96,9 +96,10 @@ const animateExpansion = ref(true)
 // controlState retains the computed state most recently registered by a nested control.
 const controlState = shallowRef<ComputedRef<FilterControlState> | null>(null)
 
-// Give the nested control this field's reset value and heading id, and let it register
+// Give the nested control this field's icon, reset value and heading id, and let it register
 // the state shown in the collapsed summary.
 provide(FILTER_FIELD_KEY, {
+  icon: () => props.icon,
   emptyValue: () => props.emptyValue,
   labelId,
   bindControl: (state) => {

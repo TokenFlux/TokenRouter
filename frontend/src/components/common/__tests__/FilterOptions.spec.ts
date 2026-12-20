@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
-import { defineComponent, ref } from 'vue'
+import { defineComponent, h, ref } from 'vue'
 
 import FilterField from '../FilterField.vue'
 import FilterOptions from '../FilterOptions.vue'
+import ProviderIcon from '../ProviderIcon.vue'
 import type { SelectOption } from '@/types/ui'
 
 // FilterOptions.spec.ts tests the checkable option rows of a filter field. Mounted lists
@@ -86,6 +87,8 @@ describe('FilterOptions', () => {
       { global: { stubs } },
     )
     expect(rowLabels(wrapper)).toEqual(['5 分钟', '1 小时', '6 小时'])
+    expect(wrapper.get('defs icon-stub').attributes('name')).toBe('clock')
+    expect(wrapper.findAll('.filter-option-icon > svg:only-child use')).toHaveLength(3)
     await wrapper.get('[data-value="6h"]').trigger('click')
     expect((wrapper.vm as unknown as { range: string }).range).toBe('1h')
 
@@ -190,10 +193,50 @@ describe('FilterOptions', () => {
     ])
   })
 
-  // Without the icon slot, rows render no icon column and labels sit next to the check.
-  it('没有 icon 插槽时不占位', () => {
-    const wrapper = mountList({})
-    expect(wrapper.find('.filter-option-icon').exists()).toBe(false)
+  // Both an absent brand and a brand component without artwork leave the fallback
+  // as the only element. A real logo suppresses it even after a search.
+  it('分组缺少品牌或图标时显示统一占位，已有标志时只显示标志', async () => {
+    const wrapper = mount(FilterOptions, {
+      props: {
+        modelValue: null,
+        searchable: true,
+        options: [
+          { value: 1, label: 'Mock Cache TTL' },
+          { value: 2, label: 'Unknown', brand: 'abacusai' },
+          { value: 3, label: 'Claude', brand: 'Anthropic' },
+        ],
+      },
+      slots: {
+        icon: ({ option }) =>
+          option?.brand ? h(ProviderIcon, { brand: option.brand, hideFallback: true }) : null,
+      },
+      global: { stubs },
+    })
+    const fallback = wrapper.get('defs icon-stub')
+    expect(fallback.attributes('name')).toBe('questionCircle')
+    const markers = wrapper.findAll('.filter-option-icon > svg:only-child use')
+    expect(markers.map((marker) => marker.attributes('href'))).toEqual([
+      `#${fallback.attributes('id')}`,
+      `#${fallback.attributes('id')}`,
+    ])
+    expect(wrapper.get('[data-value="3"] .provider-icon').exists()).toBe(true)
+    await wrapper.get('input').setValue('Mock')
+    expect(wrapper.get('.filter-option-icon > svg:only-child').classes()).toContain('only:block')
+  })
+
+  // A missing option marker must not interfere with a neighboring status dot or line icon.
+  it('混合列表仅在图标或状态点缺失时显示占位', () => {
+    const wrapper = mountList({
+      options: [
+        { value: 'active', label: 'Active', dot: 'green' },
+        { value: 'key', label: 'Key', icon: 'key' },
+        { value: 'other', label: 'Other' },
+      ],
+    })
+    expect(wrapper.findAll('.filter-option-icon > svg:only-child use')).toHaveLength(1)
+    expect(wrapper.get('[data-value="other"] use').exists()).toBe(true)
+    expect(wrapper.get('[data-value="active"] .filter-option-dot').exists()).toBe(true)
+    expect(wrapper.get('[data-value="key"] icon-stub').attributes('name')).toBe('key')
   })
 
   // Keyboard users move through rows with the arrow keys, Home, and End. Focus moves
