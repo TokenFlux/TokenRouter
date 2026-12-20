@@ -1,6 +1,6 @@
 {
   "name": "@tokenflux/tokenrouter-plugin-sdk",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "TokenRouter plugin frontend contracts and build preset",
   "license": "MIT",
   "type": "module",
