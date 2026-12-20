@@ -162,9 +162,11 @@
 - 列表与远程形态：超 6 项静态列表默认显前 5 项加「更多/收起」（选中在后自动展开）；动态列表传 `searchable`（顶部搜索框、`max-h-menu-sm` 滚动）及可选 `creatable`；远程搜索传 `remote` 发 `search`，当前值不在结果中时顶部补 `selected-label` 行。
 - 文本筛选与键盘：请求 ID、审计操作者/动作/IP 等用 `FilterTextInput`（有值显 `×`，调用方控制生效并传 `value-text`）。选项组为 `listbox` 仅一项在 Tab 序内；`↑`/`↓`/`Home`/`End` 移焦，回车/空格选中，Esc 关面板回焦按钮，「重置筛选」后焦点移至首个字段标题。
 
+<a id="table_breakpoint"></a>
 ## 断点
 
 - 断点常量：`constants/layout.ts` 定义 `BREAKPOINT_SM/MD/LG`（640/768/1024）、`MEDIA_MIN_*`、`MEDIA_MAX_*` 与 `TABLE_DESKTOP_MEDIA_QUERY`（`lg` 别名，供表格、分页与 Ops 五表共用），由 `breakpointTheme.spec.ts` 锁定。
+- 表格与单元格：`DataTable` 和根据布局切换数据来源的单元格共用 `useDesktopTableViewport`。跨断点时，表格与卡片的切换和用量数据源的切换在同一次渲染中完成，避免短暂挂载旧布局的控件。
 - 区间无重叠：`max` 变体约定为 `max = min - 1px`。JS 使用 `MEDIA_MAX_SM`，避免 `<= 640` 与 CSS 断点错位 1px。
 - 门禁与 CSS 例外：JS 断点判断（`useMediaQuery`、`matchMedia`、`innerWidth`）必须引用常量，拦截字面量。CSS `@media` 不支持 `var()`，例外（如 `CustomPageView` 目录抽屉 639px）写字面量加注释并由测试锁定。
 

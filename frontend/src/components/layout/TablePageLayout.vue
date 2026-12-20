@@ -152,10 +152,6 @@ onUnmounted(() => {
   @apply bg-surface;
 }
 
-.table-scroll-container :deep(tbody) {
-  /* The body retains its browser table-row-group display. */
-}
-
 .table-scroll-container :deep(th) {
   /*
    * Header density matches DataTable and the shared table class, leaving more
@@ -164,8 +160,9 @@ onUnmounted(() => {
   @apply px-4 py-2 text-left text-xs font-medium tracking-wider text-ink-secondary border-b border-black/6 dark:border-dark-700;
 }
 
+/* DataTable separates adjacent rows. The footer supplies the divider after the last row. */
 .table-scroll-container :deep(td) {
-  @apply px-4 py-3 text-sm text-gray-700 dark:text-dark-100 border-b border-black/6 dark:border-dark-700;
+  @apply px-4 py-3 text-sm text-gray-700 dark:text-dark-100;
 }
 
 /*

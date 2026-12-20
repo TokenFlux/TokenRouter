@@ -377,7 +377,7 @@ import type { Column } from './types'
 import Icon from '@/components/icons/Icon.vue'
 import EmptyState from '../EmptyState.vue'
 import Skeleton from '../Skeleton.vue'
-import { TABLE_DESKTOP_MEDIA_QUERY } from '@/constants/layout'
+import { useDesktopTableViewport } from '@/composables/useDesktopTableViewport'
 import { useTableColumnOrder } from '@/components/common/table/useTableColumnOrder'
 
 // DataTable.vue renders responsive data rows with sorting, controlled selection,
@@ -401,11 +401,8 @@ import { useTableColumnOrder } from '@/components/common/table/useTableColumnOrd
 // labels and human-readable text ordering.
 const { t, locale } = useI18n()
 
-// isDesktopViewport chooses table or card rendering and controls whether
-// viewport-dependent tracking and virtualization are active.
-const isDesktopViewport = ref(
-  typeof window === 'undefined' ? true : window.matchMedia(TABLE_DESKTOP_MEDIA_QUERY).matches,
-)
+// @project-doc docs/architecture/frontend_ui_conventions.md#table_breakpoint
+const isDesktopViewport = useDesktopTableViewport()
 
 // emit publishes sort choices, row activation, and controlled selection changes
 // for the parent to apply to its data source.
@@ -513,12 +510,10 @@ const checkActionsColumnWidth = () => {
   })
 }
 
-// Desktop measurement and media listeners are retained here so viewport changes
+// Desktop measurement listeners are retained here so viewport changes
 // and unmount can release the active subscriptions.
 let resizeObserver: ResizeObserver | null = null
 let resizeHandler: (() => void) | null = null
-let desktopViewportMediaQuery: MediaQueryList | null = null
-let desktopViewportListener: ((event: MediaQueryListEvent) => void) | null = null
 
 // detachDesktopTableTracking disconnects element observation and the optional
 // window resize listener. Viewport switches and component unmount call it before
@@ -560,33 +555,7 @@ const attachDesktopTableTracking = () => {
   }
 }
 
-onMounted(() => {
-  if (typeof window !== 'undefined') {
-    desktopViewportMediaQuery = window.matchMedia(TABLE_DESKTOP_MEDIA_QUERY)
-    isDesktopViewport.value = desktopViewportMediaQuery.matches
-    desktopViewportListener = (event: MediaQueryListEvent) => {
-      isDesktopViewport.value = event.matches
-    }
-    if (typeof desktopViewportMediaQuery.addEventListener === 'function') {
-      desktopViewportMediaQuery.addEventListener('change', desktopViewportListener)
-    } else {
-      desktopViewportMediaQuery.addListener(desktopViewportListener)
-    }
-  }
-})
-
-onUnmounted(() => {
-  detachDesktopTableTracking()
-  if (desktopViewportMediaQuery && desktopViewportListener) {
-    if (typeof desktopViewportMediaQuery.removeEventListener === 'function') {
-      desktopViewportMediaQuery.removeEventListener('change', desktopViewportListener)
-    } else {
-      desktopViewportMediaQuery.removeListener(desktopViewportListener)
-    }
-    desktopViewportListener = null
-  }
-  desktopViewportMediaQuery = null
-})
+onUnmounted(detachDesktopTableTracking)
 
 // Props configures table data, interaction, persistence, and responsive row
 // presentation for its parent.

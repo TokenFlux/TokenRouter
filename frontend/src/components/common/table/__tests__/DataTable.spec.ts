@@ -1,6 +1,8 @@
 import { mount } from '@vue/test-utils'
+import { defineComponent } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { useDesktopTableViewport } from '@/composables/useDesktopTableViewport'
 import DataTable from '../DataTable.vue'
 
 // DataTable.spec.ts checks responsive rendering, sorting, selection, and virtual
@@ -68,6 +70,37 @@ describe('DataTable', () => {
 
     expect(window.matchMedia).toHaveBeenCalledWith('(min-width: 1024px)')
     wrapper.unmount()
+  })
+
+  // The provider page changes the usage source at the same breakpoint as the
+  // table. Independent listeners can mount a cell with the previous layout's data.
+  it('switches the table and its usage source with one viewport listener', async () => {
+    const media = Object.assign(new EventTarget(), { matches: true })
+    const listen = vi.spyOn(media, 'addEventListener')
+    const release = vi.spyOn(media, 'removeEventListener')
+    vi.mocked(window.matchMedia).mockReturnValue(media as MediaQueryList)
+    const wrapper = mount(
+      defineComponent({
+        components: { DataTable },
+        setup: () => ({ desktop: useDesktopTableViewport() }),
+        template: `
+          <DataTable :columns="[{ key: 'usage', label: 'Usage' }]" :data="[{ id: 1 }]">
+            <template #cell-usage>{{ desktop ? 'batch' : 'local' }}</template>
+          </DataTable>
+        `,
+      }),
+    )
+    expect(listen).toHaveBeenCalledTimes(1)
+    media.matches = false
+    media.dispatchEvent(Object.assign(new Event('change'), { matches: media.matches }))
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('[data-field="usage"]').text()).toContain('local')
+    media.matches = true
+    media.dispatchEvent(Object.assign(new Event('change'), { matches: media.matches }))
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('tbody td').text()).toBe('batch')
+    wrapper.unmount()
+    expect(release).toHaveBeenCalledWith('change', listen.mock.calls[0][1])
   })
 
   // A pending mobile table shares field headings with its loaded cards. Values
