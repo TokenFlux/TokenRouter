@@ -92,8 +92,15 @@
         </div>
       </div>
 
-      <div class="card p-4">
-        <div class="flex items-center justify-between gap-2">
+      <!-- Tabs and filters share one card, matching the admin usage page. -->
+      <div class="card">
+        <UsageDetailTabs
+          v-if="errorViewEnabled"
+          :tabs="detailTabs"
+          :active="activeTab"
+          @select="selectTab"
+        />
+        <div class="flex items-center justify-between gap-2 p-4">
           <FilterDropdown
             :active-count="activeFilterCount"
             keep-mounted
@@ -289,23 +296,6 @@
         </div>
       </div>
 
-      <div v-if="errorViewEnabled" class="flex gap-2 border-b border-gray-200 dark:border-dark-700">
-        <button
-          class="tab"
-          :class="{ 'tab-active': activeTab === 'usage' }"
-          @click="activeTab = 'usage'"
-        >
-          {{ t('usage.tabs.usage') }}
-        </button>
-        <button
-          class="tab"
-          :class="{ 'tab-active': activeTab === 'errors' }"
-          @click="switchToErrors"
-        >
-          {{ t('usage.tabs.errors') }}
-        </button>
-      </div>
-
       <!-- The shared card owns table and pagination borders and corner clipping. -->
       <div
         v-if="activeTab === 'usage'"
@@ -419,6 +409,7 @@ import TokenUsageTrend from '@/components/charts/TokenUsageTrend.vue'
 import TeamMemberUsageCharts from '@/components/charts/TeamMemberUsageCharts.vue'
 import Icon from '@/components/icons/Icon.vue'
 import UsageExportDialog from '@/components/usage/UsageExportDialog.vue'
+import UsageDetailTabs from '@/components/usage/UsageDetailTabs.vue'
 import UserErrorRequestsTable from '@/components/user/UserErrorRequestsTable.vue'
 import { normalizeTablePageSize } from '@/utils/tablePreferences'
 import { useUsageExportIndicator } from '@/composables/useUsageExportIndicator'
@@ -1567,12 +1558,18 @@ const onErrorPageSize = (pageSize: number) => {
   void loadErrors()
 }
 
-// switchToErrors activates the error tab and loads when its rows are empty. The loader
+// detailTabs lists the usage and error tabs shown when error visibility is enabled.
+const detailTabs = computed(() => [
+  { key: 'usage' as const, label: t('usage.tabs.usage'), icon: 'document' as const },
+  { key: 'errors' as const, label: t('usage.tabs.errors'), icon: 'exclamationTriangle' as const },
+])
+
+// selectTab activates a tab; opening errors loads when its rows are empty. The loader
 // still checks the public visibility setting before sending any request for this
 // interaction.
-const switchToErrors = () => {
-  activeTab.value = 'errors'
-  if (errorRows.value.length === 0) void loadErrors()
+const selectTab = (tab: 'usage' | 'errors') => {
+  activeTab.value = tab
+  if (tab === 'errors' && errorRows.value.length === 0) void loadErrors()
 }
 
 onMounted(() => {
