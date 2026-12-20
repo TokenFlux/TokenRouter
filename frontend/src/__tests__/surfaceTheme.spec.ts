@@ -421,8 +421,6 @@ describe('surface theme', () => {
       '.table th',
       '.dropdown',
       '.modal-content',
-      '.modal-header',
-      '.modal-footer',
       '.kbd',
       '.segmented',
       '.canvas-island',
@@ -431,6 +429,20 @@ describe('surface theme', () => {
     }
     for (const selector of ['.sidebar', '.table td', '.menu-section + .menu-section']) {
       expect(cssRules(parsedStyle, selector).flatMap(applyTokens)).toContain('border-black/6')
+    }
+    // Dialog dividers rest transparent and adopt the separator tone only while the
+    // scroll region hides content beyond them or flush panes meet the header.
+    for (const selector of ['.modal-header', '.modal-footer']) {
+      expect(cssRules(parsedStyle, selector).flatMap(applyTokens)).toContain('border-transparent')
+    }
+    for (const selector of [
+      '.modal-header-divided',
+      '.modal-content[data-overflow-top] > .modal-header',
+      '.modal-content[data-overflow-bottom] > .modal-footer',
+    ]) {
+      expect(cssRules(parsedStyle, selector).flatMap(applyTokens)).toEqual(
+        expect.arrayContaining(['border-black/6', 'dark:border-dark-700']),
+      )
     }
   })
 

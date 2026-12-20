@@ -1258,11 +1258,27 @@
     @apply flex flex-col;
   }
 
+  /*
+   * Header, body, and footer read as one surface separated by spacing. Their dividers
+   * stay transparent until BaseDialog marks hidden content above or below the scroll
+   * region; flush panes keep a permanent header divider because they meet the panel
+   * edges directly.
+   */
   .modal-header {
-    @apply border-b border-black/8 px-4 py-3 dark:border-dark-600;
-    @apply sm:px-6 sm:py-4;
+    @apply border-b border-transparent px-4 pb-2 pt-4;
+    @apply sm:px-6 sm:pb-3 sm:pt-6;
     @apply flex items-center justify-between;
     @apply flex-shrink-0;
+    transition: border-color var(--motion-fast) var(--motion-ease);
+  }
+
+  .modal-header-divided {
+    @apply py-3 sm:py-4;
+  }
+
+  .modal-header-divided,
+  .modal-content[data-overflow-top] > .modal-header {
+    @apply border-black/6 dark:border-dark-700;
   }
 
   .modal-title {
@@ -1270,16 +1286,26 @@
   }
 
   .modal-body {
-    @apply px-4 py-3;
-    @apply sm:px-6 sm:py-4;
+    @apply px-4 py-2;
+    @apply sm:px-6;
     @apply flex-1 overflow-y-auto;
   }
 
+  /* Without a footer, the body supplies the panel's bottom padding itself. */
+  .modal-body:not(.modal-body-flush):last-child {
+    @apply pb-4 sm:pb-6;
+  }
+
   .modal-footer {
-    @apply border-t border-black/8 px-4 py-3 dark:border-dark-600;
-    @apply sm:px-6 sm:py-4;
+    @apply border-t border-transparent px-4 pb-4 pt-3;
+    @apply sm:px-6 sm:pb-6 sm:pt-4;
     @apply flex items-center justify-end gap-3;
     @apply flex-shrink-0;
+    transition: border-color var(--motion-fast) var(--motion-ease);
+  }
+
+  .modal-content[data-overflow-bottom] > .modal-footer {
+    @apply border-black/6 dark:border-dark-700;
   }
 
   /*

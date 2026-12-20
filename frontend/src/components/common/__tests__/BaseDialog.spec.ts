@@ -1,13 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mount, type VueWrapper } from '@vue/test-utils'
-import { nextTick } from 'vue'
+import { defineComponent, h, nextTick, ref } from 'vue'
 
 import BaseDialog from '../BaseDialog.vue'
+import { useDialogScrollRegion } from '@/composables/useDialogScrollEdges'
 
 // BaseDialog.spec.ts tests responsive dialog widths, content scrolling across reopening,
-// Escape dismissal during text editing, and optional Tab containment. Mounted shells
-// expose layout constraints and close events so input method cancellation retains its
-// editor while contained navigation avoids background actions.
+// scroll-dependent dividers, Escape dismissal during text editing, and optional Tab
+// containment. Mounted shells expose layout constraints and close events so input
+// method cancellation retains its editor while contained navigation avoids background
+// actions.
 
 // wrappers tracks mounted dialog instances so teardown can unmount them and release
 // their shared lifecycle resources.
@@ -215,6 +217,82 @@ it('支持由内嵌表单管理滚动，并在重新打开时复位默认内容�
   await wrapper.setProps({ show: true })
   await nextTick()
   expect(document.body.querySelector<HTMLElement>('.modal-body')!.scrollTop).toBe(0)
+})
+
+// mockScrollBox supplies the scroll extent jsdom cannot lay out for one element.
+function mockScrollBox(element: HTMLElement, scrollHeight: number, clientHeight: number) {
+  Object.defineProperty(element, 'scrollHeight', { configurable: true, value: scrollHeight })
+  Object.defineProperty(element, 'clientHeight', { configurable: true, value: clientHeight })
+}
+
+// scrollTo moves an element and dispatches the scroll event the browser would emit.
+async function scrollTo(element: HTMLElement, top: number) {
+  element.scrollTop = top
+  element.dispatchEvent(new Event('scroll'))
+  await nextTick()
+}
+
+describe('BaseDialog 滚动分隔线', () => {
+  // Fitting content leaves both dividers hidden; overflow marks the clipped direction
+  // as the body scrolls from its top through its end.
+  it('仅在内容区隐藏内容时标记对应方向的分隔线', async () => {
+    const wrapper = mount(BaseDialog, {
+      props: { show: true, title: '创建密钥' },
+      slots: {
+        default: '<div>密钥表单</div>',
+        footer: '<button type="button">创建</button>',
+      },
+    })
+    wrappers.push(wrapper)
+    await nextTick()
+    const panel = document.body.querySelector<HTMLElement>('.modal-content')!
+    const body = document.body.querySelector<HTMLElement>('.modal-body')!
+    expect(panel.hasAttribute('data-overflow-top')).toBe(false)
+    expect(panel.hasAttribute('data-overflow-bottom')).toBe(false)
+
+    mockScrollBox(body, 900, 400)
+    await scrollTo(body, 0)
+    expect(panel.hasAttribute('data-overflow-top')).toBe(false)
+    expect(panel.hasAttribute('data-overflow-bottom')).toBe(true)
+
+    await scrollTo(body, 200)
+    expect(panel.hasAttribute('data-overflow-top')).toBe(true)
+    expect(panel.hasAttribute('data-overflow-bottom')).toBe(true)
+
+    await scrollTo(body, 500)
+    expect(panel.hasAttribute('data-overflow-top')).toBe(true)
+    expect(panel.hasAttribute('data-overflow-bottom')).toBe(false)
+  })
+
+  // A contained form registers its own scroller below its tab chrome, so scrolling it
+  // reveals only the footer divider; flush panes keep a permanent header divider.
+  it('内嵌滚动区只驱动底栏分隔线，贴边分栏保留头部分隔线', async () => {
+    const ScrollRegion = defineComponent({
+      setup() {
+        const region = ref<HTMLElement | null>(null)
+        useDialogScrollRegion(region)
+        return () => h('div', { ref: region, class: 'inner-region' })
+      },
+    })
+    const wrapper = mount(BaseDialog, {
+      props: { show: true, title: '编辑提供商', bodyScroll: false },
+      slots: { default: () => h(ScrollRegion) },
+    })
+    wrappers.push(wrapper)
+    await nextTick()
+    const panel = document.body.querySelector<HTMLElement>('.modal-content')!
+    const header = document.body.querySelector<HTMLElement>('.modal-header')!
+    const region = document.body.querySelector<HTMLElement>('.inner-region')!
+
+    mockScrollBox(region, 900, 400)
+    await scrollTo(region, 200)
+    expect(panel.hasAttribute('data-overflow-top')).toBe(false)
+    expect(panel.hasAttribute('data-overflow-bottom')).toBe(true)
+    expect(header.classList.contains('modal-header-divided')).toBe(false)
+
+    await wrapper.setProps({ flush: true })
+    expect(header.classList.contains('modal-header-divided')).toBe(true)
+  })
 })
 
 describe('BaseDialog 输入法与 Escape', () => {

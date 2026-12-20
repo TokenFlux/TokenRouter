@@ -3,7 +3,7 @@
     :show="show"
     :title="t('admin.providers.createProvider')"
     width="wide"
-    :body-scroll="false"
+    :body-scroll="step !== 1"
     @close="handleClose"
   >
     <!-- Only the current OAuth step carries the primary color. Completed
@@ -1516,8 +1516,8 @@
       </SettingsTabs>
     </form>
 
-    <!-- Step two completes OAuth authorization. -->
-    <div v-else class="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain">
+    <!-- Step two completes OAuth authorization inside the scrolling dialog body. -->
+    <div v-else class="space-y-5">
       <OAuthAuthorizationFlow
         ref="oauthFlowRef"
         :add-method="form.platform === 'anthropic' ? addMethod : 'oauth'"

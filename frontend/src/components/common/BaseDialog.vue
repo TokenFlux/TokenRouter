@@ -20,10 +20,15 @@
           v-bind="panelData"
           tabindex="-1"
           :class="['modal-content min-h-0 min-w-0 max-h-[95dvh] sm:max-h-[90dvh]', widthClasses]"
+          :data-overflow-top="hiddenAbove || undefined"
+          :data-overflow-bottom="hiddenBelow || undefined"
           @click.stop
         >
           <!-- Header -->
-          <div class="modal-header min-w-0 max-w-full gap-3">
+          <div
+            class="modal-header min-w-0 max-w-full gap-3"
+            :class="{ 'modal-header-divided': flush }"
+          >
             <div class="flex min-w-0 flex-1 items-center gap-3">
               <slot name="header-icon"></slot>
               <div class="min-w-0">
@@ -79,6 +84,7 @@ let dialogIdCounter = 0
 import MotionTransition from '@/components/common/MotionTransition.vue'
 import { computed, watch, onMounted, onUnmounted, ref, nextTick } from 'vue'
 import { useDialogLifecycle } from '@/composables/useDialogLifecycle'
+import { provideDialogScrollRegion, useScrollEdges } from '@/composables/useDialogScrollEdges'
 import Icon from '@/components/icons/Icon.vue'
 import { Z_INDEX } from '@/constants/overlay'
 
@@ -86,7 +92,8 @@ import { Z_INDEX } from '@/constants/overlay'
 // slots. The lifecycle composable owns scroll locking and focus restoration, while
 // this shell checks topmost status for Escape and optional Tab containment, leaves
 // composition keystrokes with the input method, forwards dismissal requests, and
-// resets the body scroll position when opened.
+// resets the body scroll position when opened. Header and footer dividers appear only
+// while the tracked scroll region hides content beyond them.
 
 // dialogId connects this dialog to its own title element, keeping simultaneous
 // accessible labels distinct.
@@ -151,6 +158,16 @@ const props = withDefaults(defineProps<Props>(), {
 // emit publishes the declared component notifications so the parent can update its
 // owned state.
 const emit = defineEmits<Emits>()
+
+// innerScrollRegion receives the scroller registered by contained content. Body-owned
+// scrolling tracks the body itself; a contained region sits below its own chrome, such
+// as a tab list, so only its bottom edge reveals a divider.
+const innerScrollRegion = provideDialogScrollRegion()
+const scrollEdges = useScrollEdges(() =>
+  props.bodyScroll ? modalBodyRef.value : innerScrollRegion.value,
+)
+const hiddenAbove = computed(() => props.bodyScroll && scrollEdges.hiddenAbove.value)
+const { hiddenBelow } = scrollEdges
 
 // zIndexStyle and widthClasses translate caller presentation options into the modal
 // layer and responsive width classes used by the shell.

@@ -41,6 +41,7 @@
 
 <script setup lang="ts">
 import { vContentReveal } from '@/directives/contentReveal'
+import { useDialogScrollRegion } from '@/composables/useDialogScrollEdges'
 
 import { computed, nextTick, ref, watch } from 'vue'
 
@@ -89,9 +90,11 @@ const props = defineProps<{
 const rootRef = ref<HTMLElement | null>(null)
 /**
  * contentRef owns the scrolling panel area that resets when the active key changes
- * before field reveal positioning.
+ * before field reveal positioning. Inside a dialog it is registered as the dialog's
+ * scroll region, so the footer divider follows the panel's scroll position.
  */
 const contentRef = ref<HTMLElement | null>(null)
+useDialogScrollRegion(contentRef)
 /**
  * visibleTabs filters buttons and activation candidates while the template keeps all
  * supplied panels mounted for draft retention.
