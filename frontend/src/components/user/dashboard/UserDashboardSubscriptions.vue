@@ -1,5 +1,5 @@
 <template>
-  <div class="card-header flex flex-wrap items-center justify-between gap-2">
+  <div class="card-header card-header-divided flex flex-wrap items-center justify-between gap-2">
     <h2 class="flex items-center gap-2 text-lg font-semibold text-ink">
       {{ t('subscriptionProgress.title') }}
       <span

@@ -46,7 +46,7 @@
 | `TablePageLayout` 区间 | 组间 8px，末组到表格 16px | API 密钥页和 MCP 管理页的端点条例外，到上方工具栏和到表格均为 8px |
 | `RuleListEditor` 区间 | 卡片 16px，线形 8px | 标题操作区到卡片列表及卡片行之间 16px；线形行到标题操作区 8px |
 | 卡片内边距 | `p-6` / `p-4` | 独立卡片 `p-6`；嵌套面板、网格卡和统计卡 `p-4` |
-| 卡片标题行 | `.card-header`（`px-6 pt-6`） | 默认标题下不画分隔线，卡片主体的顶部内边距就是标题到内容的间距；主体从表格等无内边距内容开始时，在调用处给标题行补 `pb-4`。需要分隔时叠加 `.card-header-divided`，画左右缩进 24px 的内容分隔线（线上下各 24px），`SettingsCard` 使用此形态 |
+| 卡片标题行 | `.card-header`（`px-6 pt-6`） | 默认标题下不画分隔线，卡片主体的顶部内边距就是标题到内容的间距；主体从表格等无内边距内容开始时，在调用处给标题行补 `pb-4`。需要分隔时叠加 `.card-header-divided`，画左右缩进 24px 的内容分隔线（线上下各 24px）。系统设置、个人资料、用户仪表盘和风控页状态卡片使用此形态；标题下直接接表格的卡片不加，避免与表头线重叠 |
 
 其他通用布局规则：
 
@@ -292,7 +292,7 @@
 - 卡片内嵌套子卡：位于 `.card` 内的子卡统一用 `bg-surface-subtle` 配细边框。模型广场的可交互模型卡用 `border-black/6`，运维看板的静态子卡用 `border-gray-200/70`，深色均用 `dark:border-dark-700`。
 - 品牌色边界：`primary-*`（`600` `#12A7E8`、深 `500` `#00D2FF`、`700` `#0B8FD8`）与 `accent-*` 色值固定，限主按钮、激活导航/页签/链接、进度条、角标、开关/复选/焦点环、单选字与勾、`.code` 及图表主线；插件 `--tr-color-*` 映射 `--surface-*`/`--ink-*`。
 - 品牌色保真：凡需品牌色之处须取参考组件在对应主题与交互态下的精确 token，严禁替换、调亮调暗或降低透明度（使用 `oil-ui-pro` 等外部 UI 技能时同样适用）；对比度与可读性一律通过布局、字重或周边表面解决。
-- 品牌与菜单选中态：未选中悬停统一用 `hover:bg-surface-hover`；`.sidebar-link-active` 用 `bg-primary-100 dark:bg-primary-500/8` 配品牌字，单选菜单仅用品牌字配对勾。
+- 品牌与菜单选中态：未选中悬停统一用 `hover:bg-surface-hover`；`.sidebar-link-active` 用 `bg-primary-100 dark:bg-primary-500/8` 配品牌字，悬停时颜色保持不变（系统设置页签同此），单选菜单仅用品牌字配对勾。
 - 柔和中性激活态：分页当前页、紧凑分段（`.tabs`/`.segmented`）、时间窗与日期快捷项统一采用柔和中性激活态（浅色 `bg-surface-hover text-ink`，深色 `dark:bg-surface-strong dark:text-white`）。
 - 禁用离散中性色：`check:ui` 拦截 `dark-950`、深色 `gray/slate/zinc/neutral/stone/black` 底、浅色低阶灰底、半透明中性底、`<style>` 硬编码底、`text-primary-900/*` 与 `text-slate/zinc/neutral/stone-*`（品牌例外加 `check-ui-allow`）。
 - 透明度与中性边框：浅色容器/控件边用 `border-black/8`、分隔线 `border-black/6`；深色统一用 `dark-*`（修饰符与档位透明度相乘，如 `dark:border-dark-600/70` 为 3.15%，裸 CSS 用 `theme('borderColor.dark.600')`），禁 `gray`/`slate` 实色边。

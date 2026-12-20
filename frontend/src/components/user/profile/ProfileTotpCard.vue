@@ -1,7 +1,7 @@
 <template>
   <!-- Keep the status card in place while checking whether the administrator enabled two-factor authentication. -->
   <div v-if="(!status && loading) || status?.feature_enabled" class="card">
-    <div class="card-header">
+    <div class="card-header card-header-divided">
       <h2 class="text-lg font-medium text-gray-900 dark:text-white">
         {{ t('profile.totp.title') }}
       </h2>

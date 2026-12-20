@@ -1,6 +1,6 @@
 <template>
   <div class="card">
-    <div class="card-header flex items-center">
+    <div class="card-header card-header-divided flex items-center">
       <h2 class="truncate text-lg font-semibold text-gray-900 dark:text-dark-50">
         {{ t('dashboard.quickActions') }}
       </h2>

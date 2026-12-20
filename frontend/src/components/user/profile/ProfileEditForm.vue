@@ -1,6 +1,6 @@
 <template>
   <div :class="props.embedded ? '' : 'card'">
-    <div v-if="!props.embedded" class="card-header">
+    <div v-if="!props.embedded" class="card-header card-header-divided">
       <h2 class="text-lg font-medium text-gray-900 dark:text-white">
         {{ t('profile.editProfile') }}
       </h2>

@@ -1,6 +1,6 @@
 <template>
   <div class="card overflow-hidden">
-    <div class="card-header flex items-center">
+    <div class="card-header card-header-divided flex items-center">
       <h2 class="min-w-0 truncate text-lg font-semibold text-gray-900 dark:text-white">
         {{ t('dashboard.recentAnnouncements') }}
       </h2>
