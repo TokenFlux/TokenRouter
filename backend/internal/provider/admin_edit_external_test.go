@@ -1659,3 +1659,44 @@ func TestBulkUpdateProvidersForwardsEmptyGroupIDsToBindGroups(t *testing.T) {
 	require.Equal(t, 2, res.Success)
 	require.Equal(t, []int64{4, 5}, repo.bindGroupsCalls)
 }
+
+// TestEditResponsesZstd preserves unsubmitted fields when replacing unrelated Extra.
+func TestEditResponsesZstd(t *testing.T) {
+	provider := &providercore.Record{
+		ID:   1,
+		Name: "test", Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey,
+		Credentials: map[string]any{"api_key": "test"},
+		Extra:       map[string]any{providercore.ResponsesZstdEnabledKey: true, providercore.ResponsesZstdMinBytesKey: 8192, providercore.ResponsesZstdLevelKey: 3},
+	}
+	repo := &providerServiceTestRepo{providers: map[int64]*providercore.Record{1: provider}}
+	svc := newProviderEditorForTest(repo)
+	updated, err := svc.UpdateProvider(t.Context(), provider.ID, &providercore.UpdateProviderInput{
+		Extra: map[string]any{providercore.ResponsesZstdLevelKey: 6},
+	})
+	require.NoError(t, err)
+	size, level := updated.ResponsesZstd()
+	require.Equal(t, 8192, size)
+	require.Equal(t, 6, level)
+	require.NoError(t, svc.UpdateProviderExtra(t.Context(), provider.ID, map[string]any{providercore.ResponsesZstdEnabledKey: false}))
+	disabled, err := repo.GetByID(t.Context(), provider.ID)
+	require.NoError(t, err)
+	require.Equal(t, false, disabled.Extra[providercore.ResponsesZstdEnabledKey])
+	require.Equal(t, 6, disabled.Extra[providercore.ResponsesZstdLevelKey])
+}
+
+// TestBulkResponsesZstd rejects mixed targets before any writes and only patches the requested level.
+func TestBulkResponsesZstd(t *testing.T) {
+	repo := &providerRepoStubForBulkUpdate{getByIDsProviders: []*providercore.Record{
+		{ID: 1, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey},
+		{ID: 2, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth},
+	}}
+	svc := newProviderEditorForTest(repo)
+	input := &providercore.BulkUpdateProvidersInput{ProviderIDs: []int64{1, 2}, Extra: map[string]any{providercore.ResponsesZstdLevelKey: 6}}
+	_, err := svc.BulkUpdateProviders(t.Context(), input)
+	require.Error(t, err)
+	require.Empty(t, repo.bulkUpdateIDs)
+	input.ProviderIDs = []int64{1}
+	_, err = svc.BulkUpdateProviders(t.Context(), input)
+	require.NoError(t, err)
+	require.Equal(t, map[string]any{providercore.ResponsesZstdLevelKey: 6}, repo.lastBulkUpdate.Extra)
+}

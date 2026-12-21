@@ -8,6 +8,7 @@
 
 - [提供商与凭据](#提供商与凭据)：OAuth/API Key 区别、凭据边界、Codex 指纹与会话头。
 - [协议与传输](#openai_protocol_dispatch)：支持的协议族、原生协议配置与报文转换规则。
+- [Responses 请求体压缩](#responses_request_compression)：API Key 提供商的 zstd 启用条件、参数与重试边界。
 - [Responses 持续推理与音视频](#responses_native_features)：请求格式、分组控制与原生路线限制。
 - [图片与 GIF](#images_url_backfill)：Images 流式/非流式转换、URL 回填、创作台适配与 GIF 计费。
 - [Fast 与推理档位](#openai_fast_policy)：Fast/Ultra Fast 策略优先级与推理强度上限。
@@ -97,6 +98,21 @@ Messages 转 OpenAI 的提示缓存摘要按提供商与 API Key 隔离命名空
   - API Key 默认关闭（仅显式 `true` 放行 HTTP `previous_response_id`），OpenCode 仅显式 `false` 拒绝，OAuth HTTP 固定不支持。
   - 不支持续接时直接返回 `400 CONTINUATION_UNSUPPORTED`，不触发换号。
 - Chat 函数工具限制：对已确认原厂 GPT-5.4 起的原生 Chat 路线，普通函数工具仅允许有效推理档位为 `none` 且型号支持该档。更严格的协议限制及显式管理员能力按[模型属性](model_catalog_and_marketplace.md#model_attributes)解析。缺省无法确认时跳过候选，耗尽返回 400 提示使用 Responses。保留自定义中继能力与 `custom` 工具，不隐式转换协议。
+
+<a id="responses_request_compression"></a>
+### Responses 请求体压缩
+
+仅 OpenAI 平台 API Key 提供商的 HTTP Responses 生成请求可以压缩。以最终出站操作为准，涵盖普通、透传、协议转换和桥接到 HTTP 的生成请求。流式与非流式共用规则。OAuth、原生 WebSocket、Compact、原生压缩任务和其他上游操作不受影响。
+
+提供商 `extra` 的三个字段独立保存，未指定时读取默认值。创建、编辑和批量操作校验平台、凭据类型及字段值。局部更新遗漏的设置保留原值，关闭开关保留阈值和等级。配置更新触发调度快照同步。
+
+| 字段 | 取值与默认值 |
+| --- | --- |
+| `openai_responses_zstd_enabled` | 布尔值，默认关闭。仅对已验证支持请求体 zstd 的上游开启 |
+| `openai_responses_zstd_min_bytes` | 正整数，默认 2,000,000。按最终序列化 JSON 的字节数判断，达到阈值即尝试 |
+| `openai_responses_zstd_level` | 1（默认，最快）、3（标准）、6（较高压缩率）、10（最高压缩率），分别映射至 Go zstd 编码器的四档预设 |
+
+[请求编码](../operations/upstream_transport_security.md#request_body_encoding)不改变模型、缓存、用量与结算语义。上游拒收仍按[现有错误策略](../domains/gateway_policy_controls.md#重试与降级)处置，无专属重试、自动停用或额外换号。发生常规重试时按该次提供商重新构建和编码。
 
 ### 报文、流生命周期与 usage 兼容
 

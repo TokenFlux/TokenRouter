@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
@@ -29,6 +30,7 @@ import (
 // ResponsesRequestOptions supplies the selected URL and identity/header
 // callbacks for Responses construction.
 type ResponsesRequestOptions struct {
+	RequestZstd     *httpclient.RequestZstd                    // optional encoding after final JSON diagnostics
 	URL             string                                     // validated Responses upstream endpoint
 	ForwardHeaders  func() http.Header                         // required inbound header reader
 	Authenticate    func(context.Context) (http.Header, error) // required authentication header resolver
@@ -182,7 +184,7 @@ func BuildResponsesRequest(ctx context.Context, body []byte, promptCacheKey stri
 	options.RoutingHint(req.Header, body)
 	options.Diagnostics(req.Header, body)
 
-	return req, nil
+	return options.RequestZstd.Apply(req, body), nil
 }
 
 // newAuthenticatedPostRequest creates a POST carrying the OpenAI transport

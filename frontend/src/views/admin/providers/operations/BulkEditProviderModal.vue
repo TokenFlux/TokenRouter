@@ -539,6 +539,51 @@
             </template>
           </BulkApplyField>
 
+          <template v-if="allOpenAIAPIKey">
+            <BulkApplyField
+              id="bulk-edit-zstd"
+              v-model="applyZstd.enabled"
+              :label="t('admin.providers.openai.zstdEnabled')"
+              :hint="t('admin.providers.openai.zstdHint')"
+            >
+              <template #control>
+                <Toggle
+                  v-model="responsesZstd.openai_responses_zstd_enabled"
+                  data-testid="bulk-edit-zstd-toggle"
+                  :aria-label="t('admin.providers.openai.zstdEnabled')"
+                />
+              </template>
+            </BulkApplyField>
+            <BulkApplyField
+              id="bulk-edit-zstd-bytes"
+              v-model="applyZstd.minBytes"
+              :label="t('admin.providers.openai.zstdMinBytes')"
+              :hint="t('admin.providers.openai.zstdMinBytesHint')"
+            >
+              <input
+                v-model.number="responsesZstd.openai_responses_zstd_min_bytes"
+                type="number"
+                min="1"
+                step="1"
+                required
+                :disabled="!applyZstd.minBytes"
+                class="input"
+                aria-labelledby="bulk-edit-zstd-bytes-label"
+              />
+            </BulkApplyField>
+            <BulkApplyField
+              id="bulk-edit-zstd-level"
+              v-model="applyZstd.level"
+              :label="t('admin.providers.openai.zstdLevel')"
+            >
+              <Select
+                v-model="responsesZstd.openai_responses_zstd_level"
+                :options="responsesZstdLevels(t)"
+                aria-labelledby="bulk-edit-zstd-level-label"
+              />
+            </BulkApplyField>
+          </template>
+
           <BulkApplyField
             v-if="allOpenAIOAuth"
             id="bulk-edit-openai-ws-mode"
@@ -841,6 +886,7 @@ import SettingsSection from '@/components/common/settings/SettingsSection.vue'
 import SettingsSegmented from '@/components/common/settings/SettingsSegmented.vue'
 import SettingsSubpanel from '@/components/common/settings/SettingsSubpanel.vue'
 import SettingsTabs from '@/components/common/settings/SettingsTabs.vue'
+import { readResponsesZstd, responsesZstdLevels } from '@/components/provider/form/responsesZstd'
 import BulkApplyField from '@/components/provider/form/BulkApplyField.vue'
 import CustomErrorCodesFields from '@/components/provider/form/CustomErrorCodesFields.vue'
 import RpmLimitPanel from '@/components/provider/form/RpmLimitPanel.vue'
@@ -1267,6 +1313,10 @@ watch(
  * bulk updates can select each field separately.
  */
 const enableOpenAIResponsesContinuationSupported = ref(false)
+// applyZstd keeps each field optional so enabling a batch preserves individual thresholds.
+const applyZstd = reactive({ enabled: false, minBytes: false, level: false })
+// responsesZstd supplies draft values only for checked fields.
+const responsesZstd = ref(readResponsesZstd())
 const enableResponsesWSConnectionMode = ref(false)
 const enableOpenAIAPIKeyWSMode = ref(false)
 const enableCodexCLIOnly = ref(false)
@@ -1798,6 +1848,16 @@ const buildUpdatePayload = (): Record<string, unknown> | null => {
     extra.openai_responses_continuation_supported = openAIResponsesContinuationSupported.value
   }
 
+  if (allOpenAIAPIKey.value) {
+    const settings = responsesZstd.value
+    if (applyZstd.enabled)
+      ensureExtra().openai_responses_zstd_enabled = settings.openai_responses_zstd_enabled
+    if (applyZstd.minBytes)
+      ensureExtra().openai_responses_zstd_min_bytes = settings.openai_responses_zstd_min_bytes
+    if (applyZstd.level)
+      ensureExtra().openai_responses_zstd_level = settings.openai_responses_zstd_level
+  }
+
   if (enableModelRestriction.value) {
     // Write ordinary mappings, effort overrides, strip flag, and final whitelist
     // together so clearing any restriction replaces saved provider rules.
@@ -2029,6 +2089,7 @@ const handleSubmit = async () => {
     enableCodexImageToolMode.value ||
     (enableCodexImageResponsesModel.value && allOpenAIOAuth.value) ||
     enableOpenAIResponsesContinuationSupported.value ||
+    (allOpenAIAPIKey.value && Object.values(applyZstd).some(Boolean)) ||
     enableModelRestriction.value ||
     enableCustomErrorCodes.value ||
     (enableInterceptWarmup.value && allInterceptWarmupCapable.value) ||
@@ -2061,6 +2122,14 @@ const handleSubmit = async () => {
   if (!hasAnyFieldEnabled) {
     appStore.showError(t('admin.providers.bulkEdit.noFieldsSelected'))
     return
+  }
+
+  if (allOpenAIAPIKey.value && applyZstd.minBytes) {
+    const bytes = responsesZstd.value.openai_responses_zstd_min_bytes
+    if (!Number.isSafeInteger(bytes) || bytes < 1) {
+      appStore.showError(t('admin.providers.openai.zstdInvalidMinBytes'))
+      return
+    }
   }
 
   // Applied endpoint text reaches forwarding configuration, so require an HTTP scheme before
@@ -2193,6 +2262,10 @@ const resetBulkEditFormState = () => {
   applyImageModes.images_generations_mode = false
   applyImageModes.images_edits_mode = false
   enableOpenAIResponsesContinuationSupported.value = false
+  applyZstd.enabled = false
+  applyZstd.minBytes = false
+  applyZstd.level = false
+  responsesZstd.value = readResponsesZstd()
   enableResponsesWSConnectionMode.value = false
   enableOpenAIAPIKeyWSMode.value = false
   enableCodexCLIOnly.value = false

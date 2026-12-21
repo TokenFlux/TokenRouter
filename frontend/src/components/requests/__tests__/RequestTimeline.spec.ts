@@ -28,6 +28,31 @@ const timing = {
 }
 
 describe('request timeline', () => {
+  it('shows independent inbound and upstream compression without extending the timeline', async () => {
+    const wrapper = mount(RequestTimeline, {
+      props: {
+        timing: {
+          ...timing,
+          request_compressed: 0,
+          upstream_request_original_bytes: 8388608,
+          upstream_request_compressed: 1,
+          upstream_request_zstd_level: 3,
+          upstream_request_compression_ms: 7,
+        },
+        duration: 1000,
+      },
+    })
+    expect(wrapper.text()).toContain('requests.timing.compressedNo')
+    expect(wrapper.text()).toContain('requests.timing.upstreamCompressed')
+    expect(wrapper.text()).toContain('requests.timing.zstdLevel')
+    expect(wrapper.text()).toContain('8.00MB')
+    const gateway = wrapper.get<HTMLButtonElement>('[data-segment]')
+    expect(gateway.element.style.width).toBe('2.5%')
+    await gateway.trigger('click')
+    expect(wrapper.text()).toContain('requests.timingNames.upstream_request_compression_ms')
+    wrapper.unmount()
+  })
+
   it('renders one scaled strip and distinguishes the longest interval from its end offset', () => {
     const wrapper = mount(RequestTimeline, { props: { timing, duration: 1000 } })
     const segments = wrapper.findAll<HTMLButtonElement>('[data-segment]')

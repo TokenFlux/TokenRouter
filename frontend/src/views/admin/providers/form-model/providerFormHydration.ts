@@ -1,3 +1,4 @@
+import { readResponsesZstd } from '@/components/provider/form/responsesZstd'
 import { readImageStreamModes } from '@/components/provider/form/imageStreamModes'
 import { ALL_CLAUDE_CODE_CLIENT_TYPES, normalizeClaudeCodeClientTypes } from '@/api/groups.types'
 import type { Provider, OpenAIOAuthClientPolicy } from '@/api/admin/providers.types'
@@ -251,6 +252,7 @@ export function hydrateProviderFormDraft(
     editPlanType,
     openAICompactMode,
     openAINativeCompactionV2Mode,
+    responsesZstd,
     openAIResponsesContinuationSupported,
     openAIImagesGIFEnabled,
     openAIImagesURLToB64JSON,
@@ -525,6 +527,7 @@ export function hydrateProviderFormDraft(
   editPlanType.value = ''
   openAICompactMode.value = 'force_on'
   openAINativeCompactionV2Mode.value = 'force_on'
+  responsesZstd.value = readResponsesZstd()
   openAIResponsesContinuationSupported.value = false
   openAIImagesGIFEnabled.value = extra?.images_gif_enabled !== false
   openAIImagesURLToB64JSON.value = false
@@ -557,6 +560,7 @@ export function hydrateProviderFormDraft(
       extra?.openai_native_compaction_v2_mode,
     )
     if (newProvider.type === 'apikey') {
+      responsesZstd.value = readResponsesZstd(newProvider.extra)
       openAIResponsesContinuationSupported.value =
         extra?.openai_responses_continuation_supported === true
       openAIImagesURLToB64JSON.value = extra?.images_url_to_b64_json === true

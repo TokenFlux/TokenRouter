@@ -82,10 +82,14 @@ func TestUsageLogTimingFromService_MapsStages(t *testing.T) {
 	t.Parallel()
 
 	var row usage.UsageLog
-	require.NoError(t, json.Unmarshal([]byte(`{"Timings":{"values":{"upstream_first_response_byte_ms":1200,"upstream_attempt_count":2,"upstream_connection_reused":1}}}`), &row))
+	require.NoError(t, json.Unmarshal([]byte(`{"Timings":{"values":{"upstream_first_response_byte_ms":1200,"upstream_request_original_bytes":4000,"upstream_request_compressed":1,"upstream_request_zstd_level":6,"upstream_request_compression_ms":0,"upstream_attempt_count":2,"upstream_connection_reused":1}}}`), &row))
 	got := TimingFromUsage(&row)
 	require.NotNil(t, got)
 	require.Equal(t, int64(1200), *got.UpstreamFirstResponseByteMs)
+	require.Equal(t, int64(4000), *got.UpstreamRequestOriginalBytes)
+	require.Equal(t, int64(1), *got.UpstreamRequestCompressed)
+	require.Equal(t, int64(6), *got.UpstreamRequestZstdLevel)
+	require.Equal(t, int64(0), *got.UpstreamRequestCompressionMs)
 	require.Equal(t, int64(2), *got.UpstreamAttemptCount)
 	require.NotNil(t, got.UpstreamConnectionReused)
 	require.True(t, *got.UpstreamConnectionReused)

@@ -23,6 +23,7 @@ import (
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
+	"github.com/TokenFlux/TokenRouter/internal/server/httpx"
 	upstreamcore "github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
@@ -886,4 +887,43 @@ func TestCodexAttemptIdentityFollowsFailover(t *testing.T) {
 	PrepareCodexIdentity(c, next)
 	require.Same(t, next.View(), CodexIdentityRecord(c, first.View()))
 	require.Nil(t, StagedCodexFingerprintIDs(c, next.View()))
+}
+
+// TestResponsesZstdRouteScope compares the ordinary and passthrough builders
+// at the final wire boundary, including converted entries and excluded suffixes.
+func TestResponsesZstdRouteScope(t *testing.T) {
+	svc := openCodeSessionTestService()
+	body := []byte(`{"model":"gpt-5","input":"` + strings.Repeat("text ", 1000) + `"}`)
+	for _, tc := range []struct {
+		path                             string
+		passthrough, nativeCompact, want bool
+	}{
+		{"/v1/responses", false, false, true},
+		{"/v1/responses", true, false, true},
+		{"/v1/messages", false, false, true},
+		{"/v1/chat/completions", false, false, true},
+		{"/v1/responses/compact", false, false, false},
+		{"/v1/responses", true, true, false},
+		{"/v1/responses/input_tokens", false, false, false},
+	} {
+		c := newOpenCodeSessionTestContext(t, "")
+		c.Request.URL.Path = tc.path
+		if tc.nativeCompact {
+			MarkOpenAINativeCompactionV2(c)
+		}
+		provider := openCodeSessionTestProvider("https://example.com/v1")
+		provider.Record.Extra = map[string]any{providercore.ResponsesZstdEnabledKey: true, providercore.ResponsesZstdMinBytesKey: len(body)}
+		var req *http.Request
+		var err error
+		if tc.passthrough {
+			req, err = svc.Requests.BuildPassthrough(t.Context(), c, provider, body, "token")
+		} else {
+			req, err = svc.Requests.Build(t.Context(), c, provider, body, "token", true, "", false)
+		}
+		require.NoError(t, err)
+		require.Equal(t, tc.want, req.Header.Get("Content-Encoding") == "zstd", tc.path)
+		decoded, _, err := httpx.ReadRequestBodyWithMaxPrealloc(req, 8192)
+		require.NoError(t, err)
+		require.Equal(t, body, decoded)
+	}
 }

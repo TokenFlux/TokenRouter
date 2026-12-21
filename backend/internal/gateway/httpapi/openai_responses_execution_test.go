@@ -7815,3 +7815,46 @@ func TestAstraChatAudioEncoding(t *testing.T) {
 	upstream := forwardOAuthChatCompletionsForUpstreamBody(t, body)
 	require.JSONEq(t, `{"type":"input_audio","audio_url":"data:audio/mpeg;base64,UklGRg=="}`, gjson.GetBytes(upstream, "input.0.content.1").Raw)
 }
+
+// TestResponsesZstdErrorPolicy checks that enabling compression does not
+// introduce an uncompressed retry, alter error classification, or mutate the
+// admitted input for a subsequent selection.
+func TestResponsesZstdErrorPolicy(t *testing.T) {
+	for _, status := range []int{400, 415, 429, 503} {
+		t.Run(strconv.Itoa(status), func(t *testing.T) {
+			var baselineFailover bool
+			for _, enabled := range []bool{false, true} {
+				body := []byte(`{"model":"gpt-5.4","input":"` + strings.Repeat("hello ", 400) + `","stream":false}`)
+				c, _ := gin.CreateTestContext(httptest.NewRecorder())
+				c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(body))
+				transport := &auxiliaryHTTPRecorder{responses: []*http.Response{
+					{StatusCode: status, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"error":{"type":"invalid_request_error","message":"unsupported content encoding zstd"}}`))},
+					{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"id":"resp_1","model":"gpt-5.4","status":"completed","output":[],"usage":{"input_tokens":12,"output_tokens":4}}`))},
+				}}
+				svc := newResponsesFixture(responsesFixtureInputs{transport: transport})
+				makeProvider := func(id int64) *gatewayprovider.ExecutionProvider {
+					return &gatewayprovider.ExecutionProvider{Record: providercore.Record{ID: id, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey, LoadLocation: time.LoadLocation, Credentials: map[string]any{"api_key": "test"}, Concurrency: 1, Status: billingcore.StatusActive, Schedulable: true, RateMultiplier: new(float64(1))}}
+				}
+				first := makeProvider(1)
+				first.Record.Extra = map[string]any{providercore.ResponsesZstdEnabledKey: enabled, providercore.ResponsesZstdMinBytesKey: 10}
+				_, err := svc.Forward(t.Context(), c, first, body)
+				require.Error(t, err)
+				require.Len(t, transport.requests, 1)
+				require.Equal(t, enabled, transport.requests[0].Header.Get("Content-Encoding") == "zstd")
+				var fail *failover.UpstreamFailoverError
+				retryable := errors.As(err, &fail)
+				if !enabled {
+					baselineFailover = retryable
+				}
+				require.Equal(t, baselineFailover, retryable)
+				if retryable {
+					_, err = svc.Forward(t.Context(), c, makeProvider(2), body)
+					require.NoError(t, err)
+					require.Len(t, transport.requests, 2)
+					require.Empty(t, transport.requests[1].Header.Get("Content-Encoding"))
+					require.Equal(t, strings.Repeat("hello ", 400), gjson.GetBytes(transport.bodies[1], "input").String())
+				}
+			}
+		})
+	}
+}

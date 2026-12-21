@@ -711,6 +711,36 @@ describe('BulkEditProviderModal', () => {
     })
   })
 
+  // A threshold-only edit must not toggle compression or reset the preset.
+  it('only applies selected Responses compression fields', async () => {
+    const wrapper = mountModal({ selectedPlatforms: ['openai'], selectedTypes: ['apikey'] })
+    await wrapper.get('#bulk-edit-zstd-bytes-enabled').setValue(true)
+    await wrapper.get('#bulk-edit-zstd-bytes-body input').setValue('640000')
+    await wrapper.get('#bulk-edit-provider-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(adminAPI.providers.bulkUpdate).toHaveBeenCalledWith([1, 2], {
+      extra: { openai_responses_zstd_min_bytes: 640000 },
+    })
+  })
+
+  it('rejects a fractional zstd byte threshold before submitting a batch', async () => {
+    const wrapper = mountModal({ selectedPlatforms: ['openai'], selectedTypes: ['apikey'] })
+    await wrapper.get('#bulk-edit-zstd-bytes-enabled').setValue(true)
+    await wrapper.get('#bulk-edit-zstd-bytes-body input').setValue('1.5')
+    await wrapper.get('#bulk-edit-provider-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(adminAPI.providers.bulkUpdate).not.toHaveBeenCalled()
+  })
+
+  // Mixed credentials cannot share OpenAI API-key compression controls.
+  it('hides Responses compression for mixed provider types', () => {
+    const wrapper = mountModal({
+      selectedPlatforms: ['openai'],
+      selectedTypes: ['oauth', 'apikey'],
+    })
+    expect(wrapper.find('#bulk-edit-zstd-enabled').exists()).toBe(false)
+  })
+
   // OpenAI API Key providers opt into HTTP continuation through separate apply
   // and value controls. Submission includes the enabled flag, and the value
   // control retains its switch role.

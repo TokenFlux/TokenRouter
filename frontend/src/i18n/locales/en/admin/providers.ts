@@ -993,6 +993,17 @@ export default {
       imagesURLToB64JSON: 'Fill image Base64 from URL',
       imagesURLToB64JSONDesc:
         'For non-streaming image results that only contain a URL, download the image and fill b64_json. Explicit URL-format requests are preserved; failed downloads keep the original URL.',
+      zstdEnabled: 'Compress Responses requests with zstd',
+      zstdHint:
+        'Enable only for upstreams that accept zstd. Rejected requests follow the existing error policy.',
+      zstdMinBytes: 'Minimum JSON size (bytes)',
+      zstdInvalidMinBytes: 'Enter a positive whole number of bytes for the compression threshold.',
+      zstdMinBytesHint: 'Measured after rewriting the request. 2 MB = 2,000,000 bytes.',
+      zstdLevel: 'Compression level',
+      zstdFastest: 'Fastest (1)',
+      zstdDefault: 'Standard (3)',
+      zstdBetter: 'Higher compression (6)',
+      zstdBest: 'Highest compression (10)',
       responsesContinuationSupported: 'HTTP continuation support',
       responsesContinuationSupportedDesc:
         'Disabled by default. Enable only when the upstream API key supports HTTP previous_response_id on /v1/responses. Keep this off for relays that route to OAuth or stateless endpoints. This setting does not change text protocol routing.',

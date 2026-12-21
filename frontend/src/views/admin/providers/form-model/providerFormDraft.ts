@@ -1,4 +1,5 @@
 import { ref, reactive } from 'vue'
+import { readResponsesZstd } from '@/components/provider/form/responsesZstd'
 import { readImageStreamModes } from '@/components/provider/form/imageStreamModes'
 import type { ProtocolID } from '@/api/protocols.types'
 import {
@@ -222,6 +223,7 @@ export function createProviderFormDraft(mode: ProviderFormMode = 'edit') {
     editPlanType: ref<string>(''), // Manual subscription tier override.
     openAICompactMode: ref<OpenAICompactMode>('force_on'), // Legacy compaction request mode.
     openAINativeCompactionV2Mode: ref<OpenAICompactMode>('force_on'), // Native compaction request mode.
+    responsesZstd: ref(readResponsesZstd()), // Independent HTTP compression settings.
     openAIResponsesContinuationSupported: ref(false), // HTTP response continuation capability.
     openAIImagesGIFEnabled: ref(true), // Missing settings enable GIF generation.
     openAIImagesURLToB64JSON: ref(false), // Image URL backfill switch.
@@ -319,6 +321,7 @@ export function resetOpenAIScopedDraft(draft: ProviderFormDraft) {
   draft.openAICompactMode.value = 'force_on'
   draft.openAINativeCompactionV2Mode.value = 'force_on'
   draft.openAICompactModelMappings.value = []
+  draft.responsesZstd.value = readResponsesZstd()
   draft.openAIResponsesContinuationSupported.value = false
   draft.openAIImagesGIFEnabled.value = true
   draft.openAIImagesURLToB64JSON.value = false

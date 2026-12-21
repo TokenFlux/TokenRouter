@@ -8,6 +8,7 @@ import type {
   ProviderPlatform,
   ProviderType,
   OpenAICompactMode,
+  ResponsesZstdSettings,
   OpenAIOAuthClientPolicy,
   UpdateProviderRequest,
 } from '@/api/admin/providers.types'
@@ -78,6 +79,7 @@ export interface OpenAICreateExtraDraft {
   openAINativeCompactionV2Mode: OpenAICompactMode // second-generation compaction mode
   openAIImagesGIFEnabled?: boolean // Missing values keep GIF enabled.
   openAIImagesURLToB64JSON: boolean // API Key image URL backfill toggle
+  responsesZstd: ResponsesZstdSettings // HTTP request compression controls
   openAIResponsesContinuationSupported: boolean // API Key continuation capability
 }
 
@@ -203,6 +205,7 @@ export const buildOpenAICreateExtra = (
 
   if (draft.providerCategory === 'apikey') {
     delete extra.openai_responses_mode
+    Object.assign(extra, draft.responsesZstd)
     extra.openai_responses_continuation_supported = draft.openAIResponsesContinuationSupported
   }
 
@@ -521,6 +524,7 @@ export function applyProviderExtraPatch(
     editPlanType,
     openAICompactMode,
     openAINativeCompactionV2Mode,
+    responsesZstd,
     openAIResponsesContinuationSupported,
     openAIImagesGIFEnabled,
     openAIImagesURLToB64JSON,
@@ -699,6 +703,7 @@ export function applyProviderExtraPatch(
     }
     if (provider.type === 'apikey') {
       delete newExtra.openai_responses_mode
+      Object.assign(newExtra, responsesZstd.value)
       newExtra.openai_responses_continuation_supported = openAIResponsesContinuationSupported.value
     }
     if (autoPause5hThreshold.value != null && autoPause5hThreshold.value > 0) {

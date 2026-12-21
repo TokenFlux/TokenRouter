@@ -122,7 +122,7 @@ func (r *Record) UpstreamProtocolsForLegacy(legacyMode string) []protocol.Protoc
 // Legacy fields are removed and endpoint slots migrated after all these checks
 // succeed. Jev credential errors retain their own reason; selection errors use
 // UPSTREAM_PROTOCOLS_INVALID. Image modes and platform-specific protocol
-// switches are validated before normalization mutates the record.
+// settings are validated before normalization mutates the record.
 // @project-doc docs/interfaces/protocol_capabilities.md#account_native_protocols
 func NormalizeProviderProtocols(provider *Record) error {
 	if provider == nil {
@@ -137,10 +137,10 @@ func NormalizeProviderProtocols(provider *Record) error {
 	if err := validateImageStreamModes(provider); err != nil {
 		return err
 	}
-	if err := validateProtocolSwitchValues(provider.Extra); err != nil {
+	if err := validateProtocolSettingValues(provider.Extra); err != nil {
 		return err
 	}
-	if err := validateProtocolSwitchTarget(provider, provider.Extra); err != nil {
+	if err := validateProtocolSettingTarget(provider, provider.Extra); err != nil {
 		return err
 	}
 	protocols := provider.UpstreamProtocols()

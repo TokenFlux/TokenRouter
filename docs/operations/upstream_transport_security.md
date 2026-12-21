@@ -9,6 +9,7 @@
 - [TLS 指纹路由](#upstream_tls_routing)：修改 profile、router 或采集器时读取。
 - [目标与重定向校验](#目标与重定向校验)：修改 base URL、DNS 或 SSRF 防护时读取。
 - [Header 与凭据](#header-与凭据)：修改 override 或认证传递时读取。
+- [请求体编码](#request_body_encoding)：正文与传输头一致性、重放和出站计时。
 - [诊断与降级](#诊断与降级)：排查代理、TLS、直连和上游失败时读取。
 
 <a id="upstream_proxy_lifecycle"></a>
@@ -77,6 +78,13 @@ URL 格式、scheme、allowlist 和字面量地址校验归 `egress`，DNS 查�
 - 隔离与应用顺序：资格判断归 `provider`，头名、模板与 wire 值校验归 `egress`（读取返回独立副本）。构包依次写平台认证与会话头、允许的 override、收口受控凭据（如 OpenCode Bearer 与 Gemini `x-goog-api-key`）；新路径须复用该过滤函数，禁直扫 credentials。
 - 日志脱敏：代理 URL、API Key、OAuth token、AWS/Google 凭据和 TLS 采集内容均不出现在普通错误、Ops body 或前端公开设置中；错误日志仅记代理/TLS/profile ID、目标 host、阶段及脱敏分类。
 - OpenAI 代理断流隔离：`egress.ProxyStreamCircuit` 按代理 ID 维护有界隔离状态。同一复用连接短时间并发断流合并计 1 次；默认 1 分钟内 2 次独立失败触发 10 分钟隔离，单次成功即清零。网关仍决定适用提供商及首次无容量时的二次 fail-open；代理隔离与提供商永久禁用相互独立。
+
+<a id="request_body_encoding"></a>
+## 请求体编码
+
+- [OpenAI HTTP Responses](../interfaces/openai_upstream.md#responses_request_compression) 生成请求在改写、路由提示和诊断完成后决定是否压缩。由网关统一设置该请求的正文编码和长度，忽略冲突的手动覆盖。请求体编码与响应协商、SSE 刷新相互独立。
+- 原始 JSON 保留给重试和诊断。仅在编码成功且体积缩小时发送 zstd，正文读取器、重放读取器、长度和编码头始终对应同一组字节。跳过、编码不可用或无收益时直接发送原文。
+- 编码观测随本次出站请求传递，派发后归属本次尝试。按[使用记录计时](../interfaces/http_api.md#response_errors)区分入站压缩和上游压缩。
 
 ## 诊断与降级
 

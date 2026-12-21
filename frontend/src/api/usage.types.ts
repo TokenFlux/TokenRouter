@@ -238,6 +238,10 @@ export interface UsageLogTiming {
   request_decoded_bytes?: number | null // Decoded normalized JSON bytes.
   request_compressed?: number | null // Request compression flag, zero or one.
   upstream_request_bytes?: number | null // Serialized upstream request bytes.
+  upstream_request_original_bytes?: number | null // JSON size before outbound encoding.
+  upstream_request_compressed?: number | null // One for zstd, zero for identity.
+  upstream_request_zstd_level?: number | null // Encoder preset if attempted.
+  upstream_request_compression_ms?: number | null // Time spent encoding the request.
   timing_stream?: number | null // Client streaming flag, zero or one.
   timing_admitted?: number | null // Initial admission flag, zero or one.
 

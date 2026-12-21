@@ -3,6 +3,7 @@ package timing
 import (
 	"context"
 	"io"
+	"net/http"
 	"net/http/httptrace"
 	"strings"
 	"testing"
@@ -138,7 +139,7 @@ func TestStagesSubstageTelemetryAndAttemptRequestBytes(t *testing.T) {
 		ObserveProviderPrepare(ctx, 40*time.Millisecond)
 		time.Sleep(40 * time.Millisecond)
 		attempt1 := s.BeginAttempt()
-		s.SetAttemptRequestBytes(attempt1, 16384)
+		s.SetAttemptRequestBody(attempt1, &http.Request{ContentLength: 16384})
 		attempt1Fail := s.AttemptFailureSnapshot()
 		require.Equal(t, int64(40), attempt1Fail["provider_prepare_ms"])
 		require.Equal(t, int64(16384), attempt1Fail["upstream_request_bytes"])
@@ -146,7 +147,7 @@ func TestStagesSubstageTelemetryAndAttemptRequestBytes(t *testing.T) {
 		ObserveProviderPrepare(ctx, 15*time.Millisecond)
 		time.Sleep(15 * time.Millisecond)
 		attempt2 := s.BeginAttempt()
-		s.SetAttemptRequestBytes(attempt2, 8192)
+		s.SetAttemptRequestBody(attempt2, &http.Request{ContentLength: 8192})
 		s.FinishAttempt(attempt2)
 
 		snap := s.Snapshot()

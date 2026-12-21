@@ -825,6 +825,7 @@ func (s *OpenAIWebSocketExecutor) proxyOpenAIWSHTTPBridgeTurn(
 		// Rejected-field recovery dispatches another request. Start its performance
 		// here so the accepted response's ordinal cannot inherit the rejected exchange's wait.
 		performance = timing.NewRequestPerformance(ctx, time.Now())
+		performance.ObserveRequestBody(upstreamReq)
 		resp, err = s.Requests.Transport.DoWithTLS(upstreamReq, proxyURL, provider.Record.ID, provider.Record.Concurrency, s.Requests.TLSProfile(provider, routerMatch...))
 		if err != nil {
 			if turn == 1 {

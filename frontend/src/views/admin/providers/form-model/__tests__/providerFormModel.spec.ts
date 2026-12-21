@@ -352,6 +352,7 @@ describe('provider form model representations', () => {
       openAICompactMode: 'force_on',
       openAINativeCompactionV2Mode: 'force_on',
       openAIImagesURLToB64JSON: false,
+      responsesZstd: draft.responsesZstd.value,
       openAIResponsesContinuationSupported: false,
     })
     expect(openAIExtra?.codex_image_generation_bridge).toBe(true)

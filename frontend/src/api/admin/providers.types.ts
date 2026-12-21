@@ -724,9 +724,16 @@ export interface OpenAINativeCompactionV2State {
   openai_native_compaction_v2_mode?: OpenAICompactMode // Native compaction capability policy.
 }
 
+// ResponsesZstdSettings applies only to outgoing OpenAI API key Responses JSON.
+export interface ResponsesZstdSettings {
+  openai_responses_zstd_enabled: boolean // Opt in to request compression.
+  openai_responses_zstd_min_bytes: number // Minimum final JSON size in bytes.
+  openai_responses_zstd_level: 1 | 3 | 6 | 10 // One representative value per encoder preset.
+}
+
 // OpenAITextProtocolState describes forced text routing and Responses continuation
 // support.
-export interface OpenAITextProtocolState {
+export interface OpenAITextProtocolState extends Partial<ResponsesZstdSettings> {
   openai_text_route_mode?: OpenAITextRouteMode // Text protocol routing policy.
   openai_responses_continuation_supported?: boolean // Responses continuation capability.
 }

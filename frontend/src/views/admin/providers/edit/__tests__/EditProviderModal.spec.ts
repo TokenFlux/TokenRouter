@@ -1423,6 +1423,32 @@ describe('EditProviderModal', () => {
     ).toBe('switch')
   })
 
+  // The threshold and encoder preset survive a switch-only edit.
+  it('retains zstd settings when disabling upstream compression', async () => {
+    const provider = buildProvider()
+    provider.extra = {
+      openai_responses_zstd_enabled: true,
+      openai_responses_zstd_min_bytes: 512000,
+      openai_responses_zstd_level: 6,
+    }
+    updateProviderMock.mockReset().mockResolvedValue(provider)
+    checkMixedChannelRiskMock.mockReset().mockResolvedValue({ has_risk: false })
+    const wrapper = mountModal(provider)
+    const toggle = wrapper.get('[data-testid="responses-zstd-enabled"]')
+    expect(toggle.attributes('aria-checked')).toBe('true')
+    expect(
+      wrapper.get<HTMLInputElement>('[data-testid="responses-zstd-min-bytes"]').element.value,
+    ).toBe('512000')
+    await toggle.trigger('click')
+    await wrapper.get('form#edit-provider-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(updateProviderMock.mock.calls[0]?.[1]?.extra).toMatchObject({
+      openai_responses_zstd_enabled: false,
+      openai_responses_zstd_min_bytes: 512000,
+      openai_responses_zstd_level: 6,
+    })
+  })
+
   // An OpenAI API-key provider enables image URL backfill in saved extras. Disabling its
   // switch removes only that setting and retains unrelated extra fields.
   it('hydrates and disables image URL backfill independently', async () => {

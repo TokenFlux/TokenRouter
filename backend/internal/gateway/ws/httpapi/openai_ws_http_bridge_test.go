@@ -191,6 +191,31 @@ func TestPrepareOpenAIWSHTTPBridgeBodyPreservesUnknownModelReasoning(t *testing.
 	require.Equal(t, "none", gjson.GetBytes(officialBody, "reasoning.effort").String())
 }
 
+// TestWSHTTPBridgeResponsesZstd records outbound encoding on the bridge turn
+// while keeping WebSocket frames and the completion usage independent.
+func TestWSHTTPBridgeResponsesZstd(t *testing.T) {
+	sse := `data: {"type":"response.completed","response":{"id":"resp_zstd","model":"gpt-5.5","status":"completed","usage":{"input_tokens":1,"output_tokens":1}}}` + "\n\n"
+	upstream := &auxiliaryHTTPRecorder{resp: &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(sse))}}
+	svc := newWSFixture(wsFixtureInputs{options: &wsFixtureOptions{Output: gatewayhttp.OpenAIResponseOptions{MaxLineSize: gatewayhttp.OpenAIResponseDefaultMaxLineSize}}, transport: upstream})
+	provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{
+		LoadLocation: time.LoadLocation, ID: 12, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey, Concurrency: 1,
+		Extra: map[string]any{providercore.ResponsesZstdEnabledKey: true, providercore.ResponsesZstdMinBytesKey: 64},
+	}}
+	payload := []byte(fmt.Sprintf(`{"type":"response.create","model":"gpt-5.5","stream":true,"input":%q}`, strings.Repeat("hello ", 500)))
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodGet, "/v1/responses", nil)
+	result, err := svc.proxyOpenAIWSHTTPBridgeTurn(t.Context(), c, wsHTTPBridgeTurnInput{Provider: provider, Token: "test-token", Payload: payload, PayloadBytes: len(payload), OriginalModel: "gpt-5.5", Turn: 1, WriteClient: func(b []byte) error {
+		require.True(t, json.Valid(b))
+		return nil
+	}})
+	require.NoError(t, err)
+	require.NotNil(t, result.Timings)
+	got := result.Timings.Values
+	require.Equal(t, int64(1), got["upstream_request_compressed"])
+	require.Equal(t, int64(len(upstream.lastBody)), got["upstream_request_bytes"])
+	require.Greater(t, got["upstream_request_original_bytes"], got["upstream_request_bytes"])
+}
+
 // TestProxyOpenAIWSHTTPBridgeTurn_KeepsOutboundAndObservedServiceTiersSeparate
 // sends priority while the terminal declares default. The upstream request and
 // result ServiceTier retain priority, while UpstreamResponseServiceTier and

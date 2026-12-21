@@ -404,7 +404,12 @@ func (s *Stages) AttemptFailureSnapshot() map[string]int64 {
 		failedAt = end
 	}
 	values := map[string]int64{"failed_at_ms": failedAt}
-	for _, key := range []string{"provider_prepare_ms", "upstream_request_bytes", "upstream_started_ms", "upstream_finished_ms", "upstream_get_conn_ms", "upstream_got_conn_ms", "upstream_wrote_request_ms", "upstream_first_response_byte_ms", "upstream_connection_reused", "upstream_wrote_request_error"} {
+	for _, key := range []string{
+		"provider_prepare_ms", "upstream_request_bytes",
+		"upstream_request_original_bytes", "upstream_request_compressed", "upstream_request_zstd_level", "upstream_request_compression_ms",
+		"upstream_started_ms", "upstream_finished_ms", "upstream_get_conn_ms", "upstream_got_conn_ms",
+		"upstream_wrote_request_ms", "upstream_first_response_byte_ms", "upstream_connection_reused", "upstream_wrote_request_error",
+	} {
 		if value, ok := s.performance.Values[key]; ok {
 			values[key] = value
 		}
@@ -528,11 +533,11 @@ func (s *Stages) RecordProviderPrepare(elapsed time.Duration) {
 	s.pendingPrepareObserved = true
 }
 
-// SetAttemptRequestBytes records the serialized upstream request body size on the
+// SetAttemptRequestBody records wire size and encoder work on the
 // matching active exchange. Nonmatching ordinals and negative lengths are ignored
 // so background dependency calls or abandoned attempts cannot overwrite the size.
-func (s *Stages) SetAttemptRequestBytes(attempt int64, length int64) {
-	if attempt <= 0 || length < 0 {
+func (s *Stages) SetAttemptRequestBody(attempt int64, req *http.Request) {
+	if attempt <= 0 || req == nil {
 		return
 	}
 	s.mu.Lock()
@@ -540,7 +545,7 @@ func (s *Stages) SetAttemptRequestBytes(attempt int64, length int64) {
 	if s.performance == nil || s.attempt != attempt {
 		return
 	}
-	s.performance.Values["upstream_request_bytes"] = length
+	s.performance.ObserveRequestBody(req)
 }
 
 // ObserveBodyDecode records decoded body metadata on ctx's collector when present;

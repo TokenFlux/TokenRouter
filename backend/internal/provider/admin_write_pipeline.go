@@ -94,7 +94,7 @@ func prepareProviderWrite(in providerWriteInput) (providerWritePrepared, error) 
 	if err := validateResponsesWSConnectionModePatch(extra); err != nil {
 		return out, err
 	}
-	if err := validateProtocolSwitchValues(extra); err != nil {
+	if err := validateProtocolSettingValues(extra); err != nil {
 		return out, err
 	}
 	// Patch-style paths strip caller-supplied Codex fingerprint seeds before

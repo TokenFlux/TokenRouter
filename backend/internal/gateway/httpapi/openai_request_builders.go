@@ -13,6 +13,7 @@ import (
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	gatewayresponses "github.com/TokenFlux/TokenRouter/internal/gateway/provider/responses"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
+	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -57,8 +58,17 @@ func (s *OpenAIRequests) Target(c *gin.Context, a *gatewayprovider.ExecutionProv
 // RoutingHint and Diagnostics.
 func (s *OpenAIRequests) responseOptions(ctx context.Context, c *gin.Context, provider *gatewayprovider.ExecutionProvider, token, targetURL, upstreamModel string, isCodexCLI bool, transport string, routerMatch ...egress.TLSFingerprintRouterMatchResult) openai.ResponsesRequestOptions {
 	routingHint, diagnostics := BindOpenAIHTTPRoutingCallbacks(ctx, provider, transport)
+	// Other platforms share these builders. Only ordinary HTTP Responses
+	// generation on OpenAI API keys owns the zstd policy.
+	var compression *httpclient.RequestZstd
+	if provider != nil && provider.Record.IsOpenAI() && provider.Record.Type == capability.ProviderTypeAPIKey &&
+		OpenAIResponsesRequestPathSuffix(c) == "" && !IsOpenAINativeCompactionV2(c) {
+		minBytes, level := provider.Record.ResponsesZstd()
+		compression = &httpclient.RequestZstd{MinBytes: minBytes, Level: level}
+	}
 	return openai.ResponsesRequestOptions{
-		URL: targetURL, ForwardHeaders: func() http.Header { return c.Request.Header },
+		RequestZstd: compression,
+		URL:         targetURL, ForwardHeaders: func() http.Header { return c.Request.Header },
 		Authenticate: func(ctx context.Context) (http.Header, error) {
 			return s.Identity.Headers(ctx, provider, token)
 		},

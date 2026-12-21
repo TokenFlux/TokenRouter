@@ -158,7 +158,7 @@ func BuildPassthroughRequest(ctx context.Context, body []byte, options Passthrou
 	options.RoutingHint(req.Header, body)
 	options.Diagnostics(req.Header, body)
 
-	return req, nil
+	return options.RequestZstd.Apply(req, body), nil
 }
 
 // StripLegacyResponsesBeta removes the Responses experimental token from all

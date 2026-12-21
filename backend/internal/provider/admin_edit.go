@@ -212,7 +212,7 @@ func (s *Admin) UpdateProvider(ctx context.Context, id int64, input *UpdateProvi
 			}
 		}
 		// Preserve the prospective view as well as the value storage will read under lock.
-		for _, setting := range protocolSwitches {
+		for _, setting := range protocolSettings {
 			if _, supplied := input.Extra[setting.key]; supplied || !setting.applies(provider) {
 				continue
 			}
@@ -453,12 +453,12 @@ func (s *Admin) UpdateProviderExtra(ctx context.Context, id int64, updates map[s
 			return err
 		}
 	}
-	if hasProtocolSwitch(updates) {
+	if hasProtocolSetting(updates) {
 		provider, err := loadCurrent()
 		if err != nil {
 			return err
 		}
-		if err := validateProtocolSwitchTarget(provider, updates); err != nil {
+		if err := validateProtocolSettingTarget(provider, updates); err != nil {
 			return err
 		}
 	}
@@ -598,15 +598,15 @@ func (s *Admin) BulkUpdateProviders(ctx context.Context, input *BulkUpdateProvid
 	_, hasGrokMediaPatch := input.Extra[GrokMediaEligibleExtraKey]
 	needsConcurrencyNorm := input.Concurrency != nil && *input.Concurrency <= 0
 	_, hasBalanceAlertPatch := input.Extra[UpstreamBalanceAlertExtraKey]
-	hasSwitchPatch := hasProtocolSwitch(input.Extra)
-	if len(input.Credentials) > 0 || hasOpenAIConfigPatch || hasLegacyWSPatch || hasBalanceAlertPatch || hasSwitchPatch || hasQuotaResetPatch || hasGrokMediaPatch || needsConcurrencyNorm {
+	hasSettingPatch := hasProtocolSetting(input.Extra)
+	if len(input.Credentials) > 0 || hasOpenAIConfigPatch || hasLegacyWSPatch || hasBalanceAlertPatch || hasSettingPatch || hasQuotaResetPatch || hasGrokMediaPatch || needsConcurrencyNorm {
 		loaded, err := s.providerRepo.GetByIDs(ctx, input.ProviderIDs)
 		if err != nil {
 			return nil, err
 		}
 		cachedTargets = loaded
 	}
-	if hasSwitchPatch {
+	if hasSettingPatch {
 		targetsByID := make(map[int64]*Record, len(cachedTargets))
 		for _, provider := range cachedTargets {
 			if provider != nil {
@@ -614,7 +614,7 @@ func (s *Admin) BulkUpdateProviders(ctx context.Context, input *BulkUpdateProvid
 			}
 		}
 		for _, providerID := range input.ProviderIDs {
-			if err := validateProtocolSwitchTarget(targetsByID[providerID], input.Extra); err != nil {
+			if err := validateProtocolSettingTarget(targetsByID[providerID], input.Extra); err != nil {
 				return nil, err
 			}
 		}

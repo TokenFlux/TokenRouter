@@ -344,6 +344,11 @@ describe('CreateProviderModal OpenAI provider options', () => {
     expect(payload?.extra?.openai_text_route_mode).toBeUndefined()
     expect(payload?.extra?.openai_responses_probe_status).toBeUndefined()
     expect(payload?.extra?.openai_responses_continuation_supported).toBe(false)
+    expect(payload?.extra).toMatchObject({
+      openai_responses_zstd_enabled: false,
+      openai_responses_zstd_min_bytes: 2_000_000,
+      openai_responses_zstd_level: 1,
+    })
     expect(payload?.extra).not.toHaveProperty('openai_responses_mode')
     expect(payload?.extra).not.toHaveProperty('openai_responses_supported')
   })
