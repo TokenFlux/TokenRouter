@@ -84,6 +84,13 @@ func RequestProvider(ctx context.Context) RequestAttemptRef {
 // returned context for all observations belonging to this dispatch.
 func BeginRequestAttempt(ctx context.Context, number int) context.Context {
 	ref := RequestProvider(ctx)
+	// Ordinary HTTP requests already capture encoding in the stage collector.
+	// A bridge has no collector and obtains its ordinal here. Bind the small
+	// immutable observation at registration, before a transport can fail.
+	var bridgeCompression *RequestCompression
+	if number == 0 && ctx != nil {
+		bridgeCompression = RequestCompressionFromContext(ctx)
+	}
 	ref.Number = number
 	capture, _ := ctx.Value(requestCaptureKey).(*RequestCapture)
 	UpdateRequest(ctx, func(record *RequestRecord) {
@@ -107,7 +114,10 @@ func BeginRequestAttempt(ctx context.Context, number int) context.Context {
 		// Bound retained attempts using the existing diagnostic storage limit.
 		if len(record.Attempts) < 256 {
 			at := time.Now()
-			record.Attempts = append(record.Attempts, RequestAttempt{Number: ref.Number, ProviderID: ref.ProviderID, RequestIDHeader: ref.Header, StartedAt: &at, Outcome: "running"})
+			record.Attempts = append(record.Attempts, RequestAttempt{
+				Number: ref.Number, ProviderID: ref.ProviderID, RequestIDHeader: ref.Header,
+				StartedAt: &at, Outcome: "running", bridgeCompression: bridgeCompression,
+			})
 		}
 	})
 	if staged := bindConversionScopeAttempt(ctx, ref); staged != nil {
@@ -249,7 +259,7 @@ func ObserveRequestHeaders(ctx context.Context, ref RequestAttemptRef, headers h
 				attempt.Status = status
 			}
 			if status >= http.StatusBadRequest && attempt.Outcome == "running" {
-				attempt.Outcome = "failed"
+				attempt.MarkFailed()
 			}
 			if attempt.RequestID == "" && validRequestAlias(id) {
 				attempt.RequestID = id
@@ -280,9 +290,10 @@ func ObserveRequestResult(ctx context.Context, ref RequestAttemptRef, failure er
 		for i := range record.Attempts {
 			attempt := &record.Attempts[i]
 			if attempt.Number == ref.Number && attempt.ProviderID == ref.ProviderID && attempt.Outcome == "running" {
-				attempt.Outcome = "completed"
 				if failure != nil {
-					attempt.Outcome = "failed"
+					attempt.MarkFailed()
+				} else {
+					attempt.Outcome = "completed"
 				}
 				return
 			}

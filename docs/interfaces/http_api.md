@@ -394,7 +394,8 @@ RequestLogger
 | 首次准入分解 | `request_body_read_ms`、`preprocess_ms`、`user_slot_wait_ms`、`provider_slot_wait_ms`、`retry_provider_slot_wait_ms`、`provider_slot_acquired_ms` | 分解首次准入前耗时：原始 body 读取才计入 `request_body_read_ms`，容量检查执行时间归 `preprocess_ms`，等待只统计检查间排队，`retry_provider_slot_wait_ms` 单列后续重试等待。`provider_slot_acquired_ms` 是首次取得槽位的时刻，不可与连接、发送、响应和输出事件作时长相加。 |
 | 准入冻结标记 | `timing_admitted` | 启用 HTTP 文本计时的请求（含原生 Gemini 和 Antigravity 专用入口）在取得槽位后、粘性绑定和上游执行前记录准入，首次置为 `1` 并冻结四段耗时与槽位时刻，重试不移动；始终未取得槽位保持 `0` 且无槽位时刻。 |
 | 可选细分子阶段与载荷体积 | `request_raw_bytes`、`request_decoded_bytes`、`request_compressed`、`upstream_request_bytes`；`request_body_decode_ms`、`ingress_validate_ms`、`bootstrap_ms`、`moderation_extract_ms`、`moderation_external_ms`、`session_ms`、`scheduler_select_ms`、`provider_prepare_ms` | 按实际路径附带于 `detailed_timing` 和失败阶段快照。`request_decoded_bytes` 为解压与宽容 JSON 规范化后字节，`request_compressed` 为 `0`/`1`，`upstream_request_bytes` 为当次上游实际发送字节。准入前子阶段属 `preprocess_ms` 细分，`provider_prepare_ms` 为取得槽位后至上游交换开始前的报文准备耗时，均不改变前述四段准入耗时求和关系。 |
-| 出站压缩 | `upstream_request_original_bytes` 为压缩前 JSON 字节数，`upstream_request_compressed` 为实际采用标志（0/1）。尝试编码时记录 `upstream_request_zstd_level` 和 `upstream_request_compression_ms`，未采用结果也计时。该耗时属于请求准备工作，不重复计入总耗时。仅记录适用路径，历史缺失不补零。 |
+| 出站压缩 | `upstream_request_original_bytes`、`upstream_request_compressed`、`upstream_request_zstd_level`、`upstream_request_compression_ms` | 压缩前 JSON 字节数和是否采用（0/1）。仅在尝试编码时记录等级和编码耗时，未采用结果也计时。耗时属于请求准备工作，不重复计入总耗时。历史缺失不补零。 |
+| 压缩结果 | `upstream_request_compression_status` | 管理端与失败快照保存数字，CSV 导出对应名称。1 disabled、2 below_threshold、3 busy、4 memory_limit、5 no_gain、6 encode_error、7 compressed、8 canceled。仅 7 发送压缩正文，8 表示编码前已取消。 |
 | 下游交付时刻 | `first_visible_output_ms`、`first_downstream_flush_ms` | 分别表示成功写入最终下游 writer 和包含上游事件的首次 HTTP Flush（可由元数据触发）；二者不证明客户端已收到或渲染，本地错误与排队心跳不建立。 |
 
 内容判定与 TPS 计算规则：

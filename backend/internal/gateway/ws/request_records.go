@@ -253,7 +253,13 @@ func (a *entryAttemptRecords) finish(base context.Context, capture TurnCapture, 
 		}
 		if index >= 0 {
 			attempt := &record.Attempts[index]
-			attempt.Outcome = outcome
+			// A failed turn can follow accepted HTTP headers. Preserve its
+			// dispatch evidence unless the result still owns billable usage.
+			if outcome == "failed" && (retry || capture.Result == nil || (capture.Err != nil && capture.Result.ImageCount == 0)) {
+				attempt.MarkFailed()
+			} else {
+				attempt.Outcome = outcome
+			}
 			if attempt.ProtocolConversion == nil && stagedConversion != nil {
 				attempt.ProtocolConversion = stagedConversion.Clone()
 			}
@@ -349,7 +355,7 @@ func (r *entryRequestRecords) close() {
 			record.ErrorCode = "websocket_turn_incomplete"
 			for i := range record.Attempts {
 				if record.Attempts[i].Outcome == "running" {
-					record.Attempts[i].Outcome = "failed"
+					record.Attempts[i].MarkFailed()
 					if record.Attempts[i].StartedAt != nil {
 						ms := time.Since(*record.Attempts[i].StartedAt).Milliseconds()
 						record.Attempts[i].DurationMs = &ms

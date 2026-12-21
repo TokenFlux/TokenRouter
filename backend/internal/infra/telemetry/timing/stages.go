@@ -406,7 +406,7 @@ func (s *Stages) AttemptFailureSnapshot() map[string]int64 {
 	values := map[string]int64{"failed_at_ms": failedAt}
 	for _, key := range []string{
 		"provider_prepare_ms", "upstream_request_bytes",
-		"upstream_request_original_bytes", "upstream_request_compressed", "upstream_request_zstd_level", "upstream_request_compression_ms",
+		"upstream_request_original_bytes", "upstream_request_compressed", "upstream_request_compression_status", "upstream_request_zstd_level", "upstream_request_compression_ms",
 		"upstream_started_ms", "upstream_finished_ms", "upstream_get_conn_ms", "upstream_got_conn_ms",
 		"upstream_wrote_request_ms", "upstream_first_response_byte_ms", "upstream_connection_reused", "upstream_wrote_request_error",
 	} {

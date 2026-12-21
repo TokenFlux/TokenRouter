@@ -136,3 +136,22 @@ func TestUpstreamHTTPStatusFollowsCurrentDispatch(t *testing.T) {
 	ObserveRequestHeaders(second, RequestAttemptFromContext(second), nil, 200)
 	require.Nil(t, UpstreamHTTPStatus(root, 7))
 }
+
+// TestBridgeEncodingFollowsDispatch keeps a late error with its own provider
+// and ordinal, even after another request to that provider has succeeded.
+func TestBridgeEncodingFollowsDispatch(t *testing.T) {
+	var saved RequestRecord
+	notifications := 0
+	root := WithRequestCapture(t.Context(), RequestRecord{}, func(r RequestRecord) { saved = r; notifications++ })
+	ctx := WithRequestProvider(root, 7, "")
+	first := BeginRequestAttempt(WithRequestCompression(ctx, RequestCompression{OriginalBytes: 12345, WireBytes: 3500, Status: CompressionApplied, Level: 1}), 0)
+	second := BeginRequestAttempt(WithRequestCompression(ctx, RequestCompression{OriginalBytes: 555, WireBytes: 555, Status: CompressionBelowThreshold}), 0)
+	ObserveRequestResult(second, RequestAttemptFromContext(second), nil)
+	before := notifications
+	ObserveRequestResult(first, RequestAttemptFromContext(first), errors.New("dial failed"))
+	require.Equal(t, before+1, notifications)
+	require.Equal(t, int64(3500), saved.Attempts[0].FailureTimings["upstream_request_bytes"])
+	require.Equal(t, int64(1), saved.Attempts[0].FailureTimings["upstream_request_zstd_level"])
+	require.Nil(t, saved.Attempts[1].FailureTimings)
+	require.Nil(t, saved.FailureTimings)
+}

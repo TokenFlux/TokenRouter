@@ -160,16 +160,17 @@ func TestUsageExportCSVWriterAdminColumnsAndDetailedTiming(t *testing.T) {
 		Complete:      true,
 		UsageComplete: true,
 		Values: map[string]int64{
-			"upstream_started_ms":             50,
-			"upstream_first_event_ms":         150,
-			"upstream_last_output_ms":         550,
-			"attempt_number":                  1,
-			"upstream_request_original_bytes": 2000,
-			"upstream_request_bytes":          700,
-			"upstream_request_zstd_level":     3,
-			"upstream_request_compressed":     1,
-			"upstream_request_compression_ms": 0,
-			"upstream_connection_reused":      1,
+			"upstream_started_ms":                 50,
+			"upstream_first_event_ms":             150,
+			"upstream_last_output_ms":             550,
+			"attempt_number":                      1,
+			"upstream_request_original_bytes":     2000,
+			"upstream_request_bytes":              700,
+			"upstream_request_zstd_level":         3,
+			"upstream_request_compression_status": 7,
+			"upstream_request_compressed":         1,
+			"upstream_request_compression_ms":     0,
+			"upstream_connection_reused":          1,
 		},
 	}
 
@@ -243,6 +244,7 @@ func TestUsageExportCSVWriterAdminColumnsAndDetailedTiming(t *testing.T) {
 	require.Contains(t, first[31], "upstream_request_bytes=700")
 	require.Contains(t, first[31], "upstream_request_zstd_level=3")
 	require.Contains(t, first[31], "upstream_request_compressed=1")
+	require.Contains(t, first[31], "upstream_request_compression_status=compressed")
 	require.Contains(t, first[31], "upstream_request_compression_ms=0ms")
 	require.Contains(t, first[31], "upstream_connection_reused=true")
 	require.Equal(t, "'@malicious-agent", first[36])

@@ -177,3 +177,49 @@ func TestEntryHTTPAttemptsKeepOneOrdinal(t *testing.T) {
 		require.Empty(t, saved[id].Attempts[1].RequestID)
 	}
 }
+
+// TestHTTPBridgeCompressionOnTurnFailure checks the two terminal routes after
+// valid HTTP headers: an interrupted stream and cancellation before AfterTurn.
+func TestHTTPBridgeCompressionOnTurnFailure(t *testing.T) {
+	for _, mode := range []string{"interrupted", "canceled", "failover"} {
+		t.Run(mode, func(t *testing.T) {
+			var saved telemetry.RequestRecord
+			root := telemetry.WithRequestCapture(t.Context(), telemetry.RequestRecord{RequestID: "connection"}, func(r telemetry.RequestRecord) { saved = r })
+			session := newEntryRequestRecords(root)
+			attempt := session.attempt()
+			turn := attempt.context(root, 1)
+			ctx := telemetry.WithRequestProvider(turn, 7, "")
+			ctx = telemetry.WithRequestCompression(ctx, telemetry.RequestCompression{OriginalBytes: 8000, WireBytes: 8000, Status: telemetry.CompressionBusy})
+			ctx = timing.BeginHTTPTrace(ctx)
+			ref := telemetry.RequestAttemptFromContext(ctx)
+			telemetry.ObserveRequestHeaders(ctx, ref, nil, 200)
+			require.Nil(t, saved.Attempts[0].FailureTimings)
+			telemetry.UpdateRequest(ctx, func(r *telemetry.RequestRecord) {
+				r.Attempts[0].FailureTimings = map[string]int64{"upstream_got_conn_ms": 12}
+			})
+			if mode == "canceled" {
+				session.close()
+			} else {
+				capture := TurnCapture{Turn: 1, Err: errors.New("interrupted")}
+				if mode == "interrupted" {
+					capture.Result = &gatewayexecution.Observation{RequestAttempt: ref}
+				}
+				attempt.finish(root, capture, 7, "openai", mode == "failover")
+				if mode == "failover" {
+					next := session.attempt()
+					retry := timing.BeginHTTPTrace(telemetry.WithRequestProvider(next.context(root, 1), 8, ""))
+					next.finish(root, TurnCapture{Turn: 1, Result: &gatewayexecution.Observation{RequestAttempt: telemetry.RequestAttemptFromContext(retry)}}, 8, "openai", false)
+					require.Len(t, saved.Attempts, 2)
+					require.Nil(t, saved.Attempts[1].FailureTimings)
+				}
+			}
+			require.Equal(t, "failed", saved.Attempts[0].Outcome)
+			values := saved.Attempts[0].FailureTimings
+			require.Equal(t, int64(telemetry.CompressionBusy), values["upstream_request_compression_status"])
+			require.Equal(t, int64(8000), values["upstream_request_bytes"])
+			require.Equal(t, int64(12), values["upstream_got_conn_ms"])
+			require.NotContains(t, values, "upstream_request_zstd_level")
+			require.Nil(t, saved.FailureTimings)
+		})
+	}
+}

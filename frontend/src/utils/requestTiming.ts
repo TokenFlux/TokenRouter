@@ -429,6 +429,28 @@ function partitionTimeline(
   return segments
 }
 
+// Status codes are shared by HTTP usage and failed WebSocket bridge attempts.
+// Earlier observations only have a boolean flag.
+const compressionLabels: Readonly<Record<number, string>> = {
+  1: 'requests.timing.zstdDisabled',
+  2: 'requests.timing.zstdBelowThreshold',
+  3: 'requests.timing.zstdBusy',
+  4: 'requests.timing.zstdMemoryLimit',
+  5: 'requests.timing.zstdNoGain',
+  6: 'requests.timing.zstdEncodeError',
+  7: 'requests.timing.upstreamCompressed',
+  8: 'requests.timing.zstdCanceled',
+}
+
+function upstreamCompressionLabel(timing: RequestTiming) {
+  const code = timing.upstream_request_compression_status
+  if (code != null && compressionLabels[code]) return compressionLabels[code]
+  if (timing.upstream_request_compressed == null) return null
+  return timing.upstream_request_compressed === 1
+    ? 'requests.timing.upstreamCompressed'
+    : 'requests.timing.upstreamIdentity'
+}
+
 // @project-doc docs/interfaces/http_api.md#response_errors
 // requestTimeline uses the request duration when supplied by lookup. Usage duration
 // starts at dispatch, so the compact panel must instead use the upstream end offset.
@@ -467,8 +489,7 @@ export function requestTimeline(timing: RequestTiming, duration?: number | null,
     admitted: data.admitted,
     sizes: payloadSizes(data),
     compressed: data.compressed,
-    upstreamCompressed:
-      timing.upstream_request_compressed == null ? null : timing.upstream_request_compressed === 1,
+    upstreamCompressionLabel: upstreamCompressionLabel(timing),
     zstdLevel: timing.upstream_request_zstd_level,
     attempts: timing.upstream_attempt_count,
     reused: timing.upstream_connection_reused,

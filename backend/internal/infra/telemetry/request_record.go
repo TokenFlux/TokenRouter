@@ -53,6 +53,10 @@ type RequestAttempt struct {
 
 	StartedAt *time.Time `json:"started_at,omitempty"` // observed exchange dispatch time
 
+	// bridgeCompression is private dispatch state for HTTP-backed socket turns
+	// without a stage collector. Only failures materialize it into diagnostics.
+	bridgeCompression *RequestCompression
+
 	// FailureTimings retains bounded connection and failure-stage observations for an
 	// unsuccessful exchange. A usage-producing attempt stores its performance on usage.
 	FailureTimings map[string]int64 `json:"failure_timings,omitempty"`

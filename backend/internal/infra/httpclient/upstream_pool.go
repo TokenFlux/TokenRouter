@@ -240,6 +240,12 @@ func (s *UpstreamPool) Do(req *http.Request, opts UpstreamRequestOptions) (respo
 		client = opts.PrepareClient(client)
 	}
 	resp, err := servertiming.Do(client, req)
+	// Client.Do has completed all transport replays and redirects. Release
+	// the replay source even if the response retains its request for hours.
+	// Any asynchronous upload still owns its independent read cursor.
+	if frame, ok := req.Body.(*encodedBody); ok {
+		frame.replay.Store(nil)
+	}
 	if opts.ObserveResult != nil {
 		opts.ObserveResult(err)
 	}

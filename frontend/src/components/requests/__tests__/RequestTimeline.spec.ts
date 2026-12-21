@@ -28,6 +28,31 @@ const timing = {
 }
 
 describe('request timeline', () => {
+  it.each([
+    [1, 'zstdDisabled'],
+    [2, 'zstdBelowThreshold'],
+    [3, 'zstdBusy'],
+    [4, 'zstdMemoryLimit'],
+    [5, 'zstdNoGain'],
+    [6, 'zstdEncodeError'],
+    [7, 'upstreamCompressed'],
+    [8, 'zstdCanceled'],
+    [null, 'upstreamIdentity'],
+    [99, 'upstreamIdentity'],
+  ] as const)('renders compression status %s for a failed dispatch', (code, label) => {
+    const wrapper = mount(RequestTimeline, {
+      props: {
+        timing: {
+          failed_at_ms: 10,
+          upstream_request_compressed: code === 7 ? 1 : 0,
+          upstream_request_compression_status: code,
+        },
+      },
+    })
+    expect(wrapper.text()).toContain('requests.timing.' + label)
+    wrapper.unmount()
+  })
+
   it('shows independent inbound and upstream compression without extending the timeline', async () => {
     const wrapper = mount(RequestTimeline, {
       props: {

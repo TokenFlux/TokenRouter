@@ -531,6 +531,7 @@ func failureTimings(values map[string]int64) map[string]int64 {
 		"upstream_request_bytes",
 		"upstream_request_original_bytes",
 		"upstream_request_compressed",
+		"upstream_request_compression_status",
 		"upstream_request_zstd_level",
 		"upstream_request_compression_ms",
 		"timing_stream",

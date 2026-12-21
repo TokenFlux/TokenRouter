@@ -1,7 +1,6 @@
 package timing
 
 import (
-	"context"
 	"net/http"
 	"strings"
 	"time"
@@ -20,31 +19,12 @@ import (
 // release, giving body consumption its own idle allowance after a long transport
 // wait. Downstream heartbeat commitment cannot end this upstream wait by itself.
 
-// compressionKey keeps outbound encoding observations on the prepared request,
-// so abandoned builds cannot leak measurements to another provider's attempt.
-type compressionKey struct{}
-
-// RequestCompression describes the exact JSON bytes considered for one HTTP
-// exchange. A zero level means the encoder was skipped.
-type RequestCompression struct {
-	OriginalBytes int64         // serialized JSON before encoding
-	Level         int           // zstd preset used for this attempt
-	Elapsed       time.Duration // compression work within provider preparation
-	Applied       bool          // the encoded body was smaller and selected for transmission
-}
-
 // timingRoundTripper records a transport call's elapsed interval through response return.
 type timingRoundTripper struct {
 	// base retains the caller's transport and response-body ownership rules;
 	// RoundTrip delegates each request without closing resources, while
 	// CloseIdleConnections forwards idle-connection cleanup when supported.
 	base http.RoundTripper
-}
-
-// WithRequestCompression attaches byte counts and encoder cost to the outgoing
-// context only. No payload or credentials are retained by timing.
-func WithRequestCompression(ctx context.Context, observation RequestCompression) context.Context {
-	return context.WithValue(ctx, compressionKey{}, observation)
 }
 
 // ObserveRequestBody copies the outgoing HTTP exchange's measurements into
@@ -54,17 +34,8 @@ func (p *Performance) ObserveRequestBody(req *http.Request) {
 	if req.ContentLength >= 0 {
 		p.Values["upstream_request_bytes"] = req.ContentLength
 	}
-	compression, _ := req.Context().Value(compressionKey{}).(RequestCompression)
-	if compression.OriginalBytes > 0 {
-		p.Values["upstream_request_original_bytes"] = compression.OriginalBytes
-		p.Values["upstream_request_compressed"] = 0
-		if compression.Applied {
-			p.Values["upstream_request_compressed"] = 1
-		}
-		if compression.Level > 0 {
-			p.Values["upstream_request_zstd_level"] = int64(compression.Level)
-			p.Values["upstream_request_compression_ms"] = compression.Elapsed.Milliseconds()
-		}
+	if obs := telemetry.RequestCompressionFromContext(req.Context()); obs != nil {
+		obs.Record(p.Values)
 	}
 }
 

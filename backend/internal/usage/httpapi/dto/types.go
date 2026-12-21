@@ -177,15 +177,16 @@ type UsageLogTiming struct {
 	// RequestContentLength, RequestRawBytes, RequestDecodedBytes, RequestCompressed,
 	// and UpstreamRequestBytes record wire and normalized payload sizes alongside
 	// compression state. Unrecorded observations remain nil, while zero is retained.
-	RequestContentLength         *int64 `json:"request_content_length,omitempty"`          // declared ingress bytes
-	RequestRawBytes              *int64 `json:"request_raw_bytes,omitempty"`               // wire ingress bytes read
-	RequestDecodedBytes          *int64 `json:"request_decoded_bytes,omitempty"`           // normalized JSON bytes
-	RequestCompressed            *int64 `json:"request_compressed,omitempty"`              // transport compression flag
-	UpstreamRequestBytes         *int64 `json:"upstream_request_bytes,omitempty"`          // serialized upstream request bytes
-	UpstreamRequestOriginalBytes *int64 `json:"upstream_request_original_bytes,omitempty"` // JSON bytes before upstream compression
-	UpstreamRequestCompressed    *int64 `json:"upstream_request_compressed,omitempty"`     // one when zstd was sent, zero for identity
-	UpstreamRequestZstdLevel     *int64 `json:"upstream_request_zstd_level,omitempty"`     // encoder preset when attempted
-	UpstreamRequestCompressionMs *int64 `json:"upstream_request_compression_ms,omitempty"` // elapsed encoder time, including discarded attempts
+	RequestContentLength             *int64 `json:"request_content_length,omitempty"`              // declared ingress bytes
+	RequestRawBytes                  *int64 `json:"request_raw_bytes,omitempty"`                   // wire ingress bytes read
+	RequestDecodedBytes              *int64 `json:"request_decoded_bytes,omitempty"`               // normalized JSON bytes
+	RequestCompressed                *int64 `json:"request_compressed,omitempty"`                  // transport compression flag
+	UpstreamRequestBytes             *int64 `json:"upstream_request_bytes,omitempty"`              // serialized upstream request bytes
+	UpstreamRequestOriginalBytes     *int64 `json:"upstream_request_original_bytes,omitempty"`     // JSON bytes before upstream compression
+	UpstreamRequestCompressed        *int64 `json:"upstream_request_compressed,omitempty"`         // one when zstd was sent, zero for identity
+	UpstreamRequestCompressionStatus *int64 `json:"upstream_request_compression_status,omitempty"` // persisted compression decision code
+	UpstreamRequestZstdLevel         *int64 `json:"upstream_request_zstd_level,omitempty"`         // encoder preset when attempted
+	UpstreamRequestCompressionMs     *int64 `json:"upstream_request_compression_ms,omitempty"`     // elapsed encoder time, including discarded attempts
 	// TimingStream and TimingAdmitted use zero or one for known streaming and
 	// initial admission state. Their nil values preserve unknown historical metadata.
 	TimingStream   *int64 `json:"timing_stream,omitempty"`   // client streaming flag

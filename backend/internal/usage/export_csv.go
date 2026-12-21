@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
+	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 )
 
@@ -688,6 +689,7 @@ func formatDetailedTimingForExport(perf *timing.Performance) string {
 		"upstream_request_bytes",
 		"upstream_request_original_bytes",
 		"upstream_request_compressed",
+		"upstream_request_compression_status",
 		"upstream_request_zstd_level",
 		"upstream_request_compression_ms",
 		"timing_stream",
@@ -721,6 +723,10 @@ func formatDetailedTimingForExport(perf *timing.Performance) string {
 	for _, key := range orderedNumericKeys {
 		v, ok := perf.Values[key]
 		if !ok {
+			continue
+		}
+		if key == "upstream_request_compression_status" {
+			parts = append(parts, key+"="+telemetry.CompressionStatus(v).String())
 			continue
 		}
 		suffix := ""
