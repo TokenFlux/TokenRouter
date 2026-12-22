@@ -276,8 +276,8 @@ func TestProtocolLabGatewayInBandErrors(t *testing.T) {
 	}
 }
 
-// TestProtocolLabGatewayResourceWriteLoss closes a loopback connection after
-// the upstream accepted the entire body, with a second eligible target ready.
+// TestProtocolLabGatewayResourceWriteLoss keeps a second target eligible and
+// counts actual submissions after an ambiguous first outcome.
 func TestProtocolLabGatewayResourceWriteLoss(t *testing.T) {
 	for _, tc := range []struct {
 		path, body, model string
@@ -286,37 +286,52 @@ func TestProtocolLabGatewayResourceWriteLoss(t *testing.T) {
 		{"/v1/custom-voices", `{"name":"demo"}`, "", protocol.ProtocolCustomVoices},
 		{"/v1/videos/generations", `{"model":"grok-imagine-video","prompt":"draw waves"}`, "grok-imagine-video", protocol.ProtocolVideosGenerations},
 	} {
-		t.Run(tc.path, func(t *testing.T) {
-			var received atomic.Int32
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if _, err := io.Copy(io.Discard, r.Body); err != nil {
-					t.Error(err)
+		for _, reply := range []struct {
+			status int
+			body   string
+		}{
+			{0, ""}, {500, ""}, {502, ""}, {503, ""}, {504, ""}, {408, ""}, {201, `{"id":"partial"`}, {202, ""}, {200, `{"error":{"message":"missing receipt"}}`},
+		} {
+			t.Run(fmt.Sprintf("%s/%d", tc.path, reply.status), func(t *testing.T) {
+				var received atomic.Int32
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if _, err := io.Copy(io.Discard, r.Body); err != nil {
+						t.Error(err)
+					}
+					if received.Add(1) > 1 {
+						_, _ = io.WriteString(w, `{"id":"duplicate"}`)
+						return
+					}
+					if reply.status != 0 {
+						w.WriteHeader(reply.status)
+						_, _ = io.WriteString(w, reply.body)
+						return
+					}
+					conn, _, err := http.NewResponseController(w).Hijack()
+					if err != nil {
+						t.Error(err)
+						return
+					}
+					_ = conn.Close()
+				}))
+				defer server.Close()
+				opts := labOptions{LocalTarget: server.URL, AllowedProtocols: []protocol.ProtocolID{tc.proto, protocol.ProtocolImagesGenerations, protocol.ProtocolImagesEdits}, MaxProviderSwitches: 3}
+				for _, id := range []int64{701, 702} {
+					opts.Providers = append(opts.Providers, labProvider{ID: id, Platform: capability.PlatformGrok, Type: capability.ProviderTypeAPIKey, BaseURL: "https://api.x.ai", Model: tc.model, EnabledProtocols: []protocol.ProtocolID{tc.proto}, Credentials: map[string]any{"model_whitelist": []string{"*"}, "pool_mode": true}, Extra: map[string]any{"grok_media_eligible": true}})
 				}
-				received.Add(1)
-				conn, _, err := http.NewResponseController(w).Hijack()
-				if err != nil {
-					t.Error(err)
-					return
-				}
-				_ = conn.Close()
-			}))
-			defer server.Close()
-			opts := labOptions{LocalTarget: server.URL, AllowedProtocols: []protocol.ProtocolID{tc.proto, protocol.ProtocolImagesGenerations, protocol.ProtocolImagesEdits}, MaxProviderSwitches: 3}
-			for _, id := range []int64{701, 702} {
-				opts.Providers = append(opts.Providers, labProvider{ID: id, Platform: capability.PlatformGrok, Type: capability.ProviderTypeAPIKey, BaseURL: "https://api.x.ai", Model: tc.model, EnabledProtocols: []protocol.ProtocolID{tc.proto}, Credentials: map[string]any{"model_whitelist": []string{"*"}, "pool_mode": true}, Extra: map[string]any{"grok_media_eligible": true}})
-			}
-			lab := newProtocolLabRouter(t, opts)
-			req := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(tc.body))
-			req.Header.Set("Authorization", "Bearer "+lab.APIKey)
-			req.Header.Set("Content-Type", "application/json")
-			rec := httptest.NewRecorder()
-			lab.ServeHTTP(rec, req)
-			require.EqualValues(t, 1, received.Load(), rec.Body.String())
-			require.Equal(t, 502, rec.Code, rec.Body.String())
-			require.True(t, json.Valid(rec.Body.Bytes()), rec.Body.String())
-			require.Contains(t, rec.Body.String(), "write_outcome_unknown")
-			require.Empty(t, lab.UsageLogs())
-		})
+				lab := newProtocolLabRouter(t, opts)
+				req := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(tc.body))
+				req.Header.Set("Authorization", "Bearer "+lab.APIKey)
+				req.Header.Set("Content-Type", "application/json")
+				rec := httptest.NewRecorder()
+				lab.ServeHTTP(rec, req)
+				require.EqualValues(t, 1, received.Load(), rec.Body.String())
+				require.Equal(t, 502, rec.Code, rec.Body.String())
+				require.True(t, json.Valid(rec.Body.Bytes()), rec.Body.String())
+				require.Contains(t, rec.Body.String(), "write_outcome_unknown")
+				require.Empty(t, lab.UsageLogs())
+			})
+		}
 	}
 }
 

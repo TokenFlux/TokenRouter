@@ -107,14 +107,26 @@ func unknownWriteOutcome(target *gatewayadapter.ExecutionProvider) *failover.Ups
 	}
 }
 
+// ambiguousWriteResponse stops recovery before the general HTTP failover
+// policy. A proxy timeout or server error cannot prove that creation failed.
+func ambiguousWriteResponse(c *gin.Context, target *gatewayadapter.ExecutionProvider, status int) error {
+	if status < 300 || (status >= 400 && status < 500 && status != http.StatusRequestTimeout) {
+		return nil
+	}
+	failure := unknownWriteOutcome(target)
+	failure.StatusCode = status
+	SetOpsUpstreamError(c, status, failure.ClientMessage, "")
+	return failure
+}
+
 // readGrokResponse keeps a failed read after a resource write distinct from
 // a rejected HTTP response. The owner delivers the terminal error exactly once.
-func (s *GrokExecutor) readGrokResponse(ctx context.Context, c *gin.Context, target *gatewayadapter.ExecutionProvider, write bool, reader io.Reader) ([]byte, error) {
+func (s *GrokExecutor) readGrokResponse(ctx context.Context, c *gin.Context, target *gatewayadapter.ExecutionProvider, write bool, reader io.Reader, validReceipt func([]byte) bool) ([]byte, error) {
 	if !write {
 		return ReadUpstreamResponseBody(reader, s.Output.Options.ReadLimit, c, OpenAIResponseTooLarge)
 	}
 	data, err := ReadUpstreamResponseBody(reader, s.Output.Options.ReadLimit, c, nil)
-	if err != nil && ctx.Err() == nil {
+	if ctx.Err() == nil && (err != nil || validReceipt != nil && !validReceipt(data)) {
 		return nil, unknownWriteOutcome(target)
 	}
 	return data, err

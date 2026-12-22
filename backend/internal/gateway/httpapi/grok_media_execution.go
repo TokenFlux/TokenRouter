@@ -256,8 +256,10 @@ func (s *GrokExecutor) ForwardGrokMedia(
 			return s.Failure.handleResourceExchange(ctx, c, provider, err, writeResource)
 		},
 		BeforeResponse: func(resp *http.Response) (bool, error) {
-			if writeResource && resp.StatusCode >= 300 && resp.StatusCode < 400 {
-				return true, unknownWriteOutcome(provider)
+			if writeResource {
+				if err := ambiguousWriteResponse(c, provider, resp.StatusCode); err != nil {
+					return true, err
+				}
 			}
 			if resp.StatusCode >= 400 {
 				handled = true
@@ -269,7 +271,7 @@ func (s *GrokExecutor) ForwardGrokMedia(
 			return false, nil
 		},
 		ReadBody: func(reader io.Reader) ([]byte, error) {
-			return s.readGrokResponse(ctx, c, provider, writeResource, reader)
+			return s.readGrokResponse(ctx, c, provider, writeResource, reader, func(data []byte) bool { return extractGrokMediaVideoRequestID(data) != "" })
 		},
 
 		TransformBody: func(data []byte) []byte {

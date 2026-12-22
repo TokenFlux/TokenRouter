@@ -705,14 +705,29 @@ func (m MediaCodec) SanitizeGrokMediaForwardBody(endpoint GrokMediaEndpoint, bod
 // data and video objects. Missing, invalid or unmatched bodies return empty for
 // the caller's ownership decision.
 func (m MediaCodec) ExtractGrokMediaVideoRequestID(body []byte) string {
-	if len(body) == 0 || !gjson.ValidBytes(body) {
+	return resourceID(body, "request_id", "id", "data.request_id", "data.id", "video.request_id", "video.id", "task_id", "data.task_id", "video.task_id")
+}
+
+// HasVoiceReceipt verifies a creation acknowledgment before the HTTP sink
+// commits it. Reads, edits and deletion have different response contracts.
+func HasVoiceReceipt(body []byte) bool {
+	return resourceID(body, "voice_id", "id", "voice.id", "voice.voice_id", "data.voice_id", "data.id") != ""
+}
+
+// resourceID accepts only usable scalar identifiers from a complete success.
+func resourceID(body []byte, paths ...string) string {
+	if !gjson.ValidBytes(body) || gjson.GetBytes(body, "error").Type != gjson.Null {
 		return ""
 	}
 	// The ownership path depends on a stable identifier selection. Keep request_id
 	// and id forms ahead of task_id aliases when a response contains several
 	// values.
-	for _, path := range []string{"request_id", "id", "data.request_id", "data.id", "video.request_id", "video.id", "task_id", "data.task_id", "video.task_id"} {
-		if id := strings.TrimSpace(gjson.GetBytes(body, path).String()); id != "" {
+	for _, path := range paths {
+		value := gjson.GetBytes(body, path)
+		if value.Type != gjson.String && value.Type != gjson.Number {
+			continue
+		}
+		if id := strings.TrimSpace(value.String()); id != "" {
 			return id
 		}
 	}

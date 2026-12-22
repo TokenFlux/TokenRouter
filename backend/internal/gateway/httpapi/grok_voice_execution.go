@@ -102,8 +102,10 @@ func (s *GrokExecutor) ForwardGrokVoice(ctx context.Context, c *gin.Context, pro
 			return s.Failure.handleResourceExchange(ctx, c, provider, err, writeResource)
 		},
 		BeforeResponse: func(resp *http.Response) (bool, error) {
-			if writeResource && resp.StatusCode >= 300 && resp.StatusCode < 400 {
-				return true, unknownWriteOutcome(provider)
+			if writeResource {
+				if err := ambiguousWriteResponse(c, provider, resp.StatusCode); err != nil {
+					return true, err
+				}
 			}
 			if resp.StatusCode < 400 {
 				return false, nil
@@ -114,7 +116,11 @@ func (s *GrokExecutor) ForwardGrokVoice(ctx context.Context, c *gin.Context, pro
 			return true, err
 		},
 		ReadBody: func(reader io.Reader) ([]byte, error) {
-			return s.readGrokResponse(ctx, c, provider, writeResource, reader)
+			var receipt func([]byte) bool
+			if writeResource && method == http.MethodPost {
+				receipt = grok.HasVoiceReceipt
+			}
+			return s.readGrokResponse(ctx, c, provider, writeResource, reader, receipt)
 		},
 		CopyHeaders: func(dst, src http.Header) {
 			WriteOpenAIPassthroughResponseHeaders(dst, src, s.Output.Headers)
