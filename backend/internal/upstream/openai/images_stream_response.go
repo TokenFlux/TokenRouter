@@ -188,16 +188,15 @@ func ReadImagesSSE(ctx context.Context, resp *http.Response, options ImageRespon
 			}
 			return OpenAIImagesUpstreamErrorFromGJSON(value, "")
 		}
-		if options.OnCompleted != nil && !event.Preview && !event.Duplicate && len(event.Item.Raw) > 0 {
-			options.OnCompleted()
-		}
 		if event.Duplicate || event.Preview && emit == nil {
 			return nil
 		}
 		item := event.Item
 		if len(item.Raw) > 0 {
 			normalized := item.Raw
-			if len(item.Encoded) == 0 {
+			// Buffered consumers own downloads and file validation for both
+			// JSON and SSE. Only public delivery needs inline normalization.
+			if len(item.Encoded) == 0 && (options.Consume == nil || emit != nil) {
 				normalized, err = imageStreamBase64(item, options.FetchImage)
 				if err != nil {
 					return err

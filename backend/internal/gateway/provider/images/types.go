@@ -90,7 +90,7 @@ type Dependencies struct {
 // AttemptDiagnostics carries the result of one provider exchange. Response
 // and RawMessage are transient and must never be logged directly.
 type AttemptDiagnostics struct {
-	deliveryLost     bool         // completed upstream file without retrievable bytes
+	invalidOutput    bool         // definitive media failure, independent of a trailing interruption
 	FixedImageTier   string       // optional provider price tier, independent of output dimensions
 	SentQuality      string       // requested quality after target capability filtering
 	Response         *ir.Response // validated image output for delivery to protocol clients

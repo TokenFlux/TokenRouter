@@ -38,10 +38,9 @@ import (
 // ImageResponseOptions binds image readers to request-specific output,
 // accounting, and error policy callbacks.
 type ImageResponseOptions struct {
-	// Task-only callbacks keep a completed output distinct from an
-	// interrupted stream that contained nothing but previews.
+	// OnInterrupted allows a task to recover complete frames after a read
+	// interruption. Only the consumer can establish a usable output.
 	OnInterrupted func()
-	OnCompleted   func()
 	Response      *upstream.ImageResponse      // per-attempt byte limits and observations
 	Consume       func(*images.Document) error // synchronous buffered consumer instead of HTTP output
 	ExpectedGIF   bool                         // requested GIF output validation
@@ -287,9 +286,6 @@ func ReadImagesOAuthNonStreaming(
 		return usage, len(results), OpenAIResponsesImageResultSizes(results), err
 	}
 	if options.Consume != nil {
-		if options.OnCompleted != nil {
-			options.OnCompleted()
-		}
 		doc := &images.Document{Model: firstMeta.Model, CreatedAt: createdAt}
 		for _, img := range results {
 			doc.Append(images.Item{

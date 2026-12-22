@@ -170,11 +170,15 @@ func ReadImagesStreaming(ctx context.Context, resp *http.Response, c *upstream.O
 // returning the same size evidence used by the completion recorder.
 func ReadImagesSSEToJSON(ctx context.Context, resp *http.Response, sink upstream.OutputSink, options ImageResponseOptions, responseFormat string) (wire.ForwardUsage, int, []string, error) {
 	if options.Consume != nil {
+		interrupted := false
+		if notify := options.OnInterrupted; notify != nil {
+			options.OnInterrupted = func() { interrupted = true; notify() }
+		}
 		result, err := ReadImagesSSE(ctx, resp, options, nil, nil)
 		sizes := result.Counter.Sizes()
 		// A task can consume complete, validated frames without requiring
 		// the final separator of a later event. Public delivery stays strict.
-		if err == nil || (options.OnCompleted != nil && len(result.Items) >= max(1, options.ExpectedImages)) {
+		if err == nil || (interrupted && len(result.Items) >= max(1, options.ExpectedImages)) {
 			doc := &result.Document
 			err = options.consumeImages(doc, &result.Usage)
 			if doc.HasGIF && err == nil {

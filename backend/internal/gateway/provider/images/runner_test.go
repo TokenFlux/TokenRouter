@@ -878,6 +878,7 @@ func TestTaskStreamOutcome(t *testing.T) {
 		name, stream string
 		wantOutput   bool
 	}{
+		{"download_failure", "data: {\"type\":\"image_generation.completed\",\"url\":\"https://image.test/failed.png\"}\n\n", false},
 		{"timeout_before_headers", "", false},
 		{"timeout_after_preview", preview, false},
 		{"timeout_after_completion", frame, true},
@@ -890,6 +891,9 @@ func TestTaskStreamOutcome(t *testing.T) {
 			})
 			tr := &fakeImageTransport{handlers: map[int64]func(*http.Request) (*http.Response, error){
 				55: func(r *http.Request) (*http.Response, error) {
+					if r.Method == http.MethodGet {
+						return &http.Response{StatusCode: 503, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(""))}, nil
+					}
 					n, err := io.Copy(io.Discard, r.Body)
 					require.NoError(t, err)
 					require.Positive(t, n)
@@ -906,6 +910,15 @@ func TestTaskStreamOutcome(t *testing.T) {
 			}
 			task := gatewayimage.Task{RunID: "crun_receipt", GroupID: group.ID, UserID: 7, APIKeyID: 9, Model: model, Operation: "generate", ImageSize: "1024x1024", ResponseMIMEType: "image/png"}
 			result, err := d.Execute(t.Context(), group, nil, model, nil, &gatewayprovider.SelectionResult{Provider: prov, Acquired: true, ReleaseFunc: func() {}}, task, gatewayimage.TaskPayload{Prompt: "draw"})
+			if tc.name == "download_failure" {
+				require.Len(t, tr.calls, 4)
+				require.Nil(t, result)
+				failure, ok := errors.AsType[*gatewayimage.UpstreamError](err)
+				require.True(t, ok)
+				require.Equal(t, upstream.ImageDownloadFailed, failure.Code)
+				require.False(t, failure.Retryable)
+				return
+			}
 			require.Len(t, tr.calls, 1)
 			if !tc.wantOutput {
 				require.ErrorIs(t, err, gatewayimage.ErrOutcomeUnknown)

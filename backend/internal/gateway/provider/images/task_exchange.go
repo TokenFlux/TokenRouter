@@ -14,7 +14,6 @@ import (
 // submission cannot safely be classified by the HTTP status alone.
 type taskExchange struct {
 	interrupted atomic.Bool
-	completed   bool
 }
 
 type observedBody struct {
@@ -62,13 +61,6 @@ func (e *taskExchange) send(req *http.Request, do func(*http.Request) (*http.Res
 // error. A preview or a token count by itself is never proof of generation.
 func (e *taskExchange) resolve(diag *AttemptDiagnostics) {
 	if diag.Response != nil && diag.ObservedImages > 0 && !diag.UserError {
-		diag.TerminalErr = nil
-		diag.FailoverErr = nil
-		diag.Retryable = false
-		return
-	}
-	if e.completed && diag.ObservedImages > 0 && !diag.UserError {
-		diag.deliveryLost = true
 		diag.TerminalErr = nil
 		diag.FailoverErr = nil
 		diag.Retryable = false

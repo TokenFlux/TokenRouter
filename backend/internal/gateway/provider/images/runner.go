@@ -471,14 +471,6 @@ func (s *runSession) CompleteGeneration(ctx context.Context, _ gatewaygeneration
 		ServiceTier:        s.currentDiag.ServiceTier,
 		Usage:              s.currentDiag.creativeUsage(),
 	}
-	if s.currentDiag.deliveryLost {
-		lost := &gatewayimage.LostImage{FrameCount: s.currentDiag.ImageFrameCount}
-		if len(s.currentDiag.ImageOutputSizes) > 0 {
-			lost.Size = s.currentDiag.ImageOutputSizes[0]
-		}
-		s.completedResult.Lost = lost
-		return
-	}
 	image := s.currentDiag.Response.Parts[0].Media
 	s.completedResult.Outputs = []codecimages.Output{{Bytes: image.Bytes, Mime: image.MIME}}
 }

@@ -46,8 +46,8 @@ func TestOAuthTaskRetainsFramedImages(t *testing.T) {
 		resp := &http.Response{StatusCode: http.StatusOK, ContentLength: -1, Header: http.Header{"Content-Type": {"text/event-stream"}}, Body: io.NopCloser(reader)}
 		interrupted, completed := false, false
 		opts := ImageResponseOptions{
-			OnInterrupted: func() { interrupted = true }, OnCompleted: func() { completed = true },
-			Consume: func(doc *images.Document) error { require.Len(t, doc.Items, 1); return nil },
+			OnInterrupted: func() { interrupted = true },
+			Consume:       func(doc *images.Document) error { require.Len(t, doc.Items, 1); completed = true; return nil },
 		}
 		_, count, _, err := ReadImagesOAuthNonStreaming(resp, nil, opts, "", "image")
 		require.True(t, interrupted)

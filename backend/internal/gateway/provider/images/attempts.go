@@ -84,7 +84,7 @@ func (d *Dependencies) executeIR(ctx context.Context, target *gatewayprovider.Ex
 		diag.FailoverErr = nil
 		diag.Retryable = false
 	}
-	if exchange != nil {
+	if exchange != nil && !diag.invalidOutput {
 		exchange.resolve(&diag)
 	}
 	diag.FixedImageTier = a.fixedTier
@@ -243,7 +243,6 @@ func (d *Dependencies) executeOpenAIAttempt(
 
 	if a.exchange != nil {
 		responseOpts.OnInterrupted = func() { a.exchange.interrupted.Store(true) }
-		responseOpts.OnCompleted = func() { a.exchange.completed = true }
 	}
 	retryAgent := false
 	streamPrefix := "image_generation"
@@ -1041,6 +1040,9 @@ func (diag *AttemptDiagnostics) resultFailure(err error, response *upstream.Imag
 	if !ok {
 		return false
 	}
+	// An explicit file failure remains terminal even if the transport
+	// also broke while waiting for the next frame.
+	diag.invalidOutput = failure.Code != upstream.InvalidImageResponseCode || diag.ObservedImages > 0
 	// An invalid inline file never established a billable final image.
 	// Keep the usage evidence and terminal classification for diagnostics.
 	if failure.Code == upstream.InvalidImageOutputCode && diag.Response == nil {
