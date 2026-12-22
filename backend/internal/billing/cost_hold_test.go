@@ -612,8 +612,13 @@ func (s *renewalStore) Renew(_ context.Context, ids []HoldIdentity, _ time.Durat
 	return []bool{!s.missing}, nil
 }
 
-func (s *renewalStore) ReleaseOwned(ctx context.Context, id HoldIdentity) error {
-	return s.Release(ctx, id.Bucket, id.RequestID)
+func (s *renewalStore) ReleaseOwned(ctx context.Context, ids ...HoldIdentity) error {
+	for _, id := range ids {
+		if err := s.Release(ctx, id.Bucket, id.RequestID); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (*renewalStore) HeldAmounts(context.Context, []string) ([]float64, error) {

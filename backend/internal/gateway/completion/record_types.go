@@ -271,14 +271,6 @@ type SubscriptionReader interface {
 	ResolveUsableSubscriptionForGroup(context.Context, int64, int64) (*billing.UserSubscription, error)
 }
 
-// RateReader supplies the user override used for balance-funded group charges.
-type RateReader interface {
-	// Resolve returns a user/group balance multiplier using the supplied group
-	// default when appropriate. Recorder calls this for preliminary balance pricing;
-	// subscription-plan rates are selected separately before transaction allocation.
-	Resolve(context.Context, int64, int64, float64) float64
-}
-
 type (
 	// HealthObserver clears forbidden-response evidence for an eligible provider.
 	HealthObserver interface {
@@ -384,7 +376,7 @@ type Dependencies struct {
 	Subscriptions SubscriptionReader // automatic subscription eligibility reader
 	// Rates resolves a balance-funded user override; nil retains the group's base
 	// rate, and captured subscription plans select their applicable rates separately.
-	Rates RateReader // balance user-group multiplier reader
+	Rates billing.WalletRateReader // balance user-group multiplier reader
 	// Health resets forbidden evidence for OpenAI/Kimi, Zhipu, and DeepSeek
 	// usage when configured; nil skips the reset, and validation or later
 	// pricing errors can still follow it.
@@ -425,7 +417,7 @@ type Recorder struct {
 	stats             ProviderStats                 // alternate provider cost resolver
 	store             Store                         // financial transaction store
 	subscriptions     SubscriptionReader            // automatic subscription reader
-	rates             RateReader                    // balance multiplier reader
+	rates             billing.WalletRateReader      // balance multiplier reader
 	health            HealthObserver                // provider forbidden-counter reset
 	models            ModelCandidates               // OpenAI billing identity selector
 	logs              LogWriter                     // analysis row persistence writer

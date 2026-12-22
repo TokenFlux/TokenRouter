@@ -3,11 +3,13 @@ package billing
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"sync"
 	"time"
 
 	"golang.org/x/sync/semaphore"
+	"golang.org/x/sync/singleflight"
 )
 
 // cost_hold_lifecycle.go coordinates durable task admission with overlapping
@@ -32,20 +34,34 @@ type HoldIdentity struct {
 // batched inspection and renewal. A false renewal means the owner is gone.
 type RenewableHolds interface {
 	Renew(context.Context, []HoldIdentity, time.Duration) ([]bool, error)
-	ReleaseOwned(context.Context, HoldIdentity) error
+	ReleaseOwned(context.Context, ...HoldIdentity) error
 	HeldAmounts(context.Context, []string) ([]float64, error)
 }
 
 type payerHolds struct {
+	// Concurrent readers of the same funding generation can share a refresh.
+	// A cancelled last waiter can leave an older database read in flight.
+	refreshes singleflight.Group
+	version   uint64
 	// gate excludes changes to other requests' funding. visibility protects
 	// grant reads during the much shorter commit-to-release handoff.
 	gate       *semaphore.Weighted
 	visibility *semaphore.Weighted
-	users      int
-	freshUntil time.Time
-	changedAt  time.Time                  // last invalidation of a captured subscription
-	pending    map[string]HoldReplacement // unacknowledged committed transfers
-	entries    map[string]*holdIntent
+	// A single writer publishes all covered payments waiting for visibility.
+	publication *grantPublication // protected by the hold index mutex
+	users       int
+	freshUntil  time.Time
+	changedAt   time.Time                  // last invalidation of a captured subscription
+	pending     map[string]HoldReplacement // unacknowledged committed transfers
+	entries     map[string]*holdIntent
+}
+
+// grantPublication groups the handoff only. Each transaction still owns
+// its own result and returns only after the group has released its holds.
+type grantPublication struct {
+	done               chan struct{}
+	requests           []string
+	changed, uncertain bool
 }
 
 type liveHold struct {
@@ -261,29 +277,49 @@ func (m *CostHoldManager) reservationPressure(ctx context.Context, p *payerHolds
 	return holds, nil
 }
 
-// refreshFunding replaces pre-wait evidence when settlement, a long wait or
-// a retry can have changed the initial funding source.
-func (m *CostHoldManager) refreshFunding(ctx context.Context, req *CostHoldRequest) error {
+// refreshFunding coalesces identical reads inside one payer generation.
+// The shared query owns its deadline. Each caller still releases its
+// admission locks promptly on cancellation, even if the query continues.
+func (m *CostHoldManager) refreshFunding(ctx context.Context, p *payerHolds, req *CostHoldRequest) error {
 	req.freshBalance = m.eligibility != nil && m.eligibility.userRepo != nil
 	reader := m.index.subs
 	if reader == nil || req.BillingMode == APIKeyBillingModeBalance {
 		return nil
 	}
+	var preferred int64
 	if req.BillingMode == APIKeyBillingModeSubscription {
-		if req.Subscription == nil {
+		if req.Subscription == nil || req.Subscription.ID <= 0 {
 			return ErrPreferredSubscriptionInvalid
 		}
-		sub, err := reader.GetSubscriptionForAPIKey(ctx, req.PayerID, req.Subscription.ID)
-		if err != nil {
-			return ErrPreferredSubscriptionInvalid
+		preferred = req.Subscription.ID
+	}
+	payer, group := req.PayerID, req.GroupID
+	key := fmt.Sprintf("%d/%d/%d", p.version, group, preferred)
+	result := p.refreshes.DoChan(key, func() (any, error) {
+		read, cancel := context.WithTimeout(context.WithoutCancel(ctx), costHoldReleaseTimeout)
+		defer cancel()
+		if preferred > 0 {
+			sub, err := reader.GetSubscriptionForAPIKey(read, payer, preferred)
+			if err != nil {
+				return nil, ErrPreferredSubscriptionInvalid
+			}
+			return sub, nil
 		}
-		req.Subscription = sub
+		sub, _, err := reader.GetUsableSubscription(read, payer, group)
+		if err != nil && !errors.Is(err, ErrSubscriptionNotFound) {
+			return nil, ErrBillingServiceUnavailable.WithCause(err)
+		}
+		return sub, nil
+	})
+	select {
+	case <-ctx.Done():
+		return ErrBillingServiceUnavailable.WithCause(ctx.Err())
+	case read := <-result:
+		if read.Err != nil {
+			return read.Err
+		}
+		// Admission treats the selected grant and its continuation as immutable.
+		req.Subscription, _ = read.Val.(*UserSubscription)
 		return nil
 	}
-	sub, _, err := reader.GetUsableSubscription(ctx, req.PayerID, req.GroupID)
-	if err != nil && !errors.Is(err, ErrSubscriptionNotFound) {
-		return ErrBillingServiceUnavailable.WithCause(err)
-	}
-	req.Subscription = sub
-	return nil
 }

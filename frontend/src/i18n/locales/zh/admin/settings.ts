@@ -1647,7 +1647,7 @@ export default {
         '适用于文本对话、Images 生成和编辑、Gemini 生成及 Responses 每轮请求。可选生图工具按对话预估。',
       maxRequestCost: '单次请求费用上限',
       maxRequestCostHint:
-        '按首选资金来源估算，超过上限时拒绝请求。实际费用可能更高。设为 0 取消单次上限。',
+        '首选资金来源的预估费用或各来源的预占合计超过上限时，拒绝请求。实际费用可能更高。设为 0 取消单次上限。',
       overdraftTolerance: '小额透支容忍度',
       overdraftToleranceHint: '并发预占时允许的额外余额缓冲额度，超过后拒绝新请求。默认为 10。',
       estimateMultiplier: '估算倍率系数',

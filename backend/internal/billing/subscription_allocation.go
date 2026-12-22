@@ -376,6 +376,11 @@ func AllocateSubscriptions(cmd *UsageBillingCommand, subscriptions []SettlementS
 		if grant.amount <= 0 {
 			continue
 		}
+		// A previously exhausted cheaper grant may have returned since
+		// admission. Replan with all competing shares before using it.
+		if cmd.SoftHolds.restricted && grant.amount > cmd.SoftHolds.owned[grant.row.ID] {
+			return SubscriptionAllocationPlan{}, errCoverageChanged
+		}
 		row, allocated := grant.row, grant.amount
 		// Day, week and month quotas overlap for this charge. Increment every
 		// positive-limit counter by the same allocation while leaving

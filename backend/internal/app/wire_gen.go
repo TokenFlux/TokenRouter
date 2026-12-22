@@ -516,7 +516,7 @@ func initializeApplication(ctx context.Context, cfg *config.Config, info BuildIn
 	qoderRequestRefresh := provideQoderRequestRefresh(providerStore, qoderTokenProvider, oAuthRefreshAPI, transportClient, tlsProfiles)
 	userMsgQueueCache := rediscache3.NewUserMsgQueueCache(redisClient)
 	userMessageQueueService := provideMessageQueue(userMsgQueueCache, rpmCache, cfg)
-	apiCostGuard := provideAPICostGuard(costHoldManager, costGuardSettingsRuntime)
+	apiCostGuard := provideAPICostGuard(costHoldManager, costGuardSettingsRuntime, appGatewayBillingRates)
 	imageConversion := provideImageConversion(cfg, dependencies, modelAttributeService)
 	unifiedTextExecutor := provideUnifiedTextExecutor(openAIResponsesExecutor, messagesExecutor, geminiExecutor, antigravityExecutor, qoderRuntime, appQoderRequestActivity, qoderRequestRefresh, userMessageQueueService, cfg, priceResolver, apiCostGuard, imageConversion)
 	bindings := provideTransportBindings(openAIResponsesExecutor, apiKeyService, openAIHTTPResources, cyberHandler, errorPassthroughService, contentModerationService, gatewayCompletionRecorders, usageRecordWorkerPool, appGatewayModelAvailability, compatible, unifiedTextExecutor)

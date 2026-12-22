@@ -74,6 +74,11 @@ type GroupRateMetrics struct {
 	Hit, Miss, Load, Shared, Fallback atomic.Int64
 }
 
+// WalletRateReader resolves user-specific pricing against a group default.
+type WalletRateReader interface {
+	Resolve(context.Context, int64, int64, float64) float64
+}
+
 // NewGroupRateResolver constructs a resolver with a thirty-second TTL when
 // cacheTTL is nonpositive. Nil cache and singleflight inputs allocate local
 // instances. When repo exposes OnRateInvalidated, the resolver subscribes so
@@ -261,4 +266,13 @@ func (r *GroupRateResolver) DeleteExpired() {
 	if r != nil && r.cache != nil {
 		r.cache.DeleteExpired()
 	}
+}
+
+// GatewayWalletRate keeps the subscription fallback at the group rate.
+// Only wallet-funded requests use a payer-specific override.
+func GatewayWalletRate(ctx context.Context, rates WalletRateReader, payer, group int64, groupRate float64, sub *UserSubscription) float64 {
+	if sub != nil || rates == nil || payer <= 0 || group <= 0 {
+		return groupRate
+	}
+	return rates.Resolve(ctx, payer, group, groupRate)
 }

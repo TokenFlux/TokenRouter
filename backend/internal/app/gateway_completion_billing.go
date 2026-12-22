@@ -74,7 +74,7 @@ func ProvideGatewayCompletionRecorders(
 		}
 		return billing.NewPriceResolver(nil, calculator, nil, nil, source)
 	}
-	common := func(rate completion.RateReader) completion.Dependencies {
+	common := func(rate billing.WalletRateReader) completion.Dependencies {
 		return completion.Dependencies{
 			RequestRecords: requests.Observe,
 			Emit:           gatewaytelemetry.CompletionBillingEvent,

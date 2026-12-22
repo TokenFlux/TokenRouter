@@ -589,10 +589,7 @@ func (s *Recorder) resolvePreliminaryFunding(
 	if key.GroupID != nil && key.Group != nil {
 		groupDefault := key.Group.RateMultiplier
 		funding.subscriptionMultiplier = groupDefault
-		funding.balanceMultiplier = groupDefault
-		if funding.subscription == nil {
-			funding.balanceMultiplier = s.resolveUserGroupRateMultiplier(ctx, userID, *key.GroupID, groupDefault)
-		}
+		funding.balanceMultiplier = billing.GatewayWalletRate(ctx, s.rates, userID, *key.GroupID, groupDefault, funding.subscription)
 	}
 	if key.GroupID != nil && key.Group != nil && funding.subscription == nil {
 		funding.baseMultiplier = funding.balanceMultiplier

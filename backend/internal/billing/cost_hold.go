@@ -117,8 +117,9 @@ type CostHoldRequest struct {
 	// Nonpositive or nonfinite values skip reservation. GroupRateMultiplier
 	// prices wallet charges and grants without a plan override. A nil rate
 	// gives callers with unit pricing the identity multiplier.
-	EstimatedCost       float64  // estimated base USD
-	GroupRateMultiplier *float64 // default funding factor
+	EstimatedCost         float64  // estimated base USD
+	GroupRateMultiplier   *float64 // default funding factor
+	BalanceRateMultiplier *float64 // wallet-only payer override
 	// OverdraftTolerance expands the admission ceiling for already-positive
 	// accounts so low-balance users can finish a turn without enabling large
 	// concurrent bursts. Negative values are clamped to zero.
@@ -183,6 +184,14 @@ func (r CostHoldRequest) initialRate() float64 {
 	if mode != APIKeyBillingModeBalance && r.Subscription != nil {
 		return r.subscriptionRate(r.Subscription)
 	}
+	return r.walletRate()
+}
+
+// walletRate keeps the group fallback when the selection uses subscriptions.
+func (r CostHoldRequest) walletRate() float64 {
+	if r.BalanceRateMultiplier != nil && (r.Subscription == nil || r.BillingMode == APIKeyBillingModeBalance) {
+		return NonNegativeRate(*r.BalanceRateMultiplier)
+	}
 	return r.groupRate()
 }
 
@@ -235,7 +244,7 @@ func (m *CostHoldManager) Acquire(ctx context.Context, req CostHoldRequest) (*Co
 		// A grant read after the last task transaction is already current. A
 		// missing grant has no read timestamp and can hide newly returned quota.
 		if req.RefreshFunding || stale || (recentTask && req.Subscription == nil) {
-			if err := m.refreshFunding(ctx, &req); err != nil {
+			if err := m.refreshFunding(ctx, payer, &req); err != nil {
 				return nil, err
 			}
 		}
@@ -254,7 +263,9 @@ func (m *CostHoldManager) Acquire(ctx context.Context, req CostHoldRequest) (*Co
 	}
 	m.discard(ctx, req.pending.parts)
 	if denial, ok := err.(*CostHoldRejection); ok {
-		denial.Estimated = estimated
+		if denial.Estimated == 0 {
+			denial.Estimated = estimated
+		}
 		if denial.cause == ErrPreferredSubscriptionInsufficient {
 			restored, readErr := m.index.subs.reservedBase(ctx, req)
 			if readErr != nil {
@@ -358,6 +369,8 @@ func (m *CostHoldManager) acquireAuto(ctx context.Context, req CostHoldRequest) 
 		later = next.grants
 	}
 	remaining, uncontended := req.EstimatedCost, req.EstimatedCost
+	var charge float64
+	cheapest := math.Inf(1)
 	for i := 0; i <= len(later); i++ {
 		grant := first
 		if i > 0 {
@@ -375,10 +388,12 @@ func (m *CostHoldManager) acquireAuto(ctx context.Context, req CostHoldRequest) 
 		}
 		rate := req.subscriptionRate(grant)
 		if !effective.HasQuotaLimit() || rate == 0 {
+			charge += remaining * rate
 			remaining = 0
 			break
 		}
 
+		cheapest = min(cheapest, rate)
 		limit := effective.AvailableQuotaUSD()
 		if limit <= 0 {
 			continue
@@ -387,6 +402,10 @@ func (m *CostHoldManager) acquireAuto(ctx context.Context, req CostHoldRequest) 
 		// base coverage before pricing the shortfall at the next plan's rate.
 		amount := remaining * rate
 		covered := m.reserveAutoGrant(ctx, req, effective.ID, amount, limit, rate)
+		if covered > 0 && rate > cheapest {
+			req.pending.reprice = true
+		}
+		charge += covered
 		uncontended = max(0, uncontended-limit/rate)
 		if amount-covered <= costHoldEpsilon {
 			remaining = 0
@@ -396,6 +415,12 @@ func (m *CostHoldManager) acquireAuto(ctx context.Context, req CostHoldRequest) 
 		remaining = max(0, remaining-base)
 	}
 
+	// Redis contention can change the price after the first estimate. Check
+	// all granted shares plus the exact wallet shortfall before publishing.
+	charge += remaining * req.walletRate()
+	if req.MaxRequestCost > 0 && charge > req.MaxRequestCost+costHoldEpsilon {
+		return &CostHoldRejection{cause: ErrRequestCostLimitExceeded, Estimated: charge}
+	}
 	if remaining > 0 {
 		return m.acquireBalance(ctx, req, remaining, uncontended)
 	}
@@ -420,7 +445,7 @@ func (m *CostHoldManager) reserveAutoGrant(ctx context.Context, req CostHoldRequ
 	if !res.Allowed {
 		return 0
 	}
-	req.pending.add(bucket, res, id, req.groupRate()/rate)
+	req.pending.add(bucket, res, id, req.walletRate()/rate)
 	// Recover sub-cent precision only within one storage unit. Propagating
 	// rounded partial holds can create a fictitious spill into an empty wallet.
 	coverage := min(amount, max(0, limit-res.HeldBefore))
@@ -440,8 +465,8 @@ func (m *CostHoldManager) reserveAutoGrant(ctx context.Context, req CostHoldRequ
 // even that amount exceeds the wallet ceiling, releasing concurrent requests
 // cannot help and the caller receives a permanent funds rejection.
 func (m *CostHoldManager) acquireBalance(ctx context.Context, req CostHoldRequest, remaining, uncontended float64) error {
-	// Wallet funding uses the group rate independently of the last plan.
-	amount := remaining * req.groupRate()
+	// Wallet funding is priced independently of the last grant.
+	amount := remaining * req.walletRate()
 	if amount <= costHoldEpsilon || m.eligibility == nil || req.PayerID <= 0 {
 		return nil
 	}
@@ -460,7 +485,7 @@ func (m *CostHoldManager) acquireBalance(ctx context.Context, req CostHoldReques
 		return spendable + max(req.OverdraftTolerance, 0)
 	}
 	limit := ceiling(available)
-	if wallet.cached && m.eligibility.userRepo != nil && uncontended*req.groupRate() > limit+costHoldEpsilon {
+	if wallet.cached && m.eligibility.userRepo != nil && uncontended*req.walletRate() > limit+costHoldEpsilon {
 		wallet, err = m.eligibility.loadWallet(ctx, req.PayerID)
 		if err != nil {
 			return ErrBillingServiceUnavailable.WithCause(err)
@@ -468,12 +493,12 @@ func (m *CostHoldManager) acquireBalance(ctx context.Context, req CostHoldReques
 		available = wallet.available - reserve
 		limit = ceiling(available)
 	}
-	if uncontended*req.groupRate() > limit+costHoldEpsilon {
+	if uncontended*req.walletRate() > limit+costHoldEpsilon {
 		restored, err := m.index.subs.reservedBase(ctx, req)
 		if err != nil {
 			return ErrBillingServiceUnavailable.WithCause(err)
 		}
-		if max(0, uncontended-restored)*req.groupRate() <= ceiling(available+wallet.frozen)+costHoldEpsilon {
+		if max(0, uncontended-restored)*req.walletRate() <= ceiling(available+wallet.frozen)+costHoldEpsilon {
 			return req.walletRejection(ErrConcurrentCostLimitExceeded, remaining, available)
 		}
 		return req.walletRejection(ErrInsufficientBalance, uncontended, available)
@@ -519,7 +544,7 @@ func (m *CostHoldManager) acquireBalance(ctx context.Context, req CostHoldReques
 // reflects the individual grant rates used by the allocation loop.
 func (r CostHoldRequest) walletRejection(cause error, remaining, wallet float64) error {
 	covered := max(0, r.EstimatedCost-remaining)
-	available := (covered + max(0, wallet)/r.groupRate()) * r.initialRate()
+	available := (covered + max(0, wallet)/r.walletRate()) * r.initialRate()
 	return &CostHoldRejection{cause: cause, Available: available}
 }
 

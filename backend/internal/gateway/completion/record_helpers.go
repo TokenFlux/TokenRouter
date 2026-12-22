@@ -141,7 +141,7 @@ func optionalSubscriptionID(subscription *billing.UserSubscription) *int64 {
 // to a plan-specific rate reloaded inside the transaction.
 func RatesForMode(apiKey *KeySnapshot, cost *pricing.CostBreakdown, subscriptionBase, balanceBase float64, pricingAt time.Time) (subscriptionRate, balanceRate, scale float64) {
 	scale = 1
-	if cost == nil || cost.BillingMode == "" || cost.BillingMode == string(pricing.BillingModeToken) {
+	if cost == nil || pricing.AppliesPeak(pricing.BillingMode(cost.BillingMode)) {
 		if apiKey != nil && apiKey.Group != nil {
 			scale = apiKey.Group.PeakMultiplierAt(pricingAt)
 		}
@@ -359,18 +359,6 @@ func (s *Recorder) resolveSubscription(ctx context.Context, key *KeySnapshot, cu
 		return current
 	}
 	return ResolveSubscription(ctx, current, s.subscriptions, userID, groupID)
-}
-
-// resolveUserGroupRateMultiplier delegates balance pricing to the optional rate
-// reader. An absent reader returns the supplied group default; configured reader
-// behavior determines how unavailable user overrides resolve to that fallback.
-func (s *Recorder) resolveUserGroupRateMultiplier(ctx context.Context, userID, groupID int64, fallback float64) float64 {
-	// Optional balance-rate resolution leaves the group price intact when no
-	// reader was bound; subscription selection is performed independently by callers.
-	if s.rates == nil {
-		return fallback
-	}
-	return s.rates.Resolve(ctx, userID, groupID, fallback)
 }
 
 // resolveConfigPricingForUsage returns a configured card and its catalog identity.

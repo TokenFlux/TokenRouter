@@ -100,12 +100,10 @@ type cacheWriteKind int
 // unavailable pool states.
 type cacheWriteEnqueueResult int
 
-// cacheWriteTask carries copied scalar arguments for one queued cache
+// cacheWriteTask carries a fenced publisher or scalar arguments for one cache
 // population or increment.
 type cacheWriteTask struct {
-	// kind, userID, apiKeyID, balance and amount describe one copied task
-	// together. Population uses userID/balance, deduction uses userID/amount, and
-	// spending uses apiKeyID/amount; other arguments are ignored for that kind.
+	fill     BalanceFill                  // cache-miss owner captured before the database read
 	kind     cacheWriteKind               // selected cached update operation
 	userID   int64                        // user balance cache identifier
 	apiKeyID int64                        // Key spending cache identifier
@@ -384,7 +382,9 @@ func (s *Eligibility) cacheWriteWorker(ch <-chan cacheWriteTask) {
 		ctx, cancel := context.WithTimeout(context.Background(), cacheWriteTimeout)
 		switch task.kind {
 		case cacheWriteSetBalance:
-			s.setBalanceCache(ctx, task.userID, task.balance)
+			if err := task.fill(ctx, task.balance); err != nil {
+				s.observer.Printf("service.billing_cache", "Warning: populate balance cache failed for user %d: %v", task.userID, err)
+			}
 		case cacheWriteUpdateRateLimitUsage:
 			if s.cache != nil {
 				// Observe the failed cached increment without stopping the queue, leaving
@@ -487,13 +487,19 @@ func (s *Eligibility) readWallet(ctx context.Context, userID int64, fresh bool) 
 		return walletSnapshot{available: balance, cached: true}, nil
 	}
 	value, err, _ := s.balanceLoadSF.Do(strconv.FormatInt(userID, 10), func() (any, error) {
+		// A cache outage must not consume the independent database budget.
+		prepare, stop := context.WithTimeout(context.Background(), cacheWriteTimeout)
+		fill, fillErr := s.cache.BeginBalanceFill(prepare, userID)
+		stop()
 		loadCtx, cancel := context.WithTimeout(context.Background(), balanceLoadTimeout)
 		defer cancel()
 		wallet, err := s.loadWallet(loadCtx, userID)
 		if err != nil {
 			return nil, err
 		}
-		_ = s.enqueueCacheWrite(cacheWriteTask{kind: cacheWriteSetBalance, userID: userID, balance: wallet.available})
+		if fillErr == nil && fill != nil {
+			_ = s.enqueueCacheWrite(cacheWriteTask{kind: cacheWriteSetBalance, userID: userID, balance: wallet.available, fill: fill})
+		}
 		return wallet, nil
 	})
 	if err != nil {
@@ -517,31 +523,14 @@ func (s *Eligibility) loadWallet(ctx context.Context, userID int64) (walletSnaps
 	return walletSnapshot{available: user.Balance, frozen: user.FrozenBalance}, nil
 }
 
-// setBalanceCache attempts absolute cache population and passes failures to
-// the optional observer. Nil service/cache is a no-op; it returns no write
-// result and does not retry or undo the successful storage load that supplied
-// this balance.
-func (s *Eligibility) setBalanceCache(ctx context.Context, userID int64, balance float64) {
-	if s == nil || s.cache == nil {
-		return
-	}
-	// Cache fill follows a successful storage observation. Pass its failure to
-	// optional logging, leaving the loaded value usable rather than turning
-	// population into a failed read.
-	if err := s.cache.SetUserBalance(ctx, userID, balance); err != nil {
-		s.observer.Printf("service.billing_cache", "Warning: set balance cache failed for user %d: %v", userID, err)
-	}
-}
-
-// DeductBalanceCache synchronously delegates a cached-balance subtraction
-// using the supplied context. Nil service/cache returns nil; amounts pass
-// through unchanged, and the caller decides how to handle a cache update
-// error.
-func (s *Eligibility) DeductBalanceCache(ctx context.Context, userID int64, amount float64) error {
+// reconcileBalanceCache fences both asynchronous fills and new readers
+// that would otherwise join a pre-commit database lookup.
+func (s *Eligibility) reconcileBalanceCache(ctx context.Context, id int64, before, after float64) error {
 	if s == nil || s.cache == nil {
 		return nil
 	}
-	return s.cache.DeductUserBalance(ctx, userID, amount)
+	defer s.balanceLoadSF.Forget(strconv.FormatInt(id, 10))
+	return s.cache.ReconcileUserBalance(ctx, id, before, after)
 }
 
 // InvalidateUserBalance removes the user's cached amount using the supplied
@@ -555,6 +544,7 @@ func (s *Eligibility) InvalidateUserBalance(ctx context.Context, userID int64) e
 	// Remove this observation before a subsequent precheck can reuse it; a
 	// returned invalidation error lets the caller report that the cached value
 	// may remain.
+	defer s.balanceLoadSF.Forget(strconv.FormatInt(userID, 10))
 	if err := s.cache.InvalidateUserBalance(ctx, userID); err != nil {
 		s.observer.Printf("service.billing_cache", "Warning: invalidate balance cache failed for user %d: %v", userID, err)
 		return err

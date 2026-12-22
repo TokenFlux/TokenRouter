@@ -230,9 +230,22 @@ func parseLuaFloat(value any) (float64, error) {
 	}
 }
 
-// ReleaseOwned conditionally removes only the exact attempt that finished.
-func (s *CostHoldStore) ReleaseOwned(ctx context.Context, id billing.HoldIdentity) error {
-	return s.rdb.Eval(ctx, updateOwnedHoldScript, []string{costHoldKey(id.Bucket)}, id.RequestID, id.Owner, "release").Err()
+// ReleaseOwned pipelines independent owner checks in one round trip.
+// A delayed callback can never remove another attempt's reservation.
+func (s *CostHoldStore) ReleaseOwned(ctx context.Context, ids ...billing.HoldIdentity) error {
+	release := func(client redis.Scripter, id billing.HoldIdentity) *redis.Cmd {
+		return client.Eval(ctx, updateOwnedHoldScript, []string{costHoldKey(id.Bucket)}, id.RequestID, id.Owner, "release")
+	}
+	if len(ids) == 1 {
+		return release(s.rdb, ids[0]).Err()
+	}
+	_, err := s.rdb.Pipelined(ctx, func(pipe redis.Pipeliner) error {
+		for _, id := range ids {
+			release(pipe, id)
+		}
+		return nil
+	})
+	return err
 }
 
 // Renew batches independent per-bucket compare-and-extend operations.

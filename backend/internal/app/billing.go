@@ -179,6 +179,8 @@ func provideCostGuardSettingsRuntime(store *settingscore.Store) *billing.CostGua
 
 // provideAPICostGuard assembles the gateway pre-flight API cost estimator and
 // concurrent soft-hold guard.
-func provideAPICostGuard(holds *billing.CostHoldManager, settings *billing.CostGuardSettingsRuntime) *admission.APICostGuard {
-	return admission.NewAPICostGuard(holds, settings)
+func provideAPICostGuard(holds *billing.CostHoldManager, settings *billing.CostGuardSettingsRuntime, rates *gatewayBillingRates) *admission.APICostGuard {
+	guard := admission.NewAPICostGuard(holds, settings)
+	guard.WalletRates = rates.Forward
+	return guard
 }

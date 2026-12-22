@@ -4,6 +4,7 @@ package billing_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -16,6 +17,7 @@ import (
 	billingredis "github.com/TokenFlux/TokenRouter/internal/billing/rediscache"
 	"github.com/TokenFlux/TokenRouter/internal/creative"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/testutil/rediscontainer"
 )
 
 // settlement_holds_integration_test.go verifies ordered and concurrent
@@ -215,4 +217,90 @@ func TestReservedPaymentRechecksLockedGrant(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, repeat.Applied)
 	s.checkWallet(6, 0)
+}
+
+// TestAutomaticSubscriptionFallback covers both the preflight split and
+// the actual charge when an earlier discount becomes available again.
+func TestAutomaticSubscriptionFallback(t *testing.T) {
+	s := newReservationFixture(t, 0, 5, .5)
+	client := committedEntitlementClient(t)
+	q := 10.
+	plan := mustCreatePlan(t, client, &billing.SubscriptionPlan{Name: uuid.NewString(), GroupIDs: []int64{s.gid}, DailyLimitUSD: &q})
+	later := mustCreateSubscription(t, client, &billing.UserSubscription{UserID: s.uid, PlanID: plan.ID, DailyLimitUSD: &q, ExpiresAt: time.Now().Add(144 * time.Hour)})
+	blocker, lease := s.acquire(s.gid, billing.APIKeyBillingModeAuto, 10)
+	req := blocker
+	req.RequestID = uuid.NewString()
+	req.EstimatedCost = 8
+	req.MaxRequestCost = 5
+	_, err := s.m.Acquire(s.ctx, req)
+	require.ErrorIs(t, err, billing.ErrRequestCostLimitExceeded)
+	refusal, ok := errors.AsType[*billing.CostHoldRejection](err)
+	require.True(t, ok)
+	require.Equal(t, 8., refusal.Estimated)
+	keys := []string{fmt.Sprintf("s:%d", req.Subscription.ID), fmt.Sprintf("s:%d", later.ID)}
+	held, err := s.store.HeldAmounts(s.ctx, keys)
+	require.NoError(t, err)
+	require.Equal(t, []float64{5, 0}, held)
+	req.MaxRequestCost = 8
+	current, err := s.m.Acquire(s.ctx, req)
+	require.NoError(t, err)
+	defer current.Release(s.ctx)
+	held, err = s.store.HeldAmounts(s.ctx, keys)
+	require.NoError(t, err)
+	require.Equal(t, []float64{5, 8}, held)
+	lease.Release(s.ctx)
+	result := s.settle(req, s.kid)
+	require.Equal(t, 4., result.SubscriptionAmountUSD)
+	require.Zero(t, result.BalanceAmountUSD)
+	require.Len(t, result.BillingAllocations, 1)
+	require.Equal(t, req.Subscription.ID, *result.BillingAllocations[0].SubscriptionID)
+	s.checkWallet(0, 0)
+}
+
+// A durable hold may have hidden the cheaper grant entirely from the
+// gateway's initial lookup. SQL must still notice it after the task refunds.
+func TestTaskRefundRestoresEarlierDiscount(t *testing.T) {
+	s := newReservationFixture(t, 0, 5, .5)
+	client := committedEntitlementClient(t)
+	q := 10.
+	plan := mustCreatePlan(t, client, &billing.SubscriptionPlan{Name: uuid.NewString(), GroupIDs: []int64{s.gid}, DailyLimitUSD: &q})
+	later := mustCreateSubscription(t, client, &billing.UserSubscription{UserID: s.uid, PlanID: plan.ID, DailyLimitUSD: &q, ExpiresAt: time.Now().Add(144 * time.Hour)})
+	task, err := s.reserve(10)
+	require.NoError(t, err)
+	req, _ := s.acquire(s.gid, billing.APIKeyBillingModeAuto, 8)
+	require.Equal(t, later.ID, req.Subscription.ID)
+	require.NoError(t, s.f.Release(s.ctx, task))
+	result := s.settle(req, s.kid)
+	require.Equal(t, 4., result.SubscriptionAmountUSD)
+	require.Zero(t, result.BalanceAmountUSD)
+	require.Len(t, result.BillingAllocations, 1)
+	require.NotEqual(t, later.ID, *result.BillingAllocations[0].SubscriptionID)
+}
+
+// TestWalletFillCannotUndoSettlement captures the exact deferred publisher
+// before a debit. Its later execution must not restore the pre-debit amount.
+func TestWalletFillCannotUndoSettlement(t *testing.T) {
+	s := newReservationFixture(t, 10, 0, 1)
+	client := rediscontainer.New(t)
+	cache := billingredis.NewBillingCache(client)
+	s.elig = billing.NewEligibility(cache, fundingBalanceReader{}, nil, func() billing.EligibilityOptions { return billing.EligibilityOptions{} }, nil)
+	s.m = billing.NewCostHoldManager(billingredis.NewCostHoldStore(client), s.elig, 0, nil)
+	s.funds = billing.NewCoordinatedFunds(newSettlementFixture(integrationDB), s.m, s.svc)
+	require.NoError(t, cache.SetUserBalance(s.ctx, s.uid, 10))
+	req := billing.CostHoldRequest{RequestID: uuid.NewString(), PayerID: s.uid, GroupID: s.gid, BillingMode: billing.APIKeyBillingModeBalance, EstimatedCost: 8}
+	lease, err := s.m.Acquire(s.ctx, req)
+	require.NoError(t, err)
+	defer lease.Release(s.ctx)
+	require.NoError(t, cache.InvalidateUserBalance(s.ctx, s.uid))
+	fill, err := cache.BeginBalanceFill(s.ctx, s.uid)
+	require.NoError(t, err)
+	require.Equal(t, 8., s.settle(req, s.kid).BalanceAmountUSD)
+	require.NoError(t, fill(s.ctx, 10))
+	balance, err := s.elig.GetUserBalance(s.ctx, s.uid)
+	require.NoError(t, err)
+	require.Equal(t, 2., balance)
+	req.RequestID = uuid.NewString()
+	_, err = s.m.Acquire(s.ctx, req)
+	require.ErrorIs(t, err, billing.ErrInsufficientBalance)
+	s.checkWallet(2, 0)
 }

@@ -61,17 +61,19 @@ func fundShares(cmd *UsageBillingCommand, grants []grantShare, left float64) (fl
 			}
 		}
 	}
-	if holds.restricted {
-		return left, nil
-	}
-	for i := range grants {
-		if left <= 0 {
-			break
+	if !holds.restricted {
+		for i := range grants {
+			if left <= 0 {
+				break
+			}
+			g := &grants[i]
+			g.free -= g.take(&left, g.free)
 		}
-		g := &grants[i]
-		g.take(&left, g.free)
 	}
-	if left <= 0 || len(holds.offers) == 0 || holds.budget <= 0 || !UsesBaseAmount(cmd) || cmd.APIKeyBillingMode != APIKeyBillingModeAuto {
+	if left <= 0 && len(holds.owned) > 0 && cmd.APIKeyBillingMode == APIKeyBillingModeAuto {
+		preferEarlierSavings(grants)
+	}
+	if holds.restricted || left <= 0 || len(holds.offers) == 0 || holds.budget <= 0 || !UsesBaseAmount(cmd) || cmd.APIKeyBillingMode != APIKeyBillingModeAuto {
 		return left, nil
 	}
 	// An overrun gets any unclaimed quota but cannot displace another lease.
@@ -114,4 +116,32 @@ func fundShares(cmd *UsageBillingCommand, grants []grantShare, left float64) (fl
 		}
 	}
 	return left, swaps
+}
+
+// preferEarlierSavings is run only after the request is fully funded. A
+// newly available earlier grant can substitute its free portion for a
+// later, more costly one. No protected quota or wallet funds are touched.
+// The base covered across both grants stays constant at each substitution.
+func preferEarlierSavings(grants []grantShare) {
+	// Ignore the unused tail. In the common case only the first grant
+	// was charged and there is no earlier alternative to inspect.
+	for len(grants) > 0 && grants[len(grants)-1].base <= 0 {
+		grants = grants[:len(grants)-1]
+	}
+	for i := range grants {
+		earlier := &grants[i]
+		if earlier.free <= 0 || earlier.rate <= 0 {
+			continue
+		}
+		for j := len(grants) - 1; j > i && earlier.free > 0; j-- {
+			later := &grants[j]
+			if later.base <= 0 || later.rate <= earlier.rate {
+				continue
+			}
+			before := later.amount
+			earlier.free -= earlier.take(&later.base, earlier.free)
+			later.amount = later.base * later.rate
+			later.free += max(0, before-later.amount)
+		}
+	}
 }

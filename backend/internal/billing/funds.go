@@ -124,25 +124,76 @@ func (f *Funds) payReserved(ctx context.Context, c *UsageBillingCommand, request
 	if errors.Is(err, errCoverageChanged) {
 		return nil, err
 	}
-	// Always finish the handoff, including when the caller cancels after COMMIT.
-	if lockErr := p.visibility.Acquire(context.Background(), payerExclusive); lockErr != nil {
-		return nil, lockErr
+	m.publishPayments(ctx, p, request, result, err)
+	return result, err
+}
+
+// publishPayments collects callers that finished SQL while earlier admissions
+// were reading grants. Each caller holds a shared payer gate through cleanup.
+// Seal the group only after gaining visibility so queued commits invalidate
+// snapshots once, without alternating database reads and Redis releases.
+func (m *CostHoldManager) publishPayments(ctx context.Context, p *payerHolds, request string, result *UsageBillingApplyResult, err error) {
+	// A quiet payer needs no queue, completion channel or batch allocation.
+	if p.visibility.TryAcquire(payerExclusive) {
+		defer p.visibility.Release(payerExclusive)
+		if err != nil || result != nil && result.Applied {
+			m.changed(p, err != nil)
+		}
+		if err == nil {
+			m.discard(ctx, m.retire(p, request))
+		}
+		return
 	}
-	defer p.visibility.Release(payerExclusive)
-	if err != nil || result != nil && result.Applied {
-		m.changed(p, err != nil)
+	m.index.mu.Lock()
+	batch := p.publication
+	leader := batch == nil
+	if leader {
+		batch = &grantPublication{done: make(chan struct{})}
+		p.publication = batch
 	}
 	if err == nil {
-		m.discard(ctx, m.retire(p, request))
+		batch.requests = append(batch.requests, request)
+	} else {
+		// Retain the lease for the completion owner on an uncertain commit.
+		batch.uncertain = true
 	}
-	return result, err
+	batch.changed = batch.changed || result != nil && result.Applied
+	m.index.mu.Unlock()
+	if !leader {
+		<-batch.done
+		return
+	}
+	defer close(batch.done)
+	// Publication is mandatory after a successful commit. Background cannot
+	// be cancelled while waiting for readers to finish.
+	if lockErr := p.visibility.Acquire(context.Background(), payerExclusive); lockErr != nil {
+		// Keep the leases for completion cleanup if acquisition ever becomes
+		// cancellable. A future publication must not join this closed batch.
+		m.index.mu.Lock()
+		p.publication = nil
+		m.index.mu.Unlock()
+		m.warnStoreError("publish", "active", lockErr)
+		return
+	}
+	defer p.visibility.Release(payerExclusive)
+	m.index.mu.Lock()
+	p.publication = nil
+	m.index.mu.Unlock()
+	if batch.changed || batch.uncertain {
+		m.changed(p, batch.uncertain)
+	}
+	var parts []liveHold
+	for _, id := range batch.requests {
+		parts = append(parts, m.retire(p, id)...)
+	}
+	m.discard(ctx, parts)
 }
 
 func (m *CostHoldManager) reservedShares(p *payerHolds, request string, base float64) map[int64]float64 {
 	m.index.mu.Lock()
 	defer m.index.mu.Unlock()
 	a := p.entries[request]
-	if a == nil || len(p.pending) > 0 || base > a.estimate {
+	if a == nil || a.reprice || len(p.pending) > 0 || base > a.estimate {
 		return nil
 	}
 	owned := make(map[int64]float64, len(a.parts))

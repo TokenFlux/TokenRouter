@@ -49,7 +49,7 @@ func (s *BillingCacheSuite) TestUserBalance() {
 				userID := int64(1)
 				balanceKey := fmt.Sprintf("%s%d", "billing:balance:", userID)
 
-				require.NoError(s.T(), cache.DeductUserBalance(ctx, userID, 1), "DeductUserBalance should not error")
+				require.NoError(s.T(), cache.ReconcileUserBalance(ctx, userID, 1, 0), "ReconcileUserBalance should not error")
 
 				_, err := rdb.Get(ctx, balanceKey).Result()
 				require.ErrorIs(s.T(), err, redis.Nil, "expected missing key after deduct on non-existent")
@@ -78,7 +78,7 @@ func (s *BillingCacheSuite) TestUserBalance() {
 				userID := int64(3)
 
 				require.NoError(s.T(), cache.SetUserBalance(ctx, userID, 10.5), "SetUserBalance")
-				require.NoError(s.T(), cache.DeductUserBalance(ctx, userID, 2.25), "DeductUserBalance")
+				require.NoError(s.T(), cache.ReconcileUserBalance(ctx, userID, 10.5, 8.25), "ReconcileUserBalance")
 
 				got, err := cache.GetUserBalance(ctx, userID)
 				require.NoError(s.T(), err, "GetUserBalance after deduct")
@@ -119,7 +119,7 @@ func (s *BillingCacheSuite) TestUserBalance() {
 				require.NoError(s.T(), err, "TTL before deduct")
 				s.AssertTTLWithin(ttl1, 1*time.Second, (5 * time.Minute))
 
-				require.NoError(s.T(), cache.DeductUserBalance(ctx, userID, 25.0), "DeductUserBalance")
+				require.NoError(s.T(), cache.ReconcileUserBalance(ctx, userID, 100, 75), "ReconcileUserBalance")
 
 				balance, err := cache.GetUserBalance(ctx, userID)
 				require.NoError(s.T(), err, "GetUserBalance")
@@ -143,10 +143,10 @@ func (s *BillingCacheSuite) TestUserBalance() {
 	}
 }
 
-// TestDeductUserBalance_ErrorPropagation exercises missing and stored balances
+// TestReconcileUserBalance_ErrorPropagation exercises missing and stored balances
 // plus an already-cancelled context. It checks no-error missing updates, the
 // resulting stored amount and an error from the cancelled operation.
-func (s *BillingCacheSuite) TestDeductUserBalance_ErrorPropagation() {
+func (s *BillingCacheSuite) TestReconcileUserBalance_ErrorPropagation() {
 	tests := []struct {
 		name string // test case display name
 		// fn runs this case's assertions with the freshly selected fixture client
@@ -157,17 +157,17 @@ func (s *BillingCacheSuite) TestDeductUserBalance_ErrorPropagation() {
 		{
 			name: "key_not_exists_returns_nil",
 			fn: func(ctx context.Context, cache billing.BillingCache) {
-				// For a missing key, Lua returns integer zero and DeductUserBalance returns nil.
-				err := cache.DeductUserBalance(ctx, 99999, 1.0)
-				require.NoError(s.T(), err, "DeductUserBalance on non-existent key should return nil")
+				// For a missing key, Lua returns integer zero and ReconcileUserBalance returns nil.
+				err := cache.ReconcileUserBalance(ctx, 99999, 1, 0)
+				require.NoError(s.T(), err, "ReconcileUserBalance on non-existent key should return nil")
 			},
 		},
 		{
 			name: "existing_key_deducts_successfully",
 			fn: func(ctx context.Context, cache billing.BillingCache) {
 				require.NoError(s.T(), cache.SetUserBalance(ctx, 200, 50.0))
-				err := cache.DeductUserBalance(ctx, 200, 10.0)
-				require.NoError(s.T(), err, "DeductUserBalance should succeed")
+				err := cache.ReconcileUserBalance(ctx, 200, 50, 40)
+				require.NoError(s.T(), err, "ReconcileUserBalance should succeed")
 
 				bal, err := cache.GetUserBalance(ctx, 200)
 				require.NoError(s.T(), err)
@@ -185,7 +185,7 @@ func (s *BillingCacheSuite) TestDeductUserBalance_ErrorPropagation() {
 				// response.
 				cancel()
 
-				err := cache.DeductUserBalance(cancelCtx, 201, 10.0)
+				err := cache.ReconcileUserBalance(cancelCtx, 201, 50, 40)
 				require.Error(s.T(), err, "cancelled context should propagate error")
 			},
 		},

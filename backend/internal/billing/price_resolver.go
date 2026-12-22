@@ -162,6 +162,7 @@ func (r *PriceResolver) resolveFromSelectedCard(
 	}
 	resolved := purepricing.ResolvePriceCards(configPricing, base, source, settings.LongContextPricingEnabled)
 	resolved.LookupModel = &lookupModel
+	resolved.Peak = settings.PeakWindow()
 	// The profile reader retains the supplied identity unless it selects a reference.
 	// Empty identities denote invalid chains and cannot establish an explicit price choice.
 	resolved.ConfiguredReference = lookupModel != "" && lookupModel != requestedModel

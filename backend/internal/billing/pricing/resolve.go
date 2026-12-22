@@ -36,6 +36,9 @@ const (
 // ResolvedPricing contains the selected units, amount availability, intervals,
 // and card metadata for one pricing resolution.
 type ResolvedPricing struct {
+	// Peak belongs to the same settings snapshot as the card. Callers apply
+	// it once to token charges, independently of catalog time pricing.
+	Peak PeakWindow `json:"-"`
 	// LookupModel carries the resolved price identity into catalog media reads.
 	// Nil retains the caller's model for resolutions constructed outside PriceResolver.
 	LookupModel *string `json:"-"`

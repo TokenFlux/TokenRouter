@@ -25,8 +25,15 @@ type APIKeyRateLimitCacheData struct {
 	Window7d int64   `json:"window_7d"` // seven-day start, Unix seconds
 }
 
+// BalanceFill publishes one database snapshot only if its reservation
+// still owns the cache miss. A superseded fill is a successful no-op.
+type BalanceFill func(context.Context, float64) error
+
 // BillingCache stores balance and key-window data used by eligibility checks.
 type BillingCache interface {
+	// BeginBalanceFill fences the database read before it starts. Deductions,
+	// invalidations and subsequent fills revoke this publisher atomically.
+	BeginBalanceFill(context.Context, int64) (BalanceFill, error)
 	// GetUserBalance reads the cached USD balance for a user. A cache miss
 	// or decoding error is returned as an error; Eligibility.GetUserBalance
 	// can then load the authoritative persisted value.
@@ -35,11 +42,9 @@ type BillingCache interface {
 	// adapter creates or refreshes the entry with its configured expiration.
 	// Callers supply a persisted balance snapshot for later eligibility checks.
 	SetUserBalance(ctx context.Context, userID int64, balance float64) error
-	// DeductUserBalance subtracts a USD charge from an existing cached balance.
-	// The Redis adapter treats an absent entry as a no-op, allowing a later
-	// read to reload the persisted balance instead of creating a partial cache
-	// value.
-	DeductUserBalance(ctx context.Context, userID int64, amount float64) error
+	// ReconcileUserBalance updates a matching pre-debit snapshot, leaves
+	// an already current balance intact, and evicts conflicting values.
+	ReconcileUserBalance(ctx context.Context, userID int64, before, after float64) error
 	// InvalidateUserBalance removes the cached balance after a persisted funds
 	// change. Subsequent eligibility reads can reload persistence; callers
 	// receive any adapter error so the owning operation can report failed

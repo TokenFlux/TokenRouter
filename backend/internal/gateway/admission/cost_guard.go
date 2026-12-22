@@ -19,7 +19,7 @@ import (
 // APICostGuard sits directly after model pricing preflight on every text and
 // WebSocket attempt. When enabled, it computes an approximate user charge from
 // the resolved pricing record and raw request body, checks the global
-// single-request ceiling at the initially selected rate, and passes the
+// single-request ceiling at the first rate and across actual shares, and passes the
 // base estimate to billing for allocation across Redis funding buckets.
 //
 // Rejections are wrapped with ErrAPICostRejected so the gateway failover loop
@@ -50,9 +50,11 @@ type APICostGuardInput struct {
 // APICostGuard evaluates global request cost caps and acquires in-flight holds.
 // @project-doc docs/domains/routing_and_billing.md#api_cost_guard
 type APICostGuard struct {
-	holds    *billing.CostHoldManager          // coordinates balance and subscription soft holds
-	settings *billing.CostGuardSettingsRuntime // cached global runtime settings reader
-	now      func() time.Time                  // clock for time-of-day pricing; nil uses time.Now
+	// WalletRates shares the completion recorder's cached user overrides.
+	WalletRates billing.WalletRateReader
+	holds       *billing.CostHoldManager          // coordinates balance and subscription soft holds
+	settings    *billing.CostGuardSettingsRuntime // cached global runtime settings reader
+	now         func() time.Time                  // clock for time-of-day pricing; nil uses time.Now
 }
 
 // NewAPICostGuard constructs an APICostGuard backed by holds and settings.
@@ -105,6 +107,7 @@ func (g *APICostGuard) CheckAndHold(ctx context.Context, input APICostGuardInput
 
 	// Estimate at unit rate so later subscription charges use the same base
 	// as settlement even when the first plan overrides the group rate.
+	now := nowFn()
 	baseEstimate := EstimateChatRequestCost(
 		input.ResolvedPricing,
 		input.BillingModel,
@@ -112,8 +115,11 @@ func (g *APICostGuard) CheckAndHold(ctx context.Context, input APICostGuardInput
 		1,
 		input.ServiceTier,
 		input.ReasoningEffort,
-		nowFn(),
+		now,
 	)
+	if pricing.AppliesPeak(input.ResolvedPricing.Mode) {
+		baseEstimate *= input.ResolvedPricing.Peak.MultiplierAt(now.In(time.Local))
+	}
 	return g.holdBase(ctx, input, cfg, baseEstimate)
 }
 
@@ -172,6 +178,14 @@ func (g *APICostGuard) holdBase(ctx context.Context, input APICostGuardInput, cf
 	}
 	if input.Key.Group != nil {
 		req.GroupRateMultiplier = &input.Key.Group.RateMultiplier
+		// Use the same captured subscription policy as completion. The rate
+		// lookup can miss its cache, so keep it outside the payer gate.
+		sub := input.Subscription
+		if req.BillingMode == billing.APIKeyBillingModeBalance {
+			sub = nil
+		}
+		wallet := billing.GatewayWalletRate(ctx, g.WalletRates, req.PayerID, req.GroupID, *req.GroupRateMultiplier, sub)
+		req.BalanceRateMultiplier = &wallet
 	}
 	lease, err := g.holds.Acquire(ctx, req)
 	if err != nil {

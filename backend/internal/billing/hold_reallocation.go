@@ -27,6 +27,9 @@ type HoldReallocator interface {
 }
 
 type holdIntent struct {
+	// A more expensive fallback must recheck earlier grants under the
+	// exclusive payer gate. Other subscription-only payments stay parallel.
+	reprice  bool
 	estimate float64
 	request  string
 	payer    int64
@@ -124,14 +127,18 @@ func (m *CostHoldManager) discard(ctx context.Context, parts []liveHold) {
 	}
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), costHoldReleaseTimeout)
 	defer cancel()
-	for _, h := range parts {
-		var err error
-		if store, ok := m.store.(RenewableHolds); ok {
-			err = store.ReleaseOwned(cleanup, h.id)
-		} else {
-			err = m.store.Release(cleanup, h.id.Bucket, h.id.RequestID)
+	if store, ok := m.store.(RenewableHolds); ok {
+		ids := make([]HoldIdentity, len(parts))
+		for i, h := range parts {
+			ids[i] = h.id
 		}
-		if err != nil {
+		if err := store.ReleaseOwned(cleanup, ids...); err != nil {
+			m.warnStoreError("release", ids[0].Bucket, err)
+		}
+		return
+	}
+	for _, h := range parts {
+		if err := m.store.Release(cleanup, h.id.Bucket, h.id.RequestID); err != nil {
 			m.warnStoreError("release", h.id.Bucket, err)
 		}
 	}
@@ -142,6 +149,7 @@ func (m *CostHoldManager) discard(ctx context.Context, parts []liveHold) {
 func (m *CostHoldManager) changed(p *payerHolds, refreshWallet bool) {
 	m.index.mu.Lock()
 	defer m.index.mu.Unlock()
+	p.version++
 	p.changedAt = time.Now()
 	if refreshWallet {
 		p.freshUntil = p.changedAt.Add(defaultCostHoldTTL)

@@ -72,6 +72,13 @@ type BillingSettings struct {
 	DeepSeekModelToolBillingEnabled bool `json:"deepseek_model_tool_billing_enabled"`
 }
 
+// PeakWindow is the small, immutable portion of group settings carried
+// with a resolved card. Its zero value has no peak surcharge.
+type PeakWindow struct {
+	start, end int
+	multiplier float64
+}
+
 // DefaultBillingSettings returns policy values for an unconfigured billing
 // group. Long-context pricing is enabled and peak-rate pricing is disabled.
 // Optional operation prices remain absent.
@@ -159,30 +166,32 @@ func parseMinutes(hhmm string) (int, bool) {
 	return hour*60 + minute, true
 }
 
-// PeakMultiplierAt returns the configured multiplier within the active daily
-// peak window. Callers supply now in the intended billing timezone and validate
-// the multiplier beforehand. Disabled, missing, malformed, wrapping, or
-// inactive windows return one.
-//
-// The comparison uses minutes and a [PeakStart,PeakEnd) range, so seconds
-// within the ending minute are outside the peak. The clock's date and weekday
-// do not influence this window, and a matching window returns
-// PeakRateMultiplier as stored.
+// PeakWindow resolves a non-wrapping daily billing interval in minutes.
+func (s *BillingSettings) PeakWindow() PeakWindow {
+	if s == nil || !s.PeakRateEnabled {
+		return PeakWindow{}
+	}
+	start, validStart := parseMinutes(s.PeakStart)
+	end, validEnd := parseMinutes(s.PeakEnd)
+	if !validStart || !validEnd || start >= end {
+		return PeakWindow{}
+	}
+	return PeakWindow{start: start, end: end, multiplier: s.PeakRateMultiplier}
+}
+
+// AppliesPeak identifies token pricing, including the default mode.
+func AppliesPeak(mode BillingMode) bool { return mode == "" || mode == BillingModeToken }
+
+// MultiplierAt evaluates the half-open window in the caller's billing timezone.
+func (w PeakWindow) MultiplierAt(now time.Time) float64 {
+	minute := now.Hour()*60 + now.Minute()
+	if minute >= w.start && minute < w.end {
+		return w.multiplier
+	}
+	return 1
+}
+
+// PeakMultiplierAt evaluates this group's peak window at the billing instant.
 func (s *BillingSettings) PeakMultiplierAt(now time.Time) float64 {
-	if s == nil || !s.PeakRateEnabled || s.PeakStart == "" || s.PeakEnd == "" {
-		return 1.0
-	}
-	start, ok1 := parseMinutes(s.PeakStart)
-	end, ok2 := parseMinutes(s.PeakEnd)
-	// Retain the unit factor when either clock is malformed or the range fails to
-	// advance; cached settings then have no active peak window.
-	if !ok1 || !ok2 || start >= end {
-		return 1.0
-	}
-	t := now
-	cur := t.Hour()*60 + t.Minute()
-	if cur >= start && cur < end {
-		return s.PeakRateMultiplier
-	}
-	return 1.0
+	return s.PeakWindow().MultiplierAt(now)
 }

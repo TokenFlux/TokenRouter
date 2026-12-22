@@ -362,3 +362,64 @@ func TestUpdateAPIKeyRateLimitUsageAt_AlignsDailyAndWeeklyAnchorsToMidnight(t *t
 	require.Equal(t, todayMidnight.Unix(), got.Window1d)
 	require.Equal(t, yesterdayMidnight.Unix(), got.Window7d)
 }
+
+// TestBalanceFillOwnership forces old publishers to finish after wallet mutations.
+func TestBalanceFillOwnership(t *testing.T) {
+	server := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: server.Addr()})
+	t.Cleanup(func() { require.NoError(t, client.Close()) })
+	cache := NewBillingCache(client)
+	ctx := t.Context()
+	const user = 7
+	for _, action := range []string{"debit", "invalidate", "newer", "prime", "expired"} {
+		t.Run(action, func(t *testing.T) {
+			require.NoError(t, cache.InvalidateUserBalance(ctx, user))
+			old, err := cache.BeginBalanceFill(ctx, user)
+			require.NoError(t, err)
+			switch action {
+			case "debit":
+				require.NoError(t, cache.ReconcileUserBalance(ctx, user, 10, 2))
+			case "invalidate":
+				require.NoError(t, cache.InvalidateUserBalance(ctx, user))
+			case "newer":
+				latest, err := cache.BeginBalanceFill(ctx, user)
+				require.NoError(t, err)
+				require.NoError(t, old(ctx, 10))
+				require.NoError(t, latest(ctx, 2))
+			case "prime":
+				require.NoError(t, cache.SetUserBalance(ctx, user, 10))
+				require.NoError(t, cache.ReconcileUserBalance(ctx, user, 10, 2))
+			case "expired":
+				server.FastForward(time.Minute)
+			}
+			require.NoError(t, old(ctx, 10))
+			balance, err := cache.GetUserBalance(ctx, user)
+			if action == "newer" || action == "prime" {
+				require.NoError(t, err)
+				require.Equal(t, 2., balance)
+			} else {
+				require.ErrorIs(t, err, redis.Nil)
+			}
+		})
+	}
+}
+
+// TestWalletCommitRecognizesFreshRefill covers a miss reading PostgreSQL
+// after commit but publishing before the settlement callback arrives.
+func TestWalletCommitRecognizesFreshRefill(t *testing.T) {
+	server := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: server.Addr()})
+	t.Cleanup(func() { require.NoError(t, client.Close()) })
+	cache := NewBillingCache(client)
+	ctx := t.Context()
+	fill, err := cache.BeginBalanceFill(ctx, 7)
+	require.NoError(t, err)
+	require.NoError(t, fill(ctx, 2))
+	require.NoError(t, cache.ReconcileUserBalance(ctx, 7, 10, 2))
+	balance, err := cache.GetUserBalance(ctx, 7)
+	require.NoError(t, err)
+	require.Equal(t, 2., balance)
+	require.NoError(t, cache.ReconcileUserBalance(ctx, 7, 16, 8))
+	_, err = cache.GetUserBalance(ctx, 7)
+	require.ErrorIs(t, err, redis.Nil)
+}

@@ -327,10 +327,14 @@ func (s *billingCacheMissStub) SetUserBalance(ctx context.Context, userID int64,
 	return nil
 }
 
-// DeductUserBalance reports successful fixture deduction for any user/amount
+func (s *billingCacheMissStub) BeginBalanceFill(_ context.Context, id int64) (BalanceFill, error) {
+	return func(ctx context.Context, balance float64) error { return s.SetUserBalance(ctx, id, balance) }, nil
+}
+
+// ReconcileUserBalance reports successful fixture deduction for any user/amount
 // pair without changing stored state or population count. Tests use this cache
 // for forced-read misses rather than deduction arithmetic assertions.
-func (s *billingCacheMissStub) DeductUserBalance(ctx context.Context, userID int64, amount float64) error {
+func (s *billingCacheMissStub) ReconcileUserBalance(ctx context.Context, userID int64, before, after float64) error {
 	return nil
 }
 

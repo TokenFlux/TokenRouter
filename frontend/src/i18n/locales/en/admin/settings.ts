@@ -1798,7 +1798,7 @@ export default {
         'Covers text conversations, Images generation and edits, Gemini generation and each Responses turn. Optional image tools use the conversation estimate.',
       maxRequestCost: 'Max Single-Request Cost',
       maxRequestCostHint:
-        'Reject estimates above this limit at the first funding rate. Actual charges can be higher. Set to 0 to disable the cap.',
+        'Reject a request if the estimate at the first funding rate or the combined reservation exceeds this limit. Actual charges can be higher. Set to 0 to disable the cap.',
       overdraftTolerance: 'Overdraft Tolerance',
       overdraftToleranceHint:
         'Extra balance headroom allowed for concurrent holds before rejecting new requests. Default is 10.',

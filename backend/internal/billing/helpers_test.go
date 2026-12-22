@@ -39,7 +39,7 @@ type balanceEligibilityCacheStub struct {
 	billingCacheWorkerStub // remaining cache-method fixture
 
 	// balance is the programmed read response. SetUserBalance and
-	// DeductUserBalance record calls through their fixture methods
+	// ReconcileUserBalance record calls through their fixture methods
 	// without changing this configured value, so it is not maintained
 	// wallet state.
 	balance float64 // programmed cached USD balance
@@ -116,11 +116,11 @@ func (s *balanceEligibilityCacheStub) GetUserBalance(context.Context, int64) (fl
 	return s.balance, nil
 }
 
-// DeductUserBalance counts one attempted deduction and returns nil.
+// ReconcileUserBalance counts one attempted deduction and returns nil.
 // User identity and amount do not change the programmed balance;
 // tests use the atomic call count to observe the service's deduction
 // behavior rather than a simulated wallet update.
-func (s *balanceEligibilityCacheStub) DeductUserBalance(context.Context, int64, float64) error {
+func (s *balanceEligibilityCacheStub) ReconcileUserBalance(context.Context, int64, float64, float64) error {
 	s.deductCalls.Add(1)
 	return nil
 }
@@ -166,11 +166,15 @@ func (b *billingCacheWorkerStub) SetUserBalance(ctx context.Context, userID int6
 	return nil
 }
 
-// DeductUserBalance records one balance-maintenance call through
+func (b *billingCacheWorkerStub) BeginBalanceFill(_ context.Context, id int64) (BalanceFill, error) {
+	return func(ctx context.Context, balance float64) error { return b.SetUserBalance(ctx, id, balance) }, nil
+}
+
+// ReconcileUserBalance records one balance-maintenance call through
 // the same atomic write counter as SetUserBalance. It returns nil
 // and ignores amount and user identity, so queue tests observe
 // execution without simulating account balances.
-func (b *billingCacheWorkerStub) DeductUserBalance(ctx context.Context, userID int64, amount float64) error {
+func (b *billingCacheWorkerStub) ReconcileUserBalance(ctx context.Context, userID int64, before, after float64) error {
 	atomic.AddInt64(&b.balanceUpdates, 1)
 	return nil
 }

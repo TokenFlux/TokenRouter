@@ -53,3 +53,39 @@ func TestSettlementPreservesCoverage(t *testing.T) {
 		}
 	}
 }
+
+// TestEarlierSavingsUsesOnlySpareQuota preserves another request's shares
+// and never trades into a more expensive or later grant.
+func TestEarlierSavingsUsesOnlySpareQuota(t *testing.T) {
+	for _, tc := range []struct {
+		name                                       string
+		earlierRate, held, expectEarly, expectLate float64
+	}{
+		{"partial", .5, 4, 1, 6},
+		{"fully occupied", .5, 5, 0, 8},
+		{"more expensive", 2, 0, 0, 8},
+		{"same price", 1, 0, 0, 8},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now := time.Now()
+			grants := []SettlementSubscription{
+				{ID: 1, PlanID: 1, DailyLimitUSD: new(5.), ExpiresAt: now.Add(72 * time.Hour), PlanGroupRateMultipliers: map[int64]float64{7: tc.earlierRate}},
+				{ID: 2, PlanID: 2, DailyLimitUSD: new(10.), ExpiresAt: now.Add(144 * time.Hour)},
+			}
+			cmd := UsageBillingCommand{BaseAmountUSD: 8, GroupID: new(int64(7)), APIKeyBillingMode: APIKeyBillingModeAuto, SubscriptionRateMultiplier: 1, BalanceRateMultiplier: 1, IncludeAllocationPricing: true, SoftHolds: SoftHolds{owned: map[int64]float64{2: 8}, Subscriptions: map[int64]float64{1: tc.held}}}
+			result, err := AllocateSubscriptions(&cmd, grants, now)
+			require.NoError(t, err)
+			require.Empty(t, result.Exchanges)
+			require.Zero(t, result.Remaining)
+			var total float64
+			byGrant := map[int64]float64{}
+			for _, a := range result.Allocations {
+				byGrant[*a.SubscriptionID] = a.AmountUSD
+				total += a.BaseAmountUSD
+			}
+			require.Equal(t, 8., total)
+			require.Equal(t, tc.expectEarly, byGrant[1])
+			require.Equal(t, tc.expectLate, byGrant[2])
+		})
+	}
+}

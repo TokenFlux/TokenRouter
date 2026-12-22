@@ -45,6 +45,11 @@ type grantReservationStore struct {
 	repo *guardSubscriptions
 }
 
+type guardWalletRate struct {
+	user, group int64
+	value       float64
+}
+
 // ListActiveByUserID returns a separate slice for the single fixture owner.
 func (s guardSubscriptions) ListActiveByUserID(context.Context, int64) ([]billing.UserSubscription, error) {
 	return append([]billing.UserSubscription(nil), s.grants...), nil
@@ -136,7 +141,12 @@ func (c *stubBalanceCache) GetUserBalance(context.Context, int64) (float64, erro
 	return c.balance, nil
 }
 func (c *stubBalanceCache) SetUserBalance(context.Context, int64, float64) error { return nil }
-func (c *stubBalanceCache) DeductUserBalance(context.Context, int64, float64) error {
+
+func (c *stubBalanceCache) BeginBalanceFill(_ context.Context, id int64) (billing.BalanceFill, error) {
+	return func(ctx context.Context, balance float64) error { return c.SetUserBalance(ctx, id, balance) }, nil
+}
+
+func (c *stubBalanceCache) ReconcileUserBalance(context.Context, int64, float64, float64) error {
 	return nil
 }
 func (c *stubBalanceCache) InvalidateUserBalance(context.Context, int64) error { return nil }
@@ -635,4 +645,49 @@ func TestAPICostGuardLongRequestRefresh(t *testing.T) {
 		t.Logf("after 301s: held=%g used=%g limit=10 error=%v", held, repo.grants[0].MonthlyUsageUSD, err)
 		require.Error(t, err, "stale failover must not spend an 8-unit hold against 2 units of remaining quota")
 	})
+}
+
+func (r *guardWalletRate) Resolve(_ context.Context, user, group int64, _ float64) float64 {
+	r.user, r.group = user, group
+	return r.value
+}
+
+func TestGuardUsesWalletAndTokenPeakRates(t *testing.T) {
+	for _, tc := range []struct {
+		name                  string
+		rate, peak, cap, want float64
+		mode                  pricing.BillingMode
+	}{
+		{"premium", 2, 1, 10, 16, pricing.BillingModeToken},
+		{"peak", 1, 2, 10, 16, pricing.BillingModeToken},
+		{"discount", .5, 1, 5, 4, pricing.BillingModeToken},
+		{"combined", .5, 2, 10, 8, pricing.BillingModeToken},
+		{"fixed ignores peak", .5, 2, 5, 4, pricing.BillingModePerRequest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, handle := requeststate.WithCostHoldHandle(t.Context())
+			defer handle.Release(ctx)
+			store := &stubCostHoldStore{}
+			elig := billing.NewEligibility(&stubBalanceCache{balance: 10}, nil, nil, func() billing.EligibilityOptions { return billing.EligibilityOptions{} }, nil)
+			cfg := billing.NewCostGuardSettingsRuntime(nil, nil)
+			cfg.Publish(billing.APICostGuardSettings{Enabled: true, MaxRequestCost: tc.cap, EstimateMultiplier: 1})
+			guard := NewAPICostGuard(billing.NewCostHoldManager(store, elig, 0, nil), cfg)
+			rates := &guardWalletRate{value: tc.rate}
+			guard.WalletRates = rates
+			guard.now = func() time.Time { return time.Date(2026, 1, 1, 12, 15, 0, 0, time.Local) }
+			settings := pricing.BillingSettings{PeakRateEnabled: true, PeakStart: "12:00", PeakEnd: "13:00", PeakRateMultiplier: tc.peak}
+			key := &apikey.APIKey{UserID: 8, User: &identity.User{ID: 7}, GroupID: new(int64(5)), Group: &routing.Group{ID: 5, RateMultiplier: 1}, BillingMode: billing.APIKeyBillingModeAuto}
+			card := &pricing.ResolvedPricing{Mode: tc.mode, Peak: settings.PeakWindow(), BasePricing: &pricing.ModelPricing{OutputPricePerToken: .01}, DefaultPerRequestPrice: 8, DefaultPerRequestPricePresent: true}
+			err := guard.CheckAndHold(ctx, APICostGuardInput{RequestID: "rate", Key: key, BillingModel: "rate-test", ResolvedPricing: card, Body: []byte(`{"max_tokens":800}`)})
+			require.Equal(t, int64(7), rates.user)
+			require.Equal(t, int64(5), rates.group)
+			if tc.want > tc.cap {
+				require.ErrorIs(t, err, billing.ErrRequestCostLimitExceeded)
+				require.Empty(t, store.holds)
+			} else {
+				require.NoError(t, err)
+				require.Equal(t, tc.want, store.holds["u:7"]["rate"])
+			}
+		})
+	}
 }
