@@ -16,10 +16,8 @@ import (
 // to earlier execution stages.
 //
 // Matched rules can retain upstream status or supply a configured code, and
-// choose extracted upstream text or a configured message. Missing replacements
-// leave their upstream source in use. Matching always returns upstream_error,
-// while skip-monitoring and skip-SLA flags remain in request context for later
-// ordinary error observation, including other matches that do not clear them.
+// choose a safe extracted message or a configured message. The client
+// category follows the final status, independent of health policy.
 
 // errorPassthroughServiceContextKey stores the shared matcher used by output
 // adapters when applying administrator response rules to this HTTP request.
@@ -57,7 +55,7 @@ func BoundErrorPassthroughService(c *gin.Context) *errorpolicy.ErrorPassthroughS
 
 // ApplyErrorPassthroughRule chooses the final response tuple from a bound administrator rule.
 // Missing service or no match returns the supplied defaults and false. A match
-// returns upstream_error type and true, selecting status and message from
+// returns the selected category and true, selecting status and message from
 // upstream data unless the rule supplies a configured replacement.
 //
 // The match decision is separate from provider failure classification. This
@@ -94,4 +92,11 @@ func ApplyErrorPassthroughRule(
 	// observation before returning the selected client response values.
 	ApplyOpsErrorRuleObservation(c, rule)
 	return status, errType, errMsg, true
+}
+
+// resolveUpstreamResponse chooses a public response without mutating the
+// source status retained for recovery, attempt diagnostics and scheduling.
+func resolveUpstreamResponse(c *gin.Context, platform string, status int, body []byte, fallback errorpolicy.Response) errorpolicy.Response {
+	st, kind, message, _ := ApplyErrorPassthroughRule(c, platform, status, body, fallback.Status, fallback.Type, fallback.Message)
+	return errorpolicy.Response{Status: st, Type: kind, Message: message}
 }

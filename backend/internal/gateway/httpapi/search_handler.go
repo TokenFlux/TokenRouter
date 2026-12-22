@@ -10,8 +10,11 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/searchtools"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 )
 
@@ -261,7 +264,20 @@ func (h *SearchHandler) WebSearch(c *gin.Context) {
 				return
 			}
 		}
-		searchError(c, 502, "web_search_error", err.Error())
+		if failure, ok := errors.AsType[*failover.UpstreamFailoverError](err); ok {
+			status := failure.StatusCode
+			out := errorpolicy.Rejection(status)
+			SetOpsUpstreamError(c, status, out.Message, "")
+			if len(failure.ResponseBody) > 0 {
+				out = resolveUpstreamResponse(c, failure.ProviderPlatform(capability.PlatformGrok), status, failure.ResponseBody, out)
+			}
+			if out.Status == http.StatusTooManyRequests {
+				CopyFailoverRetryAfter(c, http.Header(failure.ResponseHeaders))
+			}
+			searchError(c, out.Status, out.Type, out.Message)
+			return
+		}
+		searchError(c, 502, "web_search_error", "Upstream search failed")
 		return
 	}
 	// Capture completion while the successful provider lease is still retained,

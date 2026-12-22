@@ -8,6 +8,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
@@ -88,6 +89,15 @@ func (s *ImageConversion) execute(ctx context.Context, c *gin.Context, target *g
 		defer stop()
 	}
 	diag := s.Dependencies.ExecuteIR(detached, target, req)
+	if diag.SkipOps {
+		MarkOpsSkipMonitoring(c)
+	}
+	if diag.ExcludeSLA {
+		MarkOpsSkipSLA(c)
+	}
+	if diag.StatusCode >= 400 {
+		SetOpsUpstreamError(c, diag.StatusCode, http.StatusText(diag.StatusCode), diag.Detail)
+	}
 	counts := make(map[string]int)
 	for _, loss := range diag.Losses {
 		counts[string(loss.Kind)]++
@@ -209,6 +219,16 @@ func writeImageFailure(c *gin.Context, client protocol.ProtocolID, diag *images.
 			upstream.ImageOutputTooLarge, upstream.InvalidImageResponseCode:
 			message = gatewayimage.DefaultErrorMessage(code, status)
 		}
+	}
+	if errorpolicy.RequestRejection(diag.StatusCode) || diag.StatusCode == http.StatusNotFound {
+		out := errorpolicy.Rejection(diag.StatusCode)
+		status, kind = out.Status, out.Type
+		if diag.StatusCode != 400 {
+			message, code = out.Message, out.Type
+		}
+	}
+	if out := diag.Presentation; out != nil {
+		status, kind, code, message = out.Status, out.Type, out.Type, out.Message
 	}
 	if client == protocol.ProtocolGeminiGenerateContent {
 		WriteGoogleError(c, status, message)

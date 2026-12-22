@@ -2,7 +2,6 @@ package provider
 
 import (
 	"context"
-	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -77,7 +76,7 @@ func TestGrokSearchExecutorPreservesRequestAndRelease(t *testing.T) {
 
 // TestGrokSearchExecutorPreservesFailureClasses supplies HTTP 400,
 // auth/payment, rate-limit, and server response fixtures. Selected failures
-// retain status/body in failover errors, ordinary 400 stays a plain error, and
+// retain status/body in failover errors, ordinary 400 prevents switching, and
 // every body is closed.
 func TestGrokSearchExecutorPreservesFailureClasses(t *testing.T) {
 	for _, status := range []int{400, 401, 402, 403, 429, 500} {
@@ -89,11 +88,10 @@ func TestGrokSearchExecutorPreservesFailureClasses(t *testing.T) {
 			_, err := executor.Execute(context.Background(), &provider.Record{Platform: capability.PlatformGrok, Type: capability.ProviderTypeAPIKey, Credentials: map[string]any{"api_key": "key"}}, []byte(`{"model":"grok"}`))
 			require.Error(t, err)
 			var retry *failover.UpstreamFailoverError
-			require.Equal(t, status != 400, errors.As(err, &retry))
-			if retry != nil {
-				require.Equal(t, status, retry.StatusCode)
-				require.Equal(t, "upstream error", string(retry.ResponseBody))
-			}
+			require.ErrorAs(t, err, &retry)
+			require.Equal(t, status != 400, retry.ShouldRetryNextProvider())
+			require.Equal(t, status, retry.StatusCode)
+			require.Equal(t, "upstream error", string(retry.ResponseBody))
 			require.True(t, body.closed)
 		})
 	}

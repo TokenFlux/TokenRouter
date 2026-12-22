@@ -5723,7 +5723,7 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 	})
 	qoderRuntime.BindAttemptActivity(activity.Enter)
 
-	imageTargets := provideImageDependencies(cfg, source.Auxiliary, provideOpenAIImages(source.Text, activity), source.Grok, nil, geminiRuntime, geminiRuntime.Tokens, health, nil, nil, nil, activity)
+	imageTargets := provideImageDependencies(cfg, source.Auxiliary, provideOpenAIImages(source.Text, activity), source.Grok, nil, geminiRuntime, geminiRuntime.Tokens, health, errorRules, nil, nil, activity)
 	imageTargets.GrokProber = nil
 	unified := provideUnifiedTextExecutor(
 		source.Responses, messagesExec, geminiExec, antigravityExec,
@@ -5774,12 +5774,12 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 	textHTTP := endpoints.textHandler()
 	textHTTP.Gemini = provideGeminiServices(genericChoices, resources)
 	countTokensHTTP := provideCountTokensHTTP(
-		planner, messagesExec, funding, nil, cfg, activity,
+		planner, messagesExec, funding, errorRules, cfg, activity,
 		nil, availability, genericChoices, retryCooldown, source.Auxiliary, geminiExec, clientFallback,
 	)
 	lab.countTokens = countTokensHTTP
 	openAITokensHTTP := provideOpenAITokensHTTP(
-		source.Auxiliary, funding, keys, concurrency, nil, cfg, activity,
+		source.Auxiliary, funding, keys, concurrency, errorRules, cfg, activity,
 		nil, availability, compatChoices, planner,
 	)
 
@@ -5882,6 +5882,7 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 	}
 
 	gatewayhttp.RegisterGatewayRoutes(router, gatewayhttp.RouteEndpoints{
+		Rules:        errorRules,
 		CountTokens:  countTokensHTTP,
 		Text:         textHTTP,
 		OpenAITokens: openAITokensHTTP,

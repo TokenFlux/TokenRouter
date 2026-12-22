@@ -734,7 +734,7 @@ func TestAntigravityForwardConverted_UpstreamErrorsStickyFailoverAndStripEffort(
 		require.Error(t, err)
 		out := rec.Body.String()
 		require.Contains(t, out, "event: error")
-		require.Contains(t, out, `"type":"upstream_error"`)
+		require.Contains(t, out, `"type":"rate_limit_error"`)
 		require.Contains(t, out, `"message":"Mapped by administrator passthrough rule"`)
 
 		streamErr, hasStreamErr := gatewayhttp.GetOpsStreamError(c)

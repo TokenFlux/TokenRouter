@@ -49,19 +49,7 @@ func (r executionRoute) executeHTTP(t *testing.T) {
 		_, _ = io.WriteString(w, spec.reply)
 	}))
 	defer server.Close()
-	p := labProvider{ID: 701, Platform: r.platform, Type: r.kind, BaseURL: server.URL, Model: spec.model, EnabledProtocols: []protocol.ProtocolID{r.UpstreamProtocol}, Credentials: map[string]any{"model_whitelist": []string{"*"}}, Extra: map[string]any{}}
-	switch r.platform {
-	case capability.PlatformGrok:
-		p.Extra["grok_media_eligible"] = true
-		p.BaseURL = "https://api.x.ai"
-	case capability.PlatformOpenCode:
-		p.Credentials["opencode_model_protocols"] = map[string]any{"payg": map[string]any{spec.model: string(r.UpstreamProtocol)}}
-	case capability.PlatformGemini:
-		if r.kind == capability.ProviderTypeOAuth {
-			p.Credentials["oauth_type"] = "ai_studio"
-		}
-	}
-	p = withMatrixAuth(t, p, r.mode)
+	p := r.httpProvider(t, spec, server.URL)
 	lab := newProtocolLabRouter(t, labOptions{Providers: []labProvider{p}, LocalTarget: server.URL, AllowedProtocols: []protocol.ProtocolID{r.ClientProtocol, protocol.ProtocolImagesGenerations, protocol.ProtocolImagesEdits}})
 	req := httptest.NewRequestWithContext(t.Context(), spec.method, spec.path, strings.NewReader(spec.body))
 	req.Header.Set("Authorization", "Bearer "+lab.APIKey)
@@ -237,4 +225,23 @@ func matrixCredential(req *http.Request, mode string) bool {
 		return auth == "Bearer matrix-personal-token"
 	}
 	return auth != "Bearer lab-api-key" && (auth != "" || req.Header.Get("x-goog-api-key") != "" || req.Header.Get("x-api-key") != "" || req.URL.Query().Get("key") != "")
+}
+
+// httpProvider uses the same target, authentication mode and model for
+// success, rejection and transport-interruption scenarios.
+func (r executionRoute) httpProvider(t *testing.T, spec matrixHTTP, url string) labProvider {
+	t.Helper()
+	p := labProvider{ID: 701, Platform: r.platform, Type: r.kind, BaseURL: url, Model: spec.model, EnabledProtocols: []protocol.ProtocolID{r.UpstreamProtocol}, Credentials: map[string]any{"model_whitelist": []string{"*"}}, Extra: map[string]any{}}
+	switch r.platform {
+	case capability.PlatformGrok:
+		p.Extra["grok_media_eligible"] = true
+		p.BaseURL = "https://api.x.ai"
+	case capability.PlatformOpenCode:
+		p.Credentials["opencode_model_protocols"] = map[string]any{"payg": map[string]any{spec.model: string(r.UpstreamProtocol)}}
+	case capability.PlatformGemini:
+		if r.kind == capability.ProviderTypeOAuth {
+			p.Credentials["oauth_type"] = "ai_studio"
+		}
+	}
+	return withMatrixAuth(t, p, r.mode)
 }

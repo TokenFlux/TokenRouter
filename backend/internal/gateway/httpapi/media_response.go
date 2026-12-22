@@ -238,6 +238,7 @@ func WriteImageError(c *gin.Context, value *ImageErrorResponse) bool {
 	if jsonCommitted {
 		RecordOpsStreamError(c, OpsStreamError{ErrType: value.Type, Code: value.Code, Message: value.Message, IntendedStatus: value.Status})
 	}
+	MarkResponseCommitted(c)
 	c.JSON(value.Status, gin.H{"error": object})
 	return true
 }

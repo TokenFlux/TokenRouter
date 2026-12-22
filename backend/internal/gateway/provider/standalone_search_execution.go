@@ -136,17 +136,12 @@ func (s *GrokSearchExecutor) Execute(ctx context.Context, value *provider.Record
 		}
 	}
 	if resp.StatusCode >= http.StatusBadRequest {
-		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusPaymentRequired ||
-			resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests ||
-			resp.StatusCode >= http.StatusInternalServerError {
-			return nil, &failover.UpstreamFailoverError{StatusCode: resp.StatusCode, ResponseBody: respBytes}
+		failure := &failover.UpstreamFailoverError{Platform: value.Platform, StatusCode: resp.StatusCode, ResponseHeaders: resp.Header.Clone(), ResponseBody: respBytes}
+		if !ShouldFailoverUpstreamStatus(resp.StatusCode) {
+			failure.NextProviderAction = failover.NextProviderStop
+			failure.Scope = failover.GatewayFailureScopeRequest
 		}
-		message := string(respBytes)
-		// Cap error diagnostics in bytes before constructing the returned message.
-		if len(message) > 200 {
-			message = message[:200]
-		}
-		return nil, fmt.Errorf("grok upstream %d: %s", resp.StatusCode, message)
+		return nil, failure
 	}
 	return respBytes, nil
 }

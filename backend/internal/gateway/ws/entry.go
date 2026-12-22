@@ -714,7 +714,7 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 				turn := capture.Turn
 				result := capture.Result
 				turnErr := capture.Err
-				if turnErr == nil && result != nil {
+				if turnErr == nil && result != nil && entrySucceeded(result) {
 					// Local continuation uses the accepted request, never the pending
 					// frame. Failed attempts must not change the next turn's selection.
 					chain.Record(result.RequestID, capture.RequestBody, result.RequestedReasoningEffort)
@@ -777,6 +777,11 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 				// resources and risk state, skip quota refresh, health feedback, and normal
 				// usage submission for it.
 				if result == nil || result.LocalWarmup {
+					return
+				}
+				// A rejected turn can have diagnostic metadata but no billable
+				// receipt. Preserve usage-bearing partials and explicit zero receipts.
+				if result.UpstreamTerminalEvent == "response.failed" && result.ImageCount == 0 && result.SearchCount == 0 && result.WebSearchCalls == 0 && result.TokenEvidence().State == protocol.UsageMissing {
 					return
 				}
 				// Select this turn's billing identity before completion capture, allowing

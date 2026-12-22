@@ -36,7 +36,10 @@ func (d matrixDialer) Dial(ctx context.Context, target string, headers http.Head
 	return openai.NewDefaultWSClientDialer().Dial(ctx, "ws"+strings.TrimPrefix(d.local, "http")+d.endpoint, headers, "", nil)
 }
 
-func (r executionRoute) executeSocket(t *testing.T) {
+func (r executionRoute) executeSocket(t *testing.T) { r.socketExchange(t, false) }
+
+// socketExchange validates both the normal and rejected first turn.
+func (r executionRoute) socketExchange(t *testing.T, reject bool) {
 	rt := r.Operation == capability.RealtimeVoice
 	native := r.UpstreamProtocol != protocol.ProtocolOpenAIResponses
 	endpoint, model := "/v1/responses", "gpt-5.4"
@@ -47,6 +50,9 @@ func (r executionRoute) executeSocket(t *testing.T) {
 		endpoint, model = "/v1/realtime", "grok-voice-latest"
 	}
 	completed := fmt.Sprintf(`{"type":"response.completed","response":{"id":"resp_matrix","object":"response","status":"completed","model":%q,"output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"matrix-proof"}]}],"usage":{"input_tokens":7,"output_tokens":3,"total_tokens":10}}}`, model)
+	if reject {
+		completed = `{"type":"error","status":413,"error":{"type":"invalid_request_error","status_code":413,"message":"Request body too large"}}`
+	}
 	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		calls.Add(1)
@@ -90,7 +96,11 @@ func (r executionRoute) executeSocket(t *testing.T) {
 		p.BaseURL = "https://api.x.ai"
 	}
 	lab := newProtocolLabRouter(t, labOptions{LocalTarget: server.URL, SocketDialer: matrixDialer{server.URL, strings.TrimPrefix(endpoint, "/v1")}, Providers: []labProvider{withMatrixAuth(t, p, r.mode)}, AllowedProtocols: []protocol.ProtocolID{r.ClientProtocol}})
-	gw := httptest.NewServer(lab)
+	finished := make(chan struct{})
+	gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		defer close(finished)
+		lab.ServeHTTP(w, req)
+	}))
 	defer gw.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 	defer cancel()
@@ -100,6 +110,33 @@ func (r executionRoute) executeSocket(t *testing.T) {
 	}
 	require.NoError(t, err)
 	defer func() { _ = client.CloseNow() }()
+	if reject {
+		frame := fmt.Sprintf(`{"type":"response.create","model":%q,"input":[{"role":"user","content":"matrix-ping"}]}`, model)
+		if rt {
+			frame = `{"type":"conversation.item.create","id":"matrix-ping"}`
+		}
+		require.NoError(t, client.Write(ctx, websocket.MessageText, []byte(frame)))
+		_, body, readErr := client.Read(ctx)
+		if !native && r.platform == capability.PlatformOpenAI {
+			// An exhausted first-turn HTTP bridge closes without replaying the request.
+			require.Equal(t, websocket.StatusPolicyViolation, websocket.CloseStatus(readErr))
+			require.ErrorContains(t, readErr, "Request payload is too large")
+		} else {
+			require.NoError(t, readErr)
+			require.Contains(t, string(body), "Request body too large")
+		}
+		// Wait for the end of the upstream turn, even when the client
+		// received the error before the relay published its completion.
+		_ = client.CloseNow()
+		select {
+		case <-finished:
+		case <-ctx.Done():
+			t.Fatal("session failed to release after client close")
+		}
+		require.EqualValues(t, 1, calls.Load())
+		require.Empty(t, lab.UsageLogs())
+		return
+	}
 	if rt {
 		require.NoError(t, client.Write(ctx, websocket.MessageText, []byte(`{"type":"conversation.item.create","id":"matrix-ping"}`)))
 		_, body, err := client.Read(ctx)

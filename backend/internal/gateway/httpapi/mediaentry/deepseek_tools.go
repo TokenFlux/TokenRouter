@@ -302,8 +302,16 @@ func reportMediaScheduleResult(
 	if len(observedErr) > 0 {
 		err = observedErr[0]
 	}
-	if !success && (gatewayhttp.IsAnthropicBetaBlockedError(err) || !failover.IsProviderFault(err, 0)) {
-		return
+	if !success {
+		// Read the latest dispatch for this provider, never the HTTP status
+		// possibly overridden by a client-facing administrator rule.
+		status := 0
+		if observed := telemetry.UpstreamHTTPStatus(ctx, provider.Record.ID); observed != nil && *observed >= 400 {
+			status = *observed
+		}
+		if gatewayhttp.IsAnthropicBetaBlockedError(err) || !failover.IsProviderFault(err, status) {
+			return
+		}
 	}
 	if ports.ReportSelection != nil {
 		if !success && err != nil && ports.ObserveOpenAIProviderHealthFailure != nil {

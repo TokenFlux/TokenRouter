@@ -23,6 +23,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -30,6 +31,7 @@ import (
 	"github.com/tidwall/gjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
@@ -6203,4 +6205,58 @@ func splitStringEvenly(s string, parts int) []string {
 		out = append(out, s[offset:offset+step])
 	}
 	return out
+}
+
+// TestClientLabGeminiPayloadLimit keeps pi's real retry policy enabled. A
+// deliberately rewritten 429 is the positive control: it must make four
+// distinct calls while the same upstream rejection as 413 makes only one.
+func TestClientLabGeminiPayloadLimit(t *testing.T) {
+	if !clientLabEnabled() {
+		return
+	}
+	mode, err := parseClientLabMode(os.Getenv(clientLabModeEnv))
+	require.NoError(t, err)
+	if mode != clientLabModeScripted {
+		return
+	}
+	root := resolveClientLabDir(t)
+	rejection, err := os.ReadFile("../protocol/testkit/testdata/wire/gemini_generate_content/error/request_too_large.json")
+	require.NoError(t, err)
+	for _, name := range []string{"pi_chat", "pi_responses"} {
+		for _, status := range []int{413, 429} {
+			t.Run(fmt.Sprintf("%s/%d", name, status), func(t *testing.T) {
+				var calls atomic.Int32
+				up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					calls.Add(1)
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(413)
+					_, _ = w.Write(rejection)
+				}))
+				defer up.Close()
+				opts := labOptions{LocalTarget: up.URL, Providers: []labProvider{makeLabProviderSpec(701, 0, up.URL, findLabProviderKind("gemini"))}}
+				expected := int32(1)
+				if status == 429 {
+					expected = 4
+					opts.ErrorRules = []*errorpolicy.ErrorPassthroughRule{{Enabled: true, MatchMode: errorpolicy.MatchModeAll, ErrorCodes: []int{413}, ResponseCode: new(429), PassthroughBody: true}}
+				}
+				lab := newProtocolLabRouter(t, opts)
+				gw := httptest.NewServer(lab)
+				defer gw.Close()
+				inv := prepareClientLabInvocation(t, root, findClientLabProfile(name), gw.URL, "ping", false)
+				path := filepath.Join(inv.configDir, "settings.json")
+				data, err := os.ReadFile(path)
+				require.NoError(t, err)
+				var settings map[string]json.RawMessage
+				require.NoError(t, json.Unmarshal(data, &settings))
+				delete(settings, "retry")
+				data, err = json.Marshal(settings)
+				require.NoError(t, err)
+				require.NoError(t, os.WriteFile(path, data, 0o600))
+				result := runClientLabSubprocess(t.Context(), inv, 50*time.Second)
+				require.Contains(t, result.stdout, fmt.Sprint(status), result.stderr)
+				require.Equal(t, expected, calls.Load())
+				require.Empty(t, lab.UsageLogs())
+			})
+		}
+	}
 }

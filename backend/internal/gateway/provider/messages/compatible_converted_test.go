@@ -203,9 +203,9 @@ func (*fakeConvertedAnthropicPorts) FailoverHTTP(context.Context, *http.Response
 	return nil
 }
 
-// MapStatus delegates upstream HTTP status mapping to failover.MapStatus.
-func (*fakeConvertedAnthropicPorts) MapStatus(status int) int {
-	return failover.MapStatus(status)
+// WriteRejection captures final converted output.
+func (f *fakeConvertedAnthropicPorts) WriteRejection(source protocol.ProtocolID, status int, _ []byte, message string) {
+	f.SourceError(source, failover.MapStatus(status), "", message)
 }
 
 // ResponsesEffort extracts normalized OpenAI Responses effort from raw client bytes.

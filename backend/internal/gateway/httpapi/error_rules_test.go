@@ -122,3 +122,27 @@ func TestErrorPassthroughHandler_CreateAndUpdateSkipSLA(t *testing.T) {
 	require.False(t, updatedResp.Data.SkipSLA)
 	require.True(t, updatedResp.Data.SkipMonitoring)
 }
+
+// TestErrorRuleCustomStatusRange verifies the same constraints on new and
+// merged rules, including JSON numbers that cannot be decoded as integers.
+func TestErrorRuleCustomStatusRange(t *testing.T) {
+	repo := &memoryErrorPassthroughRepo{rules: map[int64]*errorpolicy.ErrorPassthroughRule{}}
+	handler := NewErrorPassthroughHandler(errorpolicy.NewErrorPassthroughService(repo, nil))
+	router := gin.New()
+	router.POST("/rules", handler.Create)
+	router.PUT("/rules/:id", handler.Update)
+	for _, tc := range []struct {
+		method, path, code string
+		want               int
+	}{
+		{"POST", "/rules", "399", 400}, {"POST", "/rules", "400", 200}, {"PUT", "/rules/1", "599", 200}, {"PUT", "/rules/1", "600", 400}, {"PUT", "/rules/1", "413.5", 400},
+	} {
+		body := `{"name":"test","error_codes":[413],"passthrough_code":false,"response_code":` + tc.code + "}"
+		req := httptest.NewRequest(tc.method, tc.path, bytes.NewBufferString(body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		require.Equal(t, tc.want, w.Code, w.Body.String())
+	}
+	require.Equal(t, 599, *repo.rules[1].ResponseCode)
+}

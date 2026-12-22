@@ -747,7 +747,13 @@ func OpsErrorLoggerMiddleware(ops *opscore.OpsService, queue OpsErrorLogQueue, a
 		status := wireStatus
 		if status < 400 {
 			if parsed.StreamFailure {
-				status = opscore.InferStreamFailureStatus(parsed)
+				// A terminal frame can collapse several errors into one type.
+				// Use the writer's explicit HTTP intent for this SSE response only.
+				if terminal, ok := GetOpsStreamError(c); ok && terminal.Turn == 0 && terminal.IntendedStatus >= 400 && terminal.IntendedStatus <= 599 && GetOpenAIClientTransport(c) != OpenAIClientTransportWS {
+					status = terminal.IntendedStatus
+				} else {
+					status = opscore.InferStreamFailureStatus(parsed)
+				}
 			} else {
 				if len(GetOpsStreamErrors(c)) > 0 {
 					logOpsStreamError(c, ops, wireStatus, queue, access)

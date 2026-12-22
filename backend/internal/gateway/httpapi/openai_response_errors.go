@@ -13,6 +13,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/clientmeta"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/moderationflow"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
@@ -286,7 +287,8 @@ func (p *OpenAIResponseOutput) ResponseError(
 			Detail:             upstreamDetail,
 		}, telemetry.RequestAttemptFromResponse(resp))
 		MarkResponseCommitted(c)
-		p.writePassthroughBodyOrSSE(c, resp, resp.StatusCode, body, "invalid_request_error", "Request body too large")
+		out := resolveUpstreamResponse(c, provider.Record.Platform, resp.StatusCode, body, errorpolicy.Rejection(resp.StatusCode))
+		writeOpenAIResponseJSONOrSSE(c, out.Status, out.Type, out.Message)
 		if upstreamMsg == "" {
 			return nil, fmt.Errorf("upstream request body too large: %d", resp.StatusCode)
 		}
@@ -307,7 +309,11 @@ func (p *OpenAIResponseOutput) ResponseError(
 			Detail:             upstreamDetail,
 		}, telemetry.RequestAttemptFromResponse(resp))
 		MarkResponseCommitted(c)
-		p.writePassthroughBodyOrSSE(c, resp, http.StatusBadRequest, body, "invalid_request_error", "Invalid request")
+		if st, kind, msg, matched := ApplyErrorPassthroughRule(c, provider.Record.Platform, resp.StatusCode, body, resp.StatusCode, "invalid_request_error", upstreamMsg); matched {
+			writeOpenAIResponseJSONOrSSE(c, st, kind, msg)
+		} else {
+			p.writePassthroughBodyOrSSE(c, resp, http.StatusBadRequest, body, "invalid_request_error", "Invalid request")
+		}
 		if upstreamMsg == "" {
 			return nil, fmt.Errorf("upstream invalid request: %d", resp.StatusCode)
 		}
@@ -366,78 +372,40 @@ func (p *OpenAIResponseOutput) ResponseError(
 		return nil, gatewayprovider.HTTPFailure(provider, resp, body, decision)
 	}
 
-	// Health and recovery are already decided here. Presentation rules may
-	// change the client envelope but cannot reopen the preceding retry decision.
-	if status, errType, errMsg, matched := ApplyErrorPassthroughRule(
-		c,
-		provider.Record.Platform,
-		resp.StatusCode,
-		body,
-		http.StatusBadGateway,
-		"upstream_error",
-		"Upstream request failed",
-	); matched {
-		MarkResponseCommitted(c)
-		writeOpenAIResponseJSONOrSSE(c, status, errType, errMsg)
-		if upstreamMsg == "" {
-			upstreamMsg = errMsg
-		}
-		if upstreamMsg == "" {
-			return nil, fmt.Errorf("upstream error: %d (passthrough rule matched)", resp.StatusCode)
-		}
-		return nil, fmt.Errorf("upstream error: %d (passthrough rule matched) message=%s", resp.StatusCode, upstreamMsg)
-	}
-
-	// A 400 is deterministic only when the classifier rules out failover.
-	// Pool retry statuses, server_is_overloaded, and transient processing failures follow retry or 502 handling.
-	if provider != nil && provider.Record.Platform == capability.PlatformOpenAI &&
-		IsOpenAIDeterministicClientError(resp.StatusCode, defaultFailover) {
-		MarkResponseCommitted(c)
-		WriteOpenAIUpstreamClientError(c, resp.StatusCode, body, upstreamMsg)
-		if upstreamMsg == "" {
-			return nil, fmt.Errorf("upstream error: %d", resp.StatusCode)
-		}
-		return nil, fmt.Errorf("upstream error: %d message=%s", resp.StatusCode, upstreamMsg)
-	}
+	// The built-in response must be known before a rule is applied. Old
+	// invalid overrides retain this status, including deterministic 4xx.
+	out := openAIResponseRejection(resp.StatusCode, defaultFailover, upstreamMsg, body)
+	status, errType, message, matched := ApplyErrorPassthroughRule(c, provider.Record.Platform, resp.StatusCode, body, out.Status, out.Type, out.Message)
 	MarkResponseCommitted(c)
-
-	// Upstream authentication and billing statuses describe the selected provider.
-	// Map them to gateway failures while retaining client-actionable rate-limit output.
-	var errType, errMsg string
-	var statusCode int
-
-	switch resp.StatusCode {
-	case http.StatusUnauthorized:
-		statusCode = http.StatusBadGateway
-		errType = "upstream_error"
-		errMsg = "Upstream authentication failed, please contact administrator"
-	case http.StatusPaymentRequired:
-		statusCode = http.StatusBadGateway
-		errType = "upstream_error"
-		errMsg = "Upstream payment required: insufficient balance or billing issue"
-	case http.StatusForbidden:
-		statusCode = http.StatusBadGateway
-		errType = "upstream_error"
-		errMsg = "Upstream access forbidden, please contact administrator"
-	case http.StatusTooManyRequests:
-		statusCode = http.StatusTooManyRequests
-		errType = "rate_limit_error"
-		errMsg = "Upstream rate limit exceeded, please retry later"
-	default:
-		statusCode = http.StatusBadGateway
-		errType = "upstream_error"
-		errMsg = "Upstream request failed"
+	if !matched && provider.Record.Platform == capability.PlatformOpenAI && IsOpenAIDeterministicClientError(resp.StatusCode, defaultFailover) {
+		// Native validation errors can include actionable code and param fields.
+		WriteOpenAIUpstreamClientError(c, resp.StatusCode, body, upstreamMsg)
+	} else {
+		writeOpenAIResponseJSONOrSSE(c, status, errType, message)
 	}
-	if openai.IsOpenAIContextWindowError(upstreamMsg, body) && upstreamMsg != "" {
-		errMsg = upstreamMsg
-	}
-
-	writeOpenAIResponseJSONOrSSE(c, statusCode, errType, errMsg)
-
 	if upstreamMsg == "" {
 		return nil, fmt.Errorf("upstream error: %d", resp.StatusCode)
 	}
 	return nil, fmt.Errorf("upstream error: %d message=%s", resp.StatusCode, upstreamMsg)
+}
+
+// openAIResponseRejection separates missing resources from routing failures
+// and keeps transient 400s out of deterministic input errors.
+func openAIResponseRejection(status int, transient bool, message string, body []byte) errorpolicy.Response {
+	missingResource := status == http.StatusNotFound && !strings.Contains(strings.ToLower(message), "unknown request url")
+	out := errorpolicy.Response{Status: http.StatusBadGateway, Type: "upstream_error", Message: "Upstream request failed"}
+	switch {
+	case status == http.StatusTooManyRequests || (!transient && (errorpolicy.RequestRejection(status) || missingResource)):
+		out = errorpolicy.Rejection(status)
+	case status == http.StatusUnauthorized || status == http.StatusForbidden:
+		out.Status, out.Type, out.Message = MapOpenAIUpstreamError(status)
+	case status == http.StatusPaymentRequired:
+		out.Message = "Upstream payment required: insufficient balance or billing issue"
+	}
+	if message != "" && openai.IsOpenAIContextWindowError(message, body) {
+		out.Message = message
+	}
+	return out
 }
 
 // CompatError classifies an upstream HTTP rejection for the supplied Chat or
@@ -528,12 +496,17 @@ func (p *OpenAIResponseOutput) CompatError(
 			Detail:             upstreamDetail,
 		}, telemetry.RequestAttemptFromResponse(resp))
 		MarkResponseCommitted(c)
-		writeErrorBody(c, http.StatusBadRequest, body)
+		if st, kind, msg, matched := ApplyErrorPassthroughRule(c, provider.Record.Platform, resp.StatusCode, body, resp.StatusCode, "invalid_request_error", upstreamMsg); matched {
+			writeError(c, st, kind, msg)
+		} else {
+			writeErrorBody(c, http.StatusBadRequest, body)
+		}
 		return nil, fmt.Errorf("upstream invalid request: %d message=%s", resp.StatusCode, upstreamMsg)
 	}
 	if gatewayprovider.IsOpenAIRequestBodyTooLargeError(resp.StatusCode, upstreamMsg, body) {
 		MarkResponseCommitted(c)
-		writeErrorBody(c, resp.StatusCode, body)
+		out := resolveUpstreamResponse(c, provider.Record.Platform, resp.StatusCode, body, errorpolicy.Rejection(resp.StatusCode))
+		writeError(c, out.Status, out.Type, out.Message)
 		return nil, fmt.Errorf("upstream request body too large: %d message=%s", resp.StatusCode, upstreamMsg)
 	}
 
@@ -583,39 +556,14 @@ func (p *OpenAIResponseOutput) CompatError(
 		return nil, gatewayprovider.HTTPFailure(provider, resp, body, decision)
 	}
 
-	// Provider effects and retry eligibility precede presentation rules. Use a
-	// matched envelope only after the failure has remained on the final-output path.
-	if status, errType, errMsg, matched := ApplyErrorPassthroughRule(
-		c, provider.Record.Platform, resp.StatusCode, body,
-		http.StatusBadGateway, "api_error", "Upstream request failed",
-	); matched {
-		MarkResponseCommitted(c)
-		writeError(c, status, errType, errMsg)
-		if upstreamMsg == "" {
-			upstreamMsg = errMsg
-		}
-		if upstreamMsg == "" {
-			return nil, fmt.Errorf("upstream error: %d (passthrough rule matched)", resp.StatusCode)
-		}
-		return nil, fmt.Errorf("upstream error: %d (passthrough rule matched) message=%s", resp.StatusCode, upstreamMsg)
+	// Compatible writers retain the upstream status for a final rejection.
+	out := errorpolicy.Response{Status: resp.StatusCode, Type: errorpolicy.ClientType(resp.StatusCode), Message: upstreamMsg}
+	if resp.StatusCode >= 500 {
+		out.Type = "api_error"
 	}
+	out = resolveUpstreamResponse(c, provider.Record.Platform, resp.StatusCode, body, out)
 	MarkResponseCommitted(c)
-
-	// Compatible writers retain the upstream status while selecting a client
-	// protocol category, so their envelope describes this already-classified final rejection.
-	errType := "api_error"
-	switch {
-	case resp.StatusCode == http.StatusBadRequest:
-		errType = "invalid_request_error"
-	case resp.StatusCode == http.StatusNotFound:
-		errType = "not_found_error"
-	case resp.StatusCode == http.StatusTooManyRequests:
-		errType = "rate_limit_error"
-	case resp.StatusCode >= 500:
-		errType = "api_error"
-	}
-
-	writeError(c, resp.StatusCode, errType, upstreamMsg)
+	writeError(c, out.Status, out.Type, out.Message)
 	return nil, fmt.Errorf("upstream error: %d %s", resp.StatusCode, upstreamMsg)
 }
 

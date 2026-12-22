@@ -10,6 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	egressadapter "github.com/TokenFlux/TokenRouter/internal/egress/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/moderationflow"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
@@ -84,30 +85,37 @@ func (p *OpenAIResponseOutput) convertedStreamFailure(
 	if source == protocol.ProtocolAnthropicMessages {
 		defaultErrType = "api_error"
 	}
-	errStatus, errType, errMsg := http.StatusBadGateway, defaultErrType, message
 	if policyGeneric {
-		errStatus, errMsg = http.StatusInternalServerError, "Upstream gateway error"
+		return openai.ConvertedFailure{Status: http.StatusInternalServerError, Type: defaultErrType, Message: "Upstream gateway error"}
 	}
-	errCode := strings.TrimSpace(upstream.ExtractErrorCode(payloadBytes))
 	platform := capability.PlatformOpenAI
 	if provider != nil {
 		platform = provider.Record.Platform
 	}
-	if status, ruleType, ruleMsg, matched := ApplyOpenAIStreamFailedErrorRule(
-		c, platform, payloadBytes, message,
-	); matched && !policyGeneric {
-		if ruleMsg == "" {
-			ruleMsg = errMsg
-		}
-		errStatus, errType, errMsg = status, ruleType, ruleMsg
+	out, _ := resolveConvertedFailure(c, platform, policyStatus, payloadBytes, message, defaultErrType)
+	code := strings.TrimSpace(upstream.ExtractErrorCode(payloadBytes))
+	if out.Status != policyStatus {
+		code = out.Type
+	}
+	return openai.ConvertedFailure{Status: out.Status, Type: out.Type, Code: code, Message: out.Message}
+}
+
+// resolveConvertedFailure consumes the exact status used for health policy.
+// Both streaming and buffered clients see the same final classification.
+func resolveConvertedFailure(c *gin.Context, platform string, status int, payload []byte, message, defaultType string) (errorpolicy.Response, bool) {
+	out := errorpolicy.Rejection(status)
+	if out.Status == http.StatusBadGateway {
+		out.Type = defaultType
+	}
+	if message != "" {
+		out.Message = message
+	}
+	body := openAIStreamFailedEventPassthroughBody(payload, message)
+	st, kind, msg, matched := ApplyErrorPassthroughRule(c, platform, status, body, out.Status, out.Type, out.Message)
+	if matched {
 		MarkResponseCommitted(c)
 	}
-	return openai.ConvertedFailure{
-		Status:  errStatus,
-		Type:    errType,
-		Code:    errCode,
-		Message: errMsg,
-	}
+	return errorpolicy.Response{Status: st, Type: kind, Message: msg}, matched
 }
 
 // ConvertedOptions binds client-protocol-aware reader, observation, failure,

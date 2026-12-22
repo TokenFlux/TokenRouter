@@ -103,7 +103,10 @@ func checkExecutionTargets(t *testing.T, out *strings.Builder, p capability.Prov
 			require.True(t, capability.SupportsProtocolConversion(p.Platform, p.Type, p.AuthMode, source, got))
 		}
 		route := executionRoute{p.Platform, p.Type, p.AuthMode, plan}
-		t.Run(route.name(), func(t *testing.T) { route.execute(t) })
+		t.Run(route.name(), func(t *testing.T) {
+			route.execute(t)
+			t.Run("rejection", route.executeRejection)
+		})
 		fmt.Fprintf(out, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", p.Platform, p.Type, p.AuthMode, source, operation, got, path)
 	}
 }

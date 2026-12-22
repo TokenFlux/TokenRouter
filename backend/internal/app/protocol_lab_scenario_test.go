@@ -6776,9 +6776,10 @@ func runAntigravityTimeoutAndErrorPolicySuite(t *testing.T, clients []labClientS
 					body = []byte(`{"model":"gpt-4o","stream":false,"messages":[{"role":"user","content":"gate"}]}`)
 				}
 				st, _, respBytes := sendLabClientRequest(t, gwSrv, client, body)
-				require.Equal(t, http.StatusBadRequest, st, "%s: %s", client.slug, string(respBytes))
+				require.Equal(t, http.StatusTooManyRequests, st, "%s: %s", client.slug, string(respBytes))
 				require.True(t, hasClientErrorEnvelope(client.protocol, respBytes), "%s: %s", client.slug, string(respBytes))
-				require.Contains(t, string(respBytes), "Upstream request failed", client.slug)
+				require.Contains(t, string(respBytes), mappedMsg, client.slug)
+				require.Equal(t, "rate_limit_error", gjson.GetBytes(respBytes, "error.type").String(), client.slug)
 			}
 		})
 

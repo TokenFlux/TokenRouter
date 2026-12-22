@@ -1327,3 +1327,38 @@ func TestStopCancelsSubscriptionRuleLoad(t *testing.T) {
 	defer cancel()
 	require.NoError(t, svc.StopContext(ctx))
 }
+
+// TestErrorRuleStatusBounds checks persistence validation independently of
+// legacy runtime handling. Loading a rule never mutates its persisted values.
+func TestErrorRuleStatusBounds(t *testing.T) {
+	for _, code := range []int{-1, 0, 200, 399, 400, 413, 429, 599, 600, 1000} {
+		rule := fixtureRule()
+		rule.ResponseCode = &code
+		svc := &ErrorPassthroughService{}
+		warnings := 0
+		svc.observe = func(string, ...any) { warnings++ }
+		svc.setLocalCache([]*ErrorPassthroughRule{rule})
+		status, kind, msg, matched, ok := svc.ResolveResponse("openai", 503, nil, 502, "upstream_error", "safe", nil)
+		require.True(t, ok)
+		require.Equal(t, "original", msg)
+		require.Equal(t, code, *matched.ResponseCode)
+		if code < 400 || code > 599 {
+			require.Error(t, rule.Validate())
+			require.Equal(t, 1, warnings)
+			require.Equal(t, 502, status)
+			require.Equal(t, "upstream_error", kind)
+		} else {
+			require.NoError(t, rule.Validate())
+			require.Zero(t, warnings)
+			require.Equal(t, code, status)
+			if code == 429 {
+				require.Equal(t, "rate_limit_error", kind)
+			}
+			if code == 413 {
+				require.Equal(t, "invalid_request_error", kind)
+			}
+		}
+		rule.PassthroughCode = true
+		require.NoError(t, rule.Validate())
+	}
+}

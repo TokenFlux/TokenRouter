@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/qoder"
 )
@@ -35,8 +36,8 @@ func DescribeQoderError(err error) failover.QoderErrorView {
 		return failover.QoderErrorView{}
 	}
 
-	status := http.StatusBadGateway
-	errType := "upstream_error"
+	out := errorpolicy.Rejection(apiErr.StatusCode)
+	status, errType := out.Status, out.Type
 	switch apiErr.StatusCode {
 	case http.StatusUnauthorized:
 		status = http.StatusUnauthorized
@@ -48,15 +49,8 @@ func DescribeQoderError(err error) failover.QoderErrorView {
 		} else {
 			status = http.StatusUnauthorized
 		}
-	case http.StatusTooManyRequests:
-		status = http.StatusTooManyRequests
-		errType = "rate_limit_error"
 	case http.StatusServiceUnavailable:
 		status = http.StatusServiceUnavailable
-	default:
-		if apiErr.StatusCode >= http.StatusInternalServerError {
-			status = http.StatusBadGateway
-		}
 	}
 	// Agent-limit codes describe quota even when the source transport status is
 	// different, so the gateway reports a rate-limit response for that condition.

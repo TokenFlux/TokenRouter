@@ -14,6 +14,7 @@ import (
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/generatecontent"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
@@ -32,15 +33,8 @@ import (
 // Gemini failures reach clients through native Google, Messages or OpenAI-
 // compatible envelopes. Error observation retains the upstream status and
 // request identity before final presentation. Native output can deliver an
-// unwrapped upstream body, while compatibility output combines Google error
-// categories, HTTP status and configured response rules.
-//
-// Messages mapping lets recognized Google categories supply selected status
-// overrides before HTTP defaults fill missing fields. OpenAI compatibility has
-// its own status precedence and permits a nonempty upstream message for pool
-// providers. Commit markers and route-specific Responses output keep outer
-// error handling from appending another response after a final error has
-// already been presented.
+// unwrapped upstream body. Both converted protocols preserve an explicit
+// HTTP rejection even when its Google status name also describes throttling.
 
 // googleErrorWrittenKey deduplicates final errors after retries have ended, without
 // treating a successful response terminal as a previously delivered error.
@@ -114,6 +108,11 @@ func (s *GeminiOutput) GeminiNativeUpstreamError(provider *gatewayprovider.Execu
 
 		Detail: upstreamDetail,
 	})
+	if status, _, msg, ok := ApplyErrorPassthroughRule(c, provider.Record.Platform, resp.StatusCode, respBody, resp.StatusCode, "upstream_error", "Upstream request failed"); ok {
+		MarkResponseCommitted(c)
+		WriteGoogleError(c, status, msg)
+		return fmt.Errorf("gemini upstream error: %d (passthrough rule matched)", resp.StatusCode)
+	}
 	contentType := resp.Header.Get("Content-Type")
 	if contentType == "" {
 		contentType = "application/json"
@@ -138,12 +137,8 @@ func (s *GeminiOutput) GeminiNativeUpstreamError(provider *gatewayprovider.Execu
 // matching administrator rule supplies the client status, type and message
 // before built-in mapping applies.
 //
-// Without a rule, recognized Google status fields supply an error type and
-// selected status overrides. HTTP-status defaults fill the remaining fields;
-// HTTP 400 can expose the sanitized upstream message, while authentication and
-// permission failures use configured generic text. Committed event streams
-// receive a terminal Anthropic SSE error frame instead of JSON, and the
-// returned error retains diagnostic status and message for the caller.
+// An HTTP rejection takes precedence over broad Google RPC labels. A
+// committed event stream receives a terminal error instead of JSON.
 func (s *GeminiOutput) GeminiMappedError(provider *gatewayprovider.ExecutionProvider, upstreamStatus int, upstreamRequestID string, body []byte) error {
 	c := s.Context
 	MarkResponseCommitted(c)
@@ -155,7 +150,7 @@ func (s *GeminiOutput) GeminiMappedError(provider *gatewayprovider.ExecutionProv
 // resolveMessagesMappedError records Gemini Ops diagnostics and resolves the
 // Anthropic Messages status, type, message, and returned diagnostic error
 // without writing HTTP output. Administrator passthrough rules take precedence
-// over body-derived Google category overrides and HTTP status defaults.
+// over the protocol defaults.
 func (s *GeminiOutput) resolveMessagesMappedError(
 	provider *gatewayprovider.ExecutionProvider,
 	upstreamStatus int,
@@ -198,138 +193,52 @@ func (s *GeminiOutput) resolveMessagesMappedError(
 	if provider != nil {
 		platform = provider.Record.Platform
 	}
-	if status, errType, errMsg, matched := ApplyErrorPassthroughRule(
-		c,
-		platform,
-		upstreamStatus,
-		body,
-		http.StatusBadGateway,
-		"upstream_error",
-		"Upstream request failed",
-	); matched {
-		diagMsg := upstreamMsg
-		if diagMsg == "" {
-			diagMsg = errMsg
-		}
-		if diagMsg == "" {
-			return status, errType, errMsg, fmt.Errorf("upstream error: %d (passthrough rule matched)", upstreamStatus)
-		}
-		return status, errType, errMsg, fmt.Errorf("upstream error: %d (passthrough rule matched) message=%s", upstreamStatus, diagMsg)
-	}
-
-	var statusCode int
-	var errType, errMsg string
-
-	// Messages mapping fills body-derived category and status first; HTTP defaults
-	// below complete fields left unset while preserving those supplied overrides.
-	if mapped := MapGeminiErrorBodyToClaudeError(body); mapped != nil {
-		errType = mapped.Type
-		if mapped.Message != "" {
-			errMsg = mapped.Message
-		}
-		if mapped.StatusCode > 0 {
-			statusCode = mapped.StatusCode
-		}
-	}
-
-	switch upstreamStatus {
-	case 400:
-		if statusCode == 0 {
-			statusCode = http.StatusBadRequest
-		}
-		if errType == "" {
-			errType = "invalid_request_error"
-		}
-		if errMsg == "" {
-			if upstreamMsg != "" {
-				errMsg = upstreamMsg
-			} else {
-				errMsg = "Invalid request"
-			}
-		}
-	case 401:
-		if statusCode == 0 {
-			statusCode = http.StatusBadGateway
-		}
-		if errType == "" {
-			errType = "authentication_error"
-		}
-		if errMsg == "" {
-			errMsg = "Upstream authentication failed, please contact administrator"
-		}
-	case 403:
-		if statusCode == 0 {
-			statusCode = http.StatusBadGateway
-		}
-		if errType == "" {
-			errType = "permission_error"
-		}
-		if errMsg == "" {
-			errMsg = "Upstream access forbidden, please contact administrator"
-		}
-	case 404:
-		if statusCode == 0 {
-			statusCode = http.StatusNotFound
-		}
-		if errType == "" {
-			errType = "not_found_error"
-		}
-		if errMsg == "" {
-			errMsg = "Resource not found"
-		}
-	case 429:
-		if statusCode == 0 {
-			statusCode = http.StatusTooManyRequests
-		}
-		if errType == "" {
-			errType = "rate_limit_error"
-		}
-		if errMsg == "" {
-			errMsg = "Upstream rate limit exceeded, please retry later"
-		}
-	case 529:
-		if statusCode == 0 {
-			statusCode = http.StatusServiceUnavailable
-		}
-		if errType == "" {
-			errType = "overloaded_error"
-		}
-		if errMsg == "" {
-			errMsg = "Upstream service overloaded, please retry later"
-		}
-	case 500, 502, 503, 504:
-		if statusCode == 0 {
-			statusCode = http.StatusBadGateway
-		}
-		if errType == "" {
-			switch upstreamStatus {
-			case 504:
-				errType = "timeout_error"
-			case 503:
-				errType = "overloaded_error"
-			default:
-				errType = "api_error"
-			}
-		}
-		if errMsg == "" {
-			errMsg = "Upstream service temporarily unavailable"
-		}
-	default:
-		if statusCode == 0 {
-			statusCode = http.StatusBadGateway
-		}
-		if errType == "" {
-			errType = "upstream_error"
-		}
-		if errMsg == "" {
-			errMsg = "Upstream request failed"
-		}
-	}
-
+	out := s.resolveGeminiRejection(platform, upstreamStatus, body, upstreamMsg, true, false)
 	if upstreamMsg == "" {
-		return statusCode, errType, errMsg, fmt.Errorf("upstream error: %d", upstreamStatus)
+		return out.Status, out.Type, out.Message, fmt.Errorf("upstream error: %d", upstreamStatus)
 	}
-	return statusCode, errType, errMsg, fmt.Errorf("upstream error: %d message=%s", upstreamStatus, upstreamMsg)
+	return out.Status, out.Type, out.Message, fmt.Errorf("upstream error: %d message=%s", upstreamStatus, upstreamMsg)
+}
+
+// resolveGeminiRejection uses the actual HTTP status or the parsed in-band
+// status. RESOURCE_EXHAUSTED is shared by size and quota failures.
+func (s *GeminiOutput) resolveGeminiRejection(platform string, status int, body []byte, upstreamMsg string, messages, pool bool) errorpolicy.Response {
+	out := errorpolicy.Rejection(status)
+	if messages {
+		switch status {
+		case http.StatusBadRequest:
+			if upstreamMsg != "" {
+				out.Message = upstreamMsg
+			}
+		case http.StatusUnauthorized:
+			out.Type = "authentication_error"
+			out.Message = "Upstream authentication failed, please contact administrator"
+		case http.StatusForbidden:
+			out.Type = "permission_error"
+			out.Message = "Upstream access forbidden, please contact administrator"
+		case 500, 502, 503, 504:
+			switch status {
+			case http.StatusServiceUnavailable:
+				out.Type = "overloaded_error"
+			case http.StatusGatewayTimeout:
+				out.Type = "timeout_error"
+			default:
+				out.Type = "api_error"
+			}
+			out.Message = "Upstream service temporarily unavailable"
+		}
+	}
+	if status == 529 {
+		out = errorpolicy.Response{Status: http.StatusServiceUnavailable, Type: "overloaded_error", Message: "Upstream service overloaded, please retry later"}
+	}
+	if !messages && upstreamMsg != "" && (pool || status == http.StatusRequestEntityTooLarge) && errorpolicy.RequestRejection(status) {
+		out.Message = logredact.RedactText(upstreamMsg)
+	}
+	out = resolveUpstreamResponse(s.Context, platform, status, body, out)
+	if messages {
+		out.Type = errorpolicy.MessagesType(out.Status, out.Type)
+	}
+	return out
 }
 
 // ClaudeError commits and writes the supplied Messages error envelope, then
@@ -357,11 +266,8 @@ func (s *GeminiOutput) GoogleError(status int, message string) error {
 // provider metadata uses Gemini as the platform default. Administrator response
 // rules take precedence over built-in message and status selection.
 //
-// Google error fields seed the compatible category and selected status
-// overrides, then recognized HTTP statuses apply this path's own defaults. A
-// nonempty upstream message can replace the generic default, and a pool
-// provider exposes that message for every status at or above 400. The protocol
-// argument selects Responses or Chat presentation after this decision.
+// A pool may expose safe input diagnostics. Responses uses error.code
+// while Chat presents the category in error.type.
 func (s *GeminiOutput) GeminiOpenAICompatMappedError(
 	provider *gatewayprovider.ExecutionProvider,
 	upstreamStatus int,
@@ -376,7 +282,7 @@ func (s *GeminiOutput) GeminiOpenAICompatMappedError(
 // resolveOpenAICompatMappedError records Gemini Ops diagnostics and resolves
 // the OpenAI-compatible status, type, and message without writing HTTP output.
 // Administrator passthrough rules win first, while pool-mode providers expose
-// sanitized upstream error messages for every HTTP status at or above 400.
+// sanitized upstream messages for request rejections.
 func (s *GeminiOutput) resolveOpenAICompatMappedError(
 	provider *gatewayprovider.ExecutionProvider,
 	upstreamStatus int,
@@ -401,81 +307,8 @@ func (s *GeminiOutput) resolveOpenAICompatMappedError(
 		})
 	}
 
-	if status, errType, errMsg, matched := ApplyErrorPassthroughRule(
-		c,
-		platform,
-		upstreamStatus,
-		body,
-		http.StatusBadGateway,
-		"upstream_error",
-		"Upstream request failed",
-	); matched {
-		return status, errType, errMsg
-	}
-
-	statusCode := http.StatusBadGateway
-	errType := "upstream_error"
-	errMsg := "Upstream request failed"
-	// Compatible mapping starts from the body category; the HTTP branch below
-	// has its own precedence for 404, 429 and overloaded upstream responses.
-	if mapped := MapGeminiErrorBodyToClaudeError(body); mapped != nil {
-		if mapped.Type != "" {
-			errType = mapped.Type
-		}
-		if mapped.Message != "" {
-			errMsg = mapped.Message
-		}
-		if mapped.StatusCode > 0 {
-			statusCode = mapped.StatusCode
-		}
-	}
-
-	switch upstreamStatus {
-	case http.StatusBadRequest:
-		if statusCode == http.StatusBadGateway {
-			statusCode = http.StatusBadRequest
-		}
-		if errType == "upstream_error" {
-			errType = "invalid_request_error"
-		}
-		if errMsg == "Upstream request failed" {
-			errMsg = "Invalid request"
-		}
-	case http.StatusNotFound:
-		statusCode = http.StatusNotFound
-		if errType == "upstream_error" {
-			errType = "not_found_error"
-		}
-		if errMsg == "Upstream request failed" {
-			errMsg = "Resource not found"
-		}
-	case http.StatusTooManyRequests:
-		statusCode = http.StatusTooManyRequests
-		if errType == "upstream_error" {
-			errType = "rate_limit_error"
-		}
-		if errMsg == "Upstream request failed" {
-			errMsg = "Upstream rate limit exceeded, please retry later"
-		}
-	case 529:
-		statusCode = http.StatusServiceUnavailable
-		if errType == "upstream_error" {
-			errType = "overloaded_error"
-		}
-		if errMsg == "Upstream request failed" {
-			errMsg = "Upstream service overloaded, please retry later"
-		}
-	}
-
-	if upstreamMsg != "" && errMsg == "Upstream request failed" {
-		errMsg = upstreamMsg
-	}
-	// Pool failures expose their sanitized upstream message after built-in mapping,
-	// helping clients distinguish pooled provider errors when no response rule matched.
-	if provider != nil && provider.View().IsPoolMode() && upstreamStatus >= http.StatusBadRequest && upstreamMsg != "" {
-		errMsg = upstreamMsg
-	}
-	return statusCode, errType, errMsg
+	out := s.resolveGeminiRejection(platform, upstreamStatus, body, upstreamMsg, false, provider != nil && provider.View().IsPoolMode())
+	return out.Status, out.Type, out.Message
 }
 
 // GeminiOpenAICompatError writes the envelope selected by the compatible

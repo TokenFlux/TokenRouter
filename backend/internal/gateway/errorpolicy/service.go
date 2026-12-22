@@ -517,9 +517,8 @@ func (s *ErrorPassthroughService) MatchRule(platform string, statusCode int, bod
 
 // ResolveResponse matches one administrator rule without HTTP-framework state
 // and computes the selected response status, error type, and message. Nil
-// services or unmatched responses return the supplied defaults with a nil rule
-// and false; a match returns "upstream_error" plus the cloned rule so callers
-// can inspect monitoring and SLA flags separately.
+// services and unmatched responses retain their defaults. Matched rules
+// project the final logical status and a safe message independently.
 func (s *ErrorPassthroughService) ResolveResponse(
 	platform string,
 	upstreamStatus int,
@@ -539,19 +538,12 @@ func (s *ErrorPassthroughService) ResolveResponse(
 	if rule == nil {
 		return status, errType, errMsg, nil, false
 	}
-	status = upstreamStatus
-	if !rule.PassthroughCode && rule.ResponseCode != nil {
-		status = *rule.ResponseCode
+	var extracted string
+	if rule.PassthroughBody && extractMessage != nil {
+		extracted = extractMessage(responseBody)
 	}
-	errMsg = ""
-	if extractMessage != nil {
-		errMsg = extractMessage(responseBody)
-	}
-	if !rule.PassthroughBody && rule.CustomMessage != nil {
-		errMsg = *rule.CustomMessage
-	}
-	errType = "upstream_error"
-	return status, errType, errMsg, rule, true
+	response := rule.Resolve(upstreamStatus, extracted, Response{Status: defaultStatus, Type: defaultErrType, Message: defaultErrMsg})
+	return response.Status, response.Type, response.Message, rule, true
 }
 
 // getCachedRules returns the immutable local slice captured under its read
@@ -680,6 +672,9 @@ func (s *ErrorPassthroughService) setLocalCache(rules []*ErrorPassthroughRule) {
 	cached := make([]*cachedPassthroughRule, len(rules))
 	for i, r := range rules {
 		r = cloneRule(r)
+		if !r.PassthroughCode && (r.ResponseCode == nil || !ValidStatus(*r.ResponseCode)) {
+			s.log("error rule %d has invalid response_code, using the built-in error status", r.ID)
+		}
 		cr := &cachedPassthroughRule{ErrorPassthroughRule: r}
 		if len(r.Keywords) > 0 {
 			cr.lowerKeywords = make([]string, len(r.Keywords))

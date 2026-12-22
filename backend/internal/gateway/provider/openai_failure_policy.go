@@ -243,6 +243,9 @@ func (p OpenAIFailoverPolicy) NewProviderFailureWithClassificationHeaders(
 		upstreamMsg,
 		retryableOnSameProvider || oauth429Retry,
 	)
+	if provider != nil {
+		failoverErr.Platform = provider.Record.Platform
+	}
 	if shouldDisable {
 		failoverErr.ProviderBlocked = true
 		failoverErr.RetryableOnSameProvider = false

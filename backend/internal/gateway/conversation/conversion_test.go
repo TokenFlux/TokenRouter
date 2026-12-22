@@ -569,3 +569,8 @@ func TestSignatureRepairBudgetAcrossAttempts(t *testing.T) {
 	require.Equal(t, ports.builtBodies[0], ports.builtBodies[3])
 	require.False(t, upstream.RepairUsed(budget.Bind(t.Context(), 100), upstream.RepairSignature))
 }
+
+// WriteRejection records the converted provider rejection.
+func (p *asConvertedTestPorts) WriteRejection(status int, _ []byte, message string) {
+	p.WriteClientError(failover.MapStatus(status), "", message)
+}

@@ -231,6 +231,10 @@ func (s *GrokExecutor) ForwardGrokMedia(
 	if err != nil {
 		return nil, err
 	}
+	writeResource := endpoint.IsGenerationRequest() && !route.Operation.IsImage()
+	if writeResource {
+		req = grok.ProtectResourceWrite(req)
+	}
 	proxyURL := ""
 	if provider.Record.ProxyID != nil && provider.Record.Proxy != nil {
 		proxyURL = provider.Record.Proxy.URL()
@@ -249,12 +253,12 @@ func (s *GrokExecutor) ForwardGrokMedia(
 		AfterExchange: func(elapsed time.Duration, err error) error {
 			// Ops stores whole milliseconds, discarding submillisecond exchange timing.
 			SetOpsLatencyMs(c, OpsUpstreamLatencyMsKey, elapsed.Milliseconds())
-			if err != nil {
-				return s.Failure.Handle(ctx, c, provider, err, false)
-			}
-			return nil
+			return s.Failure.handleResourceExchange(ctx, c, provider, err, writeResource)
 		},
 		BeforeResponse: func(resp *http.Response) (bool, error) {
+			if writeResource && resp.StatusCode >= 300 && resp.StatusCode < 400 {
+				return true, unknownWriteOutcome(provider)
+			}
 			if resp.StatusCode >= 400 {
 				handled = true
 				var err error
@@ -265,7 +269,7 @@ func (s *GrokExecutor) ForwardGrokMedia(
 			return false, nil
 		},
 		ReadBody: func(reader io.Reader) ([]byte, error) {
-			return ReadUpstreamResponseBody(reader, s.Output.Options.ReadLimit, c, OpenAIResponseTooLarge)
+			return s.readGrokResponse(ctx, c, provider, writeResource, reader)
 		},
 
 		TransformBody: func(data []byte) []byte {
@@ -563,7 +567,7 @@ func (s *GrokExecutor) handleGrokMediaErrorResponse(
 			}, telemetry.RequestAttemptFromResponse(resp))
 		},
 		Rewrite: func() (gatewaygeneration.ErrorResponse, bool) {
-			status, typ, message, matched := ApplyErrorPassthroughRule(c, provider.Record.Platform, resp.StatusCode, body, http.StatusBadGateway, "upstream_error", "Upstream request failed")
+			status, typ, message, matched := ApplyErrorPassthroughRule(c, provider.Record.Platform, resp.StatusCode, body, resp.StatusCode, "upstream_error", "Upstream request failed")
 			return gatewaygeneration.ErrorResponse{Status: status, Type: typ, Message: message}, matched
 		},
 		Write: func(response gatewaygeneration.ErrorResponse) {

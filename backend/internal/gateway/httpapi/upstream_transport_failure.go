@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -13,6 +14,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
+	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
 // upstream_transport_failure.go records sanitized transport failures and
@@ -70,5 +72,50 @@ func (p *UpstreamTransportFailure) Handle(ctx context.Context, c *gin.Context, t
 	// Replace diagnostic transport text with fixed safe failure evidence for
 	// switching providers; final client presentation should not receive raw
 	// network or proxy details.
-	return &failover.UpstreamFailoverError{StatusCode: http.StatusBadGateway, ResponseBody: transportFailureBody}
+	return &failover.UpstreamFailoverError{Platform: platform, StatusCode: http.StatusBadGateway, ResponseBody: transportFailureBody}
+}
+
+// handleResourceExchange preserves pre-dispatch evidence before Handle drops
+// the private transport cause. No current resource API guarantees cross-provider
+// deduplication. A missing response or a partial write is never proof of safety.
+// @project-doc docs/interfaces/gateway_error_policy.md#resource_write_recovery
+func (p *UpstreamTransportFailure) handleResourceExchange(ctx context.Context, c *gin.Context, target *gatewayadapter.ExecutionProvider, err error, write bool) error {
+	if err == nil {
+		return nil
+	}
+	failure := p.Handle(ctx, c, target, err, false)
+	if !write || errors.Is(err, context.Canceled) {
+		return failure
+	}
+	evidence, ok := errors.AsType[*upstream.DispatchError](err)
+	if !ok {
+		evidence = &upstream.DispatchError{Cause: err}
+	}
+	if evidence.BeforeSend() {
+		return failure
+	}
+	return unknownWriteOutcome(target)
+}
+
+// unknownWriteOutcome stops both retry loops while leaving delivery to the
+// owning operation after it releases the provider slot.
+func unknownWriteOutcome(target *gatewayadapter.ExecutionProvider) *failover.UpstreamFailoverError {
+	return &failover.UpstreamFailoverError{
+		Platform: target.Record.Platform, StatusCode: http.StatusBadGateway, NextProviderAction: failover.NextProviderStop,
+		Reason: failover.WriteOutcomeUnknown, ClientStatusCode: http.StatusBadGateway,
+		ClientMessage: "The upstream write outcome is unknown. Check the resource before submitting again.",
+	}
+}
+
+// readGrokResponse keeps a failed read after a resource write distinct from
+// a rejected HTTP response. The owner delivers the terminal error exactly once.
+func (s *GrokExecutor) readGrokResponse(ctx context.Context, c *gin.Context, target *gatewayadapter.ExecutionProvider, write bool, reader io.Reader) ([]byte, error) {
+	if !write {
+		return ReadUpstreamResponseBody(reader, s.Output.Options.ReadLimit, c, OpenAIResponseTooLarge)
+	}
+	data, err := ReadUpstreamResponseBody(reader, s.Output.Options.ReadLimit, c, nil)
+	if err != nil && ctx.Err() == nil {
+		return nil, unknownWriteOutcome(target)
+	}
+	return data, err
 }

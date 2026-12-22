@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 )
 
@@ -69,4 +70,17 @@ func TestVoiceRetryUsesOriginalFourAttemptBudget(t *testing.T) {
 	require.Nil(t, RunVoice(context.Background(), VoiceRequest{Endpoint: "tts"}, success))
 	require.Equal(t, 2, success.released)
 	require.Equal(t, 1, success.completed)
+}
+
+// TestStoppedVoiceWriteNeedsDelivery ensures an unsafe replay is stopped and
+// the caller receives the error after provider slot release.
+func TestStoppedVoiceWriteNeedsDelivery(t *testing.T) {
+	failure := &failover.UpstreamFailoverError{StatusCode: 502, NextProviderAction: failover.NextProviderStop, Reason: failover.WriteOutcomeUnknown}
+	p := &voicePortsStub{outcomes: []VoiceOutcome{{Err: failure}}}
+	result := RunVoice(t.Context(), VoiceRequest{Endpoint: "custom-voices"}, p)
+	require.NotNil(t, result)
+	require.ErrorIs(t, result.Last, failure)
+	require.Equal(t, 1, p.selected)
+	require.Equal(t, 1, p.released)
+	require.Zero(t, p.completed)
 }

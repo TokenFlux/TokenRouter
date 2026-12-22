@@ -971,8 +971,8 @@ func FailoverPresentation(err *failover.UpstreamFailoverError) *gatewayhttp.Resp
 		return nil
 	}
 	return &gatewayhttp.ResponsesWSFailure{
-		Reason:            string(err.Reason),
-		StatusCode:        err.StatusCode,
+		Reason:     string(err.Reason),
+		StatusCode: err.StatusCode, ClientStatus: err.ClientStatusCode, ClientMessage: err.ClientMessage,
 		ProviderAuth:      err.Stage == failover.GatewayFailureStageProviderAuth,
 		CredentialMessage: failover.GrokCredentialUnavailableClientMessage,
 		Platform:          err.Platform,

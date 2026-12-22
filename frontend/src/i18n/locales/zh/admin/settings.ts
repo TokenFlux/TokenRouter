@@ -1744,6 +1744,7 @@ export default {
 
     // Messages
     nameRequired: '请输入规则名称',
+    invalidResponseCode: '自定义错误状态码必须是 400 到 599 之间的整数',
     conditionsRequired: '请至少配置一个错误码或关键词',
     ruleCreated: '规则创建成功',
     ruleUpdated: '规则更新成功',

@@ -372,7 +372,9 @@ func InferStreamFailureStatus(parsed ParsedOpsError) int {
 		return 429
 	case "permission_denied", "permission_error", "insufficient_permissions", "cyber_policy", "content_policy":
 		return 403
-	case "invalid_request", "context_length_exceeded":
+	case "request_too_large", "request_too_large_error":
+		return 413
+	case "invalid_request", "invalid_request_error", "context_length_exceeded":
 		return 400
 	case "server_is_overloaded":
 		return 503
@@ -389,6 +391,8 @@ func InferStreamFailureStatus(parsed ParsedOpsError) int {
 		return 403
 	case "authentication_error":
 		return 401
+	case "request_too_large", "request_too_large_error":
+		return 413
 	case "invalid_request_error":
 		return 400
 	case "overloaded_error", "service_unavailable_error":

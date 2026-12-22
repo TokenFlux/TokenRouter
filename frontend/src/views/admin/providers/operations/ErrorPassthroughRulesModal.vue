@@ -371,7 +371,8 @@
                 <input
                   v-model.number="form.response_code"
                   type="number"
-                  min="100"
+                  min="400"
+                  required
                   max="599"
                   class="input text-sm"
                   placeholder="422"
@@ -766,6 +767,17 @@ const handleSubmit = async () => {
 
   if (errorCodes.length === 0 && keywords.length === 0) {
     appStore.showError(t('admin.errorPassthrough.conditionsRequired'))
+    return
+  }
+
+  if (
+    !form.passthrough_code &&
+    (form.response_code == null ||
+      !Number.isInteger(form.response_code) ||
+      form.response_code < 400 ||
+      form.response_code > 599)
+  ) {
+    appStore.showError(t('admin.errorPassthrough.invalidResponseCode'))
     return
   }
 

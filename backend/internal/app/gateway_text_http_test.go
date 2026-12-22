@@ -370,7 +370,7 @@ func TestOpenAIBodyLimitFailoverExhausted_ReturnsRedactedAnthropicError(t *testi
 		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &envelope))
 		errBody, ok := envelope["error"].(map[string]any)
 		require.True(t, ok)
-		require.Equal(t, "invalid_request_error", errBody["type"])
+		require.Equal(t, "request_too_large", errBody["type"])
 		require.Equal(t, "Request payload is too large", errBody["message"])
 		require.NotContains(t, rec.Body.String(), "must-not-leak")
 	})
@@ -384,7 +384,7 @@ func TestOpenAIBodyLimitFailoverExhausted_ReturnsRedactedAnthropicError(t *testi
 
 		body := rec.Body.String()
 		require.True(t, strings.HasPrefix(body, "event: error\n"))
-		require.Contains(t, body, `"type":"invalid_request_error"`)
+		require.Contains(t, body, `"type":"request_too_large"`)
 		require.Contains(t, body, `"message":"Request payload is too large"`)
 		require.NotContains(t, body, "must-not-leak")
 	})

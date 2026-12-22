@@ -10,6 +10,7 @@ import (
 
 	"github.com/tidwall/gjson"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
@@ -52,6 +53,7 @@ const (
 
 	// Failure stages distinguish execution outcomes from credential acquisition
 	// when callers choose formatting, switching, and provider-feedback behavior.
+	WriteOutcomeUnknown             GatewayFailureReason = "write_outcome_unknown"
 	ProviderPreparationFailed       GatewayFailureReason = "provider_preparation_failed"
 	GatewayFailureStageInference    GatewayFailureStage  = "inference"     // upstream inference failure
 	GatewayFailureStageProviderAuth GatewayFailureStage  = "provider_auth" // credential acquisition failure
@@ -262,7 +264,7 @@ func MapStatus(status int) int {
 // selected provider's scheduling health. It excludes client cancellations,
 // model-attribute and reasoning-effort errors, errors implementing
 // NonProviderFaultError, non-provider-scoped UpstreamFailoverError values, and
-// non-failover client-error HTTP statuses (400, 413, 422). A nil error with
+// non-failover client-error HTTP statuses identified as request rejections. A nil error with
 // another status returns true so callers with only an explicit failure flag
 // retain their decision.
 func IsProviderFault(err error, statusCode int) bool {
@@ -287,7 +289,7 @@ func IsProviderFault(err error, statusCode int) bool {
 			}
 		}
 	}
-	return statusCode != 400 && statusCode != 413 && statusCode != 422
+	return !errorpolicy.RequestRejection(statusCode)
 }
 
 // ShouldFailover reports status eligibility for 401, 403, 429, 529, and all

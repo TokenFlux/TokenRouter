@@ -2,6 +2,7 @@ package grok
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -10,6 +11,8 @@ import (
 	"strings"
 
 	"golang.org/x/mod/semver"
+
+	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
 // transport_fallback.go retries eligible Grok CLI access denials against the
@@ -27,7 +30,7 @@ import (
 // the original reader. The second request clones URL and headers, targets the
 // official API and removes selected CLI identity fields. A 2xx recovery closes
 // the denial response and returns the recovered response; unsuccessful recovery
-// retains the denial for its caller.
+// retains the denial for read-only calls. Resource writes propagate the replay result.
 
 // These constants select CLI identity, the public recovery host and the bounded
 // error-body size used during denial inspection.
@@ -37,6 +40,10 @@ const (
 	grokCLIStableVersion  = CLIClientVersion
 	grokFallbackBodyLimit = 64 << 10
 )
+
+// resourceWriteKey marks operations that create or change persistent
+// upstream state without an endpoint-wide idempotency guarantee.
+type resourceWriteKey struct{}
 
 // AccessDeniedFallbackTransport recovers recognized replayable CLI denials
 // through the official API.
@@ -54,6 +61,18 @@ type prefixedReadCloser struct {
 	// runs.
 	io.Reader // prefix and source reader
 	io.Closer // original response closer
+}
+
+// ProtectResourceWrite disables implicit redirect replays. A confirmed CLI
+// rejection may still be repaired, but its replacement owns the final result.
+func ProtectResourceWrite(req *http.Request) *http.Request {
+	ctx := upstream.WithHTTPUpstreamRedirectsDisabled(req.Context())
+	return req.WithContext(context.WithValue(ctx, resourceWriteKey{}, true))
+}
+
+// IsResourceWrite reports whether a lost reply could hide a committed write.
+func IsResourceWrite(req *http.Request) bool {
+	return req != nil && req.Context().Value(resourceWriteKey{}) == true
 }
 
 // ClientWithAccessDeniedFallback shallow-copies client and wraps the copy's
@@ -104,6 +123,13 @@ func (t *AccessDeniedFallbackTransport) RoundTrip(req *http.Request) (*http.Resp
 		return resp, nil
 	}
 	fallbackResp, fallbackErr := t.Base.RoundTrip(fallbackReq)
+	if IsResourceWrite(req) {
+		// Returning the first 403 after a lost reply would permit another creation.
+		if resp.Body != nil {
+			_ = resp.Body.Close()
+		}
+		return fallbackResp, fallbackErr
+	}
 	if fallbackErr != nil {
 		slog.Debug("grok_cli_access_denied_api_fallback_failed", "path", req.URL.EscapedPath(), "error", fallbackErr)
 		// Replay transport failure leaves the first denial as the response. Its

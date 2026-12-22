@@ -12,6 +12,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
@@ -349,6 +350,10 @@ func (e *UnifiedTextExecutor) forwardQoderConverted(
 		model, _ := qoder.ExtractTopLevelModelJSON(body)
 		if view := gatewayadapter.DescribeQoderError(err); view.Recognized {
 			SetOpsUpstreamError(c, view.SourceStatus, view.Message, "")
+			if view.SourceStatus >= 400 && view.SourceStatus != http.StatusUnauthorized && !qoder.MayRefreshAttempt(err) {
+				out := resolveUpstreamResponse(c, target.Record.Platform, view.SourceStatus, []byte(view.Body), errorpolicy.Response{Status: view.Status, Type: view.Kind, Message: view.Message})
+				view.Status, view.Kind, view.Message = out.Status, out.Type, out.Message
+			}
 			switch {
 			case source == protocol.ProtocolGeminiGenerateContent:
 				WriteGoogleError(c, view.Status, view.Message)

@@ -41,6 +41,8 @@ type ResponsesWSFailure struct {
 	Reason string
 	// ProviderAuth selects CredentialMessage and the retry close instruction;
 	// otherwise StatusCode selects the rate, service or authentication presentation.
+	ClientStatus      int    // intended logical result, independent of the handshake
+	ClientMessage     string // safe classification supplied by the provider
 	StatusCode        int    // observed upstream HTTP status
 	Platform          string // failed upstream platform for error-policy matching
 	ResponseBody      []byte // observed upstream response body for error-policy matching
@@ -73,6 +75,16 @@ func CloseResponsesWSFailure(c *gin.Context, conn *coderws.Conn, failoverErr *Re
 			message = failoverErr.CredentialMessage
 			closeStatus = coderws.StatusTryAgainLater
 		} else {
+			if errorpolicy.RequestRejection(failoverErr.StatusCode) || failoverErr.StatusCode == http.StatusNotFound {
+				out := errorpolicy.Rejection(failoverErr.StatusCode)
+				intendedStatus, errorType, message = out.Status, out.Type, out.Message
+				errorCode = out.Type
+			}
+			if errorpolicy.ValidStatus(failoverErr.ClientStatus) && failoverErr.ClientMessage != "" {
+				intendedStatus = failoverErr.ClientStatus
+				errorType = errorpolicy.ClientType(intendedStatus)
+				message = failoverErr.ClientMessage
+			}
 			switch failoverErr.StatusCode {
 			case http.StatusTooManyRequests:
 				intendedStatus = http.StatusTooManyRequests
@@ -89,6 +101,7 @@ func CloseResponsesWSFailure(c *gin.Context, conn *coderws.Conn, failoverErr *Re
 				message = "upstream websocket authentication failed"
 				closeStatus = coderws.StatusPolicyViolation
 			}
+			closeStatus = responsesWSCloseStatus(intendedStatus, closeStatus)
 			rules := failoverErr.Rules
 			if rules == nil {
 				rules = BoundErrorPassthroughService(c)
@@ -102,6 +115,9 @@ func CloseResponsesWSFailure(c *gin.Context, conn *coderws.Conn, failoverErr *Re
 				message,
 				upstream.ExtractErrorMessage,
 			); matched {
+				if resolvedStatus != intendedStatus {
+					errorCode = resolvedType
+				}
 				intendedStatus = resolvedStatus
 				errorType = resolvedType
 				message = resolvedMsg

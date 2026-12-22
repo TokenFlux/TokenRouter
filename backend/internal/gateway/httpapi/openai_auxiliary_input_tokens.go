@@ -12,6 +12,7 @@ import (
 	"github.com/tidwall/gjson"
 	"go.uber.org/zap"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
@@ -246,6 +247,10 @@ func (s *OpenAIAuxiliary) handleResponsesInputTokensUpstreamError(
 		return failure
 	}
 	SetOpsUpstreamError(c, resp.StatusCode, upstreamMsg, "")
+	if st, kind, msg, matched := ApplyErrorPassthroughRule(c, provider.Record.Platform, resp.StatusCode, body, resp.StatusCode, errorpolicy.ClientType(resp.StatusCode), "Upstream request failed"); matched {
+		writeOpenAIResponsesInputTokensError(c, st, kind, msg)
+		return fmt.Errorf("responses input_tokens: upstream error %d", resp.StatusCode)
+	}
 	if resp.StatusCode == http.StatusBadRequest {
 		if upstreamMsg == "" {
 			upstreamMsg = "Invalid request"
@@ -259,7 +264,7 @@ func (s *OpenAIAuxiliary) handleResponsesInputTokensUpstreamError(
 	} else if resp.StatusCode >= 500 {
 		message = "Upstream service temporarily unavailable"
 	}
-	writeOpenAIResponsesInputTokensError(c, resp.StatusCode, "upstream_error", message)
+	writeOpenAIResponsesInputTokensError(c, resp.StatusCode, errorpolicy.ClientType(resp.StatusCode), message)
 	if upstreamMsg == "" {
 		return fmt.Errorf("responses input_tokens: upstream error %d", resp.StatusCode)
 	}

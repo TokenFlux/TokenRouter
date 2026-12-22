@@ -8,9 +8,12 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
@@ -87,4 +90,38 @@ func TestMarkOpenAIWSClientVisibleFailure_ErrorAndSuccessBoundary(t *testing.T) 
 		_, ok := gatewayhttp.GetOpsStreamError(c)
 		require.False(t, ok)
 	})
+}
+
+// TestClientFailureFrameReplacesConflictingFields keeps the terminal identity
+// and original evidence when a rule changes the error category.
+func TestClientFailureFrameReplacesConflictingFields(t *testing.T) {
+	c, _ := gin.CreateTestContext(nil)
+	provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{Platform: capability.PlatformOpenAI}}
+	rule := gatewaytestkit.NonFailoverRule(413, "size limit", 429, "Try later")
+	rules := gatewaytestkit.ErrorRules([]*errorpolicy.ErrorPassthroughRule{rule})
+	t.Cleanup(rules.Stop)
+	gatewayhttp.BindErrorPassthroughService(c, rules)
+	raw := []byte(`{"type":"response.failed","status_code":413,"error":{"status":413,"message":"old message"},"response":{"id":"resp_1","status":"failed","error":{"status_code":413,"code":"too_big","param":"input","message":"size limit"}}}`)
+	client := clientFailureFrame(c, provider, raw)
+	require.Equal(t, "resp_1", gjson.GetBytes(client, "response.id").String())
+	require.Equal(t, "rate_limit_error", gjson.GetBytes(client, "response.error.type").String())
+	require.Equal(t, "Try later", gjson.GetBytes(client, "response.error.message").String())
+	require.False(t, gjson.GetBytes(client, "response.error.param").Exists())
+	require.Equal(t, 429, openAIWSErrorPolicyStatus(client))
+	require.Equal(t, int64(429), gjson.GetBytes(client, "status_code").Int())
+	require.Equal(t, "failed", gjson.GetBytes(client, "response.status").String())
+	require.NotContains(t, string(client), "old message")
+	require.NotContains(t, string(client), "413")
+	require.Equal(t, 413, openAIWSErrorPolicyStatus(raw))
+}
+
+// TestWSRootRejectionStatus uses the same explicit status for Ops and
+// recovery even when the nested error type would otherwise imply a 400.
+func TestWSRootRejectionStatus(t *testing.T) {
+	c, _ := gin.CreateTestContext(nil)
+	raw := []byte(`{"type":"error","status_code":413,"error":{"type":"invalid_request_error","message":"too large"}}`)
+	markOpenAIWSClientVisibleFailure(c, "error", raw, http.StatusOK)
+	got, ok := gatewayhttp.GetOpsStreamError(c)
+	require.True(t, ok)
+	require.Equal(t, 413, got.IntendedStatus)
 }

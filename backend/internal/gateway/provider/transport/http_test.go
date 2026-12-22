@@ -1288,3 +1288,28 @@ func mustGetOrCreateClient(t *testing.T, svc *Client, proxyURL string, providerI
 	require.NoError(t, err)
 	return entry
 }
+
+// TestResourceWriteLostFallbackResponse propagates the second exchange's
+// transport error rather than returning a replayable denial to the outer loop.
+func TestResourceWriteLostFallbackResponse(t *testing.T) {
+	calls := 0
+	svc := New(nil)
+	svc.pool = testUpstreamPool{transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		calls++
+		_, err := io.Copy(io.Discard, req.Body)
+		require.NoError(t, err)
+		if calls == 1 {
+			return &http.Response{StatusCode: 403, Body: io.NopCloser(strings.NewReader(`{"error":"Access denied"}`)), Header: make(http.Header), Request: req}, nil
+		}
+		require.Equal(t, "api.x.ai", req.URL.Hostname())
+		return nil, io.ErrUnexpectedEOF
+	})}
+	req, err := http.NewRequest(http.MethodPost, "https://cli-chat-proxy.grok.com/v1/videos/generations", strings.NewReader("{}"))
+	require.NoError(t, err)
+	req.Header.Set("Authorization", "Bearer test")
+	req.Header.Set("X-XAI-Token-Auth", "xai-grok-cli")
+	resp, err := svc.Do(xai.ProtectResourceWrite(req), "", 1, 1)
+	require.Nil(t, resp)
+	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+	require.Equal(t, 2, calls)
+}

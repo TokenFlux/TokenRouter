@@ -314,7 +314,7 @@ func CountTokens(ctx context.Context, p CountPorts, in MessageInput, parsed *req
 		case 529:
 			errMsg = "Service overloaded"
 		}
-		p.CountError(resp.StatusCode, "upstream_error", errMsg)
+		p.CountRejection(resp.StatusCode, respBody, errMsg)
 		if upstreamMsg == "" {
 			return fmt.Errorf("upstream error: %d", resp.StatusCode)
 		}
@@ -426,7 +426,7 @@ func CountPassthrough(ctx context.Context, p CountPorts, in MessageInput, body [
 		case 529:
 			errMsg = "Service overloaded"
 		}
-		p.CountError(resp.StatusCode, "upstream_error", errMsg)
+		p.CountRejection(resp.StatusCode, respBody, errMsg)
 		if upstreamMsg == "" {
 			return fmt.Errorf("upstream error: %d", resp.StatusCode)
 		}

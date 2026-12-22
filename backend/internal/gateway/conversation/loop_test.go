@@ -10,6 +10,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
 // responseFixture supplies serial Responses outcomes and records retries,
@@ -214,4 +215,27 @@ func TestResponsesSameProviderRetrySelectionFailureRetainsLastFailure(t *testing
 func (*responseFixture) Begin()      {}
 func (*responseFixture) Finish(bool) {}
 func (*responseFixture) TempUnscheduleRetryableError(context.Context, int64, *failover.AttemptFailure) {
+}
+
+// TestResponsesFailedTurnCompletion distinguishes diagnostics alone from
+// observed partial usage, including a valid explicit zero receipt.
+func TestResponsesFailedTurnCompletion(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		attempt     upstream.AttemptResult
+		completions int
+	}{
+		{"rejection", upstream.AttemptResult{}, 0},
+		{"partial", upstream.AttemptResult{Served: true}, 1},
+		{"usage receipt", upstream.AttemptResult{HasUsage: true}, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			failure := errors.New("failed turn")
+			p := &responseFixture{outcomes: []Outcome{{HasResult: true, Attempt: tc.attempt, Err: failure}}}
+			_, err := Run(Options{MaxSwitches: 2}, p)
+			require.ErrorIs(t, err, failure)
+			require.Equal(t, tc.completions, p.completed)
+			require.Equal(t, 1, p.forwarded)
+		})
+	}
 }

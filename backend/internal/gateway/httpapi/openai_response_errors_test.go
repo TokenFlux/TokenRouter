@@ -41,7 +41,7 @@ type panicOnReadCloser struct{}
 
 // TestOpenAIHandleErrorResponse_NoRuleKeepsDefault supplies an upstream HTTP
 // 422 without a presentation rule. It checks a returned error and the default
-// JSON 502 upstream-error type and fixed message.
+// JSON 422 input-error type and fixed message.
 func TestOpenAIHandleErrorResponse_NoRuleKeepsDefault(t *testing.T) {
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)
@@ -57,14 +57,14 @@ func TestOpenAIHandleErrorResponse_NoRuleKeepsDefault(t *testing.T) {
 
 	_, err := svc.ResponseError(context.Background(), resp, c, provider, nil)
 	require.Error(t, err)
-	assert.Equal(t, http.StatusBadGateway, rec.Code)
+	assert.Equal(t, http.StatusUnprocessableEntity, rec.Code)
 
 	var payload map[string]any
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &payload))
 	errField, ok := payload["error"].(map[string]any)
 	require.True(t, ok)
-	assert.Equal(t, "upstream_error", errField["type"])
-	assert.Equal(t, "Upstream request failed", errField["message"])
+	assert.Equal(t, "invalid_request_error", errField["type"])
+	assert.Equal(t, "Invalid request parameters", errField["message"])
 }
 
 // TestOpenAIHandleErrorResponse_InvalidRequest400PassesThrough supplies a
@@ -262,6 +262,25 @@ func TestOpenAIHandleErrorResponse_AppliesRuleFor422(t *testing.T) {
 	assert.Equal(t, "OpenAI上游失败", errField["message"])
 }
 
+// TestOpenAIHandleErrorResponse_LegacyRuleKeepsBuiltinStatus exercises a
+// stored invalid code after classification with a still-valid custom message.
+func TestOpenAIHandleErrorResponse_LegacyRuleKeepsBuiltinStatus(t *testing.T) {
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	rule := gatewaytestkit.NonFailoverRule(422, "invalid schema", 200, "Check your schema")
+	rules := gatewaytestkit.ErrorRules([]*errorpolicy.ErrorPassthroughRule{rule})
+	t.Cleanup(rules.Stop)
+	BindErrorPassthroughService(c, rules)
+	svc := newResponseOutputForTest(OpenAIResponseOptions{})
+	resp := &http.Response{StatusCode: 422, Body: io.NopCloser(strings.NewReader(`{"error":{"message":"Invalid schema"}}`)), Header: http.Header{}}
+	provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, ID: 2, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey}}
+	_, err := svc.ResponseError(t.Context(), resp, c, provider, nil)
+	require.Error(t, err)
+	require.Equal(t, 422, rec.Code)
+	require.Equal(t, "invalid_request_error", gjson.Get(rec.Body.String(), "error.type").String())
+	require.Equal(t, "Check your schema", gjson.Get(rec.Body.String(), "error.message").String())
+}
+
 // TestOpenAIHandleErrorResponse_SetsResponseCommitted handles the fixture
 // final HTTP 429 rejection. It checks a returned error and the committed
 // response marker used by outer error handling.
@@ -419,11 +438,11 @@ func TestHandleErrorResponse_PoolRetryable400StillFailsOver(t *testing.T) {
 	require.Empty(t, recorder.Body.String())
 }
 
-// TestHandleErrorResponse_NonDeterministicStatusesKeepGeneric502 enumerates
+// TestHandleErrorResponse_DistinguishesRequestAndProviderFailures enumerates
 // URL, schema, authentication, access and rate-limit rejections. It checks
 // each listed final status, category and message, including no credential
 // recovery for free-form forbidden wording.
-func TestHandleErrorResponse_NonDeterministicStatusesKeepGeneric502(t *testing.T) {
+func TestHandleErrorResponse_DistinguishesRequestAndProviderFailures(t *testing.T) {
 	cases := []struct {
 		name       string // fixture case name
 		statusCode int    // upstream HTTP failure status
@@ -440,7 +459,7 @@ func TestHandleErrorResponse_NonDeterministicStatusesKeepGeneric502(t *testing.T
 		},
 		{
 			"unprocessable", http.StatusUnprocessableEntity, `{"error":{"message":"Invalid schema for field messages"}}`,
-			http.StatusBadGateway, "upstream_error", "Upstream request failed",
+			http.StatusUnprocessableEntity, "invalid_request_error", "Invalid request parameters",
 		},
 		// Authentication and access failures use gateway statuses in this table.
 		// Free-form forbidden wording alone is insufficient for the structured

@@ -301,3 +301,37 @@ func transportHealthFixture(store *openAITransportProviderRepoStub, deferred *pr
 	}
 	return &GrokExecutor{Failure: &UpstreamTransportFailure{Health: health}, Output: &OpenAIResponseOutput{Health: &provideradapter.OpenAIResponseHealth{Runtime: state, Deferred: deferred}}}
 }
+
+// TestResourceWriteRecoveryEvidence distinguishes positive pre-send evidence
+// from partial upload and response loss, even when other targets are available.
+func TestResourceWriteRecoveryEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		cause        error
+		write, retry bool
+	}{
+		{"dial", &net.OpError{Op: "dial", Err: syscall.ECONNREFUSED}, true, true},
+		{"dns", &net.DNSError{Err: "not found"}, true, true},
+		{"partial write", &net.OpError{Op: "write", Err: syscall.EPIPE}, true, false},
+		{"lost response", context.DeadlineExceeded, true, false},
+		{"read only", context.DeadlineExceeded, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/custom-voices", nil)
+			var failure *failover.UpstreamFailoverError
+			err := (&UpstreamTransportFailure{}).handleResourceExchange(t.Context(), c, grokMediaContentTestProvider(), tc.cause, tc.write)
+			require.ErrorAs(t, err, &failure)
+			require.Equal(t, tc.retry, failure.ShouldRetryNextProvider())
+			if !tc.retry {
+				require.False(t, failure.RetryableOnSameProvider)
+				out := httptest.NewRecorder()
+				c, _ = gin.CreateTestContext(out)
+				c.Request = httptest.NewRequest(http.MethodPost, "/v1/custom-voices", nil)
+				DefaultOpenAIErrorOutput().WriteFailoverExhausted(c, ProjectOpenAIFailoverError(failure), false, nil, FailoverErrorHooks{})
+				require.Equal(t, 502, out.Code)
+				require.Contains(t, out.Body.String(), "write_outcome_unknown")
+			}
+		})
+	}
+}

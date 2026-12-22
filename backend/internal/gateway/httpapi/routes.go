@@ -6,6 +6,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/locale"
 	wireprotocol "github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -27,15 +28,16 @@ import (
 
 // RouteEndpoints collects gateway HTTP handlers and externally supplied endpoint functions.
 type RouteEndpoints struct {
-	CountTokens  *CountTokensHandler  // Messages token-count HTTP handler
-	Text         *TextHandler         // unified OpenAI text handler
-	OpenAITokens *OpenAITokensHandler // OpenAI token preflight handler
-	ResponsesWS  gin.HandlerFunc      // Responses WebSocket ingress handler
-	Models       *ModelsHandler       // client model catalogue handler
-	Media        *MediaHandler        // image and video HTTP handlers
-	Auxiliary    *AuxiliaryHandler    // auxiliary and voice HTTP handlers
-	Search       *SearchHandler       // standalone Web and X handlers
-	PublicUsage  gin.HandlerFunc      // authenticated public usage lookup handler
+	Rules        *errorpolicy.ErrorPassthroughService // shared across all upstream-facing routes
+	CountTokens  *CountTokensHandler                  // Messages token-count HTTP handler
+	Text         *TextHandler                         // unified OpenAI text handler
+	OpenAITokens *OpenAITokensHandler                 // OpenAI token preflight handler
+	ResponsesWS  gin.HandlerFunc                      // Responses WebSocket ingress handler
+	Models       *ModelsHandler                       // client model catalogue handler
+	Media        *MediaHandler                        // image and video HTTP handlers
+	Auxiliary    *AuxiliaryHandler                    // auxiliary and voice HTTP handlers
+	Search       *SearchHandler                       // standalone Web and X handlers
+	PublicUsage  gin.HandlerFunc                      // authenticated public usage lookup handler
 }
 
 // RegisterGatewayRoutes installs gateway endpoint families with ordered
@@ -59,6 +61,7 @@ func RegisterGatewayRoutes(engine *gin.Engine, endpoints RouteEndpoints, options
 		ctx = timing.WithModeReader(ctx, options.TTFTMode)
 		c.Request = c.Request.WithContext(ctx)
 		c.Header("Content-Language", "en")
+		BindErrorPassthroughService(c, endpoints.Rules)
 		c.Next()
 	})
 	if options.ModelAttributes != nil {

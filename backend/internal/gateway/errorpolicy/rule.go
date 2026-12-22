@@ -9,8 +9,7 @@ import (
 // rule.go defines and validates configurable final error-response rules. Final
 // error-response rules combine status and keyword conditions after a separate
 // platform filter. Validation requires configured conditions and values for
-// custom response actions; it checks a custom status for positivity, so callers
-// do not receive an HTTP range guarantee from this model.
+// custom response actions, including an HTTP error status for any override.
 
 // Match modes combine the configured status-code and keyword categories while
 // the separate platform filter still qualifies every rule before those conditions.
@@ -46,9 +45,7 @@ type ErrorPassthroughRule struct {
 	// label.
 	Platforms       []string `json:"platforms"`        // case-folded permitted upstream platform labels
 	PassthroughCode bool     `json:"passthrough_code"` // retain supplied upstream response status
-	// ResponseCode is used when PassthroughCode is false and Validate requires a
-	// positive pointed value. Validation supplies no HTTP status range
-	// restriction for that replacement.
+	// ResponseCode is required in the 400..599 range when status passthrough is off.
 	ResponseCode    *int `json:"response_code"`    // optional custom response status value
 	PassthroughBody bool `json:"passthrough_body"` // retain extracted upstream error message
 	// CustomMessage is used when PassthroughBody is false. Validate requires a
@@ -70,7 +67,7 @@ type ErrorPassthroughRule struct {
 // Validate returns the first missing name, invalid mode, absent condition
 // category, or unusable custom-action value. The receiver must be nonnil;
 // condition entries are not validated individually, and custom response status
-// requires positivity without an HTTP range check.
+// must be a 4xx or 5xx status.
 func (r *ErrorPassthroughRule) Validate() error {
 	if r.Name == "" {
 		return &egress.ValidationError{Field: "name", Message: "name is required"}
@@ -82,8 +79,8 @@ func (r *ErrorPassthroughRule) Validate() error {
 	if len(r.ErrorCodes) == 0 && len(r.Keywords) == 0 {
 		return &egress.ValidationError{Field: "conditions", Message: "at least one error_code or keyword is required"}
 	}
-	if !r.PassthroughCode && (r.ResponseCode == nil || *r.ResponseCode <= 0) {
-		return &egress.ValidationError{Field: "response_code", Message: "response_code is required when passthrough_code is false"}
+	if !r.PassthroughCode && (r.ResponseCode == nil || !ValidStatus(*r.ResponseCode)) {
+		return &egress.ValidationError{Field: "response_code", Message: "response_code must be between 400 and 599"}
 	}
 	if !r.PassthroughBody && (r.CustomMessage == nil || *r.CustomMessage == "") {
 		return &egress.ValidationError{Field: "custom_message", Message: "custom_message is required when passthrough_body is false"}

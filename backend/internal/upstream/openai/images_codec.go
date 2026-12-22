@@ -179,6 +179,8 @@ func OpenAIImagesSSEErrorStatus(errType, code string) int {
 	code = strings.ToLower(strings.TrimSpace(code))
 
 	switch {
+	case isPayloadLimit(code, errType):
+		return http.StatusRequestEntityTooLarge
 	case strings.Contains(errType, "rate_limit"), strings.Contains(code, "rate_limit"):
 		return http.StatusTooManyRequests
 	case strings.Contains(errType, "authentication"), strings.Contains(code, "invalid_api_key"), code == "unauthorized":
@@ -1039,6 +1041,15 @@ func OpenAIImagesUpstreamErrorFromGJSON(errorObj gjson.Result, upstreamRequestID
 	message := strings.TrimSpace(errorObj.Get("message").String())
 	param := strings.TrimSpace(errorObj.Get("param").String())
 	statusCode := OpenAIImagesSSEErrorStatus(errType, code)
+	for _, field := range []string{"status_code", "status"} {
+		if explicit := int(errorObj.Get(field).Int()); explicit >= 400 && explicit <= 599 {
+			statusCode = explicit
+			break
+		}
+	}
+	if statusCode == http.StatusRequestEntityTooLarge {
+		errType = OpenAIImagesErrorTypeForStatus(statusCode)
+	}
 	if message == "" {
 		message = "Upstream request failed"
 	}
@@ -1058,7 +1069,7 @@ func OpenAIImagesUpstreamErrorFromGJSON(errorObj gjson.Result, upstreamRequestID
 // separately.
 func OpenAIImagesErrorTypeForStatus(status int) string {
 	switch {
-	case status == http.StatusBadRequest:
+	case status == http.StatusBadRequest || status == http.StatusRequestEntityTooLarge || status == http.StatusUnsupportedMediaType || status == http.StatusUnprocessableEntity:
 		return "invalid_request_error"
 	case status == http.StatusUnauthorized:
 		return "authentication_error"

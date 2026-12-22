@@ -11,6 +11,7 @@ import (
 	"github.com/tidwall/gjson"
 	"go.uber.org/zap"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/moderationflow"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
@@ -226,6 +227,12 @@ func (p *OpenAIResponseOutput) PassthroughError(
 		Detail:               upstreamDetail,
 		UpstreamResponseBody: upstreamDetail,
 	})
+	if !cyberHit {
+		if status, _, msg, matched := ApplyErrorPassthroughRule(c, provider.Record.Platform, resp.StatusCode, body, resp.StatusCode, "upstream_error", upstreamMsg); matched {
+			writeOpenAIPassthroughErrorEnvelope(c, status, resp.Header, msg)
+			return fmt.Errorf("upstream error: %d (passthrough rule matched)", resp.StatusCode)
+		}
+	}
 	if clientInvalidRequest {
 		// Committed event streams cannot emit raw JSON or update response headers;
 		// extract safe error fields and emit a terminal protocol event instead.
@@ -358,15 +365,8 @@ func ApplyOpenAIStreamFailedErrorRule(
 ) (status int, errType string, errMsg string, matched bool) {
 	ruleBody := openAIStreamFailedEventPassthroughBody(payload, failedMessage)
 	upstreamStatus := openai.OpenAIStreamFailedEventSemanticStatus(payload, failedMessage)
-	return ApplyErrorPassthroughRule(
-		c,
-		platform,
-		upstreamStatus,
-		ruleBody,
-		http.StatusBadGateway,
-		"upstream_error",
-		"Upstream request failed",
-	)
+	fallback := errorpolicy.Rejection(upstreamStatus)
+	return ApplyErrorPassthroughRule(c, platform, upstreamStatus, ruleBody, fallback.Status, fallback.Type, fallback.Message)
 }
 
 // TerminalProviderEffects applies health effects eligible for the inferred
@@ -466,7 +466,7 @@ func (p *OpenAIResponseOutput) RecordStreamError(
 	if message == "" {
 		message = "OpenAI upstream response failed"
 	}
-	statusCode := openai.OpenAIStreamFailureStatus(payload, message)
+	statusCode := openai.OpenAIStreamFailedEventSemanticStatus(payload, message)
 	detail := ""
 	if len(payload) > 0 && p != nil && p.Options.Configured && p.Options.LogUpstreamErrorBody {
 		maxBytes := p.Options.LogUpstreamErrorBodyMaxBytes

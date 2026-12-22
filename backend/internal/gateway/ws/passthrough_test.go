@@ -403,3 +403,6 @@ func TestPassthroughSession_PrepareNativeReplay(t *testing.T) {
 	require.Equal(t, map[string]int{string(ir.LossReplayTokenDropped): 1}, turn2Conv.LossCounts)
 	require.Equal(t, turn2Conv, capturedTurns[1].Result.ProtocolConversion)
 }
+
+// ClientFailure preserves the original event in replay tests.
+func (*passthroughReplayTestPort) ClientFailure(body []byte) []byte { return body }

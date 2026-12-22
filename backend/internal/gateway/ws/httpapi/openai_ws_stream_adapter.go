@@ -291,12 +291,21 @@ func (p *wsStreamAdapter) CorrectTools(body []byte) ([]byte, bool) {
 // reports changed bytes. Provider policy has already run in the relay before
 // this presentation step, retaining its decision from the prior event.
 func (p *wsStreamAdapter) CapacityShed(body []byte) ([]byte, bool) {
-	return openai.SanitizeOpenAICapacityShedErrorCodeForClient(body)
+	if updated, changed := openai.SanitizeOpenAICapacityShedErrorCodeForClient(body); changed {
+		body = updated
+	}
+	return p.ClientFailure(body), true
 }
 
 // WriteClient synchronously sends this event through the bound downstream
 // frame writer.
-func (p *wsStreamAdapter) WriteClient(body []byte) error { return p.writeClient(body) }
+func (p *wsStreamAdapter) WriteClient(body []byte) error {
+	if err := p.writeClient(body); err != nil {
+		return err
+	}
+	markOpenAIWSClientVisibleFailure(p.request, p.EventType(body), body, 0)
+	return nil
+}
 
 // IsDisconnect recognizes downstream client transport errors for the pooled
 // drain path.

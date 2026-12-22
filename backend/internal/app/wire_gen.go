@@ -540,7 +540,7 @@ func initializeApplication(ctx context.Context, cfg *config.Config, info BuildIn
 	publicUsageHandler := providePublicUsage(usageService, keyUsageStore, userService, store, calendar)
 	apiKeyAuthMiddleware := provideAPIKeyAuth(apiKeyService, subscriptionService, cfg)
 	routeMiddleware := provideGatewayRouteMiddleware(apiKeyAuthMiddleware, apiKeyService, subscriptionService, opsService, cfg, errorLogQueue, v, modelAttributeService, gatewayRuntimeSettings)
-	appGatewayRouteMount := provideGatewayRouteMount(countTokensHandler, textHandler, openAITokensHandler, responsesWSHandler, modelsHandler, mediaHandler, auxiliaryHandler, searchHandler, publicUsageHandler, routeMiddleware)
+	appGatewayRouteMount := provideGatewayRouteMount(countTokensHandler, textHandler, openAITokensHandler, responsesWSHandler, modelsHandler, mediaHandler, auxiliaryHandler, searchHandler, publicUsageHandler, routeMiddleware, errorPassthroughService)
 	paymentHandler := providePaymentHTTP(runtime, configService, plans)
 	paymentWebhookHandler := providePaymentWebhookHTTP(runtime)
 	httpapiAdminHandler := providePaymentAdminHTTP(runtime, configService, calendar)

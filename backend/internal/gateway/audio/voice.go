@@ -2,6 +2,7 @@ package audio
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
@@ -113,7 +114,7 @@ type voiceAttempt struct {
 //
 // RetryNext excludes the current provider and saves its forwarding error
 // for exhaustion reporting. Selection error or absence returns that saved
-// error, with NoProviders true when none exists. Nonretryable forwarding
+// error, with NoProviders true when none exists. Unclassified nonretryable forwarding
 // failure and failed admission return nil because adapter handling owns the
 // client response; nil-error forwarding invokes completion even with a nil
 // result.
@@ -146,6 +147,9 @@ func (a *voiceAttempt) FinishRequest(ctx context.Context, selected provider.Prov
 		a.CompleteVoice(ctx, selected, a.request, outcome.Result)
 	} else if outcome.RetryNext {
 		return &failover.FailureInfo{RetryNext: true}, outcome.Err
+	} else if _, ok := errors.AsType[*failover.UpstreamFailoverError](outcome.Err); ok {
+		// A stopped classified attempt still needs one terminal response.
+		return nil, outcome.Err
 	}
 	return nil, nil
 }

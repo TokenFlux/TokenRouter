@@ -52,6 +52,7 @@ func ProjectOpenAIFailoverError(err *failover.UpstreamFailoverError) *OpenAIFail
 	credentialStatus, credentialMessage := CredentialFailoverClientResponse(err)
 	return &OpenAIFailoverError{
 		Platform:                err.ProviderPlatform("openai"),
+		OutcomeUnknown:          err.Reason == failover.WriteOutcomeUnknown,
 		Status:                  err.StatusCode,
 		ClientStatus:            err.ClientStatusCode,
 		ClientMessage:           err.ClientMessage,

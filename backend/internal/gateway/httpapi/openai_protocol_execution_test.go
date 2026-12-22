@@ -999,7 +999,7 @@ func TestForwardAsChatCompletions_ClientDisconnectDrainsUpstreamUsage(t *testing
 
 // TestForwardAsChatCompletions_BufferedContextWindowResponseFailedReturnsErrorWithoutFailover
 // supplies a buffered context-window failure terminal. It checks no result, no
-// failover wrapper and a written JSON 502 carrying the failure message.
+// failover wrapper and a written JSON 400 carrying the failure message.
 func TestForwardAsChatCompletions_BufferedContextWindowResponseFailedReturnsErrorWithoutFailover(t *testing.T) {
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)
@@ -1039,13 +1039,13 @@ func TestForwardAsChatCompletions_BufferedContextWindowResponseFailedReturnsErro
 	var failoverErr *failover.UpstreamFailoverError
 	require.False(t, errors.As(err, &failoverErr))
 	require.True(t, c.Writer.Written())
-	require.Equal(t, http.StatusBadGateway, rec.Code)
+	require.Equal(t, http.StatusBadRequest, rec.Code)
 	require.Contains(t, rec.Body.String(), "input exceeds the context window")
 }
 
 // TestForwardAsChatCompletions_StreamContextWindowResponseFailedReturnsErrorWithoutFailover
 // supplies a pre-content context-window terminal to a streaming request. It
-// checks a returned observation, JSON 502, no failover wrapper and no DONE
+// checks a returned observation, JSON 400, no failover wrapper and no DONE
 // marker.
 func TestForwardAsChatCompletions_StreamContextWindowResponseFailedReturnsErrorWithoutFailover(t *testing.T) {
 	rec := httptest.NewRecorder()
@@ -1090,7 +1090,7 @@ func TestForwardAsChatCompletions_StreamContextWindowResponseFailedReturnsErrorW
 	var failoverErr *failover.UpstreamFailoverError
 	require.False(t, errors.As(err, &failoverErr))
 	require.True(t, c.Writer.Written())
-	require.Equal(t, http.StatusBadGateway, rec.Code)
+	require.Equal(t, http.StatusBadRequest, rec.Code)
 	require.Contains(t, rec.Header().Get("Content-Type"), "application/json")
 	require.Contains(t, rec.Body.String(), "input exceeds the context window")
 	require.NotContains(t, rec.Body.String(), "[DONE]")
@@ -2641,16 +2641,16 @@ func TestForwardAsChatCompletions_ResponseFailed_PassthroughRule(t *testing.T) {
 
 	respBody := rec.Body.String()
 	errType := gjson.Get(respBody, "error.type").String()
-	require.Equal(t, "upstream_error", errType)
+	require.Equal(t, "invalid_request_error", errType)
 	errMsg := gjson.Get(respBody, "error.message").String()
 	require.NotEmpty(t, errMsg, "passthrough should preserve error message")
 	require.Contains(t, errMsg, "context window")
 }
 
-// TestForwardAsChatCompletions_ResponseFailed_NoRule_Still502 supplies the
+// TestForwardAsChatCompletions_ResponseFailed_NoRule_KeepsContextError supplies the
 // same buffered context-window failure with no presentation rule. It checks a
-// returned error and the default HTTP 502 response.
-func TestForwardAsChatCompletions_ResponseFailed_NoRule_Still502(t *testing.T) {
+// returned error and the classified HTTP 400 response.
+func TestForwardAsChatCompletions_ResponseFailed_NoRule_KeepsContextError(t *testing.T) {
 	body := []byte(`{"model":"gpt-5.4","messages":[{"role":"user","content":"hello"}],"stream":false}`)
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)
@@ -2668,7 +2668,8 @@ func TestForwardAsChatCompletions_ResponseFailed_NoRule_Still502(t *testing.T) {
 	_, err := svc.Text.Chat(context.Background(), c, provider, body, "", "")
 
 	require.Error(t, err)
-	require.Equal(t, http.StatusBadGateway, rec.Code, "without passthrough rule should still be 502")
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	require.Equal(t, "invalid_request_error", gjson.Get(rec.Body.String(), "error.type").String())
 }
 
 // TestForwardAsChatCompletions_ResponseFailedCustomErrorMissReturnsGeneric500
@@ -2764,7 +2765,7 @@ func TestForwardAsChatCompletions_ResponseFailed_ErrorCodeRuleMatchesViaSemantic
 	require.Error(t, err)
 	require.Equal(t, http.StatusBadRequest, rec.Code, "error-code-conditioned rule should match via semantic status inference")
 	respBody := rec.Body.String()
-	require.Equal(t, "upstream_error", gjson.Get(respBody, "error.type").String())
+	require.Equal(t, "invalid_request_error", gjson.Get(respBody, "error.type").String())
 	require.Contains(t, gjson.Get(respBody, "error.message").String(), "context window")
 }
 
@@ -5905,7 +5906,7 @@ func buildResponsesFailedSSEStream(errType, errorMessage string) string {
 
 // TestForwardAsAnthropic_BufferedResponseFailed_ReturnsError supplies a
 // nonretryable content-policy terminal to buffered Messages conversion. It
-// checks the returned upstream-failure diagnostic and final HTTP 502 response
+// checks the returned upstream-failure diagnostic and final HTTP 400 response
 // for this fixture.
 func TestForwardAsAnthropic_BufferedResponseFailed_ReturnsError(t *testing.T) {
 	body := []byte(`{"model":"gpt-5.4","max_tokens":32,"messages":[{"role":"user","content":"hello"}],"stream":false}`)
@@ -5927,7 +5928,8 @@ func TestForwardAsAnthropic_BufferedResponseFailed_ReturnsError(t *testing.T) {
 
 	require.Error(t, err, "non-cyber response.failed must return an error, not swallow as 200")
 	require.Contains(t, err.Error(), "upstream response failed")
-	require.Equal(t, http.StatusBadGateway, rec.Code, "should write 502 for non-failover failed response")
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	require.Equal(t, "invalid_request_error", gjson.Get(rec.Body.String(), "error.type").String())
 }
 
 // TestForwardAsAnthropic_StreamingResponseFailed_ReturnsError supplies a

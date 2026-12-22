@@ -183,11 +183,13 @@ func (s *OpenAIImagesExecutor) resolveOpenAIImagesHTTPFailure(
 					retryableOnSameProvider,
 				)
 			}
-			return &failover.UpstreamFailoverError{StatusCode: resp.StatusCode, ResponseBody: body, RetryableOnSameProvider: retryableOnSameProvider}
+			failure := gatewayprovider.NewOpenAIUpstreamFailure(resp.StatusCode, resp.Header, body, upstreamMsg, retryableOnSameProvider)
+			failure.Platform = provider.Record.Platform
+			return failure
 		},
 		Rewrite: func() (gatewaygeneration.ErrorResponse, bool) {
 			recordDiagnostics()
-			status, typ, message, matched := ApplyErrorPassthroughRule(c, provider.Record.Platform, resp.StatusCode, body, http.StatusBadGateway, "upstream_error", "Upstream request failed")
+			status, typ, message, matched := ApplyErrorPassthroughRule(c, provider.Record.Platform, resp.StatusCode, body, resp.StatusCode, "upstream_error", "Upstream request failed")
 			return gatewaygeneration.ErrorResponse{Status: status, Type: typ, Message: logredact.SanitizeUpstreamQueries(message)}, matched
 		},
 		DefaultResponse: func() error {

@@ -104,29 +104,14 @@ type ErrorPorts interface {
 	Sanitize(string) string
 }
 
-// applyAnthropicDisplayRule returns client error fields from the first matched
-// rule, or the supplied defaults with matched=false. A match uses kind
-// upstream_error, starts with the upstream status and extracted body message,
-// and applies nonnil configured overrides when their passthrough flags are false.
-//
-// Code and message overrides are independent, including an explicitly empty
-// custom message. ApplyRuleObservation records the matched rule's monitoring
-// and SLA flags. The caller invokes this display step after deciding health
-// and failover, so its result controls the client envelope rather than
-// reopening provider recovery.
+// applyAnthropicDisplayRule applies only the final presentation rule.
+// Provider health and recovery have already consumed the original status.
 func applyAnthropicDisplayRule(p ErrorPorts, platform string, upstreamStatus int, body []byte, defaultStatus int, defaultType, defaultMessage string) (int, string, string, bool) {
 	rule := p.MatchRule(platform, upstreamStatus, body)
 	if rule == nil {
 		return defaultStatus, defaultType, defaultMessage, false
 	}
-	status := upstreamStatus
-	if !rule.PassthroughCode && rule.ResponseCode != nil {
-		status = *rule.ResponseCode
-	}
-	message := upstream.ExtractErrorMessage(body)
-	if !rule.PassthroughBody && rule.CustomMessage != nil {
-		message = *rule.CustomMessage
-	}
+	out := rule.Resolve(upstreamStatus, upstream.ExtractErrorMessage(body), errorpolicy.Response{Status: defaultStatus, Type: defaultType, Message: defaultMessage})
 	p.ApplyRuleObservation(rule)
-	return status, "upstream_error", message, true
+	return out.Status, errorpolicy.MessagesType(out.Status, out.Type), out.Message, true
 }

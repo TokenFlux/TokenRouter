@@ -204,6 +204,8 @@ type PassthroughPort interface {
 	// MayContainModel identifies response labels eligible for client model
 	// metadata restoration.
 	MayContainModel(string) bool
+	// ClientFailure projects an accepted upstream error into the client protocol.
+	ClientFailure([]byte) []byte
 	// ReplaceModel restores supported model metadata from the provider identifier
 	// to the client identifier.
 	ReplaceModel([]byte, string, string) []byte

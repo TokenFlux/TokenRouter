@@ -123,6 +123,8 @@ type ConvertedMessagesPorts interface {
 	// protocol, promoting to an untimed terminal SSE error when CommittedSSE is
 	// true. Uncommitted responses mark semantic commitment before writing JSON.
 	WriteClientError(int, string, string)
+	// WriteRejection presents the final HTTP error with the captured rule evidence.
+	WriteRejection(int, []byte, string)
 	// ReadConverted reads the accepted upstream response stream through the shared
 	// merged streaming or buffered converter and returns usage and model
 	// observations. Partial usage observations can accompany returned stream errors.

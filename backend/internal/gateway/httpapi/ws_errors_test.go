@@ -94,8 +94,8 @@ func TestCloseResponsesWSFailureAppliesErrorPolicy(t *testing.T) {
 		gotType, gotCode, gotMsg, gotStatus = errType, code, msg, status
 	})
 	require.Equal(t, http.StatusTooManyRequests, gotStatus)
-	require.Equal(t, "upstream_error", gotType)
-	require.Equal(t, "upstream_ws_failover_exhausted", gotCode)
+	require.Equal(t, "rate_limit_error", gotType)
+	require.Equal(t, "rate_limit_error", gotCode)
 	require.Equal(t, "custom ws rate limit", gotMsg)
 	require.True(t, c.GetBool(OpsSkipPassthroughKey))
 	require.True(t, c.GetBool(OpsSkipSLAPassthroughKey))
@@ -118,4 +118,20 @@ func TestCloseResponsesWSFailureAppliesErrorPolicy(t *testing.T) {
 	require.Equal(t, "api_error", gotType)
 	require.Equal(t, "credential unavailable", gotMsg)
 	require.False(t, authCtx.GetBool(OpsSkipPassthroughKey))
+}
+
+// TestCloseResponsesWSFailurePreservesPayloadLimit verifies the logical status
+// after a bridged HTTP 413 exhausts provider replacement on an upgraded socket.
+func TestCloseResponsesWSFailurePreservesPayloadLimit(t *testing.T) {
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodGet, "/v1/responses", nil)
+	var calls int
+	CloseResponsesWSFailure(c, nil, &ResponsesWSFailure{Platform: "openai", StatusCode: 413, ClientStatus: 413, ClientMessage: "Request payload is too large"}, func(_ *gin.Context, typ, code, msg string, status int) {
+		calls++
+		require.Equal(t, 413, status)
+		require.Equal(t, "invalid_request_error", typ)
+		require.Equal(t, "invalid_request_error", code)
+		require.Equal(t, "Request payload is too large", msg)
+	})
+	require.Equal(t, 1, calls)
 }

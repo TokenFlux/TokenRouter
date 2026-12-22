@@ -14,6 +14,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
@@ -93,6 +94,12 @@ func (o GoogleOutput) Count(n int) { o.Context.JSON(200, map[string]any{"totalTo
 // native error bytes. Outer error handling uses that marker to suppress another
 // response even when the client write fails.
 func (o GoogleOutput) GeminiErrorBody(status int, content string, body []byte) {
+	// The native Antigravity exchange retains a Google envelope while rules
+	// must match the actual upstream platform.
+	if st, _, msg, matched := ApplyErrorPassthroughRule(o.Context, capability.PlatformAntigravity, status, body, status, "upstream_error", "Upstream request failed"); matched {
+		WriteGoogleError(o.Context, st, msg)
+		return
+	}
 	if !o.Context.Writer.Written() {
 		if beginGoogleError(o.Context) {
 			o.Context.Data(status, content, body)

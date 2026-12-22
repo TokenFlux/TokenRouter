@@ -155,37 +155,8 @@ func (s *OpenAIAuxiliary) ForwardAlphaSearch(
 		ReadBody: func(reader io.Reader) ([]byte, error) {
 			return ReadUpstreamResponseBody(reader, s.Output.Options.ReadLimit, c, OpenAIResponseTooLarge)
 		},
-		HTTPError: func(resp *http.Response, respBody []byte) error {
-			upstreamMessage := logredact.SanitizeUpstreamQueries(strings.TrimSpace(upstream.ExtractErrorMessage(respBody)))
-			return gatewaysearch.ResolveAlphaFailure(resp.StatusCode, gatewaysearch.AlphaFailurePorts{
-				Failover: func() bool {
-					return gatewayprovider.ShouldFailoverOpenAIResponse(resp.StatusCode, upstreamMessage, respBody)
-				},
-				EndpointUnsupported: func() bool { return isOpenAIAlphaSearchEndpointUnsupported(provider, resp.StatusCode) },
-				// Health handling can reread captured errors;
-				// native execution still closes the originally
-				// acquired body after this replay reader
-				// replaces resp.Body.
-				Prepare: func() { resp.Body = io.NopCloser(bytes.NewReader(respBody)) },
-				ApplySideEffects: func() bool {
-					return s.Output.ApplyHTTPFailure(ctx, resp, provider, respBody, openAIAlphaSearchSchedulingModel(provider, requestedModel)).StopScheduling
-				},
-				NewFailover: func(shouldDisable bool) error {
-					retryableOnSameProvider := !shouldDisable && provider.View().IsPoolMode() && provider.View().IsPoolModeRetryableStatus(resp.StatusCode)
-					// OAuth-like 429 and access-state
-					// evidence carry typed recovery
-					// metadata; ordinary failures return
-					// the status/body shape expected by
-					// outer search retry handling.
-					if provider.View().IsOpenAIOAuthLike() && resp.StatusCode == http.StatusTooManyRequests {
-						return (gatewayprovider.OpenAIFailoverPolicy{Health: s.Output.Health}).NewProviderFailure(provider, resp.StatusCode, resp.Header, respBody, upstreamMessage, shouldDisable, retryableOnSameProvider)
-					}
-					if gatewayprovider.IsOpenAIHTTPUpstreamAccessStateError(resp.StatusCode, upstreamMessage, respBody) {
-						return gatewayprovider.NewOpenAIUpstreamFailure(resp.StatusCode, resp.Header, respBody, upstreamMessage, retryableOnSameProvider)
-					}
-					return &failover.UpstreamFailoverError{StatusCode: resp.StatusCode, ResponseBody: respBody, RetryableOnSameProvider: retryableOnSameProvider}
-				},
-			})
+		HTTPError: func(resp *http.Response, body []byte) error {
+			return s.alphaRejection(ctx, c, provider, requestedModel, resp, body, isOpenAIAlphaSearchEndpointUnsupported(provider, resp.StatusCode))
 		},
 		UpdateQuota: func(headers http.Header) {
 			s.CodexUsage.Headers(ctx, provider.Record.ID, headers)
@@ -391,37 +362,8 @@ func (s *OpenAIAuxiliary) forwardAlphaSearchViaResponsesWebSearch(
 		ReadBody: func(reader io.Reader) ([]byte, error) {
 			return ReadUpstreamResponseBody(reader, s.Output.Options.ReadLimit, c, OpenAIResponseTooLarge)
 		},
-		HTTPError: func(resp *http.Response, respBody []byte) error {
-			upstreamMessage := logredact.SanitizeUpstreamQueries(strings.TrimSpace(upstream.ExtractErrorMessage(respBody)))
-			return gatewaysearch.ResolveAlphaFailure(resp.StatusCode, gatewaysearch.AlphaFailurePorts{
-				Failover: func() bool {
-					return gatewayprovider.ShouldFailoverOpenAIResponse(resp.StatusCode, upstreamMessage, respBody)
-				},
-				EndpointUnsupported: func() bool { return false },
-				// Health handling can reread captured errors;
-				// native execution still closes the originally
-				// acquired body after this replay reader
-				// replaces resp.Body.
-				Prepare: func() { resp.Body = io.NopCloser(bytes.NewReader(respBody)) },
-				ApplySideEffects: func() bool {
-					return s.Output.ApplyHTTPFailure(ctx, resp, provider, respBody, openAIAlphaSearchSchedulingModel(provider, requestedModel)).StopScheduling
-				},
-				NewFailover: func(shouldDisable bool) error {
-					retryableOnSameProvider := !shouldDisable && provider.View().IsPoolMode() && provider.View().IsPoolModeRetryableStatus(resp.StatusCode)
-					// OAuth-like 429 and access-state
-					// evidence carry typed recovery
-					// metadata; ordinary failures return
-					// the status/body shape expected by
-					// outer search retry handling.
-					if provider.View().IsOpenAIOAuthLike() && resp.StatusCode == http.StatusTooManyRequests {
-						return (gatewayprovider.OpenAIFailoverPolicy{Health: s.Output.Health}).NewProviderFailure(provider, resp.StatusCode, resp.Header, respBody, upstreamMessage, shouldDisable, retryableOnSameProvider)
-					}
-					if gatewayprovider.IsOpenAIHTTPUpstreamAccessStateError(resp.StatusCode, upstreamMessage, respBody) {
-						return gatewayprovider.NewOpenAIUpstreamFailure(resp.StatusCode, resp.Header, respBody, upstreamMessage, retryableOnSameProvider)
-					}
-					return &failover.UpstreamFailoverError{StatusCode: resp.StatusCode, ResponseBody: respBody, RetryableOnSameProvider: retryableOnSameProvider}
-				},
-			})
+		HTTPError: func(resp *http.Response, body []byte) error {
+			return s.alphaRejection(ctx, c, provider, requestedModel, resp, body, false)
 		},
 		UpdateQuota: func(headers http.Header) {
 			s.CodexUsage.Headers(ctx, provider.Record.ID, headers)
@@ -451,6 +393,42 @@ func (s *OpenAIAuxiliary) forwardAlphaSearchViaResponsesWebSearch(
 	output.UpstreamEndpoint = "/v1/responses"
 	output.ResponseHeaders = result.UpstreamHeaders.Clone()
 	return output, nil
+}
+
+// alphaRejection shares health and presentation between native and hosted
+// search. The executor relays original bytes only if no rule took ownership.
+func (s *OpenAIAuxiliary) alphaRejection(ctx context.Context, c *gin.Context, provider *gatewayprovider.ExecutionProvider, model string, resp *http.Response, body []byte, unsupported bool) error {
+	status := resp.StatusCode
+	message := logredact.SanitizeUpstreamQueries(strings.TrimSpace(upstream.ExtractErrorMessage(body)))
+	SetOpsUpstreamError(c, status, message, "")
+	failure := gatewaysearch.ResolveAlphaFailure(status, gatewaysearch.AlphaFailurePorts{
+		Failover:            func() bool { return gatewayprovider.ShouldFailoverOpenAIResponse(status, message, body) },
+		EndpointUnsupported: func() bool { return unsupported },
+		Prepare:             func() { resp.Body = io.NopCloser(bytes.NewReader(body)) },
+		ApplySideEffects: func() bool {
+			return s.Output.ApplyHTTPFailure(ctx, resp, provider, body, openAIAlphaSearchSchedulingModel(provider, model)).StopScheduling
+		},
+		NewFailover: func(disabled bool) error {
+			retry := !disabled && provider.View().IsPoolMode() && provider.View().IsPoolModeRetryableStatus(status)
+			// Ordinary search errors classify using response headers without
+			// retaining them in the failure shared with the next attempt.
+			var retained http.Header
+			if (provider.View().IsOpenAIOAuthLike() && status == http.StatusTooManyRequests) || gatewayprovider.IsOpenAIHTTPUpstreamAccessStateError(status, message, body) {
+				retained = resp.Header
+			}
+			policy := gatewayprovider.OpenAIFailoverPolicy{Health: s.Output.Health}
+			return policy.NewProviderFailureWithClassificationHeaders(provider, status, retained, resp.Header, body, message, disabled, retry)
+		},
+	})
+	if failure != nil {
+		return failure
+	}
+	if code, kind, msg, matched := ApplyErrorPassthroughRule(c, provider.Record.Platform, status, body, status, "upstream_error", "Upstream request failed"); matched {
+		MarkResponseCommitted(c)
+		DefaultOpenAIErrorOutput().WriteError(c, code, kind, msg)
+		return fmt.Errorf("alpha search upstream rejection: %d", status)
+	}
+	return nil
 }
 
 // openAIAlphaSearchSchedulingModel returns the provider's canonical model for

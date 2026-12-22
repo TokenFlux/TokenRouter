@@ -6,6 +6,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
@@ -58,6 +59,7 @@ func (h OpenAIErrorOutput) WriteAnthropicStreamingError(c *gin.Context, status i
 // the nested error object before and after stream commitment.
 func (h OpenAIErrorOutput) writeAnthropicStreamingErrorWithCode(c *gin.Context, status int, kind, code, message string, started bool) {
 	status, message = modelAttributeError(c, status, message)
+	kind = errorpolicy.MessagesType(status, kind)
 	if !started && !CommittedSSE(c) {
 		WriteAnthropicError(c, status, kind, code, message)
 		return

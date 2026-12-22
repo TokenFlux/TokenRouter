@@ -54,15 +54,15 @@ func ErrorCode(err error) int {
 // other unlisted statuses use UNKNOWN for the caller's Google error body.
 func HTTPStatusToGoogleStatus(status int) string {
 	switch status {
-	case http.StatusBadRequest:
+	case http.StatusBadRequest, http.StatusUnsupportedMediaType, http.StatusUnprocessableEntity:
 		return "INVALID_ARGUMENT"
 	case http.StatusUnauthorized:
 		return "UNAUTHENTICATED"
-	case http.StatusForbidden:
+	case http.StatusForbidden, http.StatusUnavailableForLegalReasons:
 		return "PERMISSION_DENIED"
 	case http.StatusNotFound:
 		return "NOT_FOUND"
-	case http.StatusTooManyRequests:
+	case http.StatusTooManyRequests, http.StatusRequestEntityTooLarge:
 		return "RESOURCE_EXHAUSTED"
 	default:
 		// A custom code such as 529 still selects the server-error category here,

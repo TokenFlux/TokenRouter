@@ -13,6 +13,7 @@ import (
 	"go.uber.org/zap"
 
 	egressadapter "github.com/TokenFlux/TokenRouter/internal/egress/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	gatewayhealth "github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
@@ -203,7 +204,7 @@ func (p *OpenAIResponseOutput) convertedAnthropicStreamFailure(
 		}
 	}
 	rawErrType := extractAnthropicStreamErrorTypeBytes(payload)
-	semanticStatus := mapAnthropicStreamErrorStatusCode(rawErrType)
+	semanticStatus := errorpolicy.MessagesEventStatus(rawErrType)
 	cleanMsg := logredact.SanitizeUpstreamQueries(strings.TrimSpace(message))
 	if cleanMsg == "" {
 		cleanMsg = "Upstream stream error"
@@ -306,12 +307,18 @@ func (p *OpenAIResponseOutput) convertedAnthropicStreamFailure(
 		outType = defaultErrType
 	}
 	outCode := rawErrType
+	if errorpolicy.RequestRejection(semanticStatus) {
+		outType = errorpolicy.ClientType(semanticStatus)
+	}
 	if c != nil && len(payload) > 0 {
 		if ruleStatus, ruleType, ruleMsg, matched := ApplyErrorPassthroughRule(
 			c, platform, semanticStatus, payload, outStatus, outType, cleanMsg,
 		); matched {
 			if ruleMsg != "" {
 				cleanMsg = ruleMsg
+			}
+			if ruleStatus != semanticStatus {
+				outCode = ruleType
 			}
 			outStatus = ruleStatus
 			outType = ruleType
@@ -324,32 +331,6 @@ func (p *OpenAIResponseOutput) convertedAnthropicStreamFailure(
 		Type:    outType,
 		Code:    outCode,
 		Message: cleanMsg,
-	}
-}
-
-// mapAnthropicStreamErrorStatusCode maps an Anthropic SSE error.type string to
-// its semantic HTTP status code for health, failover, and client presentation.
-// Unknown or blank types default to HTTP 403 Forbidden, matching messages.
-func mapAnthropicStreamErrorStatusCode(errType string) int {
-	switch strings.ToLower(strings.TrimSpace(errType)) {
-	case "overloaded_error":
-		return 529
-	case "rate_limit_error":
-		return http.StatusTooManyRequests
-	case "authentication_error":
-		return http.StatusUnauthorized
-	case "permission_error":
-		return http.StatusForbidden
-	case "invalid_request_error":
-		return http.StatusBadRequest
-	case "not_found_error":
-		return http.StatusNotFound
-	case "timeout_error", "gateway_timeout":
-		return http.StatusGatewayTimeout
-	case "api_error", "internal_server_error", "server_error":
-		return http.StatusInternalServerError
-	default:
-		return http.StatusForbidden
 	}
 }
 

@@ -169,8 +169,16 @@ func (s *OpenAIAuxiliary) ForwardEmbeddings(
 
 		HTTPError: func(resp *http.Response, respBody []byte) error {
 			upstreamMsg := logredact.SanitizeUpstreamQueries(strings.TrimSpace(upstream.ExtractErrorMessage(respBody)))
-			if openai.IsOpenAIClientInvalidRequestError(resp.StatusCode, upstreamMsg, respBody) {
+			deliver := func() {
+				SetOpsUpstreamError(c, resp.StatusCode, upstreamMsg, "")
+				if status, kind, message, ok := ApplyErrorPassthroughRule(c, provider.Record.Platform, resp.StatusCode, respBody, resp.StatusCode, "upstream_error", "Upstream request failed"); ok {
+					WriteEmbeddingsError(c, status, kind, message)
+					return
+				}
 				WriteEmbeddingsUpstreamResponse(c, resp, respBody, s.Output.Headers)
+			}
+			if openai.IsOpenAIClientInvalidRequestError(resp.StatusCode, upstreamMsg, respBody) {
+				deliver()
 				return fmt.Errorf("upstream invalid request: %d", resp.StatusCode)
 			}
 			decision := s.Output.ApplyHTTPFailure(ctx, resp, provider, respBody, upstreamModel)
@@ -180,7 +188,7 @@ func (s *OpenAIAuxiliary) ForwardEmbeddings(
 			}
 			failure := (gatewayprovider.OpenAIFailoverPolicy{Health: s.Output.Health}).ResponseFailure(provider, resp, respBody, upstreamMsg, decision)
 			if failure == nil {
-				WriteEmbeddingsUpstreamResponse(c, resp, respBody, s.Output.Headers)
+				deliver()
 				return fmt.Errorf("upstream returned status %d", resp.StatusCode)
 			}
 			detail := ""

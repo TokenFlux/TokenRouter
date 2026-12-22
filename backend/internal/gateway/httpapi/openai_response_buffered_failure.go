@@ -85,20 +85,10 @@ func (p *OpenAIResponseOutput) bufferedResponseFailure(
 		)
 	}
 	message = p.RecordStreamError(c, provider, false, requestID, "http_error", payload, message)
-	// HTTP 200 carries no failure status for these events. Infer one from the
-	// terminal object so status-based presentation rules see the upstream failure.
-	if status, errType, errMsg, matched := ApplyOpenAIStreamFailedErrorRule(
-		c, provider.Record.Platform, payload, message,
-	); matched {
-		if errMsg == "" {
-			errMsg = message
-		}
-		// Rule-selected output is final for both protocols. Mark it before calling
-		// the writer so outer attempt handling observes the dedicated presentation.
-		MarkResponseCommitted(c)
-		writeError(c, status, errType, errMsg)
-		return fmt.Errorf("upstream response failed (passthrough): %s", errMsg)
+	out, matched := resolveConvertedFailure(c, provider.Record.Platform, policyStatus, payload, message, defaultErrorType)
+	writeError(c, out.Status, out.Type, out.Message)
+	if matched {
+		return fmt.Errorf("upstream response failed (passthrough): %s", out.Message)
 	}
-	writeError(c, http.StatusBadGateway, defaultErrorType, message)
 	return fmt.Errorf("upstream response failed: %s", message)
 }

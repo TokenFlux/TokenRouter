@@ -12,7 +12,6 @@ import (
 	"github.com/tidwall/gjson"
 
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	protocolcore "github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -368,7 +367,7 @@ func (p platformMessages) Reject(ctx context.Context, status int, mappedModel st
 		return p.FailoverError(status, respBody, decision.RetrySameProvider)
 	}
 
-	p.WriteClientError(failover.MapStatus(status), "server_error", upstreamMsg)
+	p.WriteRejection(status, respBody, upstreamMsg)
 	return fmt.Errorf("upstream error: %d %s", status, upstreamMsg)
 }
 

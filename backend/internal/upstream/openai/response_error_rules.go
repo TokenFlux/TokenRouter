@@ -319,7 +319,9 @@ func OpenAIStreamFailedEventSemanticStatus(payload []byte, message string) int {
 	// it first so caller recovery sees the quota failure instead of a client-input verdict.
 	case strings.Contains(combined, "rate_limit"):
 		return http.StatusTooManyRequests
-	case strings.Contains(errType, "invalid_request"):
+	case isPayloadLimit(code, errType):
+		return http.StatusRequestEntityTooLarge
+	case strings.Contains(errType, "invalid_request") || code == "invalid_request_error":
 		return http.StatusBadRequest
 	case strings.Contains(combined, "authentication") || strings.Contains(combined, "unauthorized") || strings.Contains(combined, "invalid_api_key"):
 		return http.StatusUnauthorized
@@ -332,6 +334,18 @@ func OpenAIStreamFailedEventSemanticStatus(payload []byte, message string) int {
 	default:
 		return http.StatusBadGateway
 	}
+}
+
+// isPayloadLimit distinguishes an explicit size label from context limits
+// and generic invalid-input categories in Responses, WS and Images events.
+func isPayloadLimit(code, kind string) bool {
+	for _, label := range []string{code, kind} {
+		switch label {
+		case "request_too_large", "request_too_large_error", "payload_too_large", "request_body_too_large":
+			return true
+		}
+	}
+	return false
 }
 
 // OpenAIStreamFailureStatus selects the status used by stream failure/retry

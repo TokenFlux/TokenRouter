@@ -8,6 +8,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/clientmeta"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	gatewayhealth "github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
@@ -15,6 +16,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
 )
 
@@ -137,6 +139,16 @@ func (a *countAttempt) CountPolicyBlocked(err error) (string, bool) {
 // adapter.
 func (a *countAttempt) CountError(status int, kind, message string) {
 	a.c.CountError(status, kind, message)
+}
+
+// CountRejection retains the source body for matching but only delivers safe text.
+func (a *countAttempt) CountRejection(status int, body []byte, message string) {
+	rule := a.c.MatchRule(a.provider.Record.Platform, status, body)
+	out := rule.Resolve(status, upstream.ExtractErrorMessage(body), errorpolicy.Response{Status: status, Type: errorpolicy.ClientType(status), Message: message})
+	if rule != nil {
+		a.c.ApplyRuleObservation(rule)
+	}
+	a.c.CountError(out.Status, errorpolicy.MessagesType(out.Status, out.Type), out.Message)
 }
 
 // CountSuccess delegates upstream counting bytes and headers using the selected

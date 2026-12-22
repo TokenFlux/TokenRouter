@@ -100,8 +100,9 @@ type AttemptDiagnostics struct {
 	ImageOutputSizes []string     // sizes in completion order when available
 	ImageFrameCount  int          // validated GIF billing units
 
-	ObservedStatus int    // real upstream status when the gateway synthesized a failure
-	Detail         string // numeric-only diagnostics
+	Presentation   *errorpolicy.Response // optional terminal override, separate from source evidence
+	ObservedStatus int                   // real upstream status when the gateway synthesized a failure
+	Detail         string                // numeric-only diagnostics
 
 	StatusCode         int       // observed HTTP status or 0 for transport/semantic errors
 	ErrorCode          string    // upstream or semantic protocol error code

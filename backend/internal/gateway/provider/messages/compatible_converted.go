@@ -106,8 +106,8 @@ type ConvertedAnthropicPorts interface {
 	// a non-nil failover error when outer provider switching is permitted. Nil
 	// returns proceed to final client error presentation.
 	FailoverHTTP(ctx context.Context, resp *http.Response, body []byte, msg, model string) error
-	// MapStatus maps upstream HTTP statuses >= 500 to 502 while preserving 4xx statuses for client error output.
-	MapStatus(status int) int
+	// WriteRejection applies display rules for a non-recoverable HTTP failure.
+	WriteRejection(protocol.ProtocolID, int, []byte, string)
 	// ResponsesEffort extracts normalized OpenAI Responses reasoning effort from
 	// client bytes for the first recognized model candidate. Absent or disabled
 	// effort controls return nil.
@@ -303,7 +303,7 @@ func (p *compatibleMessages) Reject(ctx context.Context, status int, model strin
 	if err := p.FailoverHTTP(ctx, p.response, body, message, model); err != nil {
 		return err
 	}
-	p.WriteClientError(p.MapStatus(status), "server_error", message)
+	p.WriteRejection(p.source, status, body, message)
 	return fmt.Errorf("upstream error: %d %s", status, message)
 }
 

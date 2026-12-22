@@ -145,7 +145,11 @@ func TestCountTokensPreservesValidationBoundaryErrors(t *testing.T) {
 			handler.CountTokens(c)
 			require.Equal(t, tc.wantStatus, rec.Code)
 			require.Equal(t, "error", gjson.GetBytes(rec.Body.Bytes(), "type").String())
-			require.Equal(t, "invalid_request_error", gjson.GetBytes(rec.Body.Bytes(), "error.type").String())
+			wantType := "invalid_request_error"
+			if tc.wantStatus == http.StatusRequestEntityTooLarge {
+				wantType = "request_too_large"
+			}
+			require.Equal(t, wantType, gjson.GetBytes(rec.Body.Bytes(), "error.type").String())
 			require.Equal(t, tc.wantMessage, gjson.GetBytes(rec.Body.Bytes(), "error.message").String())
 		})
 	}

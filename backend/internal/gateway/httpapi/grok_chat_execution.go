@@ -16,6 +16,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/moderationflow"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
@@ -573,13 +574,18 @@ func (s *GrokExecutor) handleConvertedHTTPError(
 			Message:            upstreamMsg,
 			Detail:             upstreamDetail,
 		})
-		writeErrBody(c, http.StatusBadRequest, respBody)
+		if status, kind, msg, matched := ApplyErrorPassthroughRule(c, platform, resp.StatusCode, respBody, resp.StatusCode, "invalid_request_error", upstreamMsg); matched {
+			writeErr(c, status, kind, msg)
+		} else {
+			writeErrBody(c, http.StatusBadRequest, respBody)
+		}
 		return fmt.Errorf("upstream invalid request: %d message=%s", resp.StatusCode, upstreamMsg)
 	}
 	// Oversized request rejections originate from the client payload and return
 	// immediately without marking the selected Grok provider unhealthy.
 	if gatewayprovider.IsOpenAIRequestBodyTooLargeError(resp.StatusCode, upstreamMsg, respBody) {
-		writeErrBody(c, resp.StatusCode, respBody)
+		out := resolveUpstreamResponse(c, platform, resp.StatusCode, respBody, errorpolicy.Rejection(resp.StatusCode))
+		writeErr(c, out.Status, out.Type, out.Message)
 		return fmt.Errorf("upstream request body too large: %d message=%s", resp.StatusCode, upstreamMsg)
 	}
 
@@ -623,27 +629,12 @@ func (s *GrokExecutor) handleConvertedHTTPError(
 		return failure
 	}
 
-	if status, errType, errMsg, matched := ApplyErrorPassthroughRule(
-		c, platform, resp.StatusCode, respBody,
-		http.StatusBadGateway, "api_error", "Upstream request failed",
-	); matched {
-		if errMsg == "" {
-			errMsg = upstreamMsg
-		}
-		writeErr(c, status, errType, errMsg)
-		return fmt.Errorf("upstream error: %d (passthrough rule matched) message=%s", resp.StatusCode, errMsg)
+	out := errorpolicy.Response{Status: resp.StatusCode, Type: errorpolicy.ClientType(resp.StatusCode), Message: upstreamMsg}
+	if resp.StatusCode >= 500 {
+		out.Type = "api_error"
 	}
-
-	errType := "api_error"
-	switch resp.StatusCode {
-	case http.StatusBadRequest:
-		errType = "invalid_request_error"
-	case http.StatusNotFound:
-		errType = "not_found_error"
-	case http.StatusTooManyRequests:
-		errType = "rate_limit_error"
-	}
-	writeErr(c, resp.StatusCode, errType, upstreamMsg)
+	out = resolveUpstreamResponse(c, platform, resp.StatusCode, respBody, out)
+	writeErr(c, out.Status, out.Type, out.Message)
 	return fmt.Errorf("upstream error: %d %s", resp.StatusCode, upstreamMsg)
 }
 

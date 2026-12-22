@@ -3,6 +3,7 @@ package generation
 import (
 	"fmt"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 )
 
@@ -170,15 +171,7 @@ func ResolveGrokFailure(status int, message string, p GrokFailurePorts) error {
 		p.Write(response)
 		return fmt.Errorf("upstream error: %d (passthrough rule matched) message=%s", status, message)
 	}
-	typ := "upstream_error"
-	switch status {
-	case 400:
-		typ = "invalid_request_error"
-	case 404:
-		typ = "not_found_error"
-	case 429:
-		typ = "rate_limit_error"
-	}
+	typ := errorpolicy.ClientType(status)
 	p.Write(ErrorResponse{Status: status, Type: typ, Message: message})
 	return fmt.Errorf("upstream error: %d %s", status, message)
 }

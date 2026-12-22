@@ -90,6 +90,8 @@ type CountPorts interface {
 	// CountError writes a structured count-protocol error using the chosen
 	// status and message.
 	CountError(int, string, string)
+	// CountRejection resolves terminal rules after upstream health and recovery.
+	CountRejection(int, []byte, string)
 	// CountSuccess writes the upstream count bytes and status with protocol
 	// headers selected by the adapter. Passthrough may retain an upstream
 	// Content-Type; ordinary counting uses the adapter's JSON response path.

@@ -550,6 +550,9 @@ func (s *PassthroughSession) Run(ctx context.Context, clientConn ClientSocket, f
 				return payload, nil
 			}
 			eventType := p.EventType(payload)
+			if eventType == "error" || eventType == "response.failed" {
+				payload = p.ClientFailure(payload)
+			}
 			turnPayload := turnPayloads.Peek()
 			if !p.MayContainModel(eventType) {
 				return payload, nil
@@ -698,7 +701,7 @@ func (s *PassthroughSession) Run(ctx context.Context, clientConn ClientSocket, f
 						ImageOutputTokens:        turn.Usage.ImageOutputTokens,
 					},
 					ModelIdentity:      gatewayexecution.ModelIdentity{Model: turnOriginalModel, UpstreamModel: turnPayload.UpstreamModel, UpstreamResponseModel: turn.UpstreamResponseModel},
-					ConversationResult: gatewayexecution.ConversationResult{UpstreamResponseServiceTier: p.NormalizeTier(turn.ResponseServiceTier), ServiceTier: turnPayload.ServiceTier, ReasoningEffort: turnPayload.ReasoningEffort, RequestedReasoningEffort: turnPayload.RequestedReasoningEffort, OpenAIWSMode: true, UpstreamTerminalEvent: p.NormalizeTerminal(turn.TerminalEventType)},
+					ConversationResult: gatewayexecution.ConversationResult{UpstreamResponseServiceTier: p.NormalizeTier(turn.ResponseServiceTier), ServiceTier: turnPayload.ServiceTier, ReasoningEffort: turnPayload.ReasoningEffort, RequestedReasoningEffort: turnPayload.RequestedReasoningEffort, OpenAIWSMode: true, UpstreamTerminalEvent: settledTerminal(p, turn.TerminalEventType)},
 					Stream:             true,
 					ResponseHeaders:    cloneHeaders(handshakeHeaders),
 					Duration:           turn.Duration,
@@ -827,7 +830,7 @@ func (s *PassthroughSession) Run(ctx context.Context, clientConn ClientSocket, f
 			ImageOutputTokens:        relayResult.Usage.ImageOutputTokens,
 		},
 		ModelIdentity:      gatewayexecution.ModelIdentity{Model: relayResult.RequestModel, UpstreamResponseModel: relayResult.UpstreamResponseModel},
-		ConversationResult: gatewayexecution.ConversationResult{UpstreamResponseServiceTier: p.NormalizeTier(relayResult.ResponseServiceTier), ServiceTier: usageMeta.ServiceTier.Load(), ReasoningEffort: usageMeta.ReasoningEffort.Load(), RequestedReasoningEffort: usageMeta.RequestedReasoningEffort.Load(), OpenAIWSMode: true, UpstreamTerminalEvent: p.NormalizeTerminal(relayResult.TerminalEventType)},
+		ConversationResult: gatewayexecution.ConversationResult{UpstreamResponseServiceTier: p.NormalizeTier(relayResult.ResponseServiceTier), ServiceTier: usageMeta.ServiceTier.Load(), ReasoningEffort: usageMeta.ReasoningEffort.Load(), RequestedReasoningEffort: usageMeta.RequestedReasoningEffort.Load(), OpenAIWSMode: true, UpstreamTerminalEvent: settledTerminal(p, relayResult.TerminalEventType)},
 		Stream:             true,
 		ResponseHeaders:    cloneHeaders(handshakeHeaders),
 		Duration:           relayResult.Duration,
@@ -973,4 +976,13 @@ func errorText(err error) string {
 		return ""
 	}
 	return err.Error()
+}
+
+// settledTerminal runs only after the relay has resolved paired error events.
+// A bare error left at EOF is a failed turn, never an empty successful one.
+func settledTerminal(p PassthroughPort, event string) string {
+	if event == "error" {
+		return "response.failed"
+	}
+	return p.NormalizeTerminal(event)
 }

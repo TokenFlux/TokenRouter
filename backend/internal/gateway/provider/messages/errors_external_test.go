@@ -136,8 +136,7 @@ func newNonFailoverPassthroughRule(statusCode int, keyword string, respCode int,
 }
 
 // TestGatewayHandleErrorResponse_NoRuleKeepsDefault presents an upstream schema
-// error with no bound presentation rule. The response uses status 502,
-// upstream_error type, and the default client-safe failure message.
+// error with no bound presentation rule. The response retains 422 and a safe input error.
 func TestGatewayHandleErrorResponse_NoRuleKeepsDefault(t *testing.T) {
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)
@@ -153,14 +152,14 @@ func TestGatewayHandleErrorResponse_NoRuleKeepsDefault(t *testing.T) {
 
 	_, err := messages.ErrorForTest(svc, context.Background(), gatewayhttp.NewMessageForwardBoundary(c, nil), provider, resp)
 	require.Error(t, err)
-	assert.Equal(t, http.StatusBadGateway, rec.Code)
+	assert.Equal(t, http.StatusUnprocessableEntity, rec.Code)
 
 	var payload map[string]any
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &payload))
 	errField, ok := payload["error"].(map[string]any)
 	require.True(t, ok)
-	assert.Equal(t, "upstream_error", errField["type"])
-	assert.Equal(t, "Upstream request failed", errField["message"])
+	assert.Equal(t, "invalid_request_error", errField["type"])
+	assert.Equal(t, "Invalid request parameters", errField["message"])
 }
 
 // TestGatewayHandleErrorResponse_AppliesRuleFor422 binds a rule matching the

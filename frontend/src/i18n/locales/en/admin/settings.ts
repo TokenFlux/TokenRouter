@@ -1897,6 +1897,7 @@ export default {
 
     // Messages
     nameRequired: 'Please enter rule name',
+    invalidResponseCode: 'Enter an integer between 400 and 599 for the error status code.',
     conditionsRequired: 'Please configure at least one error code or keyword',
     ruleCreated: 'Rule created successfully',
     ruleUpdated: 'Rule updated successfully',

@@ -90,3 +90,14 @@ func TestBuildOpenAIImagesResponsesRequestHonorsMediaMaxOutputCount(t *testing.T
 	require.False(t, ShouldPassOpenAIImagesNForMedia("custom-single-image-alias", 3, singleMedia))
 	require.True(t, ShouldPassOpenAIImagesNForMedia("custom-multi-image-alias", 3, &modelcatalog.MediaCapabilities{MaxOutputCount: new(4)}))
 }
+
+// TestImageFailureStatusEvidence gives explicit event status precedence over
+// broad labels and recognizes a size code even when the numeric status is absent.
+func TestImageFailureStatusEvidence(t *testing.T) {
+	for _, body := range []string{`{"status_code":413,"type":"rate_limit_error"}`, `{"type":"invalid_request_error","code":"request_too_large"}`} {
+		v := OpenAIImagesUpstreamErrorFromGJSON(gjson.Parse(body), "request")
+		if v == nil || v.StatusCode != 413 || v.ErrorType != "invalid_request_error" {
+			t.Fatalf("unexpected failure for %s: %+v", body, v)
+		}
+	}
+}

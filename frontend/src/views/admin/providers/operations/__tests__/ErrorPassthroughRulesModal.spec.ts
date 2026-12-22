@@ -177,6 +177,31 @@ describe('ErrorPassthroughRulesModal', () => {
     )
   })
 
+  // Programmatic form submission must enforce the same range as the API.
+  it.each([399, 400, 413, 450.5, 599, 600])(
+    'validates custom response status %s',
+    async (status) => {
+      listRules.mockResolvedValue([makeRule({ passthrough_code: false, response_code: 422 })])
+      const wrapper = mountModal()
+      await wrapper.setProps({ show: true })
+      await flushPromises()
+      await wrapper.get('button[title="common.edit"]').trigger('click')
+      const form = wrapper.get('form')
+      await form.get('input[min="400"][max="599"]').setValue(String(status))
+      await form.trigger('submit')
+      await flushPromises()
+      if ([400, 413, 599].includes(status)) {
+        expect(updateRule).toHaveBeenCalledWith(
+          1,
+          expect.objectContaining({ response_code: status }),
+        )
+      } else {
+        expect(updateRule).not.toHaveBeenCalled()
+        expect(showError).toHaveBeenCalledWith('admin.errorPassthrough.invalidResponseCode')
+      }
+    },
+  )
+
   // Editing an existing skip_monitoring rule and checking skip_sla must switch the
   // submitted update payload to skip_monitoring=false and skip_sla=true in one click.
   it('switches an existing skip_monitoring rule to skip_sla on edit', async () => {

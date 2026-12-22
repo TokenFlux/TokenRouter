@@ -8,7 +8,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	gatewaymessages "github.com/TokenFlux/TokenRouter/internal/gateway/provider/messages"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelidentity"
@@ -215,10 +215,15 @@ func (p *openAINativeAnthropicAdapter) ChatEffort(body []byte, models ...string)
 	return conversation.ExtractEffort(body, true, capability.NormalizeRecordedOpenAIEffortForModel, models...)
 }
 
-// MapStatus delegates upstream-to-client status mapping for native protocol
-// conversion output.
-func (p *openAINativeAnthropicAdapter) MapStatus(status int) int {
-	return failover.MapStatus(status)
+// WriteRejection selects status and type only after provider policy has declined recovery.
+func (p *openAINativeAnthropicAdapter) WriteRejection(source protocol.ProtocolID, status int, body []byte, message string) {
+	SetOpsUpstreamError(p.c, status, message, "")
+	out := errorpolicy.Rejection(status)
+	if message != "" && out.Status == status {
+		out.Message = message
+	}
+	out = resolveUpstreamResponse(p.c, p.provider.Record.Platform, status, body, out)
+	p.SourceError(source, out.Status, out.Type, out.Message)
 }
 
 // PrepareNativeMessagesReplay unpacks matching trc1 continuity envelopes or

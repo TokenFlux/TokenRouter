@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewaygeneration "github.com/TokenFlux/TokenRouter/internal/gateway/generation"
 	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
@@ -297,7 +298,7 @@ func (d *Dependencies) executeOpenAIAttempt(
 					diag.ErrorCode = driverErr.Code
 					diag.ErrorType = driverErr.ErrorType
 					diag.RawMessage = driverErr.Message
-					d.applyPassthroughRule(target.Record.Platform, resp.StatusCode, respBody, &diag)
+					d.applyPassthroughRule(target.Record.Platform, resp.StatusCode, respBody, a.prompt, &diag)
 					diag.TerminalErr = gatewayimage.ClassifyUpstreamFailure(diag.StatusCode, diag.ErrorCode, diag.ErrorType, diag.RawMessage, a.prompt, false)
 					return diag.TerminalErr
 				}
@@ -438,6 +439,8 @@ func (d *Dependencies) resolveOpenAIHTTPResponseFailure(
 			}
 			var failoverErr *failover.UpstreamFailoverError
 			switch {
+			case gatewayprovider.IsOpenAIRequestBodyTooLargeError(resp.StatusCode, upstreamMsg, body):
+				failoverErr = gatewayprovider.NewOpenAIUpstreamFailure(resp.StatusCode, resp.Header, body, upstreamMsg, false)
 			case oauth && resp.StatusCode == http.StatusTooManyRequests:
 				failoverErr = (gatewayprovider.OpenAIFailoverPolicy{Health: d.OpenAIHealth}).NewProviderFailure(
 					target, resp.StatusCode, resp.Header, body, upstreamMsg, false, retrySame,
@@ -451,12 +454,13 @@ func (d *Dependencies) resolveOpenAIHTTPResponseFailure(
 					RetryableOnSameProvider: retrySame,
 				}
 			}
+			failoverErr.Platform = target.Record.Platform
 			diag.FailoverErr = failoverErr
 			diag.Retryable = true
 			return failoverErr
 		},
 		Rewrite: func() (gatewaygeneration.ErrorResponse, bool) {
-			matched := d.applyPassthroughRule(target.Record.Platform, resp.StatusCode, body, diag)
+			matched := d.applyPassthroughRule(target.Record.Platform, resp.StatusCode, body, prompt, diag)
 			if !matched {
 				return gatewaygeneration.ErrorResponse{}, false
 			}
@@ -753,6 +757,7 @@ func (d *Dependencies) executeGeminiAttempt(
 			diag.Retryable = true
 			retrySame := target.View().IsPoolMode() && target.View().IsPoolModeRetryableStatus(status)
 			diag.FailoverErr = &failover.UpstreamFailoverError{
+				Platform:                target.Record.Platform,
 				StatusCode:              status,
 				ResponseBody:            exchange.ErrorBody,
 				ResponseHeaders:         exchange.Headers,
@@ -760,10 +765,8 @@ func (d *Dependencies) executeGeminiAttempt(
 			}
 			return diag
 		}
-		if len(exchange.ErrorBody) > 0 {
-			if d.applyPassthroughRule(target.Record.Platform, status, exchange.ErrorBody, &diag) {
-				classified = gatewayimage.ClassifyUpstreamFailure(diag.StatusCode, "", "upstream_error", diag.RawMessage, a.prompt, false)
-			}
+		if exchange.StatusCode >= 400 {
+			d.applyPassthroughRule(target.Record.Platform, status, exchange.ErrorBody, a.prompt, &diag)
 		}
 		diag.UserError = isUserInputErrorCode(classified.Code)
 		diag.TerminalErr = classified
@@ -965,7 +968,7 @@ func (d *Dependencies) handleGrokHTTPError(
 			}
 		},
 		Rewrite: func() (gatewaygeneration.ErrorResponse, bool) {
-			if !d.applyPassthroughRule(target.Record.Platform, resp.StatusCode, body, diag) {
+			if !d.applyPassthroughRule(target.Record.Platform, resp.StatusCode, body, prompt, diag) {
 				return gatewaygeneration.ErrorResponse{}, false
 			}
 			return gatewaygeneration.ErrorResponse{
@@ -987,33 +990,25 @@ func (d *Dependencies) handleGrokHTTPError(
 }
 
 // applyPassthroughRule evaluates ErrorPassthroughService rules without Gin and
-// updates diag status, message, and monitoring/SLA exclusion flags on match.
-func (d *Dependencies) applyPassthroughRule(platform string, upstreamStatus int, body []byte, diag *AttemptDiagnostics) bool {
+// stores only public display fields and observation flags on a match.
+func (d *Dependencies) applyPassthroughRule(platform string, upstreamStatus int, body []byte, prompt string, diag *AttemptDiagnostics) bool {
 	if d == nil || d.ErrorRules == nil || diag == nil {
 		return false
 	}
-	status, _, msg, rule, matched := d.ErrorRules.ResolveResponse(
-		platform,
-		upstreamStatus,
-		body,
-		http.StatusBadGateway,
-		"upstream_error",
-		diag.RawMessage,
-		upstream.ExtractErrorMessage,
-	)
+	fallback := errorpolicy.Rejection(upstreamStatus)
+	status, kind, msg, rule, matched := d.ErrorRules.ResolveResponse(platform, upstreamStatus, body, fallback.Status, fallback.Type, fallback.Message, upstream.ExtractErrorMessage)
 	if !matched {
 		return false
 	}
-	diag.StatusCode = status
-	diag.RawMessage = msg
-	if rule != nil {
-		if rule.SkipMonitoring {
-			diag.SkipOps = true
-		}
-		if rule.SkipSLA {
-			diag.ExcludeSLA = true
+	if rule.PassthroughBody {
+		msg = gatewayimage.SanitizeDiagnosticMessage(msg, prompt)
+		if msg == "" {
+			msg = errorpolicy.Rejection(status).Message
 		}
 	}
+	diag.Presentation = &errorpolicy.Response{Status: status, Type: kind, Message: msg}
+	diag.SkipOps = rule.SkipMonitoring
+	diag.ExcludeSLA = rule.SkipSLA
 	return true
 }
 

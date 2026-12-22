@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
@@ -107,14 +108,13 @@ func AnthropicError(ctx context.Context, p ErrorPorts, in ErrorInput) (*gatewaye
 
 	// Match display rules against the source status and body, even though the
 	// committed client envelope can use another status or message after matching.
+	fallback := errorpolicy.Rejection(in.Status)
 	if status, errType, errMsg, matched := applyAnthropicDisplayRule(
 		p,
 		in.Platform,
 		in.Status,
 		body,
-		502,
-		"upstream_error",
-		"Upstream request failed",
+		fallback.Status, fallback.Type, fallback.Message,
 	); matched {
 		p.Message(status, errType, errMsg)
 
@@ -131,8 +131,7 @@ func AnthropicError(ctx context.Context, p ErrorPorts, in ErrorInput) (*gatewaye
 	// An unmatched 400 retains the upstream's request-validation body. Other
 	// statuses use built-in summaries and translate upstream authentication or
 	// server failure into gateway errors for the client's protocol.
-	var errType, errMsg string
-	var statusCode int
+	statusCode, errType, errMsg := fallback.Status, errorpolicy.MessagesType(fallback.Status, fallback.Type), fallback.Message
 
 	switch in.Status {
 	case 400:
@@ -156,10 +155,6 @@ func AnthropicError(ctx context.Context, p ErrorPorts, in ErrorInput) (*gatewaye
 		statusCode = 502
 		errType = "upstream_error"
 		errMsg = "Upstream access forbidden, please contact administrator"
-	case 429:
-		statusCode = 429
-		errType = "rate_limit_error"
-		errMsg = "Upstream rate limit exceeded, please retry later"
 	case 529:
 		statusCode = 503
 		errType = "overloaded_error"
@@ -168,10 +163,6 @@ func AnthropicError(ctx context.Context, p ErrorPorts, in ErrorInput) (*gatewaye
 		statusCode = 502
 		errType = "upstream_error"
 		errMsg = "Upstream service temporarily unavailable"
-	default:
-		statusCode = 502
-		errType = "upstream_error"
-		errMsg = "Upstream request failed"
 	}
 
 	p.Message(statusCode, errType, errMsg)

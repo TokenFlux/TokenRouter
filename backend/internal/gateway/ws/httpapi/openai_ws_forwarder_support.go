@@ -9,7 +9,9 @@ import (
 	coderws "github.com/coder/websocket"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/ws"
@@ -140,6 +142,8 @@ func openAIWSErrorPolicyStatus(payload []byte) int {
 		"error.status",
 		"response.error.status_code",
 		"response.error.status",
+		"status_code",
+		"status",
 	} {
 		status := int(gjson.GetBytes(payload, path).Int())
 		if status >= http.StatusBadRequest && status <= 599 {
@@ -190,11 +194,68 @@ func (s *OpenAIWebSocketExecutor) handleOpenAIWSErrorEventTransientFailure(ctx c
 	return s.applyOpenAIWSEventErrorPolicy(ctx, provider, canonicalModel, status, headers, payload)
 }
 
+// clientFailureFrame rewrites only the delivered copy, after the current
+// turn has declined recovery. The upstream evidence remains available for
+// policy and usage even when a rule changes the public status.
+func clientFailureFrame(c *gin.Context, provider *gatewayprovider.ExecutionProvider, body []byte) []byte {
+	if provider == nil || len(body) == 0 {
+		return body
+	}
+	if hit, _, _ := upstreamopenai.DetectOpenAICyberPolicy(body); hit {
+		return body
+	}
+	upstreamStatus := openAIWSErrorPolicyStatus(body)
+	message := upstreamopenai.ExtractOpenAISSEErrorMessage(body)
+	status, kind, text, matched := gatewayhttp.ApplyErrorPassthroughRule(c, provider.Record.Platform, upstreamStatus, body, upstreamStatus, errorpolicy.ClientType(upstreamStatus), message)
+	if !matched && !errorpolicy.RequestRejection(status) {
+		return body
+	}
+	path := "error"
+	if gjson.GetBytes(body, "type").String() == "response.failed" {
+		path = "response.error"
+	}
+	original := gjson.GetBytes(body, path)
+	if !matched && original.Get("type").String() == kind {
+		return body
+	}
+	fields := map[string]any{"type": kind, "code": kind, "status_code": status, "message": text}
+	if status == upstreamStatus {
+		if code := original.Get("code").String(); code != "" && original.Get("type").String() == kind {
+			fields["code"] = code
+		}
+		if param := original.Get("param").String(); param != "" {
+			fields["param"] = param
+		}
+	}
+	out, err := sjson.SetBytes(body, path, fields)
+	// Some intermediaries duplicate status or error at the event root.
+	// Keep the response lifecycle string ("failed") and replace numeric
+	// aliases only on the copy already selected for delivery.
+	if err == nil && path == "response.error" && gjson.GetBytes(body, "error").Exists() {
+		out, err = sjson.SetBytes(out, "error", fields)
+	}
+	if err == nil && gjson.GetBytes(body, "status_code").Exists() {
+		out, err = sjson.SetBytes(out, "status_code", status)
+	}
+	if err == nil && (path == "error" || errorpolicy.ValidStatus(int(gjson.GetBytes(body, "status").Int()))) {
+		out, err = sjson.SetBytes(out, "status", status)
+	}
+	if err != nil {
+		return buildOpenAIWSHTTPBridgeErrorEvent(status, text)
+	}
+	return out
+}
+
+// ClientFailure adapts a terminal event only after provider-side classification.
+func (p *wsPassthroughAdapter) ClientFailure(body []byte) []byte {
+	return clientFailureFrame(p.request, p.provider, body)
+}
+
 // markOpenAIWSClientVisibleFailure stores Ops error attributes for a delivered
 // error or response.failed event. Other labels leave observation unchanged.
 // Failed responses prefer response.error; if all three descriptive values are
-// empty they use the top-level error object, after which status follows the
-// selected prefix.
+// empty they use the top-level error object. Status follows the same explicit
+// numeric fields used for recovery, including event-level status_code.
 //
 // An error frame can also supply a root status. Missing status falls back to
 // code and type classification, and missing descriptive fields receive
@@ -222,16 +283,7 @@ func markOpenAIWSClientVisibleFailure(c *gin.Context, eventType string, payload 
 		errType = strings.TrimSpace(gjson.GetBytes(payload, prefix+".type").String())
 		message = strings.TrimSpace(gjson.GetBytes(payload, prefix+".message").String())
 	}
-	status := int(gjson.GetBytes(payload, prefix+".status_code").Int())
-	if status == 0 {
-		status = int(gjson.GetBytes(payload, prefix+".status").Int())
-	}
-	if status == 0 && eventType == "error" {
-		status = int(gjson.GetBytes(payload, "status").Int())
-	}
-	if status == 0 {
-		status = upstreamopenai.WSErrorHTTPStatusFromRaw(code, errType)
-	}
+	status := openAIWSErrorPolicyStatus(payload)
 	if errType == "" {
 		errType = "upstream_error"
 	}

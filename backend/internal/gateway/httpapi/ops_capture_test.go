@@ -2682,3 +2682,31 @@ func TestLogOpsStreamError_SkipSLAAndWebSocketTurns(t *testing.T) {
 		require.False(t, turn2.entry.IsBusinessLimited)
 	})
 }
+
+// TestOpsTerminalSizeStatus preserves the explicit rejection behind a
+// committed 200 and a frame whose generic type alone would imply 400.
+func TestOpsTerminalSizeStatus(t *testing.T) {
+	setupOpsErrorLogTestQueue(t, 2)
+	router := gin.New()
+	router.Use(opsLoggerFixture(newOpsServiceFixture(nil, nil)))
+	router.POST("/v1/chat/completions", func(c *gin.Context) {
+		SetOpsRequestContext(c, "model", true)
+		c.Set(OpsProviderIDKey, int64(7))
+		ctx := telemetry.WithRequestCapture(c.Request.Context(), telemetry.RequestRecord{}, nil)
+		ctx = telemetry.WithRequestProvider(ctx, 7, "")
+		c.Request = c.Request.WithContext(ctx)
+		timing.ObserveResponse(timing.BeginHTTPTrace(ctx), &http.Response{StatusCode: 413})
+		c.Header("Content-Type", "text/event-stream")
+		c.Writer.Flush()
+		DefaultOpenAIErrorOutput().StreamError(c, 413, "invalid_request_error", "Request too large", true)
+	})
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil))
+	require.Equal(t, 200, rec.Code)
+	require.Equal(t, 1, strings.Count(rec.Body.String(), "event: error"))
+	require.Equal(t, int64(1), OpsErrorLogQueueLength())
+	entry := (<-opsErrorLogQueue).entry
+	require.Equal(t, 413, entry.StatusCode)
+	require.Equal(t, new(200), entry.ClientStatusCode)
+	require.Equal(t, new(413), entry.UpstreamStatusCode)
+}

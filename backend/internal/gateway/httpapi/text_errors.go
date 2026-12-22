@@ -11,6 +11,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
@@ -51,7 +52,7 @@ func WriteAnthropicStreamError(c *gin.Context, status int, errType, code, messag
 // A nonempty code adds its machine-readable field; callers choose the status
 // and retain responsibility for any separate Ops or stream observation.
 func WriteAnthropicError(c *gin.Context, status int, errType, code, message string) {
-	errorObject := gin.H{"type": errType, "message": message}
+	errorObject := gin.H{"type": errorpolicy.MessagesType(status, errType), "message": message}
 	if code != "" {
 		errorObject["code"] = code
 	}

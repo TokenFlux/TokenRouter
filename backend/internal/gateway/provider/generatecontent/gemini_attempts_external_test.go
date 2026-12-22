@@ -1004,7 +1004,7 @@ func TestGeminiCustomNonFailoverStatusStopsScheduling(t *testing.T) {
 }
 
 // TestGeminiWriteGeminiMappedError_NoRuleKeepsDefault presents a Gemini schema
-// failure with no bound error rule. Messages output uses the tested status-400
+// failure with no bound error rule. Messages output keeps the upstream 422 and
 // invalid_request_error envelope and generic client-safe message.
 func TestGeminiWriteGeminiMappedError_NoRuleKeepsDefault(t *testing.T) {
 	rec := httptest.NewRecorder()
@@ -1016,14 +1016,8 @@ func TestGeminiWriteGeminiMappedError_NoRuleKeepsDefault(t *testing.T) {
 
 	err := gatewayhttp.NewGoogleBoundary(c, svc.Options, false).GeminiMappedError(provider, http.StatusUnprocessableEntity, "req-2", respBody)
 	require.Error(t, err)
-	assert.Equal(t, http.StatusBadRequest, rec.Code)
-
-	var payload map[string]any
-	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &payload))
-	errField, ok := payload["error"].(map[string]any)
-	require.True(t, ok)
-	assert.Equal(t, "invalid_request_error", errField["type"])
-	assert.Equal(t, "Upstream request failed", errField["message"])
+	assert.Equal(t, http.StatusUnprocessableEntity, rec.Code)
+	require.JSONEq(t, `{"type":"error","error":{"type":"invalid_request_error","message":"Invalid request parameters"}}`, rec.Body.String())
 }
 
 // TestGeminiWriteGeminiMappedError_AppliesRuleFor422 binds a schema-error

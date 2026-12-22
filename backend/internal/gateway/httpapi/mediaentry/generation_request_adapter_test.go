@@ -29,6 +29,7 @@ import (
 	gatewayvideo "github.com/TokenFlux/TokenRouter/internal/gateway/video"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
+	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
@@ -294,6 +295,13 @@ func TestGenerationRequestAdapter_ReportGenerationSkipsClientCancel(t *testing.T
 			adapter.ReportGeneration(canceledCtx, gatewaygeneration.GenerationSelection{}, nil, false, context.DeadlineExceeded)
 			require.Zero(t, reports)
 
+			for _, status := range []int{400, 413, 415, 422, 451} {
+				ctx := telemetry.WithRequestCapture(t.Context(), telemetry.RequestRecord{}, nil)
+				ctx = telemetry.WithRequestProvider(ctx, 7, "")
+				timing.ObserveResponse(timing.BeginHTTPTrace(ctx), &http.Response{StatusCode: status})
+				adapter.ReportGeneration(ctx, gatewaygeneration.GenerationSelection{}, nil, false, fmt.Errorf("input rejected"))
+			}
+			require.Zero(t, reports)
 			adapter.ReportGeneration(context.Background(), gatewaygeneration.GenerationSelection{}, nil, false, context.DeadlineExceeded)
 			require.Equal(t, 1, reports)
 		})

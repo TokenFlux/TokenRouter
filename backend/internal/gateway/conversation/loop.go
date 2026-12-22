@@ -160,8 +160,11 @@ func Run(options Options, p Ports) (result execution.ExecutionResult, err error)
 			}
 		}
 		p.OtherFailure(out.Err)
-		if out.HasResult {
-			served = out.Attempt.Served || out.Attempt.HasUsage
+		// A reader can return a diagnostic result for a rejected first frame.
+		// Only observed work (including an explicit zero-usage receipt) is
+		// eligible for partial completion.
+		if out.HasResult && (out.Attempt.Served || out.Attempt.HasUsage) {
+			served = true
 			p.Complete()
 		}
 		return result, out.Err

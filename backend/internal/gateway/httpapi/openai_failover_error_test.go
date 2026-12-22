@@ -56,7 +56,7 @@ func TestWriteOpenAIFailoverExhausted_ApplyRuleObservationSkipSLA(t *testing.T) 
 	)
 
 	require.Equal(t, http.StatusBadRequest, gotStatus)
-	require.Equal(t, "upstream_error", gotType)
+	require.Equal(t, "invalid_request_error", gotType)
 	require.Equal(t, "context length exceeded", gotMsg)
 	require.True(t, c.GetBool(OpsSkipSLAPassthroughKey))
 	require.False(t, c.GetBool(OpsSkipPassthroughKey))
