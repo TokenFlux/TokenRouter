@@ -701,3 +701,9 @@ func (s *parallelCreativeTransient) OpenOutput(ctx context.Context, id string, i
 	defer s.mu.Unlock()
 	return s.creativeFakeTransient.OpenOutput(ctx, id, index)
 }
+
+func (r *parallelCreativeRunRepo) SetDispatchPending(ctx context.Context, id string, pending bool) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.creativeFakeRunRepo.SetDispatchPending(ctx, id, pending)
+}

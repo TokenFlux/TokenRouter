@@ -62,7 +62,7 @@ import (
 type Bindings struct {
 	BindSticky   func(context.Context, *int64, string, int64) error // optional session provider binder
 	Pricing      *admission.ModelPricing                            // selected model price admission
-	CostGuard    *admission.ChatCostGuard                           // optional per-turn cost guard and hold
+	CostGuard    *admission.APICostGuard                            // optional per-turn cost guard and hold
 	Common       attemptsupport.Bindings                            // shared attempt support services
 	Dependencies gatewayhttp.OpenAIDependencies                     // entry service availability checks
 	Prompt       gatewayhttp.MessagesPrompt                         // user prompt replacement dependency
@@ -757,7 +757,7 @@ func (t *openAIWSEntryTarget) EnforceClient(ctx context.Context, first []byte) e
 }
 
 // ResolveRouting rechecks the selected provider's model capability, verifies
-// pricing, and enforces per-turn chat cost guard admission for WS ingress.
+// pricing, and enforces per-turn API cost guard admission for WS ingress.
 // Automatic holds need current grants because earlier turns may have exhausted
 // one or more subscriptions since the connection opened.
 //
@@ -779,23 +779,23 @@ func (t *openAIWSEntryTarget) ResolveRouting(ctx context.Context, model string, 
 		gatewayhttp.MarkOpsClientBusinessLimited(t.root.c, gatewayhttp.OpsClientBusinessLimitedReasonLocalPolicyDenied)
 		return "", err
 	}
-	if t.root.bindings.CostGuard != nil && resolved != nil {
+	if t.root.bindings.CostGuard != nil {
 		guard := t.root.bindings.CostGuard
 		sub := t.root.subscription
 		if reader := t.root.bindings.Subscriptions; reader != nil &&
 			apikey.APIKeyEffectiveBillingMode(t.root.key) == billing.APIKeyBillingModeAuto && guard.Enabled(ctx) {
 			funding, fundingErr := admission.ResolveFundingFromKey(ctx, t.root.key, reader, true)
 			if fundingErr != nil {
-				return "", errors.Join(admission.ErrChatCostRejected, billing.ErrBillingServiceUnavailable.WithCause(fundingErr))
+				return "", errors.Join(admission.ErrAPICostRejected, billing.ErrBillingServiceUnavailable.WithCause(fundingErr))
 			}
 			sub = funding.Subscription
 		}
-		if err = gatewayhttp.CheckChatCostGuard(ctx, guard, telemetry.RequestIDValue(ctx), t.root.key, sub, resolved, billingModel, payload); err != nil {
+		if err = gatewayhttp.CheckWSGenerationCost(ctx, guard, t.root.bindings.Pricing, t.provider, mapped, admission.APICostGuardInput{RequestID: telemetry.RequestIDValue(ctx), Key: t.root.key, Subscription: sub, ResolvedPricing: resolved, BillingModel: billingModel, Body: payload}); err != nil {
 			status, _, _, _ := gatewayhttp.BillingErrorDetails(err)
 			if status < http.StatusInternalServerError {
 				gatewayhttp.MarkOpsClientBusinessLimited(t.root.c, gatewayhttp.OpsClientBusinessLimitedReasonLocalPolicyDenied)
 			}
-			if denial, ok := errors.AsType[*admission.ChatCostRejection](err); ok {
+			if denial, ok := errors.AsType[*admission.APICostRejection](err); ok {
 				gatewayhttp.WriteResponsesWSCostRejection(ctx, t.root.call.Conn, status, denial)
 			}
 			return "", err

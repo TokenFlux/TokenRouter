@@ -32,7 +32,7 @@ func TestCostAmounts(t *testing.T) {
 // 120-byte WebSocket close reason limit.
 func TestChatCostCloseReason(t *testing.T) {
 	for _, code := range []string{"request_cost_limit_exceeded", "concurrent_quota_exceeded", "insufficient_estimated_quota", "insufficient_subscription_quota"} {
-		denial := ChatCostRejection{Code: code, Message: strings.Repeat("积分", 100)}
+		denial := APICostRejection{Code: code, Message: strings.Repeat("积分", 100)}
 		require.LessOrEqual(t, len(denial.CloseReason()), 120)
 		require.Equal(t, code+". No charges were incurred.", denial.CloseReason())
 	}

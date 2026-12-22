@@ -56,7 +56,7 @@ func (r *creativeRunRepository) RecordProviderOutcome(ctx context.Context, id st
 	if current.Status != creative.CreativeRunStatusRunning && current.Status != creative.CreativeRunStatusCancelled {
 		return creative.ErrCreativeInvalidTransition
 	}
-	change := tx.CreativeRun.Update().Where(creativerun.IDEQ(current.ID), creativerun.VersionEQ(current.Version)).SetProviderResultRecordedAt(now).SetUpdatedAt(now).AddVersion(1)
+	change := tx.CreativeRun.Update().Where(creativerun.IDEQ(current.ID), creativerun.VersionEQ(current.Version)).SetProviderResultRecordedAt(now).SetDispatchPending(false).SetUpdatedAt(now).AddVersion(1)
 	if providerID > 0 {
 		change.SetProviderID(providerID)
 	}

@@ -809,68 +809,68 @@
   <SettingsCard
     v-show="activeGatewaySection === 'general'"
     v-content-reveal="activeGatewaySection === 'general'"
-    data-testid="gateway-card-chat-cost-guard"
-    :title="t('admin.settings.chatCostGuard.title')"
-    :description="t('admin.settings.chatCostGuard.description')"
+    data-testid="gateway-card-api-cost-guard"
+    :title="t('admin.settings.apiCostGuard.title')"
+    :description="t('admin.settings.apiCostGuard.description')"
   >
     <SettingsSection>
       <SettingToggleRow
-        id="chat-cost-guard-enabled"
-        v-model="form.chat_cost_guard_enabled"
-        :label="t('admin.settings.chatCostGuard.enabled')"
-        :hint="t('admin.settings.chatCostGuard.enabledHint')"
-        testid="chat-cost-guard-enabled"
+        id="api-cost-guard-enabled"
+        v-model="form.api_cost_guard_enabled"
+        :label="t('admin.settings.apiCostGuard.enabled')"
+        :hint="t('admin.settings.apiCostGuard.enabledHint')"
+        testid="api-cost-guard-enabled"
       />
       <SettingRow
-        id="chat-cost-guard-max-request-cost"
+        id="api-cost-guard-max-request-cost"
         field
-        label-for="chat-cost-guard-max-request-cost"
-        :label="t('admin.settings.chatCostGuard.maxRequestCost')"
-        :hint="t('admin.settings.chatCostGuard.maxRequestCostHint')"
+        label-for="api-cost-guard-max-request-cost"
+        :label="t('admin.settings.apiCostGuard.maxRequestCost')"
+        :hint="t('admin.settings.apiCostGuard.maxRequestCostHint')"
       >
         <input
-          id="chat-cost-guard-max-request-cost"
-          v-model.number="form.chat_cost_guard_max_request_cost"
+          id="api-cost-guard-max-request-cost"
+          v-model.number="form.api_cost_guard_max_request_cost"
           type="number"
           min="0"
           step="any"
           class="input"
-          data-testid="chat-cost-guard-max-request-cost"
+          data-testid="api-cost-guard-max-request-cost"
         />
       </SettingRow>
       <SettingRow
-        id="chat-cost-guard-overdraft-tolerance"
+        id="api-cost-guard-overdraft-tolerance"
         field
-        label-for="chat-cost-guard-overdraft-tolerance"
-        :label="t('admin.settings.chatCostGuard.overdraftTolerance')"
-        :hint="t('admin.settings.chatCostGuard.overdraftToleranceHint')"
+        label-for="api-cost-guard-overdraft-tolerance"
+        :label="t('admin.settings.apiCostGuard.overdraftTolerance')"
+        :hint="t('admin.settings.apiCostGuard.overdraftToleranceHint')"
       >
         <input
-          id="chat-cost-guard-overdraft-tolerance"
-          v-model.number="form.chat_cost_guard_overdraft_tolerance"
+          id="api-cost-guard-overdraft-tolerance"
+          v-model.number="form.api_cost_guard_overdraft_tolerance"
           type="number"
           min="0"
           step="any"
           class="input"
-          data-testid="chat-cost-guard-overdraft-tolerance"
+          data-testid="api-cost-guard-overdraft-tolerance"
         />
       </SettingRow>
       <SettingRow
-        id="chat-cost-guard-estimate-multiplier"
+        id="api-cost-guard-estimate-multiplier"
         field
-        label-for="chat-cost-guard-estimate-multiplier"
-        :label="t('admin.settings.chatCostGuard.estimateMultiplier')"
-        :hint="t('admin.settings.chatCostGuard.estimateMultiplierHint')"
+        label-for="api-cost-guard-estimate-multiplier"
+        :label="t('admin.settings.apiCostGuard.estimateMultiplier')"
+        :hint="t('admin.settings.apiCostGuard.estimateMultiplierHint')"
       >
         <input
-          id="chat-cost-guard-estimate-multiplier"
-          v-model.number="form.chat_cost_guard_estimate_multiplier"
+          id="api-cost-guard-estimate-multiplier"
+          v-model.number="form.api_cost_guard_estimate_multiplier"
           type="number"
           min="0.1"
           max="5"
           step="0.1"
           class="input"
-          data-testid="chat-cost-guard-estimate-multiplier"
+          data-testid="api-cost-guard-estimate-multiplier"
         />
       </SettingRow>
     </SettingsSection>

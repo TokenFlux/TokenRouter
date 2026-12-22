@@ -26,6 +26,7 @@ func TestCreativeRunOutboxClaimAndComplete(t *testing.T) {
 	// finish. Close it afterward; close errors are outside this completion fixture.
 	defer func() { _ = db.Close() }()
 	now := time.Now().UTC()
+	mock.ExpectExec("(?s)WITH overdue.*INSERT INTO creative_run_outbox.*ON CONFLICT").WithArgs(2).WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectQuery("(?s)FROM creative_run_outbox.*FOR UPDATE SKIP LOCKED.*RETURNING").
 		WithArgs(sqlmock.AnyArg(), 2, int64(120)).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "run_id", "operation", "status", "available_at", "lease_token", "lease_until", "attempt_count", "last_error", "created_at", "updated_at"}).

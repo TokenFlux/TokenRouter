@@ -241,7 +241,7 @@ make -C backend generate
 - 标签隔离：同包无标签与 `integration` 文件会同时编译，符号不可重名；仅单测文件加 `//go:build !integration`（如 `tests/integration/identity/suite_test.go`）。无 Docker 时须注明未跑集成测试；迁移变更须跑 runner 与回归测试。
 - E2E 与线上探针：`e2e` 标签测试（`backend/tests/integration`，`make test-e2e`）从环境变量读地址和凭据，未配置时仅验证编译。
 - 真实上游开关：调用线上供应商的测试默认跳过，分别由 `OPENAI_API_KEY`、`QODER_RUN_REAL_API_TESTS`、`QODER_RUN_LOCAL_AUTH_TESTS` 和 `TLSFINGERPRINT_NETWORK_TESTS` 开启。
-- 跨模块测试布局：`tests/integration/pricing_contract` 属无库单元测试；身份注册和批量任务在 SQLite/miniredis 验规则，事务和并发走 PG/Redis 集成测试；`team/postgres` 同包验有序更新，sqlmock 须登记关闭预期。
+- 跨模块测试布局：`tests/integration/pricing_contract` 属无库单元测试；身份注册和创作台任务在 SQLite/miniredis 验规则，事务和并发走 PG/Redis 集成测试；`team/postgres` 同包验有序更新，sqlmock 须登记关闭预期。
 - 网关与用量夹具：网关协议测试复用 `gateway/httpapi`、`protocol/openai`、`gateway/testkit`、`protocol/testkit` 和 `protocol/testkit/mockupstream`；用量测试显式指定 Calendar 验证时区回退、夏令时和清理错误链。
 - 容器夹具生命周期：
   - `postgrescontainer.Suite`（identity、promotion）在测试进程内复用 PG 容器：模板库执行全量迁移后关闭连接，单测克隆独立库并用 `DROP DATABASE ... WITH (FORCE)` 清理（失败即单测失败），`TestMain` 回收容器；迁移、恢复与实例级测试使用独立容器。

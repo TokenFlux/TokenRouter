@@ -419,3 +419,21 @@ func (s *navigationSettingsSource) NormalizeSettingsSnapshot(snapshot *composite
 	s.prepared = snapshot
 	return errors.New("navigation preparation captured")
 }
+
+// TestAPICostGuardRetiredFields rejects mixed writes before applying any field.
+func TestAPICostGuardRetiredFields(t *testing.T) {
+	router := gin.New()
+	router.PUT("/settings", (&Handler{}).UpdateSettings)
+	for _, suffix := range []string{"enabled", "max_request_cost", "overdraft_tolerance", "estimate_multiplier"} {
+		for _, value := range []string{"false", "0", "null"} {
+			recorder := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPut, "/settings", strings.NewReader(`{"api_cost_guard_enabled":true,"chat_cost_guard_`+suffix+`":`+value+`}`))
+			req.Header.Set("Content-Type", "application/json")
+			router.ServeHTTP(recorder, req)
+			require.Equal(t, http.StatusBadRequest, recorder.Code)
+			require.Contains(t, recorder.Body.String(), "REMOVED_SETTING_FIELD")
+			require.Contains(t, recorder.Body.String(), "chat_cost_guard_"+suffix)
+			require.Contains(t, recorder.Body.String(), "api_cost_guard_"+suffix)
+		}
+	}
+}

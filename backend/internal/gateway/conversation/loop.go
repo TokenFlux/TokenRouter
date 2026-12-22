@@ -123,7 +123,7 @@ func Run(options Options, p Ports) (result execution.ExecutionResult, err error)
 		}
 		out := p.Forward()
 		result = execution.ExecutionResult{Attempts: result.Attempts + 1, Attempt: out.Attempt, Provider: selected.Provider, Plan: selected.Plan, PlanProvided: selected.PlanProvided}
-		if out.Stop || errors.Is(out.Err, admission.ErrModelPricingRejected) || admission.IsChatCostRejected(out.Err) {
+		if out.Stop || errors.Is(out.Err, admission.ErrModelPricingRejected) || admission.IsAPICostRejected(out.Err) {
 			return result, rejected(out.Err)
 		}
 		if out.Err == nil || out.Images && !out.NativePartial {

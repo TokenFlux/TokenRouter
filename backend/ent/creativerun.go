@@ -92,8 +92,16 @@ type CreativeRun struct {
 	SubscriptionRateMultiplier float64 `json:"subscription_rate_multiplier,omitempty"`
 	// BalanceRateMultiplier holds the value of the "balance_rate_multiplier" field.
 	BalanceRateMultiplier float64 `json:"balance_rate_multiplier,omitempty"`
-	// PlanGroupRateMultiplierEnabled holds the value of the "plan_group_rate_multiplier_enabled" field.
-	PlanGroupRateMultiplierEnabled bool `json:"plan_group_rate_multiplier_enabled,omitempty"`
+	// EstimatedBaseAmountUsd holds the value of the "estimated_base_amount_usd" field.
+	EstimatedBaseAmountUsd float64 `json:"estimated_base_amount_usd,omitempty"`
+	// PeakMultiplier holds the value of the "peak_multiplier" field.
+	PeakMultiplier float64 `json:"peak_multiplier,omitempty"`
+	// DispatchPending holds the value of the "dispatch_pending" field.
+	DispatchPending bool `json:"dispatch_pending,omitempty"`
+	// FundingState holds the value of the "funding_state" field.
+	FundingState string `json:"funding_state,omitempty"`
+	// FundingReceipt holds the value of the "funding_receipt" field.
+	FundingReceipt *billing.TaskFundingReceipt `json:"funding_receipt,omitempty"`
 	// UsageSource holds the value of the "usage_source" field.
 	UsageSource *string `json:"usage_source,omitempty"`
 	// InputTokens holds the value of the "input_tokens" field.
@@ -150,15 +158,15 @@ func (*CreativeRun) scanValues(columns []string) ([]any, error) {
 	values := make([]any, len(columns))
 	for i := range columns {
 		switch columns[i] {
-		case creativerun.FieldImagePricing, creativerun.FieldSubscriptionHoldAllocations:
+		case creativerun.FieldImagePricing, creativerun.FieldSubscriptionHoldAllocations, creativerun.FieldFundingReceipt:
 			values[i] = new([]byte)
-		case creativerun.FieldPlanGroupRateMultiplierEnabled, creativerun.FieldAllowanceReserved:
+		case creativerun.FieldDispatchPending, creativerun.FieldAllowanceReserved:
 			values[i] = new(sql.NullBool)
-		case creativerun.FieldEstimatedCost, creativerun.FieldHoldAmount, creativerun.FieldActualCost, creativerun.FieldBalanceHoldAmount, creativerun.FieldBaseUnitPrice, creativerun.FieldSubscriptionRateMultiplier, creativerun.FieldBalanceRateMultiplier, creativerun.FieldActualBaseAmountUsd:
+		case creativerun.FieldEstimatedCost, creativerun.FieldHoldAmount, creativerun.FieldActualCost, creativerun.FieldBalanceHoldAmount, creativerun.FieldBaseUnitPrice, creativerun.FieldSubscriptionRateMultiplier, creativerun.FieldBalanceRateMultiplier, creativerun.FieldEstimatedBaseAmountUsd, creativerun.FieldPeakMultiplier, creativerun.FieldActualBaseAmountUsd:
 			values[i] = new(sql.NullFloat64)
 		case creativerun.FieldID, creativerun.FieldFrameCount, creativerun.FieldFrameDurationMs, creativerun.FieldUserID, creativerun.FieldGroupID, creativerun.FieldAPIKeyID, creativerun.FieldProviderID, creativerun.FieldInputCount, creativerun.FieldRequestedOutputCount, creativerun.FieldInputTokens, creativerun.FieldOutputTokens, creativerun.FieldCacheReadTokens, creativerun.FieldImageInputTokens, creativerun.FieldImageOutputTokens, creativerun.FieldImageCacheReadTokens, creativerun.FieldAttemptCount, creativerun.FieldSettlementAttemptCount, creativerun.FieldReleaseAttemptCount, creativerun.FieldVersion:
 			values[i] = new(sql.NullInt64)
-		case creativerun.FieldRunID, creativerun.FieldWorkspaceID, creativerun.FieldPlatform, creativerun.FieldModel, creativerun.FieldRequestedModel, creativerun.FieldPricingMode, creativerun.FieldBillingModel, creativerun.FieldUpstreamModel, creativerun.FieldServiceTier, creativerun.FieldOperation, creativerun.FieldImageSize, creativerun.FieldAspectRatio, creativerun.FieldResponseMimeType, creativerun.FieldPromptHash, creativerun.FieldRequestFingerprint, creativerun.FieldIdempotencyKey, creativerun.FieldStatus, creativerun.FieldUsageSource, creativerun.FieldErrorCode, creativerun.FieldErrorMessage, creativerun.FieldReleaseTargetStatus, creativerun.FieldProvisioningPhase, creativerun.FieldLastReconcileError:
+		case creativerun.FieldRunID, creativerun.FieldWorkspaceID, creativerun.FieldPlatform, creativerun.FieldModel, creativerun.FieldRequestedModel, creativerun.FieldPricingMode, creativerun.FieldBillingModel, creativerun.FieldUpstreamModel, creativerun.FieldServiceTier, creativerun.FieldOperation, creativerun.FieldImageSize, creativerun.FieldAspectRatio, creativerun.FieldResponseMimeType, creativerun.FieldPromptHash, creativerun.FieldRequestFingerprint, creativerun.FieldIdempotencyKey, creativerun.FieldStatus, creativerun.FieldFundingState, creativerun.FieldUsageSource, creativerun.FieldErrorCode, creativerun.FieldErrorMessage, creativerun.FieldReleaseTargetStatus, creativerun.FieldProvisioningPhase, creativerun.FieldLastReconcileError:
 			values[i] = new(sql.NullString)
 		case creativerun.FieldCreatedAt, creativerun.FieldUpdatedAt, creativerun.FieldProviderResultRecordedAt, creativerun.FieldNextReconcileAt, creativerun.FieldStartedAt, creativerun.FieldCompletedAt, creativerun.FieldCancelledAt, creativerun.FieldTransientCleanedAt:
 			values[i] = new(sql.NullTime)
@@ -408,11 +416,37 @@ func (_m *CreativeRun) assignValues(columns []string, values []any) error {
 			} else if value.Valid {
 				_m.BalanceRateMultiplier = value.Float64
 			}
-		case creativerun.FieldPlanGroupRateMultiplierEnabled:
-			if value, ok := values[i].(*sql.NullBool); !ok {
-				return fmt.Errorf("unexpected type %T for field plan_group_rate_multiplier_enabled", values[i])
+		case creativerun.FieldEstimatedBaseAmountUsd:
+			if value, ok := values[i].(*sql.NullFloat64); !ok {
+				return fmt.Errorf("unexpected type %T for field estimated_base_amount_usd", values[i])
 			} else if value.Valid {
-				_m.PlanGroupRateMultiplierEnabled = value.Bool
+				_m.EstimatedBaseAmountUsd = value.Float64
+			}
+		case creativerun.FieldPeakMultiplier:
+			if value, ok := values[i].(*sql.NullFloat64); !ok {
+				return fmt.Errorf("unexpected type %T for field peak_multiplier", values[i])
+			} else if value.Valid {
+				_m.PeakMultiplier = value.Float64
+			}
+		case creativerun.FieldDispatchPending:
+			if value, ok := values[i].(*sql.NullBool); !ok {
+				return fmt.Errorf("unexpected type %T for field dispatch_pending", values[i])
+			} else if value.Valid {
+				_m.DispatchPending = value.Bool
+			}
+		case creativerun.FieldFundingState:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field funding_state", values[i])
+			} else if value.Valid {
+				_m.FundingState = value.String
+			}
+		case creativerun.FieldFundingReceipt:
+			if value, ok := values[i].(*[]byte); !ok {
+				return fmt.Errorf("unexpected type %T for field funding_receipt", values[i])
+			} else if value != nil && len(*value) > 0 {
+				if err := json.Unmarshal(*value, &_m.FundingReceipt); err != nil {
+					return fmt.Errorf("unmarshal field funding_receipt: %w", err)
+				}
 			}
 		case creativerun.FieldUsageSource:
 			if value, ok := values[i].(*sql.NullString); !ok {
@@ -723,8 +757,20 @@ func (_m *CreativeRun) String() string {
 	builder.WriteString("balance_rate_multiplier=")
 	builder.WriteString(fmt.Sprintf("%v", _m.BalanceRateMultiplier))
 	builder.WriteString(", ")
-	builder.WriteString("plan_group_rate_multiplier_enabled=")
-	builder.WriteString(fmt.Sprintf("%v", _m.PlanGroupRateMultiplierEnabled))
+	builder.WriteString("estimated_base_amount_usd=")
+	builder.WriteString(fmt.Sprintf("%v", _m.EstimatedBaseAmountUsd))
+	builder.WriteString(", ")
+	builder.WriteString("peak_multiplier=")
+	builder.WriteString(fmt.Sprintf("%v", _m.PeakMultiplier))
+	builder.WriteString(", ")
+	builder.WriteString("dispatch_pending=")
+	builder.WriteString(fmt.Sprintf("%v", _m.DispatchPending))
+	builder.WriteString(", ")
+	builder.WriteString("funding_state=")
+	builder.WriteString(_m.FundingState)
+	builder.WriteString(", ")
+	builder.WriteString("funding_receipt=")
+	builder.WriteString(fmt.Sprintf("%v", _m.FundingReceipt))
 	builder.WriteString(", ")
 	if v := _m.UsageSource; v != nil {
 		builder.WriteString("usage_source=")

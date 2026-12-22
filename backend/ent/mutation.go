@@ -7700,7 +7700,13 @@ type CreativeRunMutation struct {
 	addsubscription_rate_multiplier     *float64
 	balance_rate_multiplier             *float64
 	addbalance_rate_multiplier          *float64
-	plan_group_rate_multiplier_enabled  *bool
+	estimated_base_amount_usd           *float64
+	addestimated_base_amount_usd        *float64
+	peak_multiplier                     *float64
+	addpeak_multiplier                  *float64
+	dispatch_pending                    *bool
+	funding_state                       *string
+	funding_receipt                     **billing.TaskFundingReceipt
 	usage_source                        *string
 	input_tokens                        *int
 	addinput_tokens                     *int
@@ -9532,40 +9538,237 @@ func (m *CreativeRunMutation) ResetBalanceRateMultiplier() {
 	m.addbalance_rate_multiplier = nil
 }
 
-// SetPlanGroupRateMultiplierEnabled sets the "plan_group_rate_multiplier_enabled" field.
-func (m *CreativeRunMutation) SetPlanGroupRateMultiplierEnabled(b bool) {
-	m.plan_group_rate_multiplier_enabled = &b
+// SetEstimatedBaseAmountUsd sets the "estimated_base_amount_usd" field.
+func (m *CreativeRunMutation) SetEstimatedBaseAmountUsd(f float64) {
+	m.estimated_base_amount_usd = &f
+	m.addestimated_base_amount_usd = nil
 }
 
-// PlanGroupRateMultiplierEnabled returns the value of the "plan_group_rate_multiplier_enabled" field in the mutation.
-func (m *CreativeRunMutation) PlanGroupRateMultiplierEnabled() (r bool, exists bool) {
-	v := m.plan_group_rate_multiplier_enabled
+// EstimatedBaseAmountUsd returns the value of the "estimated_base_amount_usd" field in the mutation.
+func (m *CreativeRunMutation) EstimatedBaseAmountUsd() (r float64, exists bool) {
+	v := m.estimated_base_amount_usd
 	if v == nil {
 		return
 	}
 	return *v, true
 }
 
-// OldPlanGroupRateMultiplierEnabled returns the old "plan_group_rate_multiplier_enabled" field's value of the CreativeRun entity.
+// OldEstimatedBaseAmountUsd returns the old "estimated_base_amount_usd" field's value of the CreativeRun entity.
 // If the CreativeRun object wasn't provided to the builder, the object is fetched from the database.
 // An error is returned if the mutation operation is not UpdateOne, or the database query fails.
-func (m *CreativeRunMutation) OldPlanGroupRateMultiplierEnabled(ctx context.Context) (v bool, err error) {
+func (m *CreativeRunMutation) OldEstimatedBaseAmountUsd(ctx context.Context) (v float64, err error) {
 	if !m.op.Is(OpUpdateOne) {
-		return v, errors.New("OldPlanGroupRateMultiplierEnabled is only allowed on UpdateOne operations")
+		return v, errors.New("OldEstimatedBaseAmountUsd is only allowed on UpdateOne operations")
 	}
 	if m.id == nil || m.oldValue == nil {
-		return v, errors.New("OldPlanGroupRateMultiplierEnabled requires an ID field in the mutation")
+		return v, errors.New("OldEstimatedBaseAmountUsd requires an ID field in the mutation")
 	}
 	oldValue, err := m.oldValue(ctx)
 	if err != nil {
-		return v, fmt.Errorf("querying old value for OldPlanGroupRateMultiplierEnabled: %w", err)
+		return v, fmt.Errorf("querying old value for OldEstimatedBaseAmountUsd: %w", err)
 	}
-	return oldValue.PlanGroupRateMultiplierEnabled, nil
+	return oldValue.EstimatedBaseAmountUsd, nil
 }
 
-// ResetPlanGroupRateMultiplierEnabled resets all changes to the "plan_group_rate_multiplier_enabled" field.
-func (m *CreativeRunMutation) ResetPlanGroupRateMultiplierEnabled() {
-	m.plan_group_rate_multiplier_enabled = nil
+// AddEstimatedBaseAmountUsd adds f to the "estimated_base_amount_usd" field.
+func (m *CreativeRunMutation) AddEstimatedBaseAmountUsd(f float64) {
+	if m.addestimated_base_amount_usd != nil {
+		*m.addestimated_base_amount_usd += f
+	} else {
+		m.addestimated_base_amount_usd = &f
+	}
+}
+
+// AddedEstimatedBaseAmountUsd returns the value that was added to the "estimated_base_amount_usd" field in this mutation.
+func (m *CreativeRunMutation) AddedEstimatedBaseAmountUsd() (r float64, exists bool) {
+	v := m.addestimated_base_amount_usd
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetEstimatedBaseAmountUsd resets all changes to the "estimated_base_amount_usd" field.
+func (m *CreativeRunMutation) ResetEstimatedBaseAmountUsd() {
+	m.estimated_base_amount_usd = nil
+	m.addestimated_base_amount_usd = nil
+}
+
+// SetPeakMultiplier sets the "peak_multiplier" field.
+func (m *CreativeRunMutation) SetPeakMultiplier(f float64) {
+	m.peak_multiplier = &f
+	m.addpeak_multiplier = nil
+}
+
+// PeakMultiplier returns the value of the "peak_multiplier" field in the mutation.
+func (m *CreativeRunMutation) PeakMultiplier() (r float64, exists bool) {
+	v := m.peak_multiplier
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldPeakMultiplier returns the old "peak_multiplier" field's value of the CreativeRun entity.
+// If the CreativeRun object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *CreativeRunMutation) OldPeakMultiplier(ctx context.Context) (v float64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldPeakMultiplier is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldPeakMultiplier requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldPeakMultiplier: %w", err)
+	}
+	return oldValue.PeakMultiplier, nil
+}
+
+// AddPeakMultiplier adds f to the "peak_multiplier" field.
+func (m *CreativeRunMutation) AddPeakMultiplier(f float64) {
+	if m.addpeak_multiplier != nil {
+		*m.addpeak_multiplier += f
+	} else {
+		m.addpeak_multiplier = &f
+	}
+}
+
+// AddedPeakMultiplier returns the value that was added to the "peak_multiplier" field in this mutation.
+func (m *CreativeRunMutation) AddedPeakMultiplier() (r float64, exists bool) {
+	v := m.addpeak_multiplier
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetPeakMultiplier resets all changes to the "peak_multiplier" field.
+func (m *CreativeRunMutation) ResetPeakMultiplier() {
+	m.peak_multiplier = nil
+	m.addpeak_multiplier = nil
+}
+
+// SetDispatchPending sets the "dispatch_pending" field.
+func (m *CreativeRunMutation) SetDispatchPending(b bool) {
+	m.dispatch_pending = &b
+}
+
+// DispatchPending returns the value of the "dispatch_pending" field in the mutation.
+func (m *CreativeRunMutation) DispatchPending() (r bool, exists bool) {
+	v := m.dispatch_pending
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldDispatchPending returns the old "dispatch_pending" field's value of the CreativeRun entity.
+// If the CreativeRun object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *CreativeRunMutation) OldDispatchPending(ctx context.Context) (v bool, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldDispatchPending is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldDispatchPending requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldDispatchPending: %w", err)
+	}
+	return oldValue.DispatchPending, nil
+}
+
+// ResetDispatchPending resets all changes to the "dispatch_pending" field.
+func (m *CreativeRunMutation) ResetDispatchPending() {
+	m.dispatch_pending = nil
+}
+
+// SetFundingState sets the "funding_state" field.
+func (m *CreativeRunMutation) SetFundingState(s string) {
+	m.funding_state = &s
+}
+
+// FundingState returns the value of the "funding_state" field in the mutation.
+func (m *CreativeRunMutation) FundingState() (r string, exists bool) {
+	v := m.funding_state
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldFundingState returns the old "funding_state" field's value of the CreativeRun entity.
+// If the CreativeRun object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *CreativeRunMutation) OldFundingState(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldFundingState is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldFundingState requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldFundingState: %w", err)
+	}
+	return oldValue.FundingState, nil
+}
+
+// ResetFundingState resets all changes to the "funding_state" field.
+func (m *CreativeRunMutation) ResetFundingState() {
+	m.funding_state = nil
+}
+
+// SetFundingReceipt sets the "funding_receipt" field.
+func (m *CreativeRunMutation) SetFundingReceipt(bfr *billing.TaskFundingReceipt) {
+	m.funding_receipt = &bfr
+}
+
+// FundingReceipt returns the value of the "funding_receipt" field in the mutation.
+func (m *CreativeRunMutation) FundingReceipt() (r *billing.TaskFundingReceipt, exists bool) {
+	v := m.funding_receipt
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldFundingReceipt returns the old "funding_receipt" field's value of the CreativeRun entity.
+// If the CreativeRun object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *CreativeRunMutation) OldFundingReceipt(ctx context.Context) (v *billing.TaskFundingReceipt, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldFundingReceipt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldFundingReceipt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldFundingReceipt: %w", err)
+	}
+	return oldValue.FundingReceipt, nil
+}
+
+// ClearFundingReceipt clears the value of the "funding_receipt" field.
+func (m *CreativeRunMutation) ClearFundingReceipt() {
+	m.funding_receipt = nil
+	m.clearedFields[creativerun.FieldFundingReceipt] = struct{}{}
+}
+
+// FundingReceiptCleared returns if the "funding_receipt" field was cleared in this mutation.
+func (m *CreativeRunMutation) FundingReceiptCleared() bool {
+	_, ok := m.clearedFields[creativerun.FieldFundingReceipt]
+	return ok
+}
+
+// ResetFundingReceipt resets all changes to the "funding_receipt" field.
+func (m *CreativeRunMutation) ResetFundingReceipt() {
+	m.funding_receipt = nil
+	delete(m.clearedFields, creativerun.FieldFundingReceipt)
 }
 
 // SetUsageSource sets the "usage_source" field.
@@ -10830,7 +11033,7 @@ func (m *CreativeRunMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *CreativeRunMutation) Fields() []string {
-	fields := make([]string, 0, 61)
+	fields := make([]string, 0, 65)
 	if m.created_at != nil {
 		fields = append(fields, creativerun.FieldCreatedAt)
 	}
@@ -10939,8 +11142,20 @@ func (m *CreativeRunMutation) Fields() []string {
 	if m.balance_rate_multiplier != nil {
 		fields = append(fields, creativerun.FieldBalanceRateMultiplier)
 	}
-	if m.plan_group_rate_multiplier_enabled != nil {
-		fields = append(fields, creativerun.FieldPlanGroupRateMultiplierEnabled)
+	if m.estimated_base_amount_usd != nil {
+		fields = append(fields, creativerun.FieldEstimatedBaseAmountUsd)
+	}
+	if m.peak_multiplier != nil {
+		fields = append(fields, creativerun.FieldPeakMultiplier)
+	}
+	if m.dispatch_pending != nil {
+		fields = append(fields, creativerun.FieldDispatchPending)
+	}
+	if m.funding_state != nil {
+		fields = append(fields, creativerun.FieldFundingState)
+	}
+	if m.funding_receipt != nil {
+		fields = append(fields, creativerun.FieldFundingReceipt)
 	}
 	if m.usage_source != nil {
 		fields = append(fields, creativerun.FieldUsageSource)
@@ -11094,8 +11309,16 @@ func (m *CreativeRunMutation) Field(name string) (ent.Value, bool) {
 		return m.SubscriptionRateMultiplier()
 	case creativerun.FieldBalanceRateMultiplier:
 		return m.BalanceRateMultiplier()
-	case creativerun.FieldPlanGroupRateMultiplierEnabled:
-		return m.PlanGroupRateMultiplierEnabled()
+	case creativerun.FieldEstimatedBaseAmountUsd:
+		return m.EstimatedBaseAmountUsd()
+	case creativerun.FieldPeakMultiplier:
+		return m.PeakMultiplier()
+	case creativerun.FieldDispatchPending:
+		return m.DispatchPending()
+	case creativerun.FieldFundingState:
+		return m.FundingState()
+	case creativerun.FieldFundingReceipt:
+		return m.FundingReceipt()
 	case creativerun.FieldUsageSource:
 		return m.UsageSource()
 	case creativerun.FieldInputTokens:
@@ -11225,8 +11448,16 @@ func (m *CreativeRunMutation) OldField(ctx context.Context, name string) (ent.Va
 		return m.OldSubscriptionRateMultiplier(ctx)
 	case creativerun.FieldBalanceRateMultiplier:
 		return m.OldBalanceRateMultiplier(ctx)
-	case creativerun.FieldPlanGroupRateMultiplierEnabled:
-		return m.OldPlanGroupRateMultiplierEnabled(ctx)
+	case creativerun.FieldEstimatedBaseAmountUsd:
+		return m.OldEstimatedBaseAmountUsd(ctx)
+	case creativerun.FieldPeakMultiplier:
+		return m.OldPeakMultiplier(ctx)
+	case creativerun.FieldDispatchPending:
+		return m.OldDispatchPending(ctx)
+	case creativerun.FieldFundingState:
+		return m.OldFundingState(ctx)
+	case creativerun.FieldFundingReceipt:
+		return m.OldFundingReceipt(ctx)
 	case creativerun.FieldUsageSource:
 		return m.OldUsageSource(ctx)
 	case creativerun.FieldInputTokens:
@@ -11536,12 +11767,40 @@ func (m *CreativeRunMutation) SetField(name string, value ent.Value) error {
 		}
 		m.SetBalanceRateMultiplier(v)
 		return nil
-	case creativerun.FieldPlanGroupRateMultiplierEnabled:
+	case creativerun.FieldEstimatedBaseAmountUsd:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetEstimatedBaseAmountUsd(v)
+		return nil
+	case creativerun.FieldPeakMultiplier:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetPeakMultiplier(v)
+		return nil
+	case creativerun.FieldDispatchPending:
 		v, ok := value.(bool)
 		if !ok {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
-		m.SetPlanGroupRateMultiplierEnabled(v)
+		m.SetDispatchPending(v)
+		return nil
+	case creativerun.FieldFundingState:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetFundingState(v)
+		return nil
+	case creativerun.FieldFundingReceipt:
+		v, ok := value.(*billing.TaskFundingReceipt)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetFundingReceipt(v)
 		return nil
 	case creativerun.FieldUsageSource:
 		v, ok := value.(string)
@@ -11764,6 +12023,12 @@ func (m *CreativeRunMutation) AddedFields() []string {
 	if m.addbalance_rate_multiplier != nil {
 		fields = append(fields, creativerun.FieldBalanceRateMultiplier)
 	}
+	if m.addestimated_base_amount_usd != nil {
+		fields = append(fields, creativerun.FieldEstimatedBaseAmountUsd)
+	}
+	if m.addpeak_multiplier != nil {
+		fields = append(fields, creativerun.FieldPeakMultiplier)
+	}
 	if m.addinput_tokens != nil {
 		fields = append(fields, creativerun.FieldInputTokens)
 	}
@@ -11835,6 +12100,10 @@ func (m *CreativeRunMutation) AddedField(name string) (ent.Value, bool) {
 		return m.AddedSubscriptionRateMultiplier()
 	case creativerun.FieldBalanceRateMultiplier:
 		return m.AddedBalanceRateMultiplier()
+	case creativerun.FieldEstimatedBaseAmountUsd:
+		return m.AddedEstimatedBaseAmountUsd()
+	case creativerun.FieldPeakMultiplier:
+		return m.AddedPeakMultiplier()
 	case creativerun.FieldInputTokens:
 		return m.AddedInputTokens()
 	case creativerun.FieldOutputTokens:
@@ -11971,6 +12240,20 @@ func (m *CreativeRunMutation) AddField(name string, value ent.Value) error {
 		}
 		m.AddBalanceRateMultiplier(v)
 		return nil
+	case creativerun.FieldEstimatedBaseAmountUsd:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddEstimatedBaseAmountUsd(v)
+		return nil
+	case creativerun.FieldPeakMultiplier:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddPeakMultiplier(v)
+		return nil
 	case creativerun.FieldInputTokens:
 		v, ok := value.(int)
 		if !ok {
@@ -12074,6 +12357,9 @@ func (m *CreativeRunMutation) ClearedFields() []string {
 	if m.FieldCleared(creativerun.FieldActualCost) {
 		fields = append(fields, creativerun.FieldActualCost)
 	}
+	if m.FieldCleared(creativerun.FieldFundingReceipt) {
+		fields = append(fields, creativerun.FieldFundingReceipt)
+	}
 	if m.FieldCleared(creativerun.FieldUsageSource) {
 		fields = append(fields, creativerun.FieldUsageSource)
 	}
@@ -12138,6 +12424,9 @@ func (m *CreativeRunMutation) ClearField(name string) error {
 		return nil
 	case creativerun.FieldActualCost:
 		m.ClearActualCost()
+		return nil
+	case creativerun.FieldFundingReceipt:
+		m.ClearFundingReceipt()
 		return nil
 	case creativerun.FieldUsageSource:
 		m.ClearUsageSource()
@@ -12288,8 +12577,20 @@ func (m *CreativeRunMutation) ResetField(name string) error {
 	case creativerun.FieldBalanceRateMultiplier:
 		m.ResetBalanceRateMultiplier()
 		return nil
-	case creativerun.FieldPlanGroupRateMultiplierEnabled:
-		m.ResetPlanGroupRateMultiplierEnabled()
+	case creativerun.FieldEstimatedBaseAmountUsd:
+		m.ResetEstimatedBaseAmountUsd()
+		return nil
+	case creativerun.FieldPeakMultiplier:
+		m.ResetPeakMultiplier()
+		return nil
+	case creativerun.FieldDispatchPending:
+		m.ResetDispatchPending()
+		return nil
+	case creativerun.FieldFundingState:
+		m.ResetFundingState()
+		return nil
+	case creativerun.FieldFundingReceipt:
+		m.ResetFundingReceipt()
 		return nil
 	case creativerun.FieldUsageSource:
 		m.ResetUsageSource()

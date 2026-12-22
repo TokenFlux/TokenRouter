@@ -314,7 +314,7 @@ func TestWSTurnCostGuardUsesCurrentAutoGrant(t *testing.T) {
 		},
 	}
 	settings := billing.NewCostGuardSettingsRuntime(nil, nil)
-	cfg := billing.DefaultChatCostGuardSettings()
+	cfg := billing.DefaultAPICostGuardSettings()
 	cfg.MaxRequestCost = 2
 	cfg.BalanceUnitName = "积分"
 	settings.Publish(cfg)
@@ -337,7 +337,7 @@ func TestWSTurnCostGuardUsesCurrentAutoGrant(t *testing.T) {
 		subscription: original,
 		bindings: Bindings{
 			Pricing:       &admission.ModelPricing{Resolver: prices},
-			CostGuard:     admission.NewChatCostGuard(nil, settings),
+			CostGuard:     admission.NewAPICostGuard(nil, settings),
 			Subscriptions: turnSubscriptions{current: current},
 			ResolveRouting: func(_ context.Context, _ *int64, _ *gatewayprovider.ExecutionProvider, model string, _ provider.OpenAIEndpointCapability) (string, error) {
 				return model, nil

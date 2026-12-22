@@ -3969,7 +3969,7 @@ func RegisterGatewayRoutes(
 	}
 	commonOpenAI := provideTransportBindings(nil, nil, nil, nil, nil, nil, GatewayCompletionRecorders{}, nil, nil, nil, nil)
 	openAIRuntime := textattempt.New(textattempt.Bindings{Support: commonOpenAI.Support})
-	mediaRuntime := provideMediaRuntime(nil, nil, nil, nil, nil, nil, commonOpenAI, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	mediaRuntime := provideMediaRuntime(nil, nil, nil, nil, nil, nil, nil, nil, commonOpenAI, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	textHTTP := h.OpenAITextHTTP
 	if textHTTP == nil && (h.OpenAIEnabled || h.TextEnabled) {
 		textHTTP = provideTextHTTP(nil, nil, nil, nil, nil, nil, nil, nil, nil, openAIRuntime, activity, nil, nil, nil, nil, gatewayhttp.GeminiServices{})

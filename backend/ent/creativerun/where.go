@@ -224,9 +224,24 @@ func BalanceRateMultiplier(v float64) predicate.CreativeRun {
 	return predicate.CreativeRun(sql.FieldEQ(FieldBalanceRateMultiplier, v))
 }
 
-// PlanGroupRateMultiplierEnabled applies equality check predicate on the "plan_group_rate_multiplier_enabled" field. It's identical to PlanGroupRateMultiplierEnabledEQ.
-func PlanGroupRateMultiplierEnabled(v bool) predicate.CreativeRun {
-	return predicate.CreativeRun(sql.FieldEQ(FieldPlanGroupRateMultiplierEnabled, v))
+// EstimatedBaseAmountUsd applies equality check predicate on the "estimated_base_amount_usd" field. It's identical to EstimatedBaseAmountUsdEQ.
+func EstimatedBaseAmountUsd(v float64) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldEQ(FieldEstimatedBaseAmountUsd, v))
+}
+
+// PeakMultiplier applies equality check predicate on the "peak_multiplier" field. It's identical to PeakMultiplierEQ.
+func PeakMultiplier(v float64) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldEQ(FieldPeakMultiplier, v))
+}
+
+// DispatchPending applies equality check predicate on the "dispatch_pending" field. It's identical to DispatchPendingEQ.
+func DispatchPending(v bool) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldEQ(FieldDispatchPending, v))
+}
+
+// FundingState applies equality check predicate on the "funding_state" field. It's identical to FundingStateEQ.
+func FundingState(v string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldEQ(FieldFundingState, v))
 }
 
 // UsageSource applies equality check predicate on the "usage_source" field. It's identical to UsageSourceEQ.
@@ -2194,14 +2209,169 @@ func BalanceRateMultiplierLTE(v float64) predicate.CreativeRun {
 	return predicate.CreativeRun(sql.FieldLTE(FieldBalanceRateMultiplier, v))
 }
 
-// PlanGroupRateMultiplierEnabledEQ applies the EQ predicate on the "plan_group_rate_multiplier_enabled" field.
-func PlanGroupRateMultiplierEnabledEQ(v bool) predicate.CreativeRun {
-	return predicate.CreativeRun(sql.FieldEQ(FieldPlanGroupRateMultiplierEnabled, v))
+// EstimatedBaseAmountUsdEQ applies the EQ predicate on the "estimated_base_amount_usd" field.
+func EstimatedBaseAmountUsdEQ(v float64) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldEQ(FieldEstimatedBaseAmountUsd, v))
 }
 
-// PlanGroupRateMultiplierEnabledNEQ applies the NEQ predicate on the "plan_group_rate_multiplier_enabled" field.
-func PlanGroupRateMultiplierEnabledNEQ(v bool) predicate.CreativeRun {
-	return predicate.CreativeRun(sql.FieldNEQ(FieldPlanGroupRateMultiplierEnabled, v))
+// EstimatedBaseAmountUsdNEQ applies the NEQ predicate on the "estimated_base_amount_usd" field.
+func EstimatedBaseAmountUsdNEQ(v float64) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldNEQ(FieldEstimatedBaseAmountUsd, v))
+}
+
+// EstimatedBaseAmountUsdIn applies the In predicate on the "estimated_base_amount_usd" field.
+func EstimatedBaseAmountUsdIn(vs ...float64) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldIn(FieldEstimatedBaseAmountUsd, vs...))
+}
+
+// EstimatedBaseAmountUsdNotIn applies the NotIn predicate on the "estimated_base_amount_usd" field.
+func EstimatedBaseAmountUsdNotIn(vs ...float64) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldNotIn(FieldEstimatedBaseAmountUsd, vs...))
+}
+
+// EstimatedBaseAmountUsdGT applies the GT predicate on the "estimated_base_amount_usd" field.
+func EstimatedBaseAmountUsdGT(v float64) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldGT(FieldEstimatedBaseAmountUsd, v))
+}
+
+// EstimatedBaseAmountUsdGTE applies the GTE predicate on the "estimated_base_amount_usd" field.
+func EstimatedBaseAmountUsdGTE(v float64) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldGTE(FieldEstimatedBaseAmountUsd, v))
+}
+
+// EstimatedBaseAmountUsdLT applies the LT predicate on the "estimated_base_amount_usd" field.
+func EstimatedBaseAmountUsdLT(v float64) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldLT(FieldEstimatedBaseAmountUsd, v))
+}
+
+// EstimatedBaseAmountUsdLTE applies the LTE predicate on the "estimated_base_amount_usd" field.
+func EstimatedBaseAmountUsdLTE(v float64) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldLTE(FieldEstimatedBaseAmountUsd, v))
+}
+
+// PeakMultiplierEQ applies the EQ predicate on the "peak_multiplier" field.
+func PeakMultiplierEQ(v float64) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldEQ(FieldPeakMultiplier, v))
+}
+
+// PeakMultiplierNEQ applies the NEQ predicate on the "peak_multiplier" field.
+func PeakMultiplierNEQ(v float64) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldNEQ(FieldPeakMultiplier, v))
+}
+
+// PeakMultiplierIn applies the In predicate on the "peak_multiplier" field.
+func PeakMultiplierIn(vs ...float64) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldIn(FieldPeakMultiplier, vs...))
+}
+
+// PeakMultiplierNotIn applies the NotIn predicate on the "peak_multiplier" field.
+func PeakMultiplierNotIn(vs ...float64) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldNotIn(FieldPeakMultiplier, vs...))
+}
+
+// PeakMultiplierGT applies the GT predicate on the "peak_multiplier" field.
+func PeakMultiplierGT(v float64) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldGT(FieldPeakMultiplier, v))
+}
+
+// PeakMultiplierGTE applies the GTE predicate on the "peak_multiplier" field.
+func PeakMultiplierGTE(v float64) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldGTE(FieldPeakMultiplier, v))
+}
+
+// PeakMultiplierLT applies the LT predicate on the "peak_multiplier" field.
+func PeakMultiplierLT(v float64) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldLT(FieldPeakMultiplier, v))
+}
+
+// PeakMultiplierLTE applies the LTE predicate on the "peak_multiplier" field.
+func PeakMultiplierLTE(v float64) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldLTE(FieldPeakMultiplier, v))
+}
+
+// DispatchPendingEQ applies the EQ predicate on the "dispatch_pending" field.
+func DispatchPendingEQ(v bool) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldEQ(FieldDispatchPending, v))
+}
+
+// DispatchPendingNEQ applies the NEQ predicate on the "dispatch_pending" field.
+func DispatchPendingNEQ(v bool) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldNEQ(FieldDispatchPending, v))
+}
+
+// FundingStateEQ applies the EQ predicate on the "funding_state" field.
+func FundingStateEQ(v string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldEQ(FieldFundingState, v))
+}
+
+// FundingStateNEQ applies the NEQ predicate on the "funding_state" field.
+func FundingStateNEQ(v string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldNEQ(FieldFundingState, v))
+}
+
+// FundingStateIn applies the In predicate on the "funding_state" field.
+func FundingStateIn(vs ...string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldIn(FieldFundingState, vs...))
+}
+
+// FundingStateNotIn applies the NotIn predicate on the "funding_state" field.
+func FundingStateNotIn(vs ...string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldNotIn(FieldFundingState, vs...))
+}
+
+// FundingStateGT applies the GT predicate on the "funding_state" field.
+func FundingStateGT(v string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldGT(FieldFundingState, v))
+}
+
+// FundingStateGTE applies the GTE predicate on the "funding_state" field.
+func FundingStateGTE(v string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldGTE(FieldFundingState, v))
+}
+
+// FundingStateLT applies the LT predicate on the "funding_state" field.
+func FundingStateLT(v string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldLT(FieldFundingState, v))
+}
+
+// FundingStateLTE applies the LTE predicate on the "funding_state" field.
+func FundingStateLTE(v string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldLTE(FieldFundingState, v))
+}
+
+// FundingStateContains applies the Contains predicate on the "funding_state" field.
+func FundingStateContains(v string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldContains(FieldFundingState, v))
+}
+
+// FundingStateHasPrefix applies the HasPrefix predicate on the "funding_state" field.
+func FundingStateHasPrefix(v string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldHasPrefix(FieldFundingState, v))
+}
+
+// FundingStateHasSuffix applies the HasSuffix predicate on the "funding_state" field.
+func FundingStateHasSuffix(v string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldHasSuffix(FieldFundingState, v))
+}
+
+// FundingStateEqualFold applies the EqualFold predicate on the "funding_state" field.
+func FundingStateEqualFold(v string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldEqualFold(FieldFundingState, v))
+}
+
+// FundingStateContainsFold applies the ContainsFold predicate on the "funding_state" field.
+func FundingStateContainsFold(v string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldContainsFold(FieldFundingState, v))
+}
+
+// FundingReceiptIsNil applies the IsNil predicate on the "funding_receipt" field.
+func FundingReceiptIsNil() predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldIsNull(FieldFundingReceipt))
+}
+
+// FundingReceiptNotNil applies the NotNil predicate on the "funding_receipt" field.
+func FundingReceiptNotNil() predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldNotNull(FieldFundingReceipt))
 }
 
 // UsageSourceEQ applies the EQ predicate on the "usage_source" field.

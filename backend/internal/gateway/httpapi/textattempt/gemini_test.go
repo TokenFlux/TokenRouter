@@ -93,8 +93,8 @@ func TestNativeGeminiForwardRejectsEstimatedCost(t *testing.T) {
 			Models: []string{"unpriced-gemini-model"}, BillingMode: pricing.BillingModePerRequest, PerRequestPrice: new(12.5),
 		})
 		settings := billing.NewCostGuardSettingsRuntime(nil, nil)
-		settings.Publish(billing.ChatCostGuardSettings{Enabled: true, EstimateMultiplier: 1, MaxRequestCost: 10, BalanceUnitName: "Credits"})
-		fixture.executor.CostGuard = admission.NewChatCostGuard(nil, settings)
+		settings.Publish(billing.APICostGuardSettings{Enabled: true, EstimateMultiplier: 1, MaxRequestCost: 10, BalanceUnitName: "Credits"})
+		fixture.executor.CostGuard = admission.NewAPICostGuard(nil, settings)
 		out := fixture.bridge.Forward()
 		require.ErrorIs(t, out.Err, billing.ErrRequestCostLimitExceeded)
 		require.True(t, out.Stop)

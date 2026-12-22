@@ -16,7 +16,11 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	keyhttp "github.com/TokenFlux/TokenRouter/internal/apikey/httpapi"
+	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
+	"github.com/TokenFlux/TokenRouter/internal/billing/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewaygeneration "github.com/TokenFlux/TokenRouter/internal/gateway/generation"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
@@ -294,4 +298,31 @@ func TestGenerationRequestAdapter_ReportGenerationSkipsClientCancel(t *testing.T
 			require.Equal(t, 1, reports)
 		})
 	}
+}
+
+// TestImageAdmissionReleasesSlotOnCap runs the media adapter with the selected
+// provider slot already held. A denial must stop forwarding and clean it once.
+func TestImageAdmissionReleasesSlotOnCap(t *testing.T) {
+	ctx := t.Context()
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	const endpoint = "/v1/images/generations"
+	const body = `{"model":"gpt-image-2.6-flare","prompt":"A red mug","n":2,"size":"1024x1024","quality":"medium"}`
+	c.Request = httptest.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(body))
+	parsed, err := upstream.ParseImageRequest(endpoint, "application/json", []byte(body))
+	require.NoError(t, err)
+	prices := testkit.ResolverWithCards(t, testkit.ResolverCalculator(), []pricing.ModelPricingEntry{{Models: []string{parsed.Model}, BillingMode: pricing.BillingModeImage, PerRequestPrice: new(0.75)}})
+	settings := billing.NewCostGuardSettingsRuntime(nil, nil)
+	settings.Publish(billing.APICostGuardSettings{Enabled: true, MaxRequestCost: 1, EstimateMultiplier: 1})
+	rt := &Runtime{bindings: Bindings{Common: attemptsupport.Bindings{Support: &attemptsupport.Support{}}, Prices: prices, CostGuard: admission.NewAPICostGuard(nil, settings)}}
+	releases := 0
+	selection := &gatewayadapter.SelectionResult{Provider: gatewayadapter.NewExecutionProvider(&provider.Record{ID: 1, Platform: "openai", Type: "apikey"}), Acquired: true, ReleaseFunc: func() { releases++ }}
+	adapter := generationRequestAdapter{c: c, h: rt, apiKey: &apikey.APIKey{GroupID: testkit.GroupID()}, streamStarted: new(bool), reqLog: zap.NewNop(), parsed: parsed, selection: selection, requestModel: parsed.Model}
+	release, ok := adapter.AcquireGeneration(ctx, gatewaygeneration.GenerationSelection{})
+	require.False(t, ok)
+	require.Nil(t, release)
+	require.Equal(t, 1, releases)
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	require.Contains(t, rec.Body.String(), "request_cost_limit_exceeded")
+	require.Contains(t, rec.Body.String(), "1.50")
 }

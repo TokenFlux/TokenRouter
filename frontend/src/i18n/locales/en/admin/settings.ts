@@ -1789,16 +1789,16 @@ export default {
       title: 'Usage Records',
       description: 'Settings for usage and failed-request records visible to end users.',
     },
-    chatCostGuard: {
-      title: 'Chat Cost Guard',
+    apiCostGuard: {
+      title: 'API Cost Guard',
       description:
-        'Estimate chat request cost before forwarding and hold the estimate in Redis while requests run to limit balance overdraft.',
-      enabled: 'Enable Chat Cost Guard',
+        'Estimate conversation and image costs before forwarding. Temporary holds limit concurrent spending. Creative Studio reserves funds independently.',
+      enabled: 'Enable API Cost Guard',
       enabledHint:
-        'When enabled, text and Gemini generation requests check single-request cost caps and reserve an estimated hold while in flight.',
+        'Covers text conversations, Images generation and edits, Gemini generation and each Responses turn. Optional image tools use the conversation estimate.',
       maxRequestCost: 'Max Single-Request Cost',
       maxRequestCostHint:
-        'Reject requests whose estimated cost exceeds this cap. Set to 0 to disable the per-request cap.',
+        'Reject estimates above this limit at the first funding rate. Actual charges can be higher. Set to 0 to disable the cap.',
       overdraftTolerance: 'Overdraft Tolerance',
       overdraftToleranceHint:
         'Extra balance headroom allowed for concurrent holds before rejecting new requests. Default is 10.',

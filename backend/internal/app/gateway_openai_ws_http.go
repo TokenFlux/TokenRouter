@@ -41,7 +41,7 @@ func provideResponsesWSHTTP(
 	choices *selection.Compatible, planner *gatewayprovider.RoutePlanner,
 	subscriptions *billing.SubscriptionService,
 	prices *billing.PriceResolver,
-	costGuard *admission.ChatCostGuard,
+	costGuard *admission.APICostGuard,
 ) *wshttp.ResponsesWSHandler {
 	options := responsesWSOptions(cfg)
 	if source != nil {

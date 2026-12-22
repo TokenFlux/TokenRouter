@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
@@ -270,10 +269,11 @@ type CreativePricingSnapshot struct {
 	ImageUsage                 *pricing.ImageUsage // Frozen quality and source prices.
 	PricingMode                string              // image, per_request, or token
 	BillingModel               string              // resolved pricing model identity
-	BaseUnitPrice              float64             // USD per image/request, or estimated token base USD
+	BaseUnitPrice              float64             // USD per image or request, zero for token billing
 	SubscriptionRateMultiplier float64             // saved subscription price multiplier
 	BalanceRateMultiplier      float64             // saved balance price multiplier
-	PlanGroupRateEnabled       bool                // plan group multiplier enabled flag
+	PeakMultiplier             float64             // frozen peak rate
+	EstimatedBaseAmountUSD     float64             // whole request before source multipliers
 	EstimatedCost              float64             // USD
 }
 
@@ -430,7 +430,7 @@ func (s *Public) CreateRun(ctx context.Context, scope CreativeRunScope, params C
 		ImageUsage:           pricing.ImageUsage, BaseUnitPrice: pricing.BaseUnitPrice,
 		SubscriptionRateMultiplier: pricing.SubscriptionRateMultiplier,
 		BalanceRateMultiplier:      pricing.BalanceRateMultiplier,
-		PlanGroupRateEnabled:       pricing.PlanGroupRateEnabled,
+		PeakMultiplier:             pricing.PeakMultiplier, EstimatedBaseAmountUSD: pricing.EstimatedBaseAmountUSD,
 	})
 	if err != nil {
 		return nil, err
@@ -448,14 +448,6 @@ func (s *Public) CreateRun(ctx context.Context, scope CreativeRunScope, params C
 	if err := s.Results.Funding.Reserve(ctx, run); err != nil {
 		s.FailRunAfterCreateError(ctx, run, "BILLING_HOLD_FAILED", err)
 		return nil, err
-	}
-	if marker, ok := s.Repo.(CreativeRunAllowanceMarker); ok {
-		if err := marker.SetCreativeRunAllowanceReserved(ctx, run.RunID, run.AllowanceReserved); err != nil {
-			// Reserve is idempotent; retain the provisioning outbox
-			// so recovery can persist the
-			// reservation marker.
-			return nil, err
-		}
 	}
 	if err := s.Repo.SetCreativeRunProvisioningPhase(ctx, run.RunID, CreativeProvisioningPhaseHoldReserved); err != nil {
 		s.FailRunAfterCreateError(ctx, run, "PROVISIONING_PHASE_FAILED", err)
@@ -649,10 +641,8 @@ func (s *Public) ResolveModelPricingQuote(ctx context.Context, group *GroupView,
 // task is provisioned. Only estimate parameters substitute for auto controls,
 // so provider dispatch retains the validated request.
 //
-// In token mode, active group peak-hour multipliers scale both subscription and
-// balance rates (matching gateway completion.RatesForMode), and PlanGroupRateEnabled
-// is cleared when peak scaling already folded a resolved subscription plan rate
-// into SubscriptionRateMultiplier.
+// The first plan determines the preview only. Reservation and settlement
+// price every grant separately using the same peak factor.
 func (s *Public) ResolveCreativePricing(ctx context.Context, userID int64, validated *ValidatedCreativeParams) (*CreativePricingSnapshot, error) {
 	group := validated.Group
 	groupDefault := group.RateMultiplier
@@ -667,48 +657,36 @@ func (s *Public) ResolveCreativePricing(ctx context.Context, userID int64, valid
 		}
 	}
 	effective := balanceRate
-	planGroupRateEnabled := true
-	hasSubscriptionOverride := false
-	var subscriptionOverrideValue float64
 	if s.SubscriptionMultiplier != nil {
 		if value, ok := s.SubscriptionMultiplier(ctx, userID, group, groupDefault); ok {
 			effective = value
-			hasSubscriptionOverride = true
-			subscriptionOverrideValue = value
 		}
 	}
 
 	pricingModel := s.BillingModel(ctx, group, validated.Model, validated.FinalModel)
 	quote, ok := s.ResolveModelPricingQuote(ctx, group, pricingModel, []string{validated.ImageSize})
 	if !ok {
-		return nil, billing.ErrImageTaskPricingMissing
+		return nil, ErrCreativePricingMissing
 	}
 	mode := NormalizeCreativePricingMode(quote.Mode)
 	baseUnitPrice := 0.0
-	estimatedCost := 0.0
+	estimatedBase := 0.0
+	peak := 1.0
 	var image *pricing.ImageUsage
 
 	switch mode {
 	case string(pricing.BillingModeToken):
-		peak := 1.0
 		if quote.TokenRates != nil && quote.TokenRates.PeakMultiplier > 0 {
 			peak = quote.TokenRates.PeakMultiplier
 		}
-		if peak != 1.0 {
-			balanceRate *= peak
-			effective *= peak
-			if hasSubscriptionOverride {
-				subscriptionRate = subscriptionOverrideValue * peak
-				planGroupRateEnabled = false
-			} else {
-				subscriptionRate *= peak
-			}
-		}
-		rule := tokenEstimationFor(validated.ReferenceModel, validated.FinalModel, validated.Model)
+		balanceRate *= peak
+		effective *= peak
+		subscriptionRate *= peak
+		rule := pricing.ImageTokenRules(validated.ReferenceModel, validated.FinalModel, validated.Model)
 		if rule == nil {
 			return nil, ErrCreativeTokenPricingUnsupported
 		}
-		reserveTokens := rule.Estimate(CreativeTokenEstimateInput{
+		reserveTokens := estimatedUsage(rule.Estimate(pricing.ImageTokenEstimateInput{
 			Prompt:        validated.Prompt,
 			ImageSize:     validated.ImageSize,
 			Width:         validated.Width,
@@ -719,18 +697,17 @@ func (s *Public) ResolveCreativePricing(ctx context.Context, userID int64, valid
 			HasMask:       validated.Mask != nil,
 			OutputCount:   validated.OutputCount,
 			FrameCount:    validated.FrameCount,
-		})
-		baseUnitPrice = EstimateCreativeTokenBaseCostUSD(quote.TokenRates, reserveTokens)
+		}))
+		estimatedBase = EstimateCreativeTokenBaseCostUSD(quote.TokenRates, reserveTokens)
 		if s.EstimateTokenBaseCost != nil {
 			if estimated, ok := s.EstimateTokenBaseCost(ctx, group, pricingModel, "", validated.ThinkingLevel, reserveTokens, validated.OutputCount); ok {
-				baseUnitPrice = estimated
+				estimatedBase = estimated
 			}
 		}
-		estimatedCost = baseUnitPrice * effective
 
 	case string(pricing.BillingModePerRequest):
 		baseUnitPrice = quote.UnitPrice
-		estimatedCost = baseUnitPrice * effective
+		estimatedBase = baseUnitPrice
 
 	default:
 		resolvedUnitPrice := lookupCreativeImageUnitPrice(ctx, s, group, pricingModel, validated.ImageSize, quote)
@@ -746,7 +723,7 @@ func (s *Public) ResolveCreativePricing(ctx context.Context, userID int64, valid
 				var found bool
 				resolvedUnitPrice, found = selection.OutputRates[selection.Quality]
 				if !found {
-					return nil, billing.ErrImageTaskPricingMissing
+					return nil, ErrCreativePricingMissing
 				}
 			}
 			if quote.InputPricePerImage != nil {
@@ -755,13 +732,13 @@ func (s *Public) ResolveCreativePricing(ctx context.Context, userID int64, valid
 			image = &selection
 		}
 		baseUnitPrice = resolvedUnitPrice
-		estimatedCost = ComputeImageBaseAmountUSD(ImageBaseCostInput{
+		estimatedBase = pricing.ComputeImageBaseAmountUSD(pricing.ImageBaseCostInput{
 			ImageUsage:          image,
 			BaseUnitPrice:       resolvedUnitPrice,
 			OutputCount:         validated.OutputCount,
 			RequestedFrameCount: validated.FrameCount,
 			UseRequestedFrames:  true,
-		}).BaseAmountUSD * effective
+		}).BaseAmountUSD
 	}
 	return &CreativePricingSnapshot{
 		ImageUsage:                 image,
@@ -770,8 +747,8 @@ func (s *Public) ResolveCreativePricing(ctx context.Context, userID int64, valid
 		BaseUnitPrice:              baseUnitPrice,
 		SubscriptionRateMultiplier: subscriptionRate,
 		BalanceRateMultiplier:      balanceRate,
-		PlanGroupRateEnabled:       planGroupRateEnabled,
-		EstimatedCost:              estimatedCost,
+		PeakMultiplier:             peak, EstimatedBaseAmountUSD: estimatedBase,
+		EstimatedCost: estimatedBase * effective,
 	}, nil
 }
 

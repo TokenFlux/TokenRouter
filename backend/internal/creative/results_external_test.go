@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/creative"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/image"
@@ -373,10 +374,9 @@ func TestCreativeTransientReconcileAndReleasePassInputCount(t *testing.T) {
 	require.NotNil(t, runRel.TransientCleanedAt)
 }
 
-// TestRecordCreativeUsageLogFallbackIncludesInputImages verifies the fallback
-// total cost formula matches ComputeImageBaseAmountUSD when ActualBaseAmountUSD
-// is absent.
-func TestRecordCreativeUsageLogFallbackIncludesInputImages(t *testing.T) {
+// TestRecordCreativeUsageLogIncludesInputImages uses the same computed base
+// as capture, without trusting the requested frame count for the receipt.
+func TestRecordCreativeUsageLogIncludesInputImages(t *testing.T) {
 	svc := newCreativeTestService()
 	usageRepo := &creativeFakeUsageLogRepo{}
 	bindCreativeUsageFixture(svc.Results, usageRepo)
@@ -397,7 +397,10 @@ func TestRecordCreativeUsageLogFallbackIncludesInputImages(t *testing.T) {
 		ImageUsage:            &pricing.ImageUsage{Inputs: 2, InputUnit: 0.01, Resolution: "1.5K"},
 	}
 	wantBase := 0.07*4 + 2*0.01
-	require.NoError(t, svc.Results.RecordCreativeUsageLog(context.Background(), run, wantBase*2, 1, nil, time.Now()))
+	require.ErrorIs(t, svc.Results.RecordCreativeUsageLog(t.Context(), run, 1, nil, time.Now()), billing.ErrTaskFundingConflict)
+	base := pricing.ComputeImageBaseAmountUSD(pricing.ImageBaseCostInput{ImageUsage: run.ImageUsage, BaseUnitPrice: run.BaseUnitPrice, OutputCount: 1, RequestedFrameCount: run.FrameCount, ActualFrameCount: run.ActualFrameCount}).BaseAmountUSD
+	receipt := &billing.TaskFundsResult{BaseAmountUSD: base, ActualAmountUSD: base * 2, BalanceAmountUSD: base * 2, BillingAllocations: []billing.BillingAllocation{{Type: billing.BillingAllocationTypeBalance, AmountUSD: base * 2}}}
+	require.NoError(t, svc.Results.RecordCreativeUsageLog(t.Context(), run, 1, receipt, time.Now()))
 	require.Len(t, usageRepo.logs, 1)
 	require.InDelta(t, wantBase, usageRepo.logs[0].TotalCost, 1e-12)
 	require.InDelta(t, 0.02, usageRepo.logs[0].ImageInputCost, 1e-12)

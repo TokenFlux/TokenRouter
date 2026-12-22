@@ -145,7 +145,7 @@ HTTP Responses（标准流与透传流）额外兼容以下第三方事件形态
 4. 同一 WS 连接内，增量续接通过 `previous_response_id` 继承已完成响应的推理更新；当轮明确更新优先于继承值，请求根部初始档位不覆盖先前更新，重鉴权、选路与用量共用同一选择。
    - HTTP 桥与连接池对缺调用上下文的工具结果按续接规则提前确认父响应；独立请求不继承其他分支设置，桥接历史与所选分支推理更新冲突时要求客户端重放完整输入。
 5. 音视频 `file_id`、外部音频 URL、服务端视频读取和上述新能力的 `background:true` 在本地拒绝。图片及普通文档沿用各自规则。
-6. 重放保留时间条目、时钟与视频调用的原始关联 ID、帧和压缩信息。到期的 `response.incomplete` 保留 `reasoning_deadline_exceeded` 与已报告用量，费用口径见[对话费用保护](../domains/routing_and_billing.md#chat_cost_guard)。
+6. 重放保留时间条目、时钟与视频调用的原始关联 ID、帧和压缩信息。到期的 `response.incomplete` 保留 `reasoning_deadline_exceeded` 与已报告用量，费用口径见[API 请求费用保护](../domains/routing_and_billing.md#api_cost_guard)。
 
 <a id="images_url_backfill"></a>
 ## 图片与 GIF

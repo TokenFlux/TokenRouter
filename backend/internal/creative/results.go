@@ -86,9 +86,6 @@ type Results struct {
 	// USD price for an observed output billing tier when an image-priced run
 	// submitted an unresolved size hint such as auto.
 	ResolveActualImageUnitPrice func(ctx context.Context, run *CreativeRun, billingSize string) (float64, bool)
-	// EnrichUsageLog optionally populates token component costs, ProviderStatsCost,
-	// and ProviderRateMultiplier on the completed usage_logs row before WriteUsage.
-	EnrichUsageLog func(ctx context.Context, run *CreativeRun, row *usage.UsageLog)
 	// optional user auth cache invalidator
 	InvalidateAuth func(context.Context, int64)
 	Observe        func(string, ...any) // optional result diagnostic callback
@@ -245,14 +242,14 @@ func (s *Results) ReconcileCreativeOutboxEvent(ctx context.Context, event Creati
 	case CreativeRunOutboxProvision:
 		return s.ReconcileCreativeProvision(ctx, run)
 	case CreativeRunOutboxSettle, CreativeRunOutboxRelease:
-		if IsTerminalCreativeRunStatus(run.Status) {
+		if IsTerminalCreativeRunStatus(run.Status) && !run.NeedsSettlement() {
 			return nil
 		}
 		// Existing inflight admission already represents this funds
 		// recovery in the
 		// queue. Accept that conflict so the outbox claim can complete while the
 		// represented worker attempt follows the saved task state.
-		if err := s.Queue.Enqueue(ctx, run.RunID); err != nil && !errors.Is(err, ErrCreativeAlreadyQueued) {
+		if err := s.restoreQueueEntry(ctx, run.RunID); err != nil {
 			return err
 		}
 		return nil
@@ -286,7 +283,7 @@ func (s *Results) ReconcileCreativeProvision(ctx context.Context, run *CreativeR
 		// queue admission
 		// represents an existing attempt. Accept that conflict before persisting
 		// complete, allowing later recovery to finish the same creation action.
-		if err := s.Queue.Enqueue(ctx, run.RunID); err != nil && !errors.Is(err, ErrCreativeAlreadyQueued) {
+		if err := s.restoreQueueEntry(ctx, run.RunID); err != nil {
 			return err
 		}
 		return s.Repo.SetCreativeRunProvisioningPhase(ctx, run.RunID, CreativeProvisioningPhaseComplete)
@@ -308,7 +305,7 @@ func (s *Results) ReconcileCreativeProvision(ctx context.Context, run *CreativeR
 	// Readable saved inputs can resume an existing inflight attempt as well as
 	// create a ready entry. Accept duplicate admission before recording enqueued
 	// so repeated provisioning does not fail on work the queue already represents.
-	if err := s.Queue.Enqueue(ctx, run.RunID); err != nil && !errors.Is(err, ErrCreativeAlreadyQueued) {
+	if err := s.restoreQueueEntry(ctx, run.RunID); err != nil {
 		return err
 	}
 	return s.Repo.SetCreativeRunProvisioningPhase(ctx, run.RunID, CreativeProvisioningPhaseEnqueued)
@@ -464,13 +461,10 @@ func (s *Results) CreativeDelivery() ResultDelivery {
 // cancelled rows with recorded provider work and no actual cost;
 // release_pending returns directly.
 //
-// Capture uses the stable funds identifier before clearing an allowance
-// marker, invalidating auth cache, and checking transient output availability.
-// Read failure can therefore leave already captured work pending for another
-// deduplicated attempt. Confirmed loss selects a billable result_lost
-// completion, while cancellation retains cancelled status. Invalid completion
-// transitions are tolerated before usage submission, and the usage callback
-// has no returned persistence result for this method to validate.
+// Capture commits the allocation and allowance marker together. Transient
+// read and log failures leave a replayable receipt. Delivery advances only
+// after the idempotent usage write succeeds, preserving cancellation.
+// @project-doc docs/domains/creative_studio.md#creative_billing
 func (s *Results) SettleRun(ctx context.Context, runID string) error {
 	if s == nil || s.Repo == nil {
 		return errors.New("creative service is not configured")
@@ -482,13 +476,7 @@ func (s *Results) SettleRun(ctx context.Context, runID string) error {
 	if run == nil {
 		return nil
 	}
-	if !IsCreativeRunSettlementPending(run.Status) && (run.Status != CreativeRunStatusCancelled || run.ProviderResultRecordedAt == nil) {
-		return nil
-	}
-	if run.Status == CreativeRunStatusReleasePending {
-		return nil
-	}
-	if run.Status == CreativeRunStatusCancelled && run.ActualCost != nil {
+	if !run.NeedsSettlement() {
 		return nil
 	}
 	if run.Status == CreativeRunStatusProviderSucceeded {
@@ -515,24 +503,12 @@ func (s *Results) SettleRun(ctx context.Context, runID string) error {
 	// Capture confirmed provider work before delivery reads. If availability
 	// checking later fails, another settlement attempt uses the same capture ID
 	// so already completed funds work is deduplicated by the billing store.
-	wasAllowanceReserved := run.AllowanceReserved
 	billingResult, err := s.Funding.Capture(ctx, run, successCount)
 	if err != nil {
 		return err
 	}
-	// Capture completed before this metadata marker is cleared. Persist the
-	// allowance state using the pre-capture flag before auth invalidation and
-	// terminal delivery completion so subsequent recovery reads the cleared state.
-	if marker, ok := s.Repo.(CreativeRunAllowanceMarker); ok && wasAllowanceReserved {
-		if err := marker.SetCreativeRunAllowanceReserved(ctx, runID, false); err != nil {
-			return err
-		}
-	}
 	s.InvalidateCreativeAuthCache(ctx, run.UserID)
-	actualCost := 0.0
-	if run.ActualCost != nil {
-		actualCost = *run.ActualCost
-	}
+	actualCost := billingResult.ActualAmountUSD
 	lost, deliveryErr := s.CreativeDelivery().Lost(ctx, runID, outputs)
 	if deliveryErr != nil {
 		return deliveryErr
@@ -544,7 +520,7 @@ func (s *Results) SettleRun(ctx context.Context, runID string) error {
 	// Persist usage before advancing to the terminal state so a usage-log write
 	// failure keeps the run retryable through the settlement path. Both capture
 	// and usage logging deduplicate on their run-scoped billing keys.
-	if err := s.RecordCreativeUsageLog(ctx, run, actualCost, successCount, billingResult, s.now(), outputs...); err != nil {
+	if err := s.RecordCreativeUsageLog(ctx, run, successCount, billingResult, s.now(), outputs...); err != nil {
 		return err
 	}
 	if err := outcomes.CompleteProviderOutcome(ctx, runID, actualCost, lost, s.now()); err != nil {
@@ -578,17 +554,8 @@ func (s *Results) ReleaseRun(ctx context.Context, runID string) error {
 	// Return funds before advancing the saved release target. A failed funds
 	// operation leaves release_pending available for another queued or outbox
 	// recovery attempt with the same release identifier.
-	wasAllowanceReserved := run.AllowanceReserved
 	if err := s.Funding.Release(ctx, run); err != nil {
 		return err
-	}
-	// Funds release has completed before clearing its remaining allowance marker.
-	// Persist that state using the pre-release flag before terminal transition
-	// and cache invalidation so later metadata reads describe the returned reservation.
-	if marker, ok := s.Repo.(CreativeRunAllowanceMarker); ok && wasAllowanceReserved {
-		if err := marker.SetCreativeRunAllowanceReserved(ctx, runID, false); err != nil {
-			return err
-		}
 	}
 	target := run.ReleaseTargetStatus
 	if target == "" {
@@ -747,17 +714,9 @@ func (s *Results) MarkResultLost(ctx context.Context, runID string) error {
 // optional callback. Nil receivers, callbacks, tasks, or provider IDs return
 // directly, as do nonpositive success counts.
 //
-// The billing key is creative_settle for the task, while RequestID is its
-// derived stable UUID. Billing-result allocations are copied; absent
-// allocation details fall back to a balance allocation for positive actual
-// cost. Subscription amounts choose the subscription billing type, TotalCost
-// records unmultiplied base USD cost, and RateMultiplier reflects the effective
-// charged-to-base ratio across subscription, balance, or zero-rate runs. The
-// callback receives the constructed row outside funds capture and metadata
-// completion transactions, so this method does not report whether storage
-// accepted it. GroupID points into the supplied run; callers keep that field
-// stable while a callback retaining the row still consumes it.
-func (s *Results) RecordCreativeUsageLog(ctx context.Context, run *CreativeRun, actualCost float64, successCount int, billingResult *billing.TaskFundsResult, createdAt time.Time, outputs ...*CreativeRunOutput) error {
+// The committed result supplies both base and paid amounts. Never infer an
+// allocation from a later balance or recalculate the invoice on a log retry.
+func (s *Results) RecordCreativeUsageLog(ctx context.Context, run *CreativeRun, successCount int, billingResult *billing.TaskFundsResult, createdAt time.Time, outputs ...*CreativeRunOutput) error {
 	if s == nil || s.RecordUsage == nil || run == nil || run.ProviderID == nil || successCount <= 0 {
 		return nil
 	}
@@ -779,69 +738,15 @@ func (s *Results) RecordCreativeUsageLog(ctx context.Context, run *CreativeRun, 
 	imageSize := sizeRes.BillingSize
 	inboundEndpoint := "/v1/creative/runs"
 	upstreamEndpoint := "creative:" + run.Operation
-	subscriptionAmount := 0.0
-	balanceAmount := actualCost
-	allocations := []billing.BillingAllocation(nil)
-	if billingResult != nil {
-		subscriptionAmount = billingResult.SubscriptionAmountUSD
-		balanceAmount = billingResult.BalanceAmountUSD
-		allocations = billing.CloneBillingAllocations(billingResult.BillingAllocations)
+	if billingResult == nil || (billingResult.ActualAmountUSD > 0 && len(billingResult.BillingAllocations) == 0) {
+		return ErrCreativeSettlementBillingFail.WithCause(billing.ErrTaskFundingConflict)
 	}
+	subscriptionAmount, balanceAmount := billingResult.SubscriptionAmountUSD, billingResult.BalanceAmountUSD
+	totalCost, actualCost := billingResult.BaseAmountUSD, billingResult.ActualAmountUSD
+	allocations := billing.CloneBillingAllocations(billingResult.BillingAllocations)
 	billingType := usage.BillingTypeBalance
 	if subscriptionAmount > 0 {
 		billingType = usage.BillingTypeSubscription
-	}
-	if len(allocations) == 0 && actualCost > 0 {
-		// Legacy or incomplete funding results can lack source
-		// allocations. Supply
-		// a balance allocation for positive cost so the submitted usage
-		// still names
-		// a funding source instead of carrying an empty allocation breakdown.
-		allocations = []billing.BillingAllocation{{Type: billing.BillingAllocationTypeBalance, AmountUSD: actualCost}}
-	}
-	configuredMult := math.Max(run.BalanceRateMultiplier, 0)
-	if subscriptionAmount > 0 && run.SubscriptionRateMultiplier >= 0 {
-		configuredMult = run.SubscriptionRateMultiplier
-	}
-	fallbackBaseFromActual := func() float64 {
-		if actualCost <= 0 {
-			return 0
-		}
-		if configuredMult > 0 {
-			return actualCost / configuredMult
-		}
-		return actualCost
-	}
-	totalCost := 0.0
-	switch billingMode {
-	case string(pricing.BillingModeToken):
-		if run.ActualBaseAmountUSD != nil && *run.ActualBaseAmountUSD >= 0 {
-			totalCost = *run.ActualBaseAmountUSD
-		} else if run.BaseUnitPrice > 0 {
-			totalCost = run.BaseUnitPrice
-		} else {
-			totalCost = fallbackBaseFromActual()
-		}
-	case string(pricing.BillingModePerRequest):
-		if run.BaseUnitPrice > 0 {
-			totalCost = run.BaseUnitPrice
-		} else {
-			totalCost = fallbackBaseFromActual()
-		}
-	default:
-		if run.ActualBaseAmountUSD != nil && *run.ActualBaseAmountUSD >= 0 {
-			totalCost = *run.ActualBaseAmountUSD
-		} else if computed := ComputeImageBaseAmountUSD(ImageBaseCostInput{
-			ImageUsage:          run.ImageUsage,
-			BaseUnitPrice:       run.BaseUnitPrice,
-			OutputCount:         successCount,
-			RequestedFrameCount: run.FrameCount,
-			ActualFrameCount:    run.ActualFrameCount,
-		}); computed.BaseAmountUSD > 0 {
-			totalCost = computed.BaseAmountUSD
-		} else {
-			totalCost = fallbackBaseFromActual()
-		}
 	}
 	var rateMultiplier float64
 	switch {
@@ -913,8 +818,15 @@ func (s *Results) RecordCreativeUsageLog(ctx context.Context, run *CreativeRun, 
 		usageLog.ImageInputCost = image.InputUnit * float64(image.Inputs)
 		usageLog.ImageOutputCost = max(totalCost-usageLog.ImageInputCost, 0)
 	}
-	if s.EnrichUsageLog != nil {
-		s.EnrichUsageLog(ctx, run, usageLog)
+	if billingResult.UsageCosts != nil {
+		c := billingResult.UsageCosts
+		usageLog.ProviderRateMultiplier, usageLog.ProviderStatsCost = c.ProviderRateMultiplier, c.ProviderStatsCost
+		if billingMode == string(pricing.BillingModeToken) {
+			usageLog.InputCost, usageLog.ImageInputCost = c.InputCost, c.ImageInputCost
+			usageLog.OutputCost, usageLog.ImageOutputCost = c.OutputCost, c.ImageOutputCost
+			usageLog.CacheCreationCost, usageLog.CacheReadCost = c.CacheCreationCost, c.CacheReadCost
+			usageLog.LongContextBillingApplied = c.LongContextBillingApplied
+		}
 	}
 	return s.RecordUsage(ctx, usageLog)
 }
@@ -945,4 +857,17 @@ func (s *Results) now() time.Time {
 		return s.Now()
 	}
 	return time.Now()
+}
+
+// restoreQueueEntry runs only during recovery. Ordinary publication keeps
+// its constant-time admission path and does not search the ready list.
+func (s *Results) restoreQueueEntry(ctx context.Context, id string) error {
+	if recovery, ok := s.Queue.(CreativeQueueRecovery); ok {
+		return recovery.EnsureEnqueued(ctx, id)
+	}
+	err := s.Queue.Enqueue(ctx, id)
+	if errors.Is(err, ErrCreativeAlreadyQueued) {
+		return nil
+	}
+	return err
 }

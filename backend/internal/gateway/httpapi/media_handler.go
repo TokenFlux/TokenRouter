@@ -63,9 +63,10 @@ type MediaSubject struct {
 
 // GrokMediaInput carries the parsed model, video label, and moderation content.
 type GrokMediaInput struct {
-	VideoResolution string // normalized video billing label
-	Model           string // parsed media request model
-	ModerationBody  []byte // normalized moderation request bytes
+	Image           pricing.ImageTokenEstimateInput // generation options from the existing parse
+	VideoResolution string                          // normalized video billing label
+	Model           string                          // parsed media request model
+	ModerationBody  []byte                          // normalized moderation request bytes
 }
 
 // MediaHTTPFailure carries a funding error's client classification and
@@ -84,8 +85,9 @@ type MediaHTTPFailure struct {
 // GenerationHTTPInput retains entry facts used to construct request-local
 // media attempt adapters.
 type GenerationHTTPInput struct {
-	Grok    bool         // explicit Grok entry flag
-	Subject MediaSubject // authenticated user admission facts
+	GrokImage pricing.ImageTokenEstimateInput
+	Grok      bool         // explicit Grok entry flag
+	Subject   MediaSubject // authenticated user admission facts
 	// Parsed and Body retain the parsed image input and original request
 	// bytes. The request adapter shares that storage across serial attempts
 	// and captures completion before request exit; callers keep it stable
@@ -536,7 +538,7 @@ func (h *MediaHandler) GrokMedia(c *gin.Context, endpoint, requestID string) {
 	if operation.Lifecycle() == capability.JobLifecycle {
 		created = gatewayvideo.GrokVideoPendingCreatedAtNow()
 	}
-	input := GenerationHTTPInput{Grok: true, Subject: subject, Body: body, RequestModel: requestModel, RoutingModel: routingModel, SessionHash: sessionHash, Mapping: mapping, Endpoint: endpoint, RequestID: requestID, ContentType: forwardType, VideoCreated: created}
+	input := GenerationHTTPInput{Grok: true, GrokImage: parsed.Image, Subject: subject, Body: body, RequestModel: requestModel, RoutingModel: routingModel, SessionHash: sessionHash, Mapping: mapping, Endpoint: endpoint, RequestID: requestID, ContentType: forwardType, VideoCreated: created}
 	gatewaygeneration.Run(ctx, gatewaygeneration.GenerationRequest{Body: forwardBody, MaxSwitches: h.ports.MaxSwitches(), RoutingStarted: time.Now(), Operation: operation}, h.ports.NewGenerationPorts(c, input, log, &streamStarted))
 }
 

@@ -81,12 +81,12 @@ func provideCompositeRuntime(store *settings.Store, cfg *config.Config, read *co
 			if text, ok := s.LocalizedSettings[settings.SettingKeyBalanceUnitName]; ok {
 				unit, _ = text.Resolve("en")
 			}
-			costGuardSettings.Publish(billing.ChatCostGuardSettings{
+			costGuardSettings.Publish(billing.APICostGuardSettings{
 				BalanceUnitName:    unit,
-				Enabled:            s.ChatCostGuardEnabled,
-				MaxRequestCost:     s.ChatCostGuardMaxRequestCost,
-				OverdraftTolerance: s.ChatCostGuardOverdraftTolerance,
-				EstimateMultiplier: s.ChatCostGuardEstimateMultiplier,
+				Enabled:            s.APICostGuardEnabled,
+				MaxRequestCost:     s.APICostGuardMaxRequestCost,
+				OverdraftTolerance: s.APICostGuardOverdraftTolerance,
+				EstimateMultiplier: s.APICostGuardEstimateMultiplier,
 			})
 			gatewayRuntime.PublishForwarding(s.MinClaudeCodeVersion, s.MaxClaudeCodeVersion, gateway.ForwardingSnapshot{TTFTMode: timing.NormalizeMode(s.TTFTMode), FingerprintUnification: s.EnableFingerprintUnification, MetadataPassthrough: s.EnableMetadataPassthrough, CCHSigning: s.EnableCCHSigning, ClaudeOAuthSystemPromptInjection: s.EnableClaudeOAuthSystemPromptInjection, ClaudeOAuthSystemPrompt: s.ClaudeOAuthSystemPrompt, ClaudeOAuthSystemPromptBlocks: s.ClaudeOAuthSystemPromptBlocks, ClientDatelineNormalization: s.EnableClientDatelineNormalization})
 			gatewayRuntime.PublishClientUserAgents(s.AntigravityUserAgentVersion, s.OpenAICodexUserAgent)

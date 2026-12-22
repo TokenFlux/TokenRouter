@@ -124,10 +124,7 @@ func (CreativeRun) Fields() []ent.Field {
 		// recorded a completed funding outcome.
 		// USD expected charge.
 		field.Float("estimated_cost").SchemaType(map[string]string{dialect.Postgres: "decimal(20,10)"}).Default(0),
-		// BuildHoldCommand uses hold_amount when present and estimated_cost when
-		// absent. The field therefore records the reservation's amount separately
-		// from the displayed cost estimate.
-		// USD funding reservation.
+		// Total held across sources, distinct from the unmultiplied estimate.
 		field.Float("hold_amount").Optional().Nillable().SchemaType(map[string]string{dialect.Postgres: "decimal(20,10)"}),
 		// USD recorded cost.
 		field.Float("actual_cost").Optional().Nillable().SchemaType(map[string]string{dialect.Postgres: "decimal(20,10)"}),
@@ -151,10 +148,12 @@ func (CreativeRun) Fields() []ent.Field {
 		field.Float("subscription_rate_multiplier").SchemaType(map[string]string{dialect.Postgres: "decimal(20,10)"}).Default(1),
 		// Wallet pricing factor.
 		field.Float("balance_rate_multiplier").SchemaType(map[string]string{dialect.Postgres: "decimal(20,10)"}).Default(1),
-		// plan_group_rate_multiplier_enabled controls the creative funding command's
-		// plan-rate choice. False sets DisablePlanGroupRateMultiplier while the
-		// recorded base price and source-specific factors remain available.
-		field.Bool("plan_group_rate_multiplier_enabled").Default(true),
+		// Funding evidence stays separate from the final UI delivery state.
+		field.Float("estimated_base_amount_usd").SchemaType(map[string]string{dialect.Postgres: "decimal(20,10)"}).Default(0),
+		field.Float("peak_multiplier").SchemaType(map[string]string{dialect.Postgres: "decimal(20,10)"}).Default(1),
+		field.Bool("dispatch_pending").Default(false),
+		field.String("funding_state").MaxLen(16).Default("initial"),
+		field.JSON("funding_receipt", &billing.TaskFundingReceipt{}).Optional(),
 		// Older results and fixed-price tasks carry no source. Only the worker
 		// recording token-priced provider work can distinguish estimates from usage.
 		field.String("usage_source").MaxLen(16).Optional().Nillable(),
@@ -232,6 +231,7 @@ func (CreativeRun) Indexes() []ent.Index {
 	return []ent.Index{
 		index.Fields("run_id").Unique(),
 		index.Fields("user_id", "created_at"),
+		index.Fields("updated_at", "id").StorageKey("creative_runs_funding_recovery_idx").Annotations(entsql.IndexWhere("status IN ('queued','provider_succeeded','settlement_pending','release_pending') OR (status = 'cancelled' AND provider_result_recorded_at IS NOT NULL AND actual_cost IS NULL)")),
 		index.Fields("user_id", "workspace_id", "created_at"),
 		index.Fields("status").Annotations(entsql.IndexWhere("status IN ('queued', 'running')")),
 		index.Fields("user_id", "workspace_id", "idempotency_key").

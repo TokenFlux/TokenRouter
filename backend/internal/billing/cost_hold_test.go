@@ -21,6 +21,13 @@ type memoryCostHoldStore struct {
 	failFor map[string]error              // per-bucket error override
 }
 
+// renewalStore records scheduled batches and simulates a transient outage.
+type renewalStore struct {
+	*memoryCostHoldStore
+	renewals int
+	missing  bool
+}
+
 // newMemoryCostHoldStore constructs an initialized in-memory CostHoldStore for tests.
 func newMemoryCostHoldStore() *memoryCostHoldStore {
 	return &memoryCostHoldStore{
@@ -595,4 +602,50 @@ func TestCostHoldManagerRejectsNonPositiveBalanceAndSubscriptionTolerance(t *tes
 	})
 	require.Nil(t, leaseLocked)
 	require.ErrorIs(t, err, ErrPreferredSubscriptionInsufficient)
+}
+
+func (s *renewalStore) Renew(_ context.Context, ids []HoldIdentity, _ time.Duration) ([]bool, error) {
+	s.renewals += len(ids)
+	if s.renewals == 1 {
+		return nil, errors.New("temporary timeout")
+	}
+	return []bool{!s.missing}, nil
+}
+
+func (s *renewalStore) ReleaseOwned(ctx context.Context, id HoldIdentity) error {
+	return s.Release(ctx, id.Bucket, id.RequestID)
+}
+
+func (*renewalStore) HeldAmounts(context.Context, []string) ([]float64, error) {
+	return nil, errors.New("unexpected snapshot")
+}
+
+// TestCostHoldRenewalSchedule checks lead time, retry, loss and release with
+// a controlled scheduler tick instead of waiting for production deadlines.
+func TestCostHoldRenewalSchedule(t *testing.T) {
+	store := &renewalStore{memoryCostHoldStore: newMemoryCostHoldStore()}
+	eligibility := newEligibilityForTest(&balanceEligibilityCacheStub{balance: 10}, nil, nil, &EligibilityOptions{})
+	m := NewCostHoldManager(store, eligibility, 0, nil)
+	ctx := t.Context()
+	req := CostHoldRequest{RequestID: "test", PayerID: 1, BillingMode: APIKeyBillingModeBalance, EstimatedCost: 8}
+	lease, err := m.Acquire(ctx, req)
+	require.NoError(t, err)
+	now := time.Now()
+	tick := func(seconds int) { m.renewDue(ctx, now.Add(time.Duration(seconds)*time.Second)) }
+	tick(150)
+	require.Zero(t, store.renewals)
+	tick(180)
+	tick(210)
+	tick(300)
+	require.Equal(t, 2, store.renewals)
+	store.missing = true
+	tick(390)
+	tick(420)
+	require.Equal(t, 3, store.renewals)
+	lease.Release(ctx)
+	lease, err = m.Acquire(ctx, req)
+	require.NoError(t, err)
+	lease.Release(ctx)
+	tick(620)
+	require.Equal(t, 3, store.renewals)
 }

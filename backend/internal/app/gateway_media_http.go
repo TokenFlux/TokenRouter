@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
@@ -31,6 +32,7 @@ import (
 // resources and dependencies are retained for the runtime's HTTP and auxiliary
 // handlers.
 func provideMediaRuntime(
+	guard *admission.APICostGuard, prices *billing.PriceResolver,
 	source *gatewayhttp.OpenAIResponsesExecutor, credentials *gatewayhttp.RequestCredentialExecutor,
 	keys *apikey.APIKeyService,
 	funding *admission.FundingAdmission,
@@ -41,7 +43,10 @@ func provideMediaRuntime(
 	prober *provider.GrokQuotaService,
 	cfg *config.Config, grok *gatewayhttp.GrokExecutor, video *gatewayvideo.VideoTasks, auxiliary *gatewayhttp.OpenAIAuxiliary, images *gatewayhttp.OpenAIImagesExecutor, planner *gatewayadapter.RoutePlanner, cache session.GatewayCache,
 ) *mediaentry.Runtime {
-	return mediaentry.New(mediaBindings(source, credentials, keys, funding, common, resources, prober, cfg, grok, video, auxiliary, images, planner, cache, systemOne, deepSeekTools))
+	bindings := mediaBindings(source, credentials, keys, funding, common, resources, prober, cfg, grok, video, auxiliary, images, planner, cache, systemOne, deepSeekTools)
+	bindings.CostGuard = guard
+	bindings.Prices = prices
+	return mediaentry.New(bindings)
 }
 
 // provideMediaHTTP obtains the runtime's media handler and attaches request

@@ -37,17 +37,17 @@ func (s *costGuardSettingsReaderStub) GetMultiple(_ context.Context, keys []stri
 	return out, nil
 }
 
-// TestParseAndValidateChatCostGuardSettings checks default fallback for missing
+// TestParseAndValidateAPICostGuardSettings checks default fallback for missing
 // or malformed entries and boundary enforcement on validation.
-func TestParseAndValidateChatCostGuardSettings(t *testing.T) {
-	def := ParseChatCostGuardSettings(nil)
-	require.Equal(t, DefaultChatCostGuardSettings(), def)
+func TestParseAndValidateAPICostGuardSettings(t *testing.T) {
+	def := ParseAPICostGuardSettings(nil)
+	require.Equal(t, DefaultAPICostGuardSettings(), def)
 
-	parsed := ParseChatCostGuardSettings(map[string]string{
-		SettingKeyChatCostGuardEnabled:            "false",
-		SettingKeyChatCostGuardMaxRequestCost:     "200.5",
-		SettingKeyChatCostGuardOverdraftTolerance: "15",
-		SettingKeyChatCostGuardEstimateMultiplier: "0.75",
+	parsed := ParseAPICostGuardSettings(map[string]string{
+		SettingKeyAPICostGuardEnabled:            "false",
+		SettingKeyAPICostGuardMaxRequestCost:     "200.5",
+		SettingKeyAPICostGuardOverdraftTolerance: "15",
+		SettingKeyAPICostGuardEstimateMultiplier: "0.75",
 	})
 	require.False(t, parsed.Enabled)
 	require.InDelta(t, 200.5, parsed.MaxRequestCost, 1e-8)
@@ -55,21 +55,21 @@ func TestParseAndValidateChatCostGuardSettings(t *testing.T) {
 	require.InDelta(t, 0.75, parsed.EstimateMultiplier, 1e-8)
 
 	// Out-of-range stored values fall back to their individual defaults.
-	malformed := ParseChatCostGuardSettings(map[string]string{
-		SettingKeyChatCostGuardMaxRequestCost:     "-5",
-		SettingKeyChatCostGuardOverdraftTolerance: "not-a-number",
-		SettingKeyChatCostGuardEstimateMultiplier: "99",
+	malformed := ParseAPICostGuardSettings(map[string]string{
+		SettingKeyAPICostGuardMaxRequestCost:     "-5",
+		SettingKeyAPICostGuardOverdraftTolerance: "not-a-number",
+		SettingKeyAPICostGuardEstimateMultiplier: "99",
 	})
 	require.True(t, malformed.Enabled)
 	require.Equal(t, 0.0, malformed.MaxRequestCost)
-	require.Equal(t, DefaultChatCostGuardOverdraftTolerance, malformed.OverdraftTolerance)
+	require.Equal(t, DefaultAPICostGuardOverdraftTolerance, malformed.OverdraftTolerance)
 	require.Equal(t, 1.0, malformed.EstimateMultiplier)
 
-	require.NoError(t, ValidateChatCostGuardSettings(parsed))
-	require.Error(t, ValidateChatCostGuardSettings(ChatCostGuardSettings{MaxRequestCost: -1, EstimateMultiplier: 1}))
-	require.Error(t, ValidateChatCostGuardSettings(ChatCostGuardSettings{OverdraftTolerance: -0.1, EstimateMultiplier: 1}))
-	require.Error(t, ValidateChatCostGuardSettings(ChatCostGuardSettings{EstimateMultiplier: 0.05}))
-	require.Error(t, ValidateChatCostGuardSettings(ChatCostGuardSettings{EstimateMultiplier: 5.5}))
+	require.NoError(t, ValidateAPICostGuardSettings(parsed))
+	require.Error(t, ValidateAPICostGuardSettings(APICostGuardSettings{MaxRequestCost: -1, EstimateMultiplier: 1}))
+	require.Error(t, ValidateAPICostGuardSettings(APICostGuardSettings{OverdraftTolerance: -0.1, EstimateMultiplier: 1}))
+	require.Error(t, ValidateAPICostGuardSettings(APICostGuardSettings{EstimateMultiplier: 0.05}))
+	require.Error(t, ValidateAPICostGuardSettings(APICostGuardSettings{EstimateMultiplier: 5.5}))
 }
 
 // TestCostGuardSettingsRuntimeCacheAndPublish verifies TTL caching, error
@@ -77,11 +77,11 @@ func TestParseAndValidateChatCostGuardSettings(t *testing.T) {
 func TestCostGuardSettingsRuntimeCacheAndPublish(t *testing.T) {
 	reader := &costGuardSettingsReaderStub{
 		values: map[string]string{
-			SettingKeyChatCostGuardEnabled:            "true",
-			SettingKeyChatCostGuardOverdraftTolerance: "10",
-			SettingKeyChatCostGuardEstimateMultiplier: "1.2",
-			settings.SettingKeyBalanceUnitName:        "积分",
-			"balance_unit_name_localized":             `{"source":"积分","source_locale":"zh-Hans","translations":{"en":{"value":"Credits","source_revision":1}},"source_revision":1}`,
+			SettingKeyAPICostGuardEnabled:            "true",
+			SettingKeyAPICostGuardOverdraftTolerance: "10",
+			SettingKeyAPICostGuardEstimateMultiplier: "1.2",
+			settings.SettingKeyBalanceUnitName:       "积分",
+			"balance_unit_name_localized":            `{"source":"积分","source_locale":"zh-Hans","translations":{"en":{"value":"Credits","source_revision":1}},"source_revision":1}`,
 		},
 	}
 	rt := NewCostGuardSettingsRuntime(reader, nil)
@@ -94,7 +94,7 @@ func TestCostGuardSettingsRuntimeCacheAndPublish(t *testing.T) {
 	require.Equal(t, "Credits", got1.BalanceUnitName)
 	require.Equal(t, got1, got2)
 
-	published := ChatCostGuardSettings{
+	published := APICostGuardSettings{
 		BalanceUnitName:    "Points",
 		Enabled:            false,
 		MaxRequestCost:     50,
@@ -109,7 +109,7 @@ func TestCostGuardSettingsRuntimeCacheAndPublish(t *testing.T) {
 	var warned atomic.Int64
 	errReader := &costGuardSettingsReaderStub{err: errors.New("db unavailable")}
 	errRt := NewCostGuardSettingsRuntime(errReader, func(string, ...any) { warned.Add(1) })
-	require.Equal(t, DefaultChatCostGuardSettings(), errRt.Get(ctx))
+	require.Equal(t, DefaultAPICostGuardSettings(), errRt.Get(ctx))
 	require.Equal(t, int64(1), warned.Load())
 }
 
@@ -124,19 +124,19 @@ func TestSettingsParticipantPartialCostGuardUpdate(t *testing.T) {
 	}, nil)
 	require.NoError(t, err)
 	require.Contains(t, prepared.Values, SettingKeyDefaultBalance)
-	require.NotContains(t, prepared.Values, SettingKeyChatCostGuardEnabled)
-	require.NotContains(t, prepared.Values, SettingKeyChatCostGuardEstimateMultiplier)
+	require.NotContains(t, prepared.Values, SettingKeyAPICostGuardEnabled)
+	require.NotContains(t, prepared.Values, SettingKeyAPICostGuardEstimateMultiplier)
 
 	prepared, err = p.Prepare(context.Background(), settings.Fields{
-		"chat_cost_guard_overdraft_tolerance": json.RawMessage(`12.5`),
+		"api_cost_guard_overdraft_tolerance": json.RawMessage(`12.5`),
 	}, nil)
 	require.NoError(t, err)
 	require.Equal(t, map[string]string{
-		SettingKeyChatCostGuardOverdraftTolerance: "12.50000000",
+		SettingKeyAPICostGuardOverdraftTolerance: "12.50000000",
 	}, prepared.Values)
 
 	_, err = p.Prepare(context.Background(), settings.Fields{
-		"chat_cost_guard_estimate_multiplier": json.RawMessage(`0.0`),
+		"api_cost_guard_estimate_multiplier": json.RawMessage(`0.0`),
 	}, nil)
 	require.Error(t, err)
 }

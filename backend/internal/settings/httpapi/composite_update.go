@@ -194,6 +194,14 @@ func (h *Handler) UpdateSettings(c *gin.Context) {
 		httpx.BadRequest(c, "Invalid request: "+err.Error())
 		return
 	}
+	// Reject obsolete clients before merging any other setting, even for null and false.
+	for _, replacement := range billing.APICostGuardFields() {
+		old := "chat_cost_guard_" + strings.TrimPrefix(replacement, "api_cost_guard_")
+		if _, exists := sentFields[old]; exists {
+			httpx.ErrorWithDetails(c, http.StatusBadRequest, "Use "+replacement+" instead.", "REMOVED_SETTING_FIELD", map[string]string{"field": old, "replacement": replacement})
+			return
+		}
+	}
 	// Reject presence before loading settings so even false or null cannot make
 	// clients infer that the retired automatic cross-model mapping option remains supported.
 	if _, exists := sentFields["grok_cross_client_model_map_enabled"]; exists {
@@ -1692,29 +1700,29 @@ func (h *Handler) UpdateSettings(c *gin.Context) {
 			}
 			return previousSettings.SubscriptionExpiryNotifyEnabled
 		}(),
-		ChatCostGuardEnabled: func() bool {
-			if req.ChatCostGuardEnabled != nil {
-				return *req.ChatCostGuardEnabled
+		APICostGuardEnabled: func() bool {
+			if req.APICostGuardEnabled != nil {
+				return *req.APICostGuardEnabled
 			}
-			return previousSettings.ChatCostGuardEnabled
+			return previousSettings.APICostGuardEnabled
 		}(),
-		ChatCostGuardMaxRequestCost: func() float64 {
-			if req.ChatCostGuardMaxRequestCost != nil {
-				return *req.ChatCostGuardMaxRequestCost
+		APICostGuardMaxRequestCost: func() float64 {
+			if req.APICostGuardMaxRequestCost != nil {
+				return *req.APICostGuardMaxRequestCost
 			}
-			return previousSettings.ChatCostGuardMaxRequestCost
+			return previousSettings.APICostGuardMaxRequestCost
 		}(),
-		ChatCostGuardOverdraftTolerance: func() float64 {
-			if req.ChatCostGuardOverdraftTolerance != nil {
-				return *req.ChatCostGuardOverdraftTolerance
+		APICostGuardOverdraftTolerance: func() float64 {
+			if req.APICostGuardOverdraftTolerance != nil {
+				return *req.APICostGuardOverdraftTolerance
 			}
-			return previousSettings.ChatCostGuardOverdraftTolerance
+			return previousSettings.APICostGuardOverdraftTolerance
 		}(),
-		ChatCostGuardEstimateMultiplier: func() float64 {
-			if req.ChatCostGuardEstimateMultiplier != nil {
-				return *req.ChatCostGuardEstimateMultiplier
+		APICostGuardEstimateMultiplier: func() float64 {
+			if req.APICostGuardEstimateMultiplier != nil {
+				return *req.APICostGuardEstimateMultiplier
 			}
-			return previousSettings.ChatCostGuardEstimateMultiplier
+			return previousSettings.APICostGuardEstimateMultiplier
 		}(),
 		ProviderQuotaNotifyEnabled: func() bool {
 			if req.ProviderQuotaNotifyEnabled != nil {
@@ -1729,18 +1737,18 @@ func (h *Handler) UpdateSettings(c *gin.Context) {
 			return previousSettings.ProviderQuotaNotifyEmails
 		}(),
 	}
-	if req.ChatCostGuardMaxRequestCost != nil || req.ChatCostGuardOverdraftTolerance != nil || req.ChatCostGuardEstimateMultiplier != nil {
-		toValidate := billing.DefaultChatCostGuardSettings()
-		if req.ChatCostGuardMaxRequestCost != nil {
-			toValidate.MaxRequestCost = *req.ChatCostGuardMaxRequestCost
+	if req.APICostGuardMaxRequestCost != nil || req.APICostGuardOverdraftTolerance != nil || req.APICostGuardEstimateMultiplier != nil {
+		toValidate := billing.DefaultAPICostGuardSettings()
+		if req.APICostGuardMaxRequestCost != nil {
+			toValidate.MaxRequestCost = *req.APICostGuardMaxRequestCost
 		}
-		if req.ChatCostGuardOverdraftTolerance != nil {
-			toValidate.OverdraftTolerance = *req.ChatCostGuardOverdraftTolerance
+		if req.APICostGuardOverdraftTolerance != nil {
+			toValidate.OverdraftTolerance = *req.APICostGuardOverdraftTolerance
 		}
-		if req.ChatCostGuardEstimateMultiplier != nil {
-			toValidate.EstimateMultiplier = *req.ChatCostGuardEstimateMultiplier
+		if req.APICostGuardEstimateMultiplier != nil {
+			toValidate.EstimateMultiplier = *req.APICostGuardEstimateMultiplier
 		}
-		if err := billing.ValidateChatCostGuardSettings(toValidate); err != nil {
+		if err := billing.ValidateAPICostGuardSettings(toValidate); err != nil {
 			httpx.ErrorFrom(c, err)
 			return
 		}

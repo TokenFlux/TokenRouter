@@ -356,6 +356,13 @@ func TestCreativeWorkerSucceedRunBoundedRetryBudget(t *testing.T) {
 	require.Error(t, err)
 	require.False(t, res.Terminal)
 	require.Equal(t, 3, f.repo.recordOutcomeN)
+	res, err = f.worker.Process(t.Context(), id)
+	require.NoError(t, err)
+	require.True(t, res.Terminal)
+	require.Equal(t, 1, f.exec.calls)
+	require.Zero(t, f.billing.releaseN)
+	require.Zero(t, f.billing.captureN)
+	require.Equal(t, "provider_outcome_unknown", *f.repo.runs[id].LastReconcileError)
 }
 
 // TestCreativeWorkerBeforeAttemptPersistsFailoverProvider checks that the
@@ -381,4 +388,34 @@ func TestCreativeWorkerBeforeAttemptPersistsFailoverProvider(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, res.Terminal)
 	require.Equal(t, 2, f.repo.setProviderN, "initial + BeforeAttempt switch only, no duplicate post-Execute write")
+}
+
+// TestCreativeWorkerSettlesCancelledSuccess recovers a success recorded after
+// cancellation. A second delivery must neither generate nor capture again.
+func TestCreativeWorkerSettlesCancelledSuccess(t *testing.T) {
+	f := newCreativeWorkerFixture()
+	id := "crun_cancelledrecovery"
+	seedCreativeRun(f, id, false)
+	run := f.repo.runs[id]
+	run.Status = creative.CreativeRunStatusCancelled
+	run.ProviderResultRecordedAt = new(time.Now())
+	run.ProviderID = new(int64(55))
+	run.BaseUnitPrice = 0.02
+	f.repo.outputs[id][0].Status = creative.CreativeRunOutputStatusSucceeded
+	f.store.outputs[id+":0"] = []byte("img")
+	f.service.Results.Queue = f.queue
+	event := creative.CreativeRunOutbox{RunID: id, Operation: creative.CreativeRunOutboxSettle}
+	require.NoError(t, f.service.Results.ReconcileCreativeOutboxEvent(t.Context(), event))
+	require.Equal(t, []string{id}, f.queue.enqueued)
+	for range 2 {
+		result, err := f.worker.Process(t.Context(), id)
+		require.NoError(t, err)
+		require.True(t, result.Terminal)
+	}
+	require.NoError(t, f.service.Results.ReconcileCreativeOutboxEvent(t.Context(), event))
+	require.Len(t, f.queue.enqueued, 1)
+	require.Zero(t, f.exec.calls)
+	require.Equal(t, 1, f.billing.captureN)
+	require.Equal(t, creative.CreativeRunStatusCancelled, run.Status)
+	require.NotNil(t, run.ActualCost)
 }

@@ -379,6 +379,7 @@ func (r *smokeFakeRunRepo) MarkCreativeRunProviderSucceeded(ctx context.Context,
 	if providerID > 0 {
 		run.ProviderID = &providerID
 	}
+	run.DispatchPending = false
 	run.ProviderResultRecordedAt = &now
 	if run.Status == creative.CreativeRunStatusRunning {
 		run.Status = creative.CreativeRunStatusProviderSucceeded
@@ -419,7 +420,7 @@ func (r *smokeFakeBillingRepo) Reserve(ctx context.Context, cmd *billingcore.Tas
 // because this fixture does not store billing idempotency records.
 func (r *smokeFakeBillingRepo) Capture(ctx context.Context, cmd *billingcore.TaskFundsCommand) (*billingcore.TaskFundsResult, error) {
 	r.captureN++
-	return &billingcore.TaskFundsResult{Applied: true, ActualAmountUSD: cmd.ActualBaseAmountUSD}, nil
+	return &billingcore.TaskFundsResult{Applied: true, BaseAmountUSD: cmd.ActualBaseAmountUSD, BalanceAmountUSD: cmd.ActualBaseAmountUSD, BillingAllocations: []billingcore.BillingAllocation{{Type: billingcore.BillingAllocationTypeBalance, AmountUSD: cmd.ActualBaseAmountUSD}}, ActualAmountUSD: cmd.ActualBaseAmountUSD}, nil
 }
 
 // Release counts each invocation and reports a successful applied release. The
@@ -712,6 +713,11 @@ func (r *smokeFakeRunRepo) RecordProviderOutcome(ctx context.Context, id string,
 // result_lost when delivery is lost. Invalid completion returns first, while
 // the lost flag directly replaces the completed memory status for this fixture.
 func (r *smokeFakeRunRepo) CompleteProviderOutcome(ctx context.Context, id string, cost float64, lost bool, now time.Time) error {
+	if run := r.runs[id]; run != nil && run.Status == creative.CreativeRunStatusCancelled && run.ProviderResultRecordedAt != nil {
+		run.ActualCost = &cost
+		run.CompletedAt = &now
+		return nil
+	}
 	if err := r.MarkCreativeRunSucceeded(ctx, id, cost, now); err != nil {
 		return err
 	}
@@ -721,5 +727,17 @@ func (r *smokeFakeRunRepo) CompleteProviderOutcome(ctx context.Context, id strin
 	if lost {
 		r.runs[id].Status = creative.CreativeRunStatusResultLost
 	}
+	return nil
+}
+
+func (r *smokeFakeRunRepo) SetDispatchPending(ctx context.Context, id string, pending bool) error {
+	run := r.runs[id]
+	if run == nil {
+		return creative.ErrCreativeRunNotFound
+	}
+	if run.DispatchPending == pending {
+		return creative.ErrCreativeInvalidTransition
+	}
+	run.DispatchPending = pending
 	return nil
 }

@@ -10,7 +10,9 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewaygeneration "github.com/TokenFlux/TokenRouter/internal/gateway/generation"
@@ -21,6 +23,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	routingerrors "github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
@@ -52,6 +56,7 @@ import (
 // generationRequestAdapter retains request identity and current media target
 // across serial attempts.
 type generationRequestAdapter struct {
+	grokImage pricing.ImageTokenEstimateInput
 	// grok restricts explicit Grok entry selection. Ordinary Images instead use
 	// SelectImages, and usesGrok reads each current target to select execution.
 	grok bool
@@ -162,12 +167,22 @@ func (p *generationRequestAdapter) GenerationEligible(ctx context.Context, _ gat
 // parsed image stream mode when available. Call it after selection and
 // activation; false means HTTP admission handled rejection, while the media
 // loop owns returned cleanup.
-func (p *generationRequestAdapter) AcquireGeneration(_ context.Context, _ gatewaygeneration.GenerationSelection) (func(), bool) {
+func (p *generationRequestAdapter) AcquireGeneration(ctx context.Context, _ gatewaygeneration.GenerationSelection) (func(), bool) {
 	stream := false
 	if p.parsed != nil {
 		stream = p.parsed.Stream
 	}
-	return p.h.bindings.Common.Support.AcquireResponsesProviderSlot(p.c, p.apiKey.GroupID, p.sessionHash, p.selection, stream, p.streamStarted, p.reqLog)
+	release, ok := p.h.bindings.Common.Support.AcquireResponsesProviderSlot(p.c, p.apiKey.GroupID, p.sessionHash, p.selection, stream, p.streamStarted, p.reqLog)
+	if ok && p.h.bindings.CostGuard != nil && (p.parsed != nil || p.endpoint == upstreamgrok.GrokMediaEndpointImagesGenerations || p.endpoint == upstreamgrok.GrokMediaEndpointImagesEdits) {
+		if err := p.checkImageCost(ctx); err != nil {
+			if release != nil {
+				release()
+			}
+			gatewayhttp.WriteAPICostRejectedError(p.c, protocol.ProtocolImagesGenerations, err)
+			return nil, false
+		}
+	}
+	return release, ok
 }
 
 // StartGenerationKeepalive installs nonstreaming JSON padding with the
@@ -611,4 +626,34 @@ func (p *generationRequestAdapter) usesGrok() bool {
 		return p.grok
 	}
 	return p.selection.Provider.Record.Platform == capability.PlatformGrok
+}
+
+// checkImageCost runs after the provider wait and before generation starts
+// keepalives. A local rejection neither switches providers nor affects health.
+func (p *generationRequestAdapter) checkImageCost(ctx context.Context) error {
+	guard := p.h.bindings.CostGuard
+	input := admission.APICostGuardInput{RequestID: gatewayhttp.ErrorRequestID(p.c), Key: p.apiKey, Subscription: p.subscription}
+	if !guard.Enabled(ctx) {
+		return guard.CheckAndHold(ctx, input)
+	}
+	target, err := gatewaycapture.ProviderForProtocolAttempt(ctx, p.selection.Provider)
+	if err != nil {
+		return err
+	}
+	var req *ir.Request
+	if p.parsed != nil {
+		req = p.parsed.Request
+	} else {
+		info := p.grokImage
+		operation := "generate"
+		if p.endpoint == upstreamgrok.GrokMediaEndpointImagesEdits {
+			operation = "edit"
+		}
+		req = &ir.Request{Model: p.requestModel, Image: &ir.ImageOptions{N: info.OutputCount, Size: info.ImageSize, Quality: info.Quality, Operation: operation}}
+		quote := gatewayhttp.EstimateImageRequest(ctx, target, req, p.groupMapping, p.requestModel)
+		quote.Usage.Prompt = info.Prompt
+		quote.Usage.SourceCount = info.SourceCount
+		return guard.CheckImage(ctx, input, p.h.bindings.Prices, quote)
+	}
+	return guard.CheckImage(ctx, input, p.h.bindings.Prices, gatewayhttp.EstimateImageRequest(ctx, target, req, p.groupMapping, p.requestModel))
 }

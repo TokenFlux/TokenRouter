@@ -30,10 +30,10 @@ import (
 // payer-existence reread used to classify a rejected update. Their arguments
 // and supplied result rows drive task helper assertions.
 const (
-	reserveBatchImageHoldSQL = `(?s)UPDATE users\s+SET balance = balance - \$1,\s+frozen_balance = COALESCE\(frozen_balance, 0\) \+ \$1,\s+updated_at = NOW\(\)\s+WHERE id = \$2 AND deleted_at IS NULL AND balance >= \$1\s+RETURNING balance, frozen_balance`
-	captureBatchImageHoldSQL = `(?s)UPDATE users\s+SET balance = balance\s+\+ CASE WHEN \$1 > \$2 THEN \$1 - \$2 ELSE 0 END\s+- CASE WHEN \$2 > \$1 THEN \$2 - \$1 ELSE 0 END,\s+frozen_balance = COALESCE\(frozen_balance, 0\) - \$1,\s+updated_at = NOW\(\)\s+WHERE id = \$3 AND deleted_at IS NULL AND COALESCE\(frozen_balance, 0\) >= \$1\s+RETURNING balance, frozen_balance`
-	releaseBatchImageHoldSQL = `(?s)UPDATE users\s+SET balance = balance \+ \$1,\s+frozen_balance = COALESCE\(frozen_balance, 0\) - \$1,\s+updated_at = NOW\(\)\s+WHERE id = \$2 AND deleted_at IS NULL AND COALESCE\(frozen_balance, 0\) >= \$1\s+RETURNING balance, frozen_balance`
-	userExistsForBillingSQL  = `(?s)SELECT 1\s+FROM users\s+WHERE id = \$1 AND deleted_at IS NULL`
+	reserveTaskHoldSQL      = `(?s)UPDATE users\s+SET balance = balance - \$1,\s+frozen_balance = COALESCE\(frozen_balance, 0\) \+ \$1,\s+updated_at = NOW\(\)\s+WHERE id = \$2 AND deleted_at IS NULL AND balance >= \$1\s+RETURNING balance, frozen_balance`
+	captureTaskHoldSQL      = `(?s)UPDATE users\s+SET balance = balance\s+\+ CASE WHEN \$1 > \$2 THEN \$1 - \$2 ELSE 0 END\s+- CASE WHEN \$2 > \$1 THEN \$2 - \$1 ELSE 0 END,\s+frozen_balance = COALESCE\(frozen_balance, 0\) - \$1,\s+updated_at = NOW\(\)\s+WHERE id = \$3 AND deleted_at IS NULL AND COALESCE\(frozen_balance, 0\) >= \$1\s+RETURNING balance, frozen_balance`
+	releaseTaskHoldSQL      = `(?s)UPDATE users\s+SET balance = balance \+ \$1,\s+frozen_balance = COALESCE\(frozen_balance, 0\) - \$1,\s+updated_at = NOW\(\)\s+WHERE id = \$2 AND deleted_at IS NULL AND COALESCE\(frozen_balance, 0\) >= \$1\s+RETURNING balance, frozen_balance`
+	userExistsForBillingSQL = `(?s)SELECT 1\s+FROM users\s+WHERE id = \$1 AND deleted_at IS NULL`
 
 	// Usage SQL patterns recognize action claiming, archived identities, payer
 	// locking, decimal wallet deduction and Key quota addition. Deadlock and
@@ -48,6 +48,7 @@ const (
 // testTaskProjection writes task reservation snapshots and allowance flags in
 // the caller-owned sqlmock transaction without importing a downstream module.
 type testTaskProjection struct {
+	TaskProjection
 	tx *sql.Tx // borrowed mock SQL transaction
 	id string  // task identifier matched by mocked UPDATE statements
 }
@@ -93,11 +94,11 @@ func testTaskReference(id string) billing.TaskReference {
 	}
 }
 
-// TestReserveUsageBillingBatchImageBalance_MovesAvailableToFrozen supplies a
+// TestReserveUsageBillingTaskBalance_MovesAvailableToFrozen supplies a
 // 2.5-dollar hold and mocked post-update wallet values. Reservation must pass
 // that amount to the guarded SQL update, return 7.5 available and 2.5 frozen,
 // and complete the fixture transaction.
-func TestReserveUsageBillingBatchImageBalance_MovesAvailableToFrozen(t *testing.T) {
+func TestReserveUsageBillingTaskBalance_MovesAvailableToFrozen(t *testing.T) {
 	ctx := context.Background()
 	db, mock, err := sqlmock.New()
 	require.NoError(t, err)
@@ -108,7 +109,7 @@ func TestReserveUsageBillingBatchImageBalance_MovesAvailableToFrozen(t *testing.
 	mock.ExpectBegin()
 	tx, err := db.BeginTx(ctx, nil)
 	require.NoError(t, err)
-	mock.ExpectQuery(reserveBatchImageHoldSQL).
+	mock.ExpectQuery(reserveTaskHoldSQL).
 		WithArgs(2.5, int64(42)).
 		WillReturnRows(sqlmock.NewRows([]string{"balance", "frozen_balance"}).AddRow(7.5, 2.5))
 	mock.ExpectCommit()
@@ -128,11 +129,11 @@ func TestReserveUsageBillingBatchImageBalance_MovesAvailableToFrozen(t *testing.
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
-// TestReserveUsageBillingBatchImageBalance_InsufficientBalance makes the
+// TestReserveUsageBillingTaskBalance_InsufficientBalance makes the
 // guarded ten-dollar hold match no row while the payer lookup succeeds. The
 // helper must classify insufficient balance and leave the caller to roll back
 // the fixture transaction.
-func TestReserveUsageBillingBatchImageBalance_InsufficientBalance(t *testing.T) {
+func TestReserveUsageBillingTaskBalance_InsufficientBalance(t *testing.T) {
 	ctx := context.Background()
 	db, mock, err := sqlmock.New()
 	require.NoError(t, err)
@@ -144,7 +145,7 @@ func TestReserveUsageBillingBatchImageBalance_InsufficientBalance(t *testing.T) 
 	mock.ExpectBegin()
 	tx, err := db.BeginTx(ctx, nil)
 	require.NoError(t, err)
-	mock.ExpectQuery(reserveBatchImageHoldSQL).
+	mock.ExpectQuery(reserveTaskHoldSQL).
 		WithArgs(10.0, int64(42)).
 		WillReturnError(sql.ErrNoRows)
 	mock.ExpectQuery(userExistsForBillingSQL).
@@ -161,13 +162,13 @@ func TestReserveUsageBillingBatchImageBalance_InsufficientBalance(t *testing.T) 
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
-// TestReserveUsageBillingBatchImageBilling_UsesBalanceRateAfterPartialSubscription
+// TestReserveUsageBillingTaskBilling_UsesBalanceRateAfterPartialSubscription
 // supplies a group override with only 0.2 subscription dollars remaining. The
 // versioned hold must report 0.2 subscription plus 1.2 wallet dollars, retain
 // its covered base/rate metadata and estimate capture at 0.4. The task metadata
 // statement is required with unrestricted value arguments, so this case does
 // not assert its exact persisted split values.
-func TestReserveUsageBillingBatchImageBilling_UsesBalanceRateAfterPartialSubscription(t *testing.T) {
+func TestReserveUsageBillingTaskBilling_UsesBalanceRateAfterPartialSubscription(t *testing.T) {
 	ctx := context.Background()
 	db, mock, err := sqlmock.New()
 	require.NoError(t, err)
@@ -197,7 +198,7 @@ func TestReserveUsageBillingBatchImageBilling_UsesBalanceRateAfterPartialSubscri
 	mock.ExpectExec(`(?s)UPDATE user_subscriptions\s+SET.*WHERE id = \$7`).
 		WithArgs(sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), 1.0, 1.0, 1.0, int64(11)).
 		WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectQuery(reserveBatchImageHoldSQL).
+	mock.ExpectQuery(reserveTaskHoldSQL).
 		WithArgs(sqlmock.AnyArg(), int64(42)).
 		WillReturnRows(sqlmock.NewRows([]string{"balance", "frozen_balance"}).AddRow(3.8, 1.2))
 	mock.ExpectExec(`(?s)UPDATE creative_runs\s+SET balance_hold_amount = \$2,.*estimated_cost = \$5`).
@@ -211,12 +212,10 @@ func TestReserveUsageBillingBatchImageBilling_UsesBalanceRateAfterPartialSubscri
 		GroupID:                         &groupID,
 		Task:                            testTaskReference("crun_partial_rate"),
 		HoldAmount:                      0.5,
-		PricingSnapshotVersion:          2,
 		BaseAmountUSD:                   1,
 		SubscriptionRateMultiplier:      1,
 		SubscriptionRateMultiplierScale: 1,
 		BalanceRateMultiplier:           2,
-		SettlementRateScale:             0.5,
 	}, now)
 	require.NoError(t, err)
 	// The 1e-6 allowance covers floating arithmetic in source dollars, covered
@@ -225,7 +224,7 @@ func TestReserveUsageBillingBatchImageBilling_UsesBalanceRateAfterPartialSubscri
 	require.InDelta(t, 0.2, result.SubscriptionAmountUSD, 0.000001)
 	require.InDelta(t, 1.2, result.BalanceAmountUSD, 0.000001)
 	require.InDelta(t, 1.4, result.HoldAmountUSD, 0.000001)
-	require.InDelta(t, 0.4, result.EstimatedAmountUSD, 0.000001)
+	require.InDelta(t, 1.4, result.EstimatedAmountUSD, 0.000001)
 	require.Len(t, result.BillingAllocations, 2)
 	require.InDelta(t, 0.4, result.BillingAllocations[0].BaseAmountUSD, 0.000001)
 	require.InDelta(t, 0.5, result.BillingAllocations[0].RateMultiplier, 0.000001)
@@ -236,11 +235,11 @@ func TestReserveUsageBillingBatchImageBilling_UsesBalanceRateAfterPartialSubscri
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
-// TestReserveUsageBillingBatchImageBilling_StrictSubscriptionRejectsPartialHold
+// TestReserveUsageBillingTaskBilling_StrictSubscriptionRejectsPartialHold
 // pins a 0.5-dollar reservation to a grant with 0.2 remaining. SQL first caps
 // its counters, then the helper must reject insufficient preferred funding and
 // require caller rollback before wallet or task metadata writes.
-func TestReserveUsageBillingBatchImageBilling_StrictSubscriptionRejectsPartialHold(t *testing.T) {
+func TestReserveUsageBillingTaskBilling_StrictSubscriptionRejectsPartialHold(t *testing.T) {
 	ctx := context.Background()
 	db, mock, err := sqlmock.New()
 	require.NoError(t, err)
@@ -277,9 +276,9 @@ func TestReserveUsageBillingBatchImageBilling_StrictSubscriptionRejectsPartialHo
 	mock.ExpectRollback()
 
 	_, err = reserveUsageBillingTaskBilling(ctx, tx, testTaskProjection{tx: tx, id: "crun_strict_subscription"}, &billing.TaskFundsCommand{
-		UserID:                  42,
-		Task:                    testTaskReference("crun_strict_subscription"),
-		HoldAmount:              0.5,
+		UserID:        42,
+		Task:          testTaskReference("crun_strict_subscription"),
+		BaseAmountUSD: 0.5, SubscriptionRateMultiplier: 1, BalanceRateMultiplier: 1,
 		APIKeyBillingMode:       billing.APIKeyBillingModeSubscription,
 		PreferredSubscriptionID: &preferredID,
 	}, now)
@@ -415,11 +414,11 @@ func TestApplyUsageBillingEffects_StrictSubscriptionWithoutGroupFiltersRestricte
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
-// TestCaptureUsageBillingBatchImageBalance_ReleasesRemainder supplies a
+// TestCaptureUsageBillingTaskBalance_ReleasesRemainder supplies a
 // one-dollar hold with 0.25 actual wallet cost. Capture must pass both amounts
 // to the guarded update and return the mocked 9.75 available balance with no
 // frozen remainder.
-func TestCaptureUsageBillingBatchImageBalance_ReleasesRemainder(t *testing.T) {
+func TestCaptureUsageBillingTaskBalance_ReleasesRemainder(t *testing.T) {
 	ctx := context.Background()
 	db, mock, err := sqlmock.New()
 	require.NoError(t, err)
@@ -431,7 +430,7 @@ func TestCaptureUsageBillingBatchImageBalance_ReleasesRemainder(t *testing.T) {
 	mock.ExpectBegin()
 	tx, err := db.BeginTx(ctx, nil)
 	require.NoError(t, err)
-	mock.ExpectQuery(captureBatchImageHoldSQL).
+	mock.ExpectQuery(captureTaskHoldSQL).
 		WithArgs(1.0, 0.25, int64(42)).
 		WillReturnRows(sqlmock.NewRows([]string{"balance", "frozen_balance"}).AddRow(9.75, 0.0))
 	mock.ExpectCommit()
@@ -449,37 +448,11 @@ func TestCaptureUsageBillingBatchImageBalance_ReleasesRemainder(t *testing.T) {
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
-// TestCaptureUsageBillingBatchImageBalance_RejectsActualCostOverHold supplies
-// a half-dollar hold with one dollar of actual cost. The helper must reject
-// excess cost before a wallet SQL update and leave the fixture transaction for
-// caller rollback.
-func TestCaptureUsageBillingBatchImageBalance_RejectsActualCostOverHold(t *testing.T) {
-	ctx := context.Background()
-	db, mock, err := sqlmock.New()
-	require.NoError(t, err)
-	// Close this mock after excess-cost rejection and owner rollback are checked.
-	// Discard shutdown errors after verifying no wallet update was expected.
-	defer func() { _ = db.Close() }()
-
-	mock.ExpectBegin()
-	tx, err := db.BeginTx(ctx, nil)
-	require.NoError(t, err)
-	mock.ExpectRollback()
-
-	_, err = captureUsageBillingTaskBalance(ctx, tx, &billing.TaskFundsCommand{UserID: 42, HoldAmount: 0.5, ActualAmount: 1})
-	require.ErrorIs(t, err, billing.ErrTaskSettlementCostExceedsHold)
-	// Close the rejected capture attempt by caller rollback. No wallet update is
-	// expected because the excess actual amount fails validation before frozen
-	// funds can be consumed.
-	require.NoError(t, tx.Rollback())
-	require.NoError(t, mock.ExpectationsWereMet())
-}
-
-// TestReleaseUsageBillingBatchImageBalance_ReturnsFrozenToAvailable supplies a
+// TestReleaseUsageBillingTaskBalance_ReturnsFrozenToAvailable supplies a
 // visible original reserve-key/API-Key pair and a one-dollar wallet hold.
 // Release must query that identity, refund through guarded wallet SQL and
 // return the mocked ten-dollar available balance with zero frozen.
-func TestReleaseUsageBillingBatchImageBalance_ReturnsFrozenToAvailable(t *testing.T) {
+func TestReleaseUsageBillingTaskBalance_ReturnsFrozenToAvailable(t *testing.T) {
 	ctx := context.Background()
 	db, mock, err := sqlmock.New()
 	require.NoError(t, err)
@@ -494,12 +467,12 @@ func TestReleaseUsageBillingBatchImageBalance_ReturnsFrozenToAvailable(t *testin
 	mock.ExpectQuery(`SELECT 1\s+FROM usage_billing_dedup\s+WHERE request_id = \$1 AND api_key_id = \$2`).
 		WithArgs("creative_hold:crun_release", int64(7)).
 		WillReturnRows(sqlmock.NewRows([]string{"?column?"}).AddRow(1))
-	mock.ExpectQuery(releaseBatchImageHoldSQL).
+	mock.ExpectQuery(releaseTaskHoldSQL).
 		WithArgs(1.0, int64(42)).
 		WillReturnRows(sqlmock.NewRows([]string{"balance", "frozen_balance"}).AddRow(10.0, 0.0))
 	mock.ExpectCommit()
 
-	result, err := releaseUsageBillingTaskBilling(ctx, tx, &billing.TaskFundsCommand{UserID: 42, APIKeyID: 7, Task: testTaskReference("crun_release"), HoldAmount: 1})
+	result, err := releaseUsageBillingTaskBilling(ctx, tx, &billing.TaskFundsCommand{UserID: 42, APIKeyID: 7, Task: testTaskReference("crun_release"), BalanceHoldAmount: 1})
 	require.NoError(t, err)
 	// Compare refunded wallet observations within one millionth dollar; the
 	// reserve-key/API-Key lookup keeps its exact SQL argument matching.
@@ -512,11 +485,11 @@ func TestReleaseUsageBillingBatchImageBalance_ReturnsFrozenToAvailable(t *testin
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
-// TestReleaseUsageBillingBatchImageBalance_SkipsWhenHoldNeverReserved makes
+// TestReleaseUsageBillingTaskBalance_SkipsWhenHoldNeverReserved makes
 // both live and archive reserve-key lookups return no rows. Release must issue
 // no wallet refund and return nil balance observations while the caller can
 // still complete the empty fixture transaction.
-func TestReleaseUsageBillingBatchImageBalance_SkipsWhenHoldNeverReserved(t *testing.T) {
+func TestReleaseUsageBillingTaskBalance_SkipsWhenHoldNeverReserved(t *testing.T) {
 	ctx := context.Background()
 	db, mock, err := sqlmock.New()
 	require.NoError(t, err)
@@ -852,10 +825,10 @@ func TestTaskProjectionRequiresRegisteredScope(t *testing.T) {
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
-// TestBatchImageHoldClaimRequestID supplies nil input and two recorded reserve
+// TestTaskHoldClaimRequestID supplies nil input and two recorded reserve
 // keys with different task prefixes. Nil must return empty, and both nonnil
 // keys must return verbatim independently of the opaque task ID.
-func TestBatchImageHoldClaimRequestID(t *testing.T) {
+func TestTaskHoldClaimRequestID(t *testing.T) {
 	require.Empty(t, taskHoldClaimRequestID(nil))
 	for _, id := range []string{"task_hold:task_x", "creative_hold:crun_x"} {
 		require.Equal(t, id, taskHoldClaimRequestID(&billing.TaskFundsCommand{Task: billing.TaskReference{ID: "opaque", ReserveRequestID: id}}))

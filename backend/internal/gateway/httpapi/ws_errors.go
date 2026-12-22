@@ -135,13 +135,13 @@ func responsesWSCloseStatus(status int, fallback coderws.StatusCode) coderws.Sta
 
 // WriteResponsesWSCostRejection sends the full explanation for this turn
 // before the short policy close. The close remains available if delivery fails.
-func WriteResponsesWSCostRejection(ctx context.Context, conn *coderws.Conn, status int, denial *admission.ChatCostRejection) {
+func WriteResponsesWSCostRejection(ctx context.Context, conn *coderws.Conn, status int, denial *admission.APICostRejection) {
 	if conn == nil {
 		return
 	}
 	payload, err := json.Marshal(gin.H{
 		"event_id": "evt_" + denial.Code, "type": "error", "status": status,
-		"error": gin.H{"type": chatCostErrorType(status), "code": denial.Code, "message": denial.Message},
+		"error": gin.H{"type": apiCostErrorType(status), "code": denial.Code, "message": denial.Message},
 	})
 	if err != nil {
 		return

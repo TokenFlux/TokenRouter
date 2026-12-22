@@ -85,3 +85,31 @@ func TestNormalizeSettlementSubscription_AlignsDailyCalendarResetWithPrecheck(t 
 	require.Equal(t, dstMidnight, *dstNormalized.DailyWindowStart)
 	require.Equal(t, 0.0, dstNormalized.DailyUsageUSD)
 }
+
+// TestFundingSharesAcrossPlanRates compares a task's reservation policy to
+// ordinary allocation and verifies partial retention at the original rates.
+func TestFundingSharesAcrossPlanRates(t *testing.T) {
+	now := time.Now()
+	task := TaskFundsCommand{GroupID: new(int64(11)), SubscriptionRateMultiplier: 2, SubscriptionRateMultiplierScale: 2, BalanceRateMultiplier: 2, APIKeyBillingMode: APIKeyBillingModeAuto}
+	grants := []SettlementSubscription{
+		{ID: 1, PlanID: 10, PlanGroupRateMultipliers: map[int64]float64{11: 0.5}, DailyLimitUSD: new(1.0)},
+		{ID: 2, PlanID: 12, PlanGroupRateMultipliers: map[int64]float64{11: 2}, DailyLimitUSD: new(100.0)},
+	}
+	for _, c := range []*UsageBillingCommand{task.AllocationCommand(3), {GroupID: task.GroupID, BaseAmountUSD: 3, SubscriptionRateMultiplier: 2, SubscriptionRateMultiplierScale: 2, APIKeyBillingMode: APIKeyBillingModeAuto, IncludeAllocationPricing: true}} {
+		result, err := AllocateSubscriptions(c, grants, now)
+		require.NoError(t, err)
+		require.Zero(t, result.Remaining)
+		require.Equal(t, 9.0, result.SubscriptionAmount)
+		require.Len(t, result.Allocations, 2)
+		require.Equal(t, 1.0, result.Allocations[0].AmountUSD)
+		require.Equal(t, 8.0, result.Allocations[1].AmountUSD)
+		base, kept, refunds, err := RetainReservation(1.5, result.Allocations)
+		require.NoError(t, err)
+		require.Zero(t, base)
+		require.Equal(t, 2.0, kept[1].AmountUSD)
+		require.Equal(t, 6.0, refunds[0].AmountUSD)
+		require.Equal(t, 1.5, refunds[0].BaseAmountUSD)
+	}
+	_, _, _, err := RetainReservation(5, []BillingAllocation{{AmountUSD: 8}})
+	require.ErrorIs(t, err, ErrTaskFundingConflict)
+}

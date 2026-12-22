@@ -93,8 +93,8 @@ func (r *TeamKeys) ListTeamKeys(ctx context.Context, teamID int64, actorUserID *
 		if err := rows.Scan(&item.ID, &item.UserID, &item.UserEmail, &item.Name, &item.Key, &item.Status, &item.OwnerDisabled, &groupID, &item.GroupName, &lastUsedAt, &item.CreatedAt); err != nil {
 			return nil, err
 		}
-		item.GroupID = batchImageNullInt64Ptr(groupID)
-		item.LastUsedAt = batchImageNullTimePtr(lastUsedAt)
+		item.GroupID = teamKeyGroupID(groupID)
+		item.LastUsedAt = teamKeyLastUsedAt(lastUsedAt)
 		items = append(items, item)
 	}
 	return items, rows.Err()
@@ -192,20 +192,20 @@ func TeamKeyActorCondition(actorUserID *int64, args []any) (string, []any) {
 	return fmt.Sprintf(" AND k.user_id = $%d", len(args)), args
 }
 
-// batchImageNullInt64Ptr converts a scanned nullable group ID to a pointer.
+// teamKeyGroupID converts a scanned nullable group ID to a pointer.
 // Invalid input returns nil; a valid zero is retained as a present value, with
 // fresh storage for this copied SQL value.
-func batchImageNullInt64Ptr(v sql.NullInt64) *int64 {
+func teamKeyGroupID(v sql.NullInt64) *int64 {
 	if !v.Valid {
 		return nil
 	}
 	return &v.Int64
 }
 
-// batchImageNullTimePtr converts a scanned nullable timestamp to a pointer.
+// teamKeyLastUsedAt converts a scanned nullable timestamp to a pointer.
 // Invalid input returns nil, while a valid zero timestamp remains present; each
 // call returns storage belonging to its copied SQL value.
-func batchImageNullTimePtr(v sql.NullTime) *time.Time {
+func teamKeyLastUsedAt(v sql.NullTime) *time.Time {
 	if !v.Valid {
 		return nil
 	}

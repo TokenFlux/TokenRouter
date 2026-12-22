@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -92,10 +93,9 @@ func provideCreativePublic(requests *requestlog.Service, repo creative.CreativeR
 		Queue:          queue,
 		Outbox:         outbox,
 		Funding: creative.Funding{
-			Store:   funds,
-			Observe: creativeObserve,
-			ResolveProviderQuota: func(ctx context.Context, run *creative.CreativeRun, actualBaseUSD float64, successCount int) (string, float64) {
-				return resolveCreativeProviderQuota(ctx, providers, pricing, run, actualBaseUSD, successCount)
+			Store: funds,
+			ResolveUsageCosts: func(ctx context.Context, run *creative.CreativeRun, base float64, count int) (*billing.TaskUsageCosts, error) {
+				return resolveCreativeUsageCosts(ctx, providers, pricing, calculator, run, base, count)
 			},
 		},
 		TransientTTL:   ttl,
@@ -106,9 +106,6 @@ func provideCreativePublic(requests *requestlog.Service, repo creative.CreativeR
 		},
 		ResolveActualImageUnitPrice: func(ctx context.Context, run *creative.CreativeRun, billingSize string) (float64, bool) {
 			return resolveCreativeActualImageUnitPrice(ctx, pricing, run, billingSize)
-		},
-		EnrichUsageLog: func(ctx context.Context, run *creative.CreativeRun, row *usage.UsageLog) {
-			enrichCreativeUsageLog(ctx, providers, pricing, calculator, run, row)
 		},
 	}
 	snapshotLogs := completion.SnapshotLogWriter(logs)
@@ -505,83 +502,10 @@ func resolveCreativeActualImageUnitPrice(
 	return unit, true
 }
 
-// resolveCreativeProviderQuota resolves the executing provider's authentication
-// type and upstream USD spending increment for task funds capture. Zero
-// successful outputs or missing provider records return zero quota cost, while
-// GIF runs use verified ActualFrameCount units when positive.
-func resolveCreativeProviderQuota(
-	ctx context.Context,
-	providers *providerpostgres.ProviderStore,
-	pricing *billing.PriceResolver,
-	run *creative.CreativeRun,
-	actualBaseUSD float64,
-	successCount int,
-) (string, float64) {
-	if providers == nil || run == nil || run.ProviderID == nil || *run.ProviderID <= 0 {
-		return "", 0
-	}
-	prov, err := providers.GetByID(ctx, *run.ProviderID)
-	if err != nil || prov == nil {
-		return "", 0
-	}
-	if successCount <= 0 {
-		return prov.Type, 0
-	}
-	units := max(1, successCount)
-	if run.ActualFrameCount > 0 {
-		units = run.ActualFrameCount
-	}
-	normalizedTier := completion.ResolveBillingServiceTier("", run.ServiceTier).Billing
-	base := actualBaseUSD
-	if pricing != nil {
-		upstreamModel := strings.TrimSpace(run.UpstreamModel)
-		if upstreamModel == "" {
-			upstreamModel = strings.TrimSpace(run.Model)
-		}
-		statsCost, _ := pricing.ResolveProviderStatsWithMode(ctx, billing.ProviderStatsCostInput{
-			ImageUsage:     run.ImageUsage,
-			PricingAt:      run.CreatedAt,
-			ProviderID:     *run.ProviderID,
-			GroupID:        run.GroupID,
-			UpstreamModel:  upstreamModel,
-			RequestedModel: run.RequestedModel,
-			MappedModel:    run.Model,
-			Tokens: creativeUsageTokens(image.TokenUsage{
-				InputTokens:          run.InputTokens,
-				OutputTokens:         run.OutputTokens,
-				CacheReadTokens:      run.CacheReadTokens,
-				ImageInputTokens:     run.ImageInputTokens,
-				ImageOutputTokens:    run.ImageOutputTokens,
-				ImageCacheReadTokens: run.ImageCacheReadTokens,
-			}),
-			RequestCount: units,
-			ServiceTier:  normalizedTier,
-		})
-		if statsCost != nil {
-			base = *statsCost
-		}
-	}
-	mult := prov.BillingRateMultiplier()
-	if base <= 0 || mult <= 0 {
-		return prov.Type, 0
-	}
-	return prov.Type, base * mult
-}
-
-// enrichCreativeUsageLog attaches provider statistical cost metadata and
-// unmultiplied multimodal token component costs to a completed creative
-// usage_logs row. Nil task or usage pointers return without mutation.
-func enrichCreativeUsageLog(
-	ctx context.Context,
-	providers *providerpostgres.ProviderStore,
-	pricing *billing.PriceResolver,
-	calculator *billing.Calculator,
-	run *creative.CreativeRun,
-	row *usage.UsageLog,
-) {
-	if run == nil || row == nil {
-		return
-	}
+// resolveCreativeUsageCosts uses one provider and pricing snapshot for the
+// transactional limit update and for every subsequent usage-log attempt.
+func resolveCreativeUsageCosts(ctx context.Context, providers *providerpostgres.ProviderStore, pricing *billing.PriceResolver, calculator *billing.Calculator, run *creative.CreativeRun, base float64, count int) (*billing.TaskUsageCosts, error) {
+	row := &billing.TaskUsageCosts{}
 	tokens := creativeUsageTokens(image.TokenUsage{
 		InputTokens:          run.InputTokens,
 		OutputTokens:         run.OutputTokens,
@@ -590,15 +514,21 @@ func enrichCreativeUsageLog(
 		ImageOutputTokens:    run.ImageOutputTokens,
 		ImageCacheReadTokens: run.ImageCacheReadTokens,
 	})
-	if providers != nil && run.ProviderID != nil && *run.ProviderID > 0 {
-		if prov, err := providers.GetByID(ctx, *run.ProviderID); err == nil && prov != nil {
+	if providers != nil {
+		prov, err := providers.GetByID(ctx, *run.ProviderID)
+		// A deleted provider no longer has a quota to advance. Transient read
+		// failures must leave the entire capture retryable.
+		if err != nil && !errors.Is(err, billing.ErrProviderNotFound) {
+			return nil, err
+		}
+		if prov != nil {
 			mult := prov.BillingRateMultiplier()
-			row.ProviderRateMultiplier = &mult
+			row.ProviderType, row.ProviderRateMultiplier = prov.Type, &mult
 		}
 	}
-	units := max(1, row.ImageCount)
-	if row.ImageFrameCount > 0 {
-		units = row.ImageFrameCount
+	units := max(count, 1)
+	if run.ActualFrameCount > 0 {
+		units = run.ActualFrameCount
 	}
 	normalizedTier := completion.ResolveBillingServiceTier("", run.ServiceTier).Billing
 	if pricing != nil && run.ProviderID != nil && *run.ProviderID > 0 {
@@ -620,15 +550,13 @@ func enrichCreativeUsageLog(
 		})
 		if statsCost != nil {
 			row.ProviderStatsCost = statsCost
+			base = *statsCost
 		}
 	}
 	if calculator != nil && creative.NormalizeCreativePricingMode(run.PricingMode) == string(billingpricing.BillingModeToken) {
 		billingModel := strings.TrimSpace(run.BillingModel)
 		if billingModel == "" {
 			billingModel = strings.TrimSpace(run.Model)
-		}
-		if billingModel == "" {
-			billingModel = row.Model
 		}
 		groupID := run.GroupID
 		cost, err := calculator.CalculateCostUnified(billing.CostInput{
@@ -653,6 +581,10 @@ func enrichCreativeUsageLog(
 			row.LongContextBillingApplied = cost.LongContextBillingApplied
 		}
 	}
+	if row.ProviderRateMultiplier != nil {
+		row.ProviderQuotaCost = max(base, 0) * max(*row.ProviderRateMultiplier, 0)
+	}
+	return row, nil
 }
 
 // GetByID returns the stored user as creative access data. A missing user

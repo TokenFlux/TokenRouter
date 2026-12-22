@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import samples from '../../../../backend/internal/creative/testdata/token_estimates.json'
-import rules from '../../../../backend/internal/creative/testdata/token_rules.json'
+import samples from '../../../../backend/internal/billing/pricing/testdata/token_estimates.json'
+import rules from '../../../../backend/internal/billing/pricing/testdata/token_rules.json'
 import type { CreativeModelOption } from '@/api/creative'
 import {
   classifyImageBillingTier,
@@ -409,4 +409,18 @@ it('quotes resolution and quality separately and charges each source once', () =
     estimateCreativeCostUSD({ ...input, operation: 'generate', referenceCount: 0 }),
   ).toBeCloseTo(0.05)
   expect(estimateCreativeCostUSD({ ...input, imageSize: '4K' })).toBeNull()
+  expect(
+    estimateCreativeCostUSD({ ...input, quality: 'low', outputFormat: 'gif', frameCount: 3 }),
+  ).toBeCloseTo(0.17)
+  const fallback = makeTokenModel({
+    pricing: {
+      pricing_mode: 'image',
+      image_prices: { '1K': 0.05 },
+      unit_price: 0.05,
+      input_price_per_image: 0.01,
+    },
+  })
+  for (const imageSize of ['512', '2K']) {
+    expect(estimateCreativeCostUSD({ ...input, option: fallback, imageSize })).toBeCloseTo(0.07)
+  }
 })

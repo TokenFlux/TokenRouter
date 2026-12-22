@@ -1,4 +1,4 @@
-import rules from '../../../../../backend/internal/creative/testdata/token_rules.json'
+import rules from '../../../../../backend/internal/billing/pricing/testdata/token_rules.json'
 import { defineComponent, h, nextTick, ref } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'

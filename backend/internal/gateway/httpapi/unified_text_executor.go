@@ -52,7 +52,7 @@ type UnifiedTextExecutor struct {
 	Pricing *admission.ModelPricing
 	// CostGuard optionally enforces global single-request cost caps and acquires
 	// per-request soft holds right after Pricing resolves the model price card.
-	CostGuard *admission.ChatCostGuard
+	CostGuard *admission.APICostGuard
 	// OpenAI-compatible single exchange executor
 	OpenAI      *OpenAIResponsesExecutor
 	Anthropic   *MessagesExecutor            // native Messages and conversion executor

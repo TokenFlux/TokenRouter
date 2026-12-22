@@ -67,7 +67,7 @@ export interface User {
   wechat_bound?: boolean // WeChat identity bound.
   role: UserRole // Assigned account access role.
   balance: number // Available account wallet balance.
-  frozen_balance?: number // Balance currently reserved for asynchronous batch tasks.
+  frozen_balance?: number // Balance currently reserved for pending creative tasks.
   concurrency: number // Maximum concurrent account requests.
   // A positive user RPM ceiling is checked independently after the effective
   // user-group ceiling. Zero disables only this user gate; group limits can still apply.

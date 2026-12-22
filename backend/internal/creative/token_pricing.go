@@ -41,8 +41,8 @@ type CreativeModelPricingPublic struct {
 
 	// TokenEstimation accompanies token prices so clients can quote aliases without
 	// knowing the private provider mapping or inferring a family from display names.
-	TokenEstimation *CreativeTokenEstimation `json:"token_estimation,omitempty"`
-	PricingMode     string                   `json:"pricing_mode"` // image, per_request, or token
+	TokenEstimation *pricing.ImageTokenEstimation `json:"token_estimation,omitempty"`
+	PricingMode     string                        `json:"pricing_mode"` // image, per_request, or token
 	// UnitPrice carries the default user-effective USD price per image or per
 	// request when PricingMode is image or per_request.
 	UnitPrice *float64 `json:"unit_price,omitempty"` // USD per unit

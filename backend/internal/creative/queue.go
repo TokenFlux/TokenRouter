@@ -144,3 +144,9 @@ type CreativeTransientStore interface {
 	// discovery fails.
 	DeleteRunTransient(ctx context.Context, runID string, inputCount, outputCount int) error
 }
+
+// CreativeQueueRecovery distinguishes a live task from a stranded dedup
+// marker when durable work is still outstanding.
+type CreativeQueueRecovery interface {
+	EnsureEnqueued(context.Context, string) error
+}

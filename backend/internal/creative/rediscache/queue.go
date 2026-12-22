@@ -46,6 +46,18 @@ const (
 // lease token inside Redis so worker bookkeeping cannot interleave with a
 // replacement reservation or recovery.
 var (
+	// A lost ready list item can leave the inflight marker for up to seven
+	// days. Recovery checks real queue membership, preserving all active leases.
+	creativeEnsureQueuedScript = redis.NewScript(`
+if redis.call("ZSCORE",KEYS[1],ARGV[1]) or redis.call("ZSCORE",KEYS[2],ARGV[1])
+   or redis.call("EXISTS",KEYS[3]) == 1 or redis.call("LPOS",KEYS[4],ARGV[1]) then
+  return 0
+end
+redis.call("SET",KEYS[5],ARGV[1],"PX",ARGV[2])
+redis.call("LPUSH",KEYS[4],ARGV[1])
+return 1
+`)
+
 	// creativeAckScript removes active, delayed, and inflight bookkeeping only
 	// when active membership and the supplied lease token both still match.
 	creativeAckScript = redis.NewScript(`
@@ -414,4 +426,18 @@ func (l *creativeRedisJobLock) Refresh(ctx context.Context, ttl time.Duration) (
 		ttl = defaultCreativeJobLockTTL
 	}
 	return taskqueue.RefreshLock(ctx, l.rdb, l.key, l.token, ttl)
+}
+
+// EnsureEnqueued restores a missing notification without changing a queued
+// delay, active lease or processing lock.
+func (q *creativeQueue) EnsureEnqueued(ctx context.Context, id string) error {
+	if !creative.IsValidCreativeRunID(id) {
+		return creative.ErrInvalidCreativeQueuePayload
+	}
+	keys := []string{q.activeKey, q.delayedKey, q.lockPrefix + id, q.readyKey, q.inflightKey(id)}
+	n, err := creativeEnsureQueuedScript.Run(ctx, q.rdb, keys, id, q.inflightTTL.Milliseconds()).Int()
+	if err == nil && n == 1 {
+		q.pollGate.Notify(1)
+	}
+	return err
 }

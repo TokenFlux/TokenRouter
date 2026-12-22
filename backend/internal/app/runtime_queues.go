@@ -32,6 +32,7 @@ type queuesRuntimeReady struct{}
 func provideQueuesRuntime(
 	emailQueue *notification.EmailQueueService,
 	billingCache *billing.Eligibility,
+	holds *billing.CostHoldManager,
 	usageRecordWorkerPool *completion.UsageRecordWorkerPool,
 	ollamaCloudUsage *provider.OllamaCloudUsageService,
 	auditLog *audit.AuditLogService,
@@ -55,10 +56,16 @@ func provideQueuesRuntime(
 	manager.Register(lifecycle.Hook{Name: "BillingCacheService", StartOrder: 950, StopOrder: shutdownStageBillingCache, Start: func(ctx context.Context) error {
 		if billingCache != nil {
 			billingCache.Start()
+			if holds != nil {
+				holds.Start()
+			}
 		}
 		return nil
 	}, Stop: func(ctx context.Context) error {
 		if billingCache != nil {
+			if holds != nil {
+				holds.Stop()
+			}
 			billingCache.Stop()
 		}
 		return nil

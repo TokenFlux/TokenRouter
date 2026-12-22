@@ -122,8 +122,8 @@ func EntryLocalRoutingErrorReason(model string, err error) string {
 	if errors.Is(err, pricing.ErrModelPricingUnavailable) {
 		return admission.ModelPricingUnavailableMessage
 	}
-	if admission.IsChatCostRejected(err) {
-		if denial, ok := errors.AsType[*admission.ChatCostRejection](err); ok {
+	if admission.IsAPICostRejected(err) {
+		if denial, ok := errors.AsType[*admission.APICostRejection](err); ok {
 			return denial.CloseReason()
 		}
 		if msg := apperror.Message(err); msg != "" {

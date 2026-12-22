@@ -577,7 +577,7 @@ func TestCreativeImageCardPixelDimensionsAutoReRateAndUsageLog(t *testing.T) {
 	fx.queue.reserveBatch = []string{auto4K.ID}
 	require.NoError(t, fx.worker.RunOnce(context.Background()))
 	require.InDelta(t, fourK, fx.billing.lastCaptureCmd.ActualBaseAmountUSD, 1e-9)
-	require.Equal(t, billing.TaskOverageChargeBalance, fx.billing.lastCaptureCmd.OveragePolicy)
+	require.Greater(t, fx.billing.lastCaptureCmd.ActualBaseAmountUSD, fx.billing.lastCaptureCmd.BaseAmountUSD)
 	require.Len(t, recordedLogs, 3)
 	require.Equal(t, "4K", *recordedLogs[2].ImageSize)
 	require.Equal(t, "auto", *recordedLogs[2].ImageInputSize)
@@ -627,7 +627,8 @@ func TestRecordCreativeUsageLogReflectsEffectiveSubscriptionAndZeroMultipliers(t
 	}}
 
 	// Mixed subscription ($0.04 at 1x) + balance overage ($0.24 at 2x) = $0.28 actual on $0.16 base -> 1.75x.
-	require.NoError(t, results.RecordCreativeUsageLog(context.Background(), run, 0.28, 1, &billing.TaskFundsResult{
+	require.NoError(t, results.RecordCreativeUsageLog(context.Background(), run, 1, &billing.TaskFundsResult{
+		BaseAmountUSD:         base,
 		ActualAmountUSD:       0.28,
 		SubscriptionAmountUSD: 0.04,
 		BalanceAmountUSD:      0.24,
@@ -646,7 +647,8 @@ func TestRecordCreativeUsageLogReflectsEffectiveSubscriptionAndZeroMultipliers(t
 	// Explicit 0x free rate on a priced model preserves TotalCost = 0.16, ActualCost = 0, RateMultiplier = 0.
 	freeRun := *run
 	freeRun.BalanceRateMultiplier = 0
-	require.NoError(t, results.RecordCreativeUsageLog(context.Background(), &freeRun, 0, 1, &billing.TaskFundsResult{
+	require.NoError(t, results.RecordCreativeUsageLog(context.Background(), &freeRun, 1, &billing.TaskFundsResult{
+		BaseAmountUSD:   base,
 		ActualAmountUSD: 0,
 	}, time.Now(), outputs...))
 	require.Len(t, rows, 2)
@@ -712,12 +714,12 @@ func TestCreativeQualityReservation(t *testing.T) {
 	require.NotNil(t, quote.ImageUsage)
 	table["medium"]["1.5K"] = 1
 	require.Equal(t, 0.07, quote.ImageUsage.OutputRates["medium"])
-	hold, err := creative.BuildHoldCommand(&creative.CreativeRun{RunID: "image-quote", APIKeyID: 5, PricingMode: "image", RequestedOutputCount: 1, ImageUsage: quote.ImageUsage, BaseUnitPrice: quote.BaseUnitPrice, EstimatedCost: quote.EstimatedCost}, "hold", 0)
+	hold, err := creative.BuildHoldCommand(&creative.CreativeRun{RunID: "image-quote", APIKeyID: 5, PricingMode: "image", RequestedOutputCount: 1, ImageUsage: quote.ImageUsage, BaseUnitPrice: quote.BaseUnitPrice, EstimatedBaseAmountUSD: quote.EstimatedBaseAmountUSD, EstimatedCost: quote.EstimatedCost}, "hold", 0)
 	require.NoError(t, err)
 	require.InDelta(t, 0.09, hold.BaseAmountUSD, 1e-10)
 	params.ImageSize = "4K"
 	_, err = public.ResolveCreativePricing(t.Context(), 1, params)
-	require.ErrorIs(t, err, billing.ErrImageTaskPricingMissing)
+	require.ErrorIs(t, err, creative.ErrCreativePricingMissing)
 }
 
 // TestCreativeCreateRunPreEnqueueFailureReleasesIdempotencyKey verifies that a

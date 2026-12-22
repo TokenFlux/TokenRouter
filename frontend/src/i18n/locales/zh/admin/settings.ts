@@ -1639,14 +1639,15 @@ export default {
       title: '使用记录',
       description: '与终端用户可见的用量及失败请求记录相关的设置。',
     },
-    chatCostGuard: {
-      title: '对话费用保护',
-      description: '在转发对话请求前估算预期费用，并在请求执行期间通过 Redis 软预占控制并发透支。',
-      enabled: '启用对话费用保护',
+    apiCostGuard: {
+      title: 'API 请求费用保护',
+      description: '转发前估算对话和生图费用，临时预占额度以减少并发透支。创作台任务独立预占。',
+      enabled: '启用 API 请求费用保护',
       enabledHint:
-        '开启后，文本和 Gemini 生成请求会在转发前校验单次费用上限，并在请求运行期间预占估算费用。',
+        '适用于文本对话、Images 生成和编辑、Gemini 生成及 Responses 每轮请求。可选生图工具按对话预估。',
       maxRequestCost: '单次请求费用上限',
-      maxRequestCostHint: '拒绝预估费用超过该上限的请求。设为 0 表示不限制单次请求费用。',
+      maxRequestCostHint:
+        '按首选资金来源估算，超过上限时拒绝请求。实际费用可能更高。设为 0 取消单次上限。',
       overdraftTolerance: '小额透支容忍度',
       overdraftToleranceHint: '并发预占时允许的额外余额缓冲额度，超过后拒绝新请求。默认为 10。',
       estimateMultiplier: '估算倍率系数',

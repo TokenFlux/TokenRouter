@@ -44,13 +44,13 @@ type AdminSettings struct {
 	ReasoningPointRMBUnitPrice      float64                      `json:"reasoning_point_rmb_unit_price"`     // RMB per reasoning point
 	SubscriptionExpiryNotifyEnabled bool                         `json:"subscription_expiry_notify_enabled"` // subscription expiry reminder switch
 	USDExchangeRate                 float64                      `json:"usd_exchange_rate"`                  // RMB per USD
-	// ChatCostGuardEnabled, ChatCostGuardMaxRequestCost,
-	// ChatCostGuardOverdraftTolerance, and ChatCostGuardEstimateMultiplier configure
-	// pre-flight chat cost estimation and concurrent in-flight holds.
-	ChatCostGuardEnabled            bool    `json:"chat_cost_guard_enabled"`             // enables chat cost precheck and holds
-	ChatCostGuardMaxRequestCost     float64 `json:"chat_cost_guard_max_request_cost"`    // global single-request cap, 0 disables
-	ChatCostGuardOverdraftTolerance float64 `json:"chat_cost_guard_overdraft_tolerance"` // allowed overdraft buffer for positive accounts
-	ChatCostGuardEstimateMultiplier float64 `json:"chat_cost_guard_estimate_multiplier"` // safety multiplier applied to base estimate
+	// APICostGuardEnabled, APICostGuardMaxRequestCost,
+	// APICostGuardOverdraftTolerance, and APICostGuardEstimateMultiplier configure
+	// pre-flight API cost estimation and concurrent in-flight holds.
+	APICostGuardEnabled            bool    `json:"api_cost_guard_enabled"`             // enables API cost precheck and holds
+	APICostGuardMaxRequestCost     float64 `json:"api_cost_guard_max_request_cost"`    // global single-request cap, 0 disables
+	APICostGuardOverdraftTolerance float64 `json:"api_cost_guard_overdraft_tolerance"` // allowed overdraft buffer for positive accounts
+	APICostGuardEstimateMultiplier float64 `json:"api_cost_guard_estimate_multiplier"` // safety multiplier applied to base estimate
 }
 
 // PrepareAdminSettings normalizes the supplied non-nil settings in place and
@@ -73,16 +73,16 @@ func PrepareAdminSettings(settings *AdminSettings) (map[string]string, error) {
 	if settings.USDExchangeRate < 0 {
 		settings.USDExchangeRate = 0
 	}
-	if settings.ChatCostGuardEstimateMultiplier == 0 {
-		settings.ChatCostGuardEstimateMultiplier = DefaultChatCostGuardEstimateMultiplier
+	if settings.APICostGuardEstimateMultiplier == 0 {
+		settings.APICostGuardEstimateMultiplier = DefaultAPICostGuardEstimateMultiplier
 	}
-	costGuard := ChatCostGuardSettings{
-		Enabled:            settings.ChatCostGuardEnabled,
-		MaxRequestCost:     settings.ChatCostGuardMaxRequestCost,
-		OverdraftTolerance: settings.ChatCostGuardOverdraftTolerance,
-		EstimateMultiplier: settings.ChatCostGuardEstimateMultiplier,
+	costGuard := APICostGuardSettings{
+		Enabled:            settings.APICostGuardEnabled,
+		MaxRequestCost:     settings.APICostGuardMaxRequestCost,
+		OverdraftTolerance: settings.APICostGuardOverdraftTolerance,
+		EstimateMultiplier: settings.APICostGuardEstimateMultiplier,
 	}
-	if err := ValidateChatCostGuardSettings(costGuard); err != nil {
+	if err := ValidateAPICostGuardSettings(costGuard); err != nil {
 		return nil, err
 	}
 	// Eight decimal places match the persisted settings amount format and keep
@@ -102,10 +102,10 @@ func PrepareAdminSettings(settings *AdminSettings) (map[string]string, error) {
 	updates[settingvalues.SettingKeyBalanceLowNotifyThreshold] = strconv.FormatFloat(settings.BalanceLowNotifyThreshold, 'f', 8, 64)
 	updates[settingvalues.SettingKeyBalanceLowNotifyRechargeURL] = settings.BalanceLowNotifyRechargeURL
 	updates[SettingKeySubscriptionExpiryNotifyEnabled] = strconv.FormatBool(settings.SubscriptionExpiryNotifyEnabled)
-	updates[SettingKeyChatCostGuardEnabled] = strconv.FormatBool(costGuard.Enabled)
-	updates[SettingKeyChatCostGuardMaxRequestCost] = strconv.FormatFloat(costGuard.MaxRequestCost, 'f', 8, 64)
-	updates[SettingKeyChatCostGuardOverdraftTolerance] = strconv.FormatFloat(costGuard.OverdraftTolerance, 'f', 8, 64)
-	updates[SettingKeyChatCostGuardEstimateMultiplier] = strconv.FormatFloat(costGuard.EstimateMultiplier, 'f', 4, 64)
+	updates[SettingKeyAPICostGuardEnabled] = strconv.FormatBool(costGuard.Enabled)
+	updates[SettingKeyAPICostGuardMaxRequestCost] = strconv.FormatFloat(costGuard.MaxRequestCost, 'f', 8, 64)
+	updates[SettingKeyAPICostGuardOverdraftTolerance] = strconv.FormatFloat(costGuard.OverdraftTolerance, 'f', 8, 64)
+	updates[SettingKeyAPICostGuardEstimateMultiplier] = strconv.FormatFloat(costGuard.EstimateMultiplier, 'f', 4, 64)
 	return updates, nil
 }
 
@@ -148,11 +148,11 @@ func ReadAdminSettings(settings map[string]string, defaultBalance func() float64
 	}
 	result.BalanceLowNotifyRechargeURL = settings[settingvalues.SettingKeyBalanceLowNotifyRechargeURL]
 	result.SubscriptionExpiryNotifyEnabled = !settingvalues.IsExplicitFalse(settings[SettingKeySubscriptionExpiryNotifyEnabled])
-	costGuard := ParseChatCostGuardSettings(settings)
-	result.ChatCostGuardEnabled = costGuard.Enabled
-	result.ChatCostGuardMaxRequestCost = costGuard.MaxRequestCost
-	result.ChatCostGuardOverdraftTolerance = costGuard.OverdraftTolerance
-	result.ChatCostGuardEstimateMultiplier = costGuard.EstimateMultiplier
+	costGuard := ParseAPICostGuardSettings(settings)
+	result.APICostGuardEnabled = costGuard.Enabled
+	result.APICostGuardMaxRequestCost = costGuard.MaxRequestCost
+	result.APICostGuardOverdraftTolerance = costGuard.OverdraftTolerance
+	result.APICostGuardEstimateMultiplier = costGuard.EstimateMultiplier
 	return result
 }
 

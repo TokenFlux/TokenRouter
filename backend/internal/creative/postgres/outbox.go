@@ -104,6 +104,11 @@ func (r *creativeRunOutboxRepository) Claim(ctx context.Context, workerID string
 	if err != nil {
 		return nil, err
 	}
+	// A successful Redis publish is not proof that a worker consumed it.
+	// Repair only stale SQL obligations, never running generations or live leases.
+	if err := r.recoverFunding(ctx, limit); err != nil {
+		return nil, err
+	}
 	// Candidate locking and lease publication share one statement, so workers
 	// skip rows another claim is changing and publish ownership with the selected
 	// batch instead of separating selection from its persistent lease update.
@@ -255,4 +260,26 @@ func newCreativeOutboxLeaseToken(workerID string) (string, error) {
 		workerID = "creative"
 	}
 	return workerID + ":" + hex.EncodeToString(raw[:]), nil
+}
+
+// recoverFunding restores lost settlement and release notifications in bounded
+// batches. The task state is checked again under lock by the funding transaction.
+func (r *creativeRunOutboxRepository) recoverFunding(ctx context.Context, limit int) error {
+	_, err := r.db.ExecContext(ctx, `
+ WITH overdue AS (
+  SELECT run_id, CASE WHEN status='release_pending' THEN 'release' WHEN status='queued' THEN 'provision' ELSE 'settle' END AS operation, updated_at, id
+  FROM creative_runs
+  WHERE updated_at < NOW()-INTERVAL '2 minutes'
+    AND (status IN ('queued','provider_succeeded','settlement_pending','release_pending')
+     OR (status='cancelled' AND provider_result_recorded_at IS NOT NULL AND actual_cost IS NULL))
+ )
+ INSERT INTO creative_run_outbox(run_id,operation,status,available_at)
+ SELECT r.run_id,r.operation,'pending',NOW() FROM overdue r
+ LEFT JOIN creative_run_outbox o ON o.run_id=r.run_id AND o.operation=r.operation
+ WHERE o.id IS NULL OR (o.status='done' AND o.updated_at < NOW()-INTERVAL '2 minutes')
+ ORDER BY r.updated_at,r.id LIMIT $1
+ ON CONFLICT(run_id,operation) DO UPDATE SET status='pending',available_at=NOW(),updated_at=NOW()
+ WHERE creative_run_outbox.status='done' AND creative_run_outbox.updated_at < NOW()-INTERVAL '2 minutes'
+ `, limit)
+	return err
 }

@@ -493,3 +493,14 @@ func normalizeGeminiGeometry(imageSize, aspectRatio string) (string, string) {
 	}
 	return tier, ratio
 }
+
+// ProjectEstimate applies the same outbound geometry as conversion without
+// allocating the encoded request or copying reference bytes.
+func ProjectEstimate(target *gatewayprovider.ExecutionProvider, model string, options *ir.ImageOptions) *ir.ImageOptions {
+	upstream := target.Route.Protocol()
+	route := convert.Route{Upstream: upstream}
+	route.Dialect.Image.Grok = target.Record.Platform == capability.PlatformGrok
+	request := &ir.Request{Model: model, Image: options.Clone()}
+	projectImageOptions(request, route, gatewayprovider.ExecutionModelAttributes(target, model))
+	return request.Image
+}

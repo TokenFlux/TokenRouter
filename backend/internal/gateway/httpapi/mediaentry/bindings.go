@@ -12,6 +12,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
@@ -88,6 +89,8 @@ type PlatformPorts struct {
 // Bindings retains application services used by media HTTP factories and
 // request adapters.
 type Bindings struct {
+	CostGuard *admission.APICostGuard
+	Prices    *billing.PriceResolver
 	// shared attempt and completion services Common, Platform and Resources
 	// retain shared application services. Factories copy binding values
 	// into request adapters while the referenced service owners remain

@@ -8,7 +8,7 @@ import (
 
 // cost_hold.go tracks a request-scoped map of active cost-hold release callbacks
 // by logical bucket across provider failover attempts and completion handoff.
-// Chat admission can acquire Redis soft holds across wallet balance and
+// API admission can acquire Redis soft holds across wallet balance and
 // subscription buckets before forwarding and re-estimate on provider failover.
 // CostHoldHandle tracks active holds per bucket so failover transitions that
 // shrink or switch buckets release dropped buckets immediately without deleting
@@ -21,6 +21,7 @@ type costHoldHandleContextKey struct{}
 // CostHoldHandle owns a request's active per-bucket cost-hold release callbacks
 // until either the request exits or completion takes ownership via Handoff.
 type CostHoldHandle struct {
+	checked bool // an earlier attempt may have reached the provider
 	// mu guards holds and handedOff across concurrent failover updates,
 	// completion handoff, and deferred request cleanup.
 	mu        sync.Mutex                       // coordinates hold replacement and handoff
@@ -148,4 +149,17 @@ func releaseHoldMap(ctx context.Context, holds map[string]func(context.Context))
 			fn(ctx)
 		}
 	}
+}
+
+// BeginCostCheck returns true only for the first preflight of a request or
+// WebSocket turn. A later denial cannot promise that no work was performed.
+func (h *CostHoldHandle) BeginCostCheck() bool {
+	if h == nil {
+		return true
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	first := !h.checked
+	h.checked = true
+	return first
 }

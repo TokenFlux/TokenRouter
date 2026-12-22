@@ -10,6 +10,7 @@ import (
 	dbent "github.com/TokenFlux/TokenRouter/ent"
 	"github.com/TokenFlux/TokenRouter/ent/creativerun"
 	"github.com/TokenFlux/TokenRouter/ent/creativerunoutput"
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/creative"
 	postgresinfra "github.com/TokenFlux/TokenRouter/internal/infra/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
@@ -99,6 +100,9 @@ func (r *creativeRunRepository) CreateCreativeRun(ctx context.Context, params cr
 	// errors after a commit has already completed the transaction.
 	defer func() { _ = tx.Rollback() }()
 
+	if params.PeakMultiplier <= 0 {
+		params.PeakMultiplier = 1
+	}
 	builder := tx.CreativeRun.Create().
 		SetRunID(params.RunID).
 		SetUserID(params.UserID).
@@ -125,7 +129,8 @@ func (r *creativeRunRepository) CreateCreativeRun(ctx context.Context, params cr
 		SetBaseUnitPrice(params.BaseUnitPrice).
 		SetSubscriptionRateMultiplier(params.SubscriptionRateMultiplier).
 		SetBalanceRateMultiplier(params.BalanceRateMultiplier).
-		SetPlanGroupRateMultiplierEnabled(params.PlanGroupRateEnabled).
+		SetPeakMultiplier(params.PeakMultiplier).
+		SetEstimatedBaseAmountUsd(params.EstimatedBaseAmountUSD).
 		SetProvisioningPhase(creative.CreativeProvisioningPhaseCreated)
 	if params.ImageUsage != nil {
 		builder.SetImagePricing(params.ImageUsage)
@@ -291,7 +296,17 @@ func (r *creativeRunRepository) TransitionCreativeRunStatus(ctx context.Context,
 	if !creative.CanTransitionCreativeRun(current.Status, toStatus) {
 		return creative.ErrCreativeInvalidTransition
 	}
-	builder := r.client.CreativeRun.Update().
+	client := r.client
+	var tx *dbent.Tx
+	if toStatus == creative.CreativeRunStatusReleasePending {
+		tx, err = client.Tx(ctx)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = tx.Rollback() }()
+		client = tx.Client()
+	}
+	builder := client.CreativeRun.Update().
 		Where(
 			creativerun.RunIDEQ(runID),
 			creativerun.VersionEQ(current.Version),
@@ -351,6 +366,13 @@ func (r *creativeRunRepository) TransitionCreativeRunStatus(ctx context.Context,
 		// reread state
 		// before selecting another transition or recovery action.
 		return creative.ErrCreativeInvalidTransition
+	}
+	if tx != nil {
+		if err := tx.CreativeRunOutbox.Create().SetRunID(runID).SetOperation(string(creative.CreativeRunOutboxRelease)).
+			SetStatus(string(creative.CreativeRunOutboxPending)).SetAvailableAt(now).OnConflictColumns("run_id", "operation").DoNothing().Exec(ctx); err != nil {
+			return err
+		}
+		return tx.Commit()
 	}
 	return nil
 }
@@ -813,24 +835,6 @@ func (r *creativeRunRepository) SetCreativeRunProvisioningPhase(ctx context.Cont
 	return nil
 }
 
-// SetCreativeRunAllowanceReserved writes the reserved allowance marker for an
-// existing run. This ordinary Ent update is separate from funding
-// transactions; an absent row returns ErrCreativeRunNotFound for the caller.
-func (r *creativeRunRepository) SetCreativeRunAllowanceReserved(ctx context.Context, runID string, reserved bool) error {
-	affected, err := r.client.CreativeRun.Update().
-		Where(creativerun.RunIDEQ(runID)).
-		SetAllowanceReserved(reserved).
-		SetUpdatedAt(time.Now()).
-		Save(ctx)
-	if err != nil {
-		return err
-	}
-	if affected == 0 {
-		return creative.ErrCreativeRunNotFound
-	}
-	return nil
-}
-
 // SetCreativeRunReconcileError writes recovery diagnostics and a next-attempt
 // timestamp by run ID. Blank message clears the error, nonblank message keeps
 // supplied spelling, and a zero next time clears the timestamp.
@@ -907,32 +911,34 @@ func creativeRunEntityToService(entity *dbent.CreativeRun) *creative.CreativeRun
 		BaseUnitPrice:               entity.BaseUnitPrice,
 		SubscriptionRateMultiplier:  entity.SubscriptionRateMultiplier,
 		BalanceRateMultiplier:       entity.BalanceRateMultiplier,
-		PlanGroupRateEnabled:        entity.PlanGroupRateMultiplierEnabled,
-		InputTokens:                 entity.InputTokens,
-		OutputTokens:                entity.OutputTokens,
-		CacheReadTokens:             entity.CacheReadTokens,
-		ImageInputTokens:            entity.ImageInputTokens,
-		ImageOutputTokens:           entity.ImageOutputTokens,
-		ImageCacheReadTokens:        entity.ImageCacheReadTokens,
-		UsageSource:                 creative.CreativeDerefString(entity.UsageSource),
-		ActualBaseAmountUSD:         entity.ActualBaseAmountUsd,
-		ErrorCode:                   entity.ErrorCode,
-		ErrorMessage:                entity.ErrorMessage,
-		ReleaseTargetStatus:         entity.ReleaseTargetStatus,
-		AttemptCount:                entity.AttemptCount,
-		SettlementAttemptCount:      entity.SettlementAttemptCount,
-		ReleaseAttemptCount:         entity.ReleaseAttemptCount,
-		ProvisioningPhase:           entity.ProvisioningPhase,
-		ProviderResultRecordedAt:    entity.ProviderResultRecordedAt,
-		NextReconcileAt:             entity.NextReconcileAt,
-		LastReconcileError:          entity.LastReconcileError,
-		Version:                     entity.Version,
-		CreatedAt:                   entity.CreatedAt,
-		UpdatedAt:                   entity.UpdatedAt,
-		StartedAt:                   entity.StartedAt,
-		CompletedAt:                 entity.CompletedAt,
-		CancelledAt:                 entity.CancelledAt,
-		TransientCleanedAt:          entity.TransientCleanedAt,
+		DispatchPending:             entity.DispatchPending,
+		CapturedCosts:               capturedCosts(entity),
+		PeakMultiplier:              entity.PeakMultiplier, EstimatedBaseAmountUSD: entity.EstimatedBaseAmountUsd,
+		InputTokens:              entity.InputTokens,
+		OutputTokens:             entity.OutputTokens,
+		CacheReadTokens:          entity.CacheReadTokens,
+		ImageInputTokens:         entity.ImageInputTokens,
+		ImageOutputTokens:        entity.ImageOutputTokens,
+		ImageCacheReadTokens:     entity.ImageCacheReadTokens,
+		UsageSource:              creative.CreativeDerefString(entity.UsageSource),
+		ActualBaseAmountUSD:      entity.ActualBaseAmountUsd,
+		ErrorCode:                entity.ErrorCode,
+		ErrorMessage:             entity.ErrorMessage,
+		ReleaseTargetStatus:      entity.ReleaseTargetStatus,
+		AttemptCount:             entity.AttemptCount,
+		SettlementAttemptCount:   entity.SettlementAttemptCount,
+		ReleaseAttemptCount:      entity.ReleaseAttemptCount,
+		ProvisioningPhase:        entity.ProvisioningPhase,
+		ProviderResultRecordedAt: entity.ProviderResultRecordedAt,
+		NextReconcileAt:          entity.NextReconcileAt,
+		LastReconcileError:       entity.LastReconcileError,
+		Version:                  entity.Version,
+		CreatedAt:                entity.CreatedAt,
+		UpdatedAt:                entity.UpdatedAt,
+		StartedAt:                entity.StartedAt,
+		CompletedAt:              entity.CompletedAt,
+		CancelledAt:              entity.CancelledAt,
+		TransientCleanedAt:       entity.TransientCleanedAt,
 	}
 }
 
@@ -961,4 +967,26 @@ func creativeRunOutputEntityToService(entity *dbent.CreativeRunOutput) *creative
 		CreatedAt:          entity.CreatedAt,
 		UpdatedAt:          entity.UpdatedAt,
 	}
+}
+
+func capturedCosts(entity *dbent.CreativeRun) *billing.TaskUsageCosts {
+	if entity.FundingState == billing.TaskFundingCaptured && entity.FundingReceipt != nil {
+		return entity.FundingReceipt.UsageCosts
+	}
+	return nil
+}
+
+// SetDispatchPending prevents a worker recovering a lost lease from submitting
+// the same paid request again. Successful outcomes clear it atomically.
+func (r *creativeRunRepository) SetDispatchPending(ctx context.Context, id string, pending bool) error {
+	n, err := r.client.CreativeRun.Update().Where(creativerun.RunIDEQ(id),
+		creativerun.StatusEQ(creative.CreativeRunStatusRunning), creativerun.ProviderResultRecordedAtIsNil(),
+		creativerun.DispatchPendingEQ(!pending)).SetDispatchPending(pending).SetUpdatedAt(time.Now()).Save(ctx)
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return creative.ErrCreativeInvalidTransition
+	}
+	return nil
 }

@@ -187,7 +187,7 @@ func (s *Public) ListModels(ctx context.Context, userID int64) (*CreativeModelsR
 			}
 			publicPricing := quote.ToPublic(effectiveRate)
 			if publicPricing.PricingMode == string(pricing.BillingModeToken) {
-				publicPricing.TokenEstimation = tokenEstimationFor(routes[model].ReferenceModel, finalModel, model)
+				publicPricing.TokenEstimation = pricing.ImageTokenRules(routes[model].ReferenceModel, finalModel, model)
 				if publicPricing.TokenEstimation == nil {
 					continue
 				}

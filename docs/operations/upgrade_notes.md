@@ -5,7 +5,7 @@
 ## 章节导航
 
 - [通用升级与回退规则](#通用升级与回退规则)：所有跨版本升级的共同步骤与停机边界。
-- [未发布与近期升级](#未发布与近期升级)：当前待发布变更及迁移 292 到 350 的详细步骤。
+- [未发布与近期升级](#未发布与近期升级)：当前待发布变更及迁移 292 到 355 的详细步骤。
 - [关键破坏性历史升级](#关键破坏性历史升级)：迁移 282 到 291 中涉及停机或结构大改的专题。
 - [更早历史迁移速查表](#更早历史迁移速查表)：迁移 234 到 281 的快速索引与已取代状态。
 
@@ -17,6 +17,23 @@
 4. 需要撤销数据库变更的回退必须停止新版本并恢复升级前备份（含对应的 Redis、配置与前端资源）；仅回退二进制或删除迁移记录不会撤销表结构变更。
 
 ## 未发布与近期升级
+
+<a id="migration_354_355_funding"></a>
+### 迁移 354、355 与 API 请求费用保护、创作台结算
+
+1. 暂停新任务和外部请求，保持旧 worker、完成队列和恢复程序运行。核对 `queued`、`running`、`provider_succeeded`、`settlement_pending`、`release_pending`，以及已取消但上游成功且 `actual_cost` 仍为空的任务。确认用量、扣款与退回均已完成，再停机备份。没有启动拦截，也没有旧任务结算分支。
+2. 核对新旧键并存时的取值、单次费用上限与倍率。迁移 354 按下表迁移原值与时间戳，保留已有新值，未配置项沿用默认。管理接口只接受新键，旧字段或混传返回 400 和 `REMOVED_SETTING_FIELD`，校验原因改为 `INVALID_API_COST_GUARD_*`。同步更新脚本和 MCP 调用方并刷新设置页。
+
+| 原配置键 | 新配置键 |
+| --- | --- |
+| `chat_cost_guard_enabled` | `api_cost_guard_enabled` |
+| `chat_cost_guard_max_request_cost` | `api_cost_guard_max_request_cost` |
+| `chat_cost_guard_overdraft_tolerance` | `api_cost_guard_overdraft_tolerance` |
+| `chat_cost_guard_estimate_multiplier` | `api_cost_guard_estimate_multiplier` |
+
+3. 迁移 355 增加任务整单基础预估、高峰因子、执行标记、资金状态、实扣凭证与恢复索引，移除 `plan_group_rate_multiplier_enabled`。历史任务与账单保留原金额，不回填分摊。检查已关闭的开关仍关闭，已开启的站点须验证 Images、Gemini 和 Responses 生图的单次上限和并发预占。
+4. 抽查历史账单、跨入口争用、订阅优先实扣与失败释放。关注续期故障、冻结残留、负余额、指纹冲突、待办年龄和 `creative.provider_outcome_unknown`。发现重复扣费或金额不守恒时暂停新任务，保存凭证。排查时避免记录原图、提示词和密钥。
+5. 回退前再次排空。旧版依赖已删除列与旧配置键，按通用回退流程恢复兼容备份，核对备份后的新账单及配置。若保留迁移记录并单独恢复结构，必须一次性按表反向迁移设置，重新升级时再将回退期间的实际值转回新键。缺省项保持缺省。无法完整保留新账单或排空时优先前向修复。
 
 <a id="migration_350_remove_openai_live"></a>
 ### 迁移 350：OpenAI Live 协议与子系统下线

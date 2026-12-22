@@ -39,14 +39,14 @@ func SettingsParticipant(validatePlans ...func(context.Context, []DefaultSubscri
 		"balance_icon_svg", "balance_low_notify_enabled", "balance_low_notify_recharge_url", "balance_low_notify_threshold",
 		"balance_unit_name", "balance_unit_symbol", "default_balance", "default_subscriptions",
 		"reasoning_point_rmb_unit_price", "subscription_expiry_notify_enabled", "usd_exchange_rate",
-		"chat_cost_guard_enabled", "chat_cost_guard_max_request_cost", "chat_cost_guard_overdraft_tolerance", "chat_cost_guard_estimate_multiplier",
 	}
 	keys := []string{
 		settings.SettingKeyBalanceIconSVG, settings.SettingKeyBalanceLowNotifyEnabled, settings.SettingKeyBalanceLowNotifyRechargeURL, settings.SettingKeyBalanceLowNotifyThreshold,
 		settings.SettingKeyBalanceUnitName, settings.SettingKeyBalanceUnitSymbol, SettingKeyDefaultBalance, SettingKeyDefaultSubscriptions,
 		settings.SettingKeyReasoningPointRMBUnitPrice, SettingKeySubscriptionExpiryNotifyEnabled, settings.SettingKeyUSDExchangeRate,
-		SettingKeyChatCostGuardEnabled, SettingKeyChatCostGuardMaxRequestCost, SettingKeyChatCostGuardOverdraftTolerance, SettingKeyChatCostGuardEstimateMultiplier,
 	}
+	fields = append(fields, APICostGuardFields()...)
+	keys = append(keys, APICostGuardFields()...)
 	return settings.Participant{Module: "billing", Fields: fields, Keys: keys, Prepare: func(ctx context.Context, input settings.Fields, _ map[string]string) (settings.PreparedChange, error) {
 		if len(input) == 0 {
 			return settings.PreparedChange{}, nil
@@ -56,24 +56,24 @@ func SettingsParticipant(validatePlans ...func(context.Context, []DefaultSubscri
 			return settings.PreparedChange{}, err
 		}
 		// Seed valid cost guard defaults before decoding partial updates so
-		// omitting chat_cost_guard_estimate_multiplier does not trip bounds validation.
-		defaults := DefaultChatCostGuardSettings()
+		// omitting api_cost_guard_estimate_multiplier does not trip bounds validation.
+		defaults := DefaultAPICostGuardSettings()
 		value := AdminSettings{
-			ChatCostGuardEnabled:            defaults.Enabled,
-			ChatCostGuardMaxRequestCost:     defaults.MaxRequestCost,
-			ChatCostGuardOverdraftTolerance: defaults.OverdraftTolerance,
-			ChatCostGuardEstimateMultiplier: defaults.EstimateMultiplier,
+			APICostGuardEnabled:            defaults.Enabled,
+			APICostGuardMaxRequestCost:     defaults.MaxRequestCost,
+			APICostGuardOverdraftTolerance: defaults.OverdraftTolerance,
+			APICostGuardEstimateMultiplier: defaults.EstimateMultiplier,
 		}
 		if err = json.Unmarshal(raw, &value); err != nil {
 			return settings.PreparedChange{}, err
 		}
-		// Validate explicit chat cost guard bounds before PrepareAdminSettings
+		// Validate explicit API cost guard bounds before PrepareAdminSettings
 		// normalizes a Go zero-value multiplier so explicit 0 still returns 400.
-		if err = ValidateChatCostGuardSettings(ChatCostGuardSettings{
-			Enabled:            value.ChatCostGuardEnabled,
-			MaxRequestCost:     value.ChatCostGuardMaxRequestCost,
-			OverdraftTolerance: value.ChatCostGuardOverdraftTolerance,
-			EstimateMultiplier: value.ChatCostGuardEstimateMultiplier,
+		if err = ValidateAPICostGuardSettings(APICostGuardSettings{
+			Enabled:            value.APICostGuardEnabled,
+			MaxRequestCost:     value.APICostGuardMaxRequestCost,
+			OverdraftTolerance: value.APICostGuardOverdraftTolerance,
+			EstimateMultiplier: value.APICostGuardEstimateMultiplier,
 		}); err != nil {
 			return settings.PreparedChange{}, err
 		}

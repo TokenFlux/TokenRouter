@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -11,7 +10,6 @@ import (
 	"github.com/tidwall/gjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
-	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
@@ -25,7 +23,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
-	"github.com/TokenFlux/TokenRouter/internal/server/httpx"
 	claude "github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
 )
 
@@ -123,36 +120,7 @@ func priceSelectedTextModel(ctx context.Context, prices *admission.ModelPricing,
 	return model, resolved, nil
 }
 
-// CheckChatCostGuard evaluates single-request cost caps and acquires a
-// per-request soft hold using the already-resolved pricing record and request body.
-// The effective service tier is resolved through tierpolicy.Resolve (or the
-// Anthropic Fast Mode policy) rather than trusting raw request JSON fields.
-func CheckChatCostGuard(ctx context.Context, guard *admission.ChatCostGuard, requestID string, key *apikey.APIKey, subscription *billing.UserSubscription, resolved *pricing.ResolvedPricing, billingModel string, body []byte) error {
-	if guard == nil || resolved == nil || key == nil {
-		return nil
-	}
-	source, _ := requeststate.ClientProtocolFromContext(ctx)
-	serviceTier := resolveEstimatedServiceTier(ctx, key, nil, source, "", resolved, billingModel, body)
-	return checkChatCostGuardWithTier(ctx, guard, requestID, key, subscription, resolved, billingModel, body, serviceTier)
-}
-
-func checkChatCostGuardWithTier(ctx context.Context, guard *admission.ChatCostGuard, requestID string, key *apikey.APIKey, subscription *billing.UserSubscription, resolved *pricing.ResolvedPricing, billingModel string, body []byte, serviceTier string) error {
-	if guard == nil || resolved == nil || key == nil {
-		return nil
-	}
-	return guard.CheckAndHold(ctx, admission.ChatCostGuardInput{
-		RequestID:       requestID,
-		Key:             key,
-		Subscription:    subscription,
-		ResolvedPricing: resolved,
-		BillingModel:    billingModel,
-		Body:            body,
-		ServiceTier:     serviceTier,
-		ReasoningEffort: requeststate.RoutingReasoningEffortFromContext(ctx),
-	})
-}
-
-// checkPricing validates selected-model output, pricing, and chat cost guard
+// checkPricing validates selected-model output, pricing, and API cost guard
 // admission before execution. Capability, missing-price, and cost-guard
 // rejections write local protocol errors and mark the request locally limited.
 func (e *UnifiedTextExecutor) checkPricing(c *gin.Context, target *gatewayprovider.ExecutionProvider, body []byte, source protocol.ProtocolID) error {
@@ -199,12 +167,15 @@ func (e *UnifiedTextExecutor) checkPricing(c *gin.Context, target *gatewayprovid
 	if err != nil {
 		return err
 	}
-	if e.CostGuard != nil && resolved != nil {
+	if e.CostGuard != nil {
 		sub, _ := SubscriptionFromContext(c)
-		serviceTier := resolveEstimatedServiceTier(reqCtx, key, target, source, c.GetHeader("anthropic-beta"), resolved, billingModel, body)
-		if err = checkChatCostGuardWithTier(reqCtx, e.CostGuard, ErrorRequestID(c), key, sub, resolved, billingModel, body, serviceTier); err != nil {
-			if admission.IsChatCostRejected(err) {
-				WriteChatCostRejectedError(c, source, err)
+		serviceTier := ""
+		if resolved != nil {
+			serviceTier = resolveEstimatedServiceTier(reqCtx, key, target, source, c.GetHeader("anthropic-beta"), resolved, billingModel, body)
+		}
+		if err = CheckGenerationCost(reqCtx, e.CostGuard, e.Pricing, target, source, admission.APICostGuardInput{RequestID: ErrorRequestID(c), Key: key, Subscription: sub, ResolvedPricing: resolved, BillingModel: billingModel, Body: body, ServiceTier: serviceTier, ReasoningEffort: requeststate.RoutingReasoningEffortFromContext(reqCtx)}); err != nil {
+			if admission.IsAPICostRejected(err) {
+				WriteAPICostRejectedError(c, source, err)
 			}
 			return err
 		}
@@ -212,64 +183,8 @@ func (e *UnifiedTextExecutor) checkPricing(c *gin.Context, target *gatewayprovid
 	return nil
 }
 
-// WriteChatCostRejectedError renders a ChatCostGuard rejection in the inbound
-// client protocol and marks the request locally limited so failover terminates.
-func WriteChatCostRejectedError(c *gin.Context, source protocol.ProtocolID, err error) {
-	if IsResponseCommitted(c) {
-		return
-	}
-	status, code, msg, _ := BillingErrorDetails(err)
-	if status < http.StatusInternalServerError {
-		MarkOpsClientBusinessLimited(c, OpsClientBusinessLimitedReasonLocalPolicyDenied)
-	}
-	rejection, detailed := errors.AsType[*admission.ChatCostRejection](err)
-	if source == protocol.ProtocolGeminiGenerateContent {
-		if !detailed {
-			WriteGoogleError(c, status, msg)
-			return
-		}
-		// Google reserves error.code for the HTTP number. Keep the canonical
-		// ErrorInfo reason and the exact gateway code in its string metadata.
-		body, _ := json.Marshal(gin.H{"error": gin.H{
-			"code": status, "message": msg, "status": httpx.HTTPStatusToGoogleStatus(status),
-			"details": []gin.H{{
-				"@type":  "type.googleapis.com/google.rpc.ErrorInfo",
-				"reason": strings.ToUpper(code), "domain": "tokenrouter",
-				"metadata": gin.H{"code": code},
-			}},
-		}})
-		writeGoogleErrorBody(c, status, body)
-		return
-	}
-	errType := chatCostErrorType(status)
-	if source == protocol.ProtocolAnthropicMessages {
-		var reason string
-		if detailed {
-			reason = rejection.Code
-		}
-		DefaultOpenAIErrorOutput().writeAnthropicStreamingErrorWithCode(c, status, errType, reason, msg, c.Writer.Written())
-	} else {
-		DefaultOpenAIErrorOutput().WriteStreamingErrorWithCode(c, status, errType, code, msg, c.Writer.Written(), false)
-	}
-	MarkResponseCommitted(c)
-}
-
-// chatCostErrorType classifies preflight failures for HTTP and WS clients.
-func chatCostErrorType(status int) string {
-	switch status {
-	case http.StatusTooManyRequests:
-		return "rate_limit_error"
-	case http.StatusForbidden:
-		return "billing_error"
-	case http.StatusServiceUnavailable:
-		return "api_error"
-	default:
-		return "invalid_request_error"
-	}
-}
-
 // resolveEstimatedServiceTier resolves the effective billing service tier for
-// ChatCostGuard through the shared group and API Key policies so pre-flight
+// APICostGuard through the shared group and API Key policies so pre-flight
 // cost estimates reflect forced, filtered, blocked, or downgraded tiers instead
 // of raw JSON hints.
 func resolveEstimatedServiceTier(

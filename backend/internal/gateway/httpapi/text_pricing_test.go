@@ -198,11 +198,11 @@ func TestAutoReviewConfiguredPriceForwardsAndBills(t *testing.T) {
 	require.InDelta(t, 0.00238536, cost.TotalCost, 1e-12)
 }
 
-// TestChatCostGuardRejectsBeforeForward exercises the chat cost guard wired into
+// TestAPICostGuardRejectsBeforeForward exercises the API cost guard wired into
 // UnifiedTextExecutor across Responses, Chat Completions, and Messages routes.
 // Single-request cap rejections must stop before provider forwarding with 400
 // request_cost_limit_exceeded without invoking any platform executor.
-func TestChatCostGuardRejectsBeforeForward(t *testing.T) {
+func TestAPICostGuardRejectsBeforeForward(t *testing.T) {
 	input, output := 1e-3, 1e-3
 	prices := textPricingFixture(t, pricing.ModelPricingEntry{
 		Models:      []string{"expensive-model"},
@@ -210,14 +210,14 @@ func TestChatCostGuardRejectsBeforeForward(t *testing.T) {
 		OutputPrice: &output,
 	})
 	settingsRuntime := billing.NewCostGuardSettingsRuntime(nil, nil)
-	settingsRuntime.Publish(billing.ChatCostGuardSettings{
+	settingsRuntime.Publish(billing.APICostGuardSettings{
 		Enabled:            true,
 		MaxRequestCost:     0.5,
 		OverdraftTolerance: 10,
 		EstimateMultiplier: 1.0,
 	})
 	holdMgr := billing.NewCostHoldManager(nil, nil, 0, nil)
-	guard := admission.NewChatCostGuard(holdMgr, settingsRuntime)
+	guard := admission.NewAPICostGuard(holdMgr, settingsRuntime)
 
 	executor := &UnifiedTextExecutor{Pricing: prices, CostGuard: guard}
 	target := gatewayprovider.NewExecutionProvider(&provider.Record{ID: 1, Platform: "openai", Type: "apikey"})
@@ -245,7 +245,7 @@ func TestChatCostGuardRejectsBeforeForward(t *testing.T) {
 			default:
 				result, err = executor.Exchange(c.Request.Context(), c, target, TextExchange{Source: protocol.ProtocolOpenAIResponses, Body: body})
 			}
-			require.True(t, admission.IsChatCostRejected(err))
+			require.True(t, admission.IsAPICostRejected(err))
 			require.ErrorIs(t, err, billing.ErrRequestCostLimitExceeded)
 			require.Nil(t, result)
 			require.Equal(t, http.StatusBadRequest, recorder.Code)
@@ -734,13 +734,13 @@ func TestUnifiedTextExecutorGenerateContent_IgnoresBodyModelAndAlignsProviderMap
 	require.Equal(t, preflightModel, finalBillingModel)
 }
 
-// TestChatCostRejectionProtocols exercises JSON and heartbeat-committed SSE
+// TestAPICostRejectionProtocols exercises JSON and heartbeat-committed SSE
 // with actual admission failures. A second presentation must produce no bytes.
-func TestChatCostRejectionProtocols(t *testing.T) {
+func TestAPICostRejectionProtocols(t *testing.T) {
 	fixture := pricingHoldFixture{}
 	elig := billing.NewEligibility(fixture, nil, nil, func() billing.EligibilityOptions { return billing.EligibilityOptions{} }, nil)
 	settings := billing.NewCostGuardSettingsRuntime(nil, nil)
-	guard := admission.NewChatCostGuard(billing.NewCostHoldManager(fixture, elig, 0, nil), settings)
+	guard := admission.NewAPICostGuard(billing.NewCostHoldManager(fixture, elig, 0, nil), settings)
 	for _, tc := range []struct {
 		mode, code string  // requested funding and public reason
 		cap, limit float64 // single-request and grant ceilings
@@ -751,12 +751,12 @@ func TestChatCostRejectionProtocols(t *testing.T) {
 		{"subscription", "insufficient_subscription_quota", 0, 5, 403},
 		{"subscription", "concurrent_quota_exceeded", 0, 12, 429},
 	} {
-		settings.Publish(billing.ChatCostGuardSettings{Enabled: true, MaxRequestCost: tc.cap, EstimateMultiplier: 1, BalanceUnitName: "Points"})
+		settings.Publish(billing.APICostGuardSettings{Enabled: true, MaxRequestCost: tc.cap, EstimateMultiplier: 1, BalanceUnitName: "Points"})
 		key := &apikey.APIKey{UserID: 7, BillingMode: tc.mode}
 		grant := &billing.UserSubscription{ID: 3, UserID: 7, ExpiresAt: time.Now().Add(time.Hour), MonthlyLimitUSD: &tc.limit}
 		price := &pricing.ResolvedPricing{Mode: pricing.BillingModePerRequest, DefaultPerRequestPrice: 10, DefaultPerRequestPricePresent: true}
-		err := CheckChatCostGuard(t.Context(), guard, "request", key, grant, price, "flat", nil)
-		var denial *admission.ChatCostRejection
+		err := CheckGenerationCost(t.Context(), guard, nil, nil, protocol.ProtocolOpenAIResponses, admission.APICostGuardInput{RequestID: "request", Key: key, Subscription: grant, ResolvedPricing: price, BillingModel: "flat"})
+		var denial *admission.APICostRejection
 		require.ErrorAs(t, err, &denial)
 		require.True(t, strings.HasSuffix(denial.Message, "No charges were incurred."))
 		if tc.status == 429 {
@@ -780,8 +780,8 @@ func TestChatCostRejectionProtocols(t *testing.T) {
 						c.Header("Content-Type", "text/event-stream")
 						c.Writer.Flush()
 					}
-					WriteChatCostRejectedError(c, route.source, err)
-					WriteChatCostRejectedError(c, route.source, err)
+					WriteAPICostRejectedError(c, route.source, err)
+					WriteAPICostRejectedError(c, route.source, err)
 					body := rec.Body.String()
 					require.Equal(t, 1, strings.Count(body, "No charges were incurred."))
 					field := "error"
@@ -818,10 +818,10 @@ func TestChatCostRejectionProtocols(t *testing.T) {
 	}
 }
 
-// TestCheckChatCostGuardResolvesServiceTierViaPolicy verifies that cost guard
+// TestCheckAPICostGuardResolvesServiceTierViaPolicy verifies that cost guard
 // resolves the effective service tier through tierpolicy.Resolve (and Anthropic
 // Fast Mode policy) rather than trusting raw JSON service_tier or speed fields.
-func TestCheckChatCostGuardResolvesServiceTierViaPolicy(t *testing.T) {
+func TestCheckAPICostGuardResolvesServiceTierViaPolicy(t *testing.T) {
 	fastMult := 2.0
 	ultraMult := 6.0
 	resolved := &pricing.ResolvedPricing{

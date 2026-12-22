@@ -1,7 +1,6 @@
 package billing
 
 import (
-	"math"
 	"time"
 )
 
@@ -56,6 +55,7 @@ type SettlementSubscription struct {
 // SubscriptionAllocationPlan carries calculated grant updates and ordered
 // funding records for transaction persistence.
 type SubscriptionAllocationPlan struct {
+	UncontendedRemaining float64 // base gap without soft holds, used for admission errors
 	// Remaining and SubscriptionAmount use different bases when UsesBaseAmount is
 	// true: Remaining is uncovered base USD, while SubscriptionAmount adds billed
 	// subscription USD after each selected multiplier. Otherwise both use
@@ -366,11 +366,7 @@ func AllocateSubscriptions(cmd *UsageBillingCommand, subscriptions []SettlementS
 
 		rateMultiplier := 1.0
 		if UsesBaseAmount(cmd) {
-			if cmd.DisablePlanGroupRateMultiplier {
-				rateMultiplier = NonNegativeRate(cmd.SubscriptionRateMultiplier)
-			} else {
-				rateMultiplier = SettlementSubscriptionRateMultiplier(row, cmd.GroupID, cmd.SubscriptionRateMultiplier, cmd.SubscriptionRateMultiplierScale)
-			}
+			rateMultiplier = SettlementSubscriptionRateMultiplier(row, cmd.GroupID, cmd.SubscriptionRateMultiplier, cmd.SubscriptionRateMultiplierScale)
 			// A zero rate consumes this row's remaining base coverage as free usage.
 			// Finish selection before appending counters or funding records for that
 			// row.
@@ -392,20 +388,12 @@ func AllocateSubscriptions(cmd *UsageBillingCommand, subscriptions []SettlementS
 			RemainingWindowAmount(row.WeeklyLimitUSD, row.WeeklyUsageUSD),
 			RemainingWindowAmount(row.MonthlyLimitUSD, row.MonthlyUsageUSD),
 		)
-		if available <= 0 {
-			continue
+		if held := cmd.SoftHolds[row.ID]; held > 0 && (PositiveSubscriptionLimit(row.DailyLimitUSD) || PositiveSubscriptionLimit(row.WeeklyLimitUSD) || PositiveSubscriptionLimit(row.MonthlyLimitUSD)) {
+			available -= held
 		}
-
-		allocated := math.Min(remainingBillable, available)
+		allocated, coveredBaseAmount := AllocateShare(remaining, rateMultiplier, available)
 		if allocated <= 0 {
 			continue
-		}
-		coveredBaseAmount := allocated
-		if UsesBaseAmount(cmd) {
-			// Convert allocated quota dollars back to covered base dollars before
-			// reducing the request remainder, keeping later grants on the same base
-			// basis.
-			coveredBaseAmount = allocated / rateMultiplier
 		}
 
 		// Day, week and month quotas overlap for this charge. Increment every
@@ -440,8 +428,64 @@ func AllocateSubscriptions(cmd *UsageBillingCommand, subscriptions []SettlementS
 		}
 		allocations = append(allocations, allocation)
 		subscriptionAmount += allocated
-		remaining -= coveredBaseAmount
+		remaining = max(0, remaining-coveredBaseAmount)
 	}
 
 	return SubscriptionAllocationPlan{Remaining: remaining, SubscriptionAmount: subscriptionAmount, Allocations: allocations, Updates: updates}, nil
+}
+
+// AllocateShare prices one source and translates its bounded coverage back
+// into base USD. Exact coverage must not produce a floating-point wallet tail.
+func AllocateShare(base, rate, available float64) (amount, covered float64) {
+	if base <= 0 || available <= 0 || rate <= 0 {
+		return 0, 0
+	}
+	if cost := base * rate; cost <= available {
+		return cost, base
+	}
+	return available, available / rate
+}
+
+// RetainReservation uses the original rates for already debited quota. Only
+// uncovered base enters normal allocation. Unused quota goes back to the
+// original grants, including grants no longer eligible for new spending.
+func RetainReservation(base float64, holds []BillingAllocation) (remaining float64, kept, refunds []BillingAllocation, err error) {
+	remaining = base
+	for _, a := range holds {
+		if a.SubscriptionID == nil || a.Type != BillingAllocationTypeSubscription || a.AmountUSD <= 0 || a.RateMultiplier <= 0 {
+			return 0, nil, nil, ErrTaskFundingConflict
+		}
+		amount, covered := AllocateShare(remaining, a.RateMultiplier, a.AmountUSD)
+		if amount > 0 {
+			charge := CloneBillingAllocation(a, amount)
+			charge.BaseAmountUSD = covered
+			charge.Windows = nil
+			kept = append(kept, charge)
+			remaining = max(0, remaining-covered)
+		}
+		if unused := a.AmountUSD - amount; unused > 0 {
+			refund := CloneBillingAllocation(a, unused)
+			refund.BaseAmountUSD = unused / a.RateMultiplier
+			refunds = append(refunds, refund)
+		}
+	}
+	return remaining, kept, refunds, nil
+}
+
+// AllocationCommand converts a task's frozen rate policy to the same charge
+// basis used by gateway completion. Soft holds apply only during reservation.
+func (c *TaskFundsCommand) AllocationCommand(base float64) *UsageBillingCommand {
+	return &UsageBillingCommand{
+		APIKeyBillingMode: c.APIKeyBillingMode, PreferredSubscriptionID: c.PreferredSubscriptionID, UserID: c.UserID, GroupID: c.GroupID,
+		BaseAmountUSD: base, SubscriptionRateMultiplier: c.SubscriptionRateMultiplier, SubscriptionRateMultiplierScale: c.SubscriptionRateMultiplierScale,
+		BalanceRateMultiplier: c.BalanceRateMultiplier, IncludeAllocationPricing: true,
+	}
+}
+
+// WalletCharge rounds once at the storage boundary for all funding paths.
+func WalletCharge(c *UsageBillingCommand, remaining float64) float64 {
+	if UsesBaseAmount(c) {
+		remaining *= NonNegativeRate(c.BalanceRateMultiplier)
+	}
+	return QuantizeUsageBillingAmount(max(0, remaining))
 }

@@ -3,6 +3,7 @@ package billing
 import (
 	"context"
 	"fmt"
+	"time"
 )
 
 // funds.go exposes request settlement and task reservation, capture, and
@@ -41,6 +42,7 @@ type FundsStore interface {
 
 // Funds delegates request settlement and task funding to its configured store.
 type Funds struct {
+	holds *CostHoldManager
 	store FundsStore // financial operation adapter
 }
 
@@ -49,34 +51,64 @@ type Funds struct {
 // as supplied, and each operation forwards its caller context to storage.
 func NewFunds(store FundsStore) *Funds { return &Funds{store: store} }
 
-// Reserve delegates task funding after checking the supplied task reference.
-// A nonnil command with empty Scope or ReserveRequestID fails before
-// storage; nil commands pass through for the adapter to interpret.
-func (f *Funds) Reserve(ctx context.Context, cmd *TaskFundsCommand) (*TaskFundsResult, error) {
-	if cmd != nil && (cmd.Task.Scope == "" || cmd.Task.ReserveRequestID == "") {
-		return nil, fmt.Errorf("billing task reference is incomplete: %s", cmd.Task.Scope)
-	}
-	return f.store.Reserve(ctx, cmd)
+// NewCoordinatedFunds binds durable writes to the gateway's shared admission
+// index. Production uses a single instance for all keys of one payer.
+func NewCoordinatedFunds(store FundsStore, holds *CostHoldManager, subs *SubscriptionService) *Funds {
+	holds.index.subs = subs
+	return &Funds{store: store, holds: holds}
 }
 
-// Capture delegates task settlement after checking the supplied task
-// reference. A nonnil command needs Scope and ReserveRequestID; storage
-// then interprets the recorded allocations and reports whether the capture
-// was applied.
-func (f *Funds) Capture(ctx context.Context, cmd *TaskFundsCommand) (*TaskFundsResult, error) {
-	if cmd != nil && (cmd.Task.Scope == "" || cmd.Task.ReserveRequestID == "") {
-		return nil, fmt.Errorf("billing task reference is incomplete: %s", cmd.Task.Scope)
-	}
-	return f.store.Capture(ctx, cmd)
+// Reserve checks temporary pressure before entering the SQL transaction.
+func (f *Funds) Reserve(ctx context.Context, c *TaskFundsCommand) (*TaskFundsResult, error) {
+	return f.apply(ctx, c, true, f.store.Reserve)
 }
 
-// Release delegates hold restoration after checking the supplied task
-// reference. A nonnil command needs Scope and ReserveRequestID; storage
-// then restores the recorded sources and handles repeated release requests
-// through its deduplication rules.
-func (f *Funds) Release(ctx context.Context, cmd *TaskFundsCommand) (*TaskFundsResult, error) {
-	if cmd != nil && (cmd.Task.Scope == "" || cmd.Task.ReserveRequestID == "") {
-		return nil, fmt.Errorf("billing task reference is incomplete: %s", cmd.Task.Scope)
+// Capture prices completed usage independently of Redis availability.
+func (f *Funds) Capture(ctx context.Context, c *TaskFundsCommand) (*TaskFundsResult, error) {
+	return f.apply(ctx, c, false, f.store.Capture)
+}
+
+// Release returns the original reservation regardless of other in-flight work.
+func (f *Funds) Release(ctx context.Context, c *TaskFundsCommand) (*TaskFundsResult, error) {
+	return f.apply(ctx, c, false, f.store.Release)
+}
+
+func (f *Funds) apply(ctx context.Context, c *TaskFundsCommand, reserve bool, action func(context.Context, *TaskFundsCommand) (*TaskFundsResult, error)) (*TaskFundsResult, error) {
+	if c == nil {
+		return action(ctx, c)
 	}
-	return f.store.Release(ctx, cmd)
+	if c.Task.Scope == "" || c.Task.ReserveRequestID == "" {
+		return nil, fmt.Errorf("billing task reference is incomplete: %s", c.Task.Scope)
+	}
+	m := f.holds
+	if m == nil {
+		return action(ctx, c)
+	}
+	p, leave, err := m.enterPayer(ctx, c.UserID, payerExclusive)
+	if err != nil {
+		return nil, err
+	}
+	defer leave()
+	if reserve {
+		inspect, cancel := context.WithTimeout(ctx, costHoldReleaseTimeout)
+		c.SoftHolds, err = m.snapshot(inspect, p, c.UserID)
+		cancel()
+		if err != nil {
+			return nil, ErrBillingServiceUnavailable.WithCause(err)
+		}
+	}
+	result, err := action(ctx, c)
+	// Even a failed commit acknowledgement can represent a successful debit.
+	// Invalidate instead of decrementing cached balances on every retry.
+	m.index.mu.Lock()
+	p.freshUntil = time.Now().Add(defaultCostHoldTTL)
+	m.index.mu.Unlock()
+	if m.eligibility != nil {
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), costHoldReleaseTimeout)
+		defer cancel()
+		if invErr := m.eligibility.InvalidateUserBalance(cleanup, c.UserID); invErr != nil {
+			m.warnStoreError("invalidate", costHoldUserBucket(c.UserID), invErr)
+		}
+	}
+	return result, err
 }

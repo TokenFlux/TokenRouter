@@ -41,7 +41,7 @@ var billingAssemblyProviders = wire.NewSet(
 	provideCostHoldStore,
 	provideCostHoldManager,
 	provideCostGuardSettingsRuntime,
-	provideChatCostGuard,
+	provideAPICostGuard,
 	provideWindowCostCache,
 	provideBillingSubscriptions,
 	provideSettlementStore,

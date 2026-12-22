@@ -363,10 +363,10 @@ RequestLogger
 - 分组禁用客户端协议时，在提供商选择、计费、重试和 fallback 之前返回 403 并记录 `LocalPolicyDenied`。模型列表 GET 不受生成协议开关限制。
 - 错误响应隐去上游凭据、代理 URL、原始 service account、数据库错误和未脱敏请求正文。流式响应一旦开始，无法再写普通 JSON 错误，只能按流协议结束或发送协议允许的错误事件。
 
-<a id="chat_cost_errors"></a>
-### 对话费用保护拒绝
+<a id="api_cost_errors"></a>
+### API 请求费用保护拒绝
 
-仅[对话费用保护](../domains/routing_and_billing.md#chat_cost_guard)在转发前拦截的下列四类请求使用英文金额提示，并以 `No charges were incurred.` 结尾。普通 RPM、其他资金准入、服务故障和已经转发的请求均不附加该提示。
+[API 请求费用保护](../domains/routing_and_billing.md#api_cost_guard)在首次转发前拦截下列四类请求时，英文金额提示以 `No charges were incurred.` 结尾。换号后的拒绝、普通 RPM、其他资金准入和服务故障不附加该提示。明确生图时建议减少张数、降低分辨率或画质。
 
 | HTTP | 错误码 | 提示内容 |
 | --- | --- | --- |

@@ -401,7 +401,7 @@ func creativeLegacyObserve(event string, values ...any) {
 // creativeFundingProjection binds the supplied funds store and fixture
 // observer.
 func creativeFundingProjection(store creative.FundingStore) creative.Funding {
-	return creative.Funding{Store: store, Observe: creativeLegacyObserve}
+	return creative.Funding{Store: store}
 }
 
 // creativeStringValuePtr allocates the supplied string for optional fixture
@@ -944,8 +944,8 @@ func (r *creativeFakeRunRepo) CreateCreativeRun(ctx context.Context, params crea
 		BaseUnitPrice:              params.BaseUnitPrice,
 		SubscriptionRateMultiplier: params.SubscriptionRateMultiplier,
 		BalanceRateMultiplier:      params.BalanceRateMultiplier,
-		PlanGroupRateEnabled:       params.PlanGroupRateEnabled,
-		CreatedAt:                  time.Now(),
+		PeakMultiplier:             params.PeakMultiplier, EstimatedBaseAmountUSD: params.EstimatedBaseAmountUSD,
+		CreatedAt: time.Now(),
 	}
 	r.runs[run.RunID] = run
 	if params.IdempotencyKey != nil {
@@ -1261,6 +1261,7 @@ func (r *creativeFakeRunRepo) MarkCreativeRunProviderSucceeded(ctx context.Conte
 	if providerID > 0 {
 		run.ProviderID = &providerID
 	}
+	run.DispatchPending = false
 	run.ProviderResultRecordedAt = &now
 	if run.Status == creative.CreativeRunStatusRunning {
 		run.Status = creative.CreativeRunStatusProviderSucceeded
@@ -1382,8 +1383,8 @@ func (r *creativeFakeBillingRepo) Capture(ctx context.Context, cmd *billing.Task
 	r.captureIDs = append(r.captureIDs, cmd.RequestID)
 	r.lastCaptureCmd = cmd
 	return &billing.TaskFundsResult{
-		Applied:         true,
-		ActualAmountUSD: cmd.ActualBaseAmountUSD,
+		Applied:       true,
+		BaseAmountUSD: cmd.ActualBaseAmountUSD, BalanceAmountUSD: cmd.ActualBaseAmountUSD, BillingAllocations: []billing.BillingAllocation{{Type: billing.BillingAllocationTypeBalance, AmountUSD: cmd.ActualBaseAmountUSD}}, ActualAmountUSD: cmd.ActualBaseAmountUSD,
 	}, nil
 }
 
@@ -1780,6 +1781,11 @@ func (r *creativeFakeRunRepo) RecordProviderOutcome(ctx context.Context, id stri
 // completion fields unchanged. This sequence follows the base fake supported
 // states rather than the broader cancelled-work completion accepted by SQL.
 func (r *creativeFakeRunRepo) CompleteProviderOutcome(ctx context.Context, id string, cost float64, lost bool, now time.Time) error {
+	if run := r.runs[id]; run != nil && run.Status == creative.CreativeRunStatusCancelled && run.ProviderResultRecordedAt != nil {
+		run.ActualCost = &cost
+		run.CompletedAt = &now
+		return nil
+	}
 	if err := r.MarkCreativeRunSucceeded(ctx, id, cost, now); err != nil {
 		return err
 	}
@@ -2146,3 +2152,15 @@ func (creativeAttributeFailureRepo) ForGroup(context.Context, int64) (*routing.M
 
 // creativeTestPermissions preserves unconfigured fixtures while matching
 // explicit group entry restrictions used by production discovery.
+
+func (r *creativeFakeRunRepo) SetDispatchPending(ctx context.Context, id string, pending bool) error {
+	run := r.runs[id]
+	if run == nil {
+		return creative.ErrCreativeRunNotFound
+	}
+	if run.DispatchPending == pending {
+		return creative.ErrCreativeInvalidTransition
+	}
+	run.DispatchPending = pending
+	return nil
+}

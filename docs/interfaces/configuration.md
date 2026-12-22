@@ -374,10 +374,10 @@ Turnstile、腾讯天御和阿里云验证码 2.0 三者互斥，同时只能启
 
 客户端 WS 准入由分组协议统一控制，连接池自身的预热与逐轮恢复继续按在线参数执行。
 
-### 对话费用保护参数
+### API 请求费用保护参数
 
-- 配置键：`settings` 表提供 `chat_cost_guard_enabled`、`chat_cost_guard_max_request_cost`、`chat_cost_guard_overdraft_tolerance`、`chat_cost_guard_estimate_multiplier`（无需迁移，省略保留原值）。
-- 缓存与计费规则：进程以 60 秒 TTL、5 秒错误 TTL 与 singleflight 批量读取四项配置和余额单位原文、译文，保存成功后按代次发布。网关使用英文单位快照，无需为每条拒绝消息查库。默认值、估算与预占规则见[对话费用保护与并发软预占](../domains/routing_and_billing.md#chat_cost_guard)。
+- `settings` 表与管理接口共用 `api_cost_guard_enabled`、`api_cost_guard_max_request_cost`、`api_cost_guard_overdraft_tolerance`、`api_cost_guard_estimate_multiplier`。迁移 354 一次性改名。省略保留原值，关闭开关或设置合法的零值会立即生效。创作台持久化预占独立生效。
+- 缓存与计费规则：进程以 60 秒 TTL、5 秒错误 TTL 与 singleflight 批量读取四项配置和余额单位原文、译文，保存成功后按代次发布。网关使用英文单位快照，无需为每条拒绝消息查库。默认值、估算与预占规则见[API 请求费用保护与并发软预占](../domains/routing_and_billing.md#api_cost_guard)。
 
 ### 平台相关设置
 

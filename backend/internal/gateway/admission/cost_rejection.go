@@ -17,34 +17,43 @@ import (
 
 const noChargeNotice = "No charges were incurred."
 
-// ChatCostRejection describes a turn that failed the cost guard before dispatch.
-// @project-doc docs/interfaces/http_api.md#chat_cost_errors
-type ChatCostRejection struct {
+// APICostRejection describes a turn that failed the cost guard before dispatch.
+// @project-doc docs/interfaces/http_api.md#api_cost_errors
+type APICostRejection struct {
+	retry   bool
 	Code    string // protocol-independent reason
 	Message string // full text for JSON, SSE or a WebSocket error event
 	cause   error  // billing failure used by admission classifiers
 }
 
 // Error returns the public explanation without the raw billing failure.
-func (e *ChatCostRejection) Error() string { return e.Message }
+func (e *APICostRejection) Error() string { return e.Message }
 
 // Unwrap preserves billing error identity.
-func (e *ChatCostRejection) Unwrap() error { return e.cause }
+func (e *APICostRejection) Unwrap() error { return e.cause }
 
 // CloseReason fits the WS control-frame budget even for long or multibyte units.
 // A separate text event carries the amounts and recovery advice.
-func (e *ChatCostRejection) CloseReason() string {
+func (e *APICostRejection) CloseReason() string {
+	if e.retry {
+		return e.Code
+	}
 	return e.Code + ". " + noChargeNotice
 }
 
-// rejectChatCost limits the no-charge assurance to preflight denials with
+// rejectAPICost limits the no-charge assurance to preflight denials with
 // known amounts. Service and eligibility errors keep their original presentation.
-func rejectChatCost(cause error, key *apikey.APIKey, estimate float64, cfg billing.ChatCostGuardSettings) error {
+func rejectAPICost(cause error, input APICostGuardInput, estimate float64, cfg billing.APICostGuardSettings) error {
+	key := input.Key
+	advice := "shorten your conversation"
+	if input.image {
+		advice = "reduce the number, resolution or quality of images"
+	}
 	var code, message string
 	if errors.Is(cause, billing.ErrRequestCostLimitExceeded) {
 		cost, limit := costAmounts(estimate, cfg.MaxRequestCost, cfg.BalanceUnitName)
 		code = "request_cost_limit_exceeded"
-		message = fmt.Sprintf("Estimated request cost (%s) exceeds the per-request limit (%s). Please shorten your conversation or use a less expensive model.", cost, limit)
+		message = fmt.Sprintf("Estimated request cost (%s) exceeds the per-request limit (%s). Please %s or use a less expensive model.", cost, limit, advice)
 	} else if denial, ok := errors.AsType[*billing.CostHoldRejection](cause); ok {
 		cost, available := costAmounts(estimate, denial.Available, cfg.BalanceUnitName)
 		switch {
@@ -55,22 +64,25 @@ func rejectChatCost(cause error, key *apikey.APIKey, estimate float64, cfg billi
 			code = "insufficient_estimated_quota"
 			message = fmt.Sprintf("Insufficient quota for the estimated request cost. Estimated cost: %s. Available quota: %s. ", cost, available)
 			if apikey.APIKeyEffectiveBillingMode(key) == billing.APIKeyBillingModeBalance {
-				message += "Please shorten your conversation or recharge your account."
+				message += "Please " + advice + " or recharge your account."
 			} else {
-				message += "Please shorten your conversation, recharge your account, or purchase a subscription."
+				message += "Please " + advice + ", recharge your account, or purchase a subscription."
 			}
 		case errors.Is(cause, billing.ErrPreferredSubscriptionInsufficient):
 			code = "insufficient_subscription_quota"
-			message = fmt.Sprintf("Insufficient remaining quota on the selected subscription. Estimated cost: %s. Remaining subscription quota: %s. Please shorten your conversation or switch to another subscription.", cost, available)
+			message = fmt.Sprintf("Insufficient remaining quota on the selected subscription. Estimated cost: %s. Remaining subscription quota: %s. Please %s or switch to another subscription.", cost, available, advice)
 			if denial.CanSelfRevoke && actorIsPayer(key) {
 				message += " You can also revoke this subscription from the dashboard."
 			}
 		}
 	}
 	if code != "" {
-		cause = &ChatCostRejection{Code: code, Message: message + " " + noChargeNotice, cause: cause}
+		if !input.retry {
+			message += " " + noChargeNotice
+		}
+		cause = &APICostRejection{Code: code, Message: message, cause: cause, retry: input.retry}
 	}
-	return fmt.Errorf("%w: %w", ErrChatCostRejected, cause)
+	return fmt.Errorf("%w: %w", ErrAPICostRejected, cause)
 }
 
 // actorIsPayer distinguishes the team member using a credential from the

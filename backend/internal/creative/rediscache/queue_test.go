@@ -174,3 +174,30 @@ func TestCreativeQueueIdlePollingConvergenceAndImmediateWakeups(t *testing.T) {
 	cancel()
 	wg.Wait()
 }
+
+// TestQueueRecoveryRestoresLostMessage leaves the inflight marker intact,
+// then verifies that repair does not duplicate ready, active or delayed work.
+func TestQueueRecoveryRestoresLostMessage(t *testing.T) {
+	ctx := t.Context()
+	server := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: server.Addr()})
+	t.Cleanup(func() { _ = rdb.Close() })
+	const id = "crun_0123456789abcdef0123456789abcdef"
+	q := NewCreativeQueue(rdb, nil)
+	recovery, ok := q.(creative.CreativeQueueRecovery)
+	require.True(t, ok)
+	require.NoError(t, q.Enqueue(ctx, id))
+	require.NoError(t, rdb.Del(ctx, defaultCreativeReadyKey).Err())
+	require.ErrorIs(t, q.Enqueue(ctx, id), creative.ErrCreativeAlreadyQueued)
+	require.NoError(t, recovery.EnsureEnqueued(ctx, id))
+	require.NoError(t, recovery.EnsureEnqueued(ctx, id))
+	job, err := q.Reserve(ctx, 0)
+	require.NoError(t, err)
+	require.Equal(t, id, job.RunID)
+	require.NoError(t, recovery.EnsureEnqueued(ctx, id))
+	require.NoError(t, q.RequeueAfter(ctx, id, job.LeaseToken, time.Minute))
+	require.NoError(t, recovery.EnsureEnqueued(ctx, id))
+	count, err := rdb.LLen(ctx, defaultCreativeReadyKey).Result()
+	require.NoError(t, err)
+	require.Zero(t, count)
+}

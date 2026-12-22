@@ -655,6 +655,7 @@ export function estimateCreativeCostUSD(input: CreativeCostEstimateInput): numbe
   const frames = input.outputFormat === 'gif' ? Math.max(1, input.frameCount) : 1
   const sizeKey = input.imageSize.trim()
   const sourceCost = (pricing?.input_price_per_image ?? 0) * input.referenceCount
+  const tier = classifyImageBillingTier(sizeKey)
   if (pricing?.image_prices_by_quality) {
     const quality =
       input.quality && input.quality !== 'auto'
@@ -663,29 +664,19 @@ export function estimateCreativeCostUSD(input: CreativeCostEstimateInput): numbe
           ? 'medium'
           : 'low'
     const price = pricing.image_prices_by_quality[quality]?.[sizeKey.toUpperCase()]
-    return price === undefined ? null : price + sourceCost
+    return price === undefined ? null : price * frames + sourceCost
   }
-  if (pricing?.image_prices) {
-    if (sizeKey && pricing.image_prices[sizeKey] !== undefined) {
-      return pricing.image_prices[sizeKey] * frames + sourceCost
-    }
-    const tier = classifyImageBillingTier(sizeKey)
-    if (pricing.image_prices[tier] !== undefined) {
-      return pricing.image_prices[tier] * frames + sourceCost
-    }
-    // A missing 512 entry inherits the 1K tier before the flat price,
-    // matching the server's fixed image card lookup.
-    if (tier === '512' && pricing.image_prices['1K'] !== undefined) {
-      return pricing.image_prices['1K'] * frames
-    }
-    if (pricing.unit_price !== undefined) {
-      return pricing.unit_price * frames
-    }
-  }
+  const prices = pricing?.image_prices
+  const unit =
+    prices?.[sizeKey] ??
+    prices?.[tier] ??
+    (tier === '512' ? prices?.['1K'] : undefined) ??
+    pricing?.unit_price
+  if (unit !== undefined) return unit * frames + sourceCost
 
   // Legacy responses may omit the structured price map. Keep the fixed-size
   // fields available to those older catalogs.
-  const classified = classifyImageBillingTier(sizeKey)
+  const classified = tier
   let unitPrice: number
   switch (classified) {
     case '512':
@@ -708,5 +699,5 @@ export function estimateCreativeCostUSD(input: CreativeCostEstimateInput): numbe
     default:
       unitPrice = option.price_1k
   }
-  return unitPrice * frames
+  return unitPrice * frames + sourceCost
 }

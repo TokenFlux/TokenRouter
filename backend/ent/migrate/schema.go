@@ -380,7 +380,11 @@ var (
 		{Name: "base_unit_price", Type: field.TypeFloat64, Default: 0, SchemaType: map[string]string{"postgres": "decimal(20,10)"}},
 		{Name: "subscription_rate_multiplier", Type: field.TypeFloat64, Default: 1, SchemaType: map[string]string{"postgres": "decimal(20,10)"}},
 		{Name: "balance_rate_multiplier", Type: field.TypeFloat64, Default: 1, SchemaType: map[string]string{"postgres": "decimal(20,10)"}},
-		{Name: "plan_group_rate_multiplier_enabled", Type: field.TypeBool, Default: true},
+		{Name: "estimated_base_amount_usd", Type: field.TypeFloat64, Default: 0, SchemaType: map[string]string{"postgres": "decimal(20,10)"}},
+		{Name: "peak_multiplier", Type: field.TypeFloat64, Default: 1, SchemaType: map[string]string{"postgres": "decimal(20,10)"}},
+		{Name: "dispatch_pending", Type: field.TypeBool, Default: false},
+		{Name: "funding_state", Type: field.TypeString, Size: 16, Default: "initial"},
+		{Name: "funding_receipt", Type: field.TypeJSON, Nullable: true},
 		{Name: "usage_source", Type: field.TypeString, Nullable: true, Size: 16},
 		{Name: "input_tokens", Type: field.TypeInt, Default: 0},
 		{Name: "output_tokens", Type: field.TypeInt, Default: 0},
@@ -423,6 +427,14 @@ var (
 				Columns: []*schema.Column{CreativeRunsColumns[6], CreativeRunsColumns[1]},
 			},
 			{
+				Name:    "creative_runs_funding_recovery_idx",
+				Unique:  false,
+				Columns: []*schema.Column{CreativeRunsColumns[2], CreativeRunsColumns[0]},
+				Annotation: &entsql.IndexAnnotation{
+					Where: "status IN ('queued','provider_succeeded','settlement_pending','release_pending') OR (status = 'cancelled' AND provider_result_recorded_at IS NOT NULL AND actual_cost IS NULL)",
+				},
+			},
+			{
 				Name:    "creativerun_user_id_workspace_id_created_at",
 				Unique:  false,
 				Columns: []*schema.Column{CreativeRunsColumns[6], CreativeRunsColumns[7], CreativeRunsColumns[1]},
@@ -446,7 +458,7 @@ var (
 			{
 				Name:    "creative_runs_transient_cleanup_idx",
 				Unique:  false,
-				Columns: []*schema.Column{CreativeRunsColumns[59], CreativeRunsColumns[0]},
+				Columns: []*schema.Column{CreativeRunsColumns[63], CreativeRunsColumns[0]},
 				Annotation: &entsql.IndexAnnotation{
 					Where: "transient_cleaned_at IS NULL AND status IN ('succeeded', 'failed', 'cancelled', 'result_lost') AND completed_at IS NOT NULL",
 				},

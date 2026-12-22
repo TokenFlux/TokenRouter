@@ -10,6 +10,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	keyhttp "github.com/TokenFlux/TokenRouter/internal/apikey/httpapi"
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	gatewayaudio "github.com/TokenFlux/TokenRouter/internal/gateway/audio"
 	gatewayembedding "github.com/TokenFlux/TokenRouter/internal/gateway/embedding"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
@@ -270,7 +271,7 @@ func (p mediaHTTPAdapter) NewGenerationPorts(c *gin.Context, in gatewayhttp.Gene
 	key, _ := keyhttp.GetAPIKeyFromContext(c)
 	subject, _ := authctx.GetAuthSubjectFromContext(c)
 	subscription, _ := gatewayhttp.SubscriptionFromContext(c)
-	return &generationRequestAdapter{grok: in.Grok, h: p.h, c: c, apiKey: key, subject: subject, subscription: subscription, reqLog: log, streamStarted: stream, parsed: in.Parsed, body: in.Body, requestModel: in.RequestModel, routingModel: in.RoutingModel, sessionHash: in.SessionHash, groupMapping: in.Mapping, endpoint: grok.GrokMediaEndpoint(in.Endpoint), requestID: in.RequestID, contentType: in.ContentType, videoCreated: in.VideoCreated}
+	return &generationRequestAdapter{grok: in.Grok, grokImage: in.GrokImage, h: p.h, c: c, apiKey: key, subject: subject, subscription: subscription, reqLog: log, streamStarted: stream, parsed: in.Parsed, body: in.Body, requestModel: in.RequestModel, routingModel: in.RoutingModel, sessionHash: in.SessionHash, groupMapping: in.Mapping, endpoint: grok.GrokMediaEndpoint(in.Endpoint), requestID: in.RequestID, contentType: in.ContentType, videoCreated: in.VideoCreated}
 }
 
 // MaxSwitches returns this Runtime's configured media provider transition
@@ -283,7 +284,12 @@ func (p mediaHTTPAdapter) MaxSwitches() int { return p.h.bindings.Options.MaxSwi
 // owner.
 func (p mediaHTTPAdapter) ParseGrok(contentType string, body []byte) gatewayhttp.GrokMediaInput {
 	value := gatewayadapter.GrokMediaCodec().ParseGrokMediaRequest(contentType, body)
-	return gatewayhttp.GrokMediaInput{Model: value.Model, VideoResolution: value.Resolution, ModerationBody: value.ModerationBody()}
+	size := value.ImageResolution
+	if size == "" {
+		size = value.Size
+	}
+	options := pricing.ImageTokenEstimateInput{Prompt: value.Prompt, Quality: value.Quality, ImageSize: size, OutputCount: value.N, SourceCount: len(value.Uploads) + len(value.InputImageURLs)}
+	return gatewayhttp.GrokMediaInput{Image: options, Model: value.Model, VideoResolution: value.Resolution, ModerationBody: value.ModerationBody()}
 }
 
 // ResolveCompositeVideo restores a saved video's Key view and provider for
