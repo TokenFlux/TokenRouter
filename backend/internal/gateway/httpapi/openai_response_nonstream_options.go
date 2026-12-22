@@ -27,11 +27,8 @@ import (
 // client response.
 //
 // NonStreamOptions binds body limits, response restoration and Compact output
-// to the same request. Terminal failover callbacks convert nil concrete
-// failure pointers to nil error interfaces so an unhandled terminal remains
-// eligible for protocol-error processing. Header relay and turn-state
-// ownership occur when the upstream reader prepares output, and response-body
-// closure remains with the execution caller rather than these option bindings.
+// to the same request. Each failure is handled before any successful
+// response ID or billing observation can be published.
 
 // failedResponseTerminal classifies a failed terminal object for buffered
 // Responses output. Callers supply the selected provider, live request and
@@ -40,10 +37,18 @@ import (
 //
 // An uncommitted response can return a failover signal when provider policy
 // and event evidence permit it, with applied health effects passed directly
-// into the builder. Otherwise ProtocolError writes the failure in the
-// established JSON or Compact format, and cyber-warning evidence can wrap the
-// returned diagnostic error.
-func (p *OpenAIResponseOutput) failedResponseTerminal(ctx context.Context, c *gin.Context, provider *gatewayprovider.ExecutionProvider, resp *http.Response, mappedModel string, terminalPayload []byte, msg string) error {
+// into the builder. Otherwise the classified status and matched rule determine the
+// JSON or Compact envelope. Cyber diagnostics remain protected.
+func (p *OpenAIResponseOutput) failedResponseTerminal(ctx context.Context, c *gin.Context, provider *gatewayprovider.ExecutionProvider, resp *http.Response, event string, terminalPayload []byte, msg, mappedModel string, passthrough bool) error {
+	if hit, _, _ := openai.DetectOpenAICyberPolicy(terminalPayload); hit || IsResponseCommitted(c) {
+		return gatewayprovider.WrapOpenAIUpstreamWarningIfCyber(resp.StatusCode, terminalPayload, msg, p.ProtocolError(resp, c, msg))
+	}
+	if passthrough || event == "error" {
+		if failure := p.nonStreamingTerminalFailure(c, resp, provider, passthrough, event, terminalPayload, msg, mappedModel); failure != nil {
+			return failure
+		}
+		return p.writeTerminalRejection(c, provider, resp, terminalPayload, msg, passthrough, openai.OpenAIStreamFailureStatus(terminalPayload, msg))
+	}
 	policyStatus, decision := p.ApplyStreamFailurePolicy(
 		ctx, provider, mappedModel, resp.Header, terminalPayload, msg,
 	)
@@ -54,15 +59,24 @@ func (p *OpenAIResponseOutput) failedResponseTerminal(ctx context.Context, c *gi
 	}
 	// A terminal inside HTTP 200 still permits provider recovery before response
 	// commitment; pass health evidence so the next builder does not apply it again.
-	if !IsResponseCommitted(c) && decision.ShouldFailover(gatewayprovider.ExecutionErrorPolicy(provider), policyStatus, openai.OpenAIStreamFailedEventShouldFailover(terminalPayload, msg)) {
+	if decision.ShouldFailover(gatewayprovider.ExecutionErrorPolicy(provider), policyStatus, openai.OpenAIStreamFailedEventShouldFailover(terminalPayload, msg)) && !openai.IsOpenAIContextWindowError(msg, terminalPayload) {
 		return p.NewStreamPolicyFailureWithModel(
 			c, provider, false, strings.TrimSpace(resp.Header.Get("x-request-id")), resp.Header,
 			terminalPayload, msg,
 			&AppliedOpenAIResponseEffects{StatusCode: policyStatus, StopScheduling: decision.StopScheduling},
 		)
 	}
-	err := p.ProtocolError(resp, c, msg)
-	return gatewayprovider.WrapOpenAIUpstreamWarningIfCyber(resp.StatusCode, terminalPayload, msg, err)
+	return p.writeTerminalRejection(c, provider, resp, terminalPayload, msg, false, policyStatus)
+}
+
+// writeTerminalRejection retains upstream evidence independently of display
+// rules. A committed Compact heartbeat keeps its original wire status.
+func (p *OpenAIResponseOutput) writeTerminalRejection(c *gin.Context, provider *gatewayprovider.ExecutionProvider, resp *http.Response, terminalPayload []byte, msg string, passthrough bool, policyStatus int) error {
+	p.RecordStreamError(c, provider, passthrough, resp.Header.Get("x-request-id"), "http_error", terminalPayload, msg)
+	out, _ := resolveConvertedFailure(c, provider.Record.Platform, policyStatus, terminalPayload, msg, "upstream_error")
+	MarkResponseCommitted(c)
+	writeOpenAIPassthroughErrorEnvelope(c, out.Status, resp.Header, out.Message)
+	return fmt.Errorf("upstream response failed: %d", policyStatus)
 }
 
 // NonStreamOptions binds buffered Responses reading and restoration to one
@@ -94,20 +108,8 @@ func (p *OpenAIResponseOutput) NonStreamOptions(ctx context.Context, c *gin.Cont
 		},
 		ExtractError:    openai.ExtractOpenAISSEErrorMessage,
 		CompactFallback: func(body []byte, message string) error { return NewOpenAICompactFailure(c, body, message) },
-		TerminalFailover: func(resp *http.Response, event string, body []byte, message, model string) error {
-			// Preserve an absent classified failure as a nil error interface so
-			// the reader can continue to its ordinary buffered protocol-error decision.
-			//nolint:revive // Returning the concrete pointer directly would wrap a nil pointer in a non-nil error.
-			if failure := p.nonStreamingTerminalFailure(c, resp, provider, false, event, body, message, model); failure != nil {
-				return failure
-			}
-			return nil
-		},
-		ProtocolError: func(resp *http.Response, message string) error {
-			return p.ProtocolError(resp, c, message)
-		},
-		FailedTerminal: func(resp *http.Response, model string, body []byte, message string) error {
-			return p.failedResponseTerminal(ctx, c, provider, resp, model, body, message)
+		FailedTerminal: func(resp *http.Response, event string, body []byte, message, model string) error {
+			return p.failedResponseTerminal(ctx, c, provider, resp, event, body, message, model, false)
 		},
 		SupplementCompaction: func(body []byte, stream string) []byte {
 			return responseprotocol.SupplementCompactionItemFromSSE(IsOpenAIResponsesCompactPath(c), body, stream)

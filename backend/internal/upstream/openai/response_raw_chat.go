@@ -199,6 +199,22 @@ func ReadRawChatStreaming(c *upstream.OutputContext, resp *http.Response, option
 	refusalDetector := NewChatSilentRefusalDetector(requestBodyLen)
 	var terminal wire.RawStreamTerminalState
 
+	resultWithUsage := func() *CompatResponseResult {
+		return &CompatResponseResult{
+			UsageState:      state,
+			RequestID:       requestID,
+			UpstreamHeaders: resp.Header,
+			Usage:           usage,
+			Model:           originalModel,
+			UpstreamModel:   upstreamModel,
+			ServiceTier:     options.ServiceTier(),
+			ReasoningEffort: reasoningEffort,
+			ResolvedTier:    options.ResolvedServiceTier(),
+			Stream:          true,
+			Duration:        time.Since(startTime),
+		}
+	}
+
 	writeLine := func(line string) {
 		if clientDisconnected {
 			return
@@ -249,6 +265,12 @@ func ReadRawChatStreaming(c *upstream.OutputContext, resp *http.Response, option
 			refusalDetector.ObserveSSELine(line)
 			if payload, ok := wire.ExtractSSEDataLine(line); ok {
 				trimmedPayload := strings.TrimSpace(payload)
+				if failure := chatRejection([]byte(trimmedPayload)); failure != nil {
+					if state == protocol.UsageMissing {
+						return nil, failure
+					}
+					return resultWithUsage(), failure
+				}
 				terminal.ObserveDataLine(trimmedPayload)
 				if trimmedPayload != "[DONE]" {
 					options.Observe([]byte(trimmedPayload), wire.OpenAIChatCompletionServiceTierEventType([]byte(trimmedPayload)))
@@ -277,22 +299,6 @@ func ReadRawChatStreaming(c *upstream.OutputContext, resp *http.Response, option
 		}
 		if !more {
 			break
-		}
-	}
-
-	resultWithUsage := func() *CompatResponseResult {
-		return &CompatResponseResult{
-			UsageState:      state,
-			RequestID:       requestID,
-			UpstreamHeaders: resp.Header,
-			Usage:           usage,
-			Model:           originalModel,
-			UpstreamModel:   upstreamModel,
-			ServiceTier:     options.ServiceTier(),
-			ReasoningEffort: reasoningEffort,
-			ResolvedTier:    options.ResolvedServiceTier(),
-			Stream:          true,
-			Duration:        time.Since(startTime),
 		}
 	}
 
@@ -386,6 +392,9 @@ func ReadRawChatBuffered(c *upstream.OutputContext, resp *http.Response, options
 		return nil, fmt.Errorf("read upstream body: %w", err)
 	}
 
+	if failure := chatRejection(respBody); failure != nil {
+		return nil, failure
+	}
 	var usage wire.ForwardUsage
 	var state protocol.UsageState
 	parsedUsage, observed, ok := wire.ReadUsage(respBody)
@@ -398,7 +407,11 @@ func ReadRawChatBuffered(c *upstream.OutputContext, resp *http.Response, options
 		// framed usage/tier before raw forwarding, with later recognized snapshots
 		// replacing earlier ones.
 		options.ObserveSSE(string(respBody))
+		var failure *upstream.InBandError
 		wire.ForEachOpenAISSEFrame(string(respBody), func(_ string, payload []byte) {
+			if failure == nil {
+				failure = chatRejection(payload)
+			}
 			parsed, observed, ok := wire.ReadUsage(payload)
 			state = max(state, observed)
 			if ok {
@@ -409,6 +422,12 @@ func ReadRawChatBuffered(c *upstream.OutputContext, resp *http.Response, options
 				usage = *direct
 			}
 		})
+		if failure != nil {
+			if state == protocol.UsageMissing {
+				return nil, failure
+			}
+			return &CompatResponseResult{Usage: usage, UsageState: state, RequestID: requestID, UpstreamHeaders: resp.Header, Model: originalModel, UpstreamModel: upstreamModel}, failure
+		}
 	} else {
 		options.Observe(respBody, "response.completed")
 	}
@@ -1369,4 +1388,13 @@ func LogCCStreamMissingDoneSentinel(logPrefix, requestID string) {
 	logger.L().Debug(logPrefix+": upstream stream ended without done sentinel",
 		zap.String("request_id", requestID),
 	)
+}
+
+// chatRejection detects an explicit failure before committing a Chat
+// response or handing an empty result to completion.
+func chatRejection(body []byte) *upstream.InBandError {
+	if !upstream.HasErrorObject(body) {
+		return nil
+	}
+	return &upstream.InBandError{Status: OpenAIStreamFailureStatus(body, ExtractOpenAISSEErrorMessage(body)), Body: body}
 }

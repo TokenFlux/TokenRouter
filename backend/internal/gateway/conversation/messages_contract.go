@@ -313,11 +313,6 @@ type MessagePorts interface {
 	// normal handling and stream observations available on reader failure when
 	// reported by the implementation.
 	Execute(context.Context, MessageExecution) (upstream.AttemptResult, error)
-	// StreamError returns raw Anthropic error-event data and whether the error
-	// has that classified form. A recognized event enters status/health handling;
-	// other stream failures can return PartialUsage from already observed token
-	// counts.
-	StreamError(error) (string, bool)
 	// Size reports accepted body bytes after excluding recorded heartbeats.
 	// Implementations return the unwritten sentinel for heartbeat-only output,
 	// preserving provider recovery after queue or header-wait commitment.

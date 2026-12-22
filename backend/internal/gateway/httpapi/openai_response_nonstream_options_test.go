@@ -43,7 +43,7 @@ func TestFailedResponseTerminalFailureEffects(t *testing.T) {
 	resp := &http.Response{StatusCode: http.StatusOK, Header: http.Header{"X-Request-Id": {"req-terminal-effects"}}}
 	payload := []byte(`{"type":"response.failed","response":{"error":{"type":"authentication_error","code":"invalid_api_key","message":"credential rejected"}}}`)
 
-	err := svc.Output.failedResponseTerminal(context.Background(), c, provider, resp, "gpt-5.4", payload, "credential rejected")
+	err := svc.Output.failedResponseTerminal(context.Background(), c, provider, resp, "response.failed", payload, "credential rejected", "gpt-5.4", false)
 
 	var failure *failover.UpstreamFailoverError
 	require.ErrorAs(t, err, &failure)
@@ -207,28 +207,29 @@ func TestNonStreamingSSEToJSON_UnclassifiedFailedEventFailsOver(t *testing.T) {
 	require.Empty(t, rec.Body.String())
 }
 
-// TestNonStreamingSSEToJSON_NonRetryableFailedEventStillWritesProtocolError
+// TestNonStreamingSSEToJSON_NonRetryableFailurePreservesStatus
 // enumerates parameter, context-window and content-policy failures. It checks
-// JSON 502 protocol errors containing each message and no provider failover
+// the specific client status, original message and absence of a failover
 // wrapper.
-func TestNonStreamingSSEToJSON_NonRetryableFailedEventStillWritesProtocolError(t *testing.T) {
+func TestNonStreamingSSEToJSON_NonRetryableFailurePreservesStatus(t *testing.T) {
 	cases := []struct {
-		name    string // fixture case name
-		data    string // upstream terminal payload
-		wantMsg string // expected client message
+		name       string // fixture case name
+		data       string // upstream terminal payload
+		wantStatus int
+		wantMsg    string // expected client message
 	}{
 		{
-			name:    "invalid_request",
+			name: "invalid_request", wantStatus: 400,
 			data:    `{"type":"response.failed","error":{"type":"invalid_request_error","code":"invalid_request","message":"unknown parameter foo"}}`,
 			wantMsg: "unknown parameter foo",
 		},
 		{
-			name:    "context_window",
+			name: "context_window", wantStatus: 400,
 			data:    `{"type":"response.failed","response":{"id":"resp_failed","status":"failed","output":[],"error":{"code":"upstream_error","message":"input exceeds the context window"}}}`,
 			wantMsg: "input exceeds the context window",
 		},
 		{
-			name:    "content_policy",
+			name: "content_policy", wantStatus: 502,
 			data:    `{"type":"response.failed","error":{"type":"content_policy_violation","message":"blocked by our content policy"}}`,
 			wantMsg: "blocked by our content policy",
 		},
@@ -245,7 +246,7 @@ func TestNonStreamingSSEToJSON_NonRetryableFailedEventStillWritesProtocolError(t
 			require.Error(t, err)
 			var failoverErr *failover.UpstreamFailoverError
 			require.False(t, errors.As(err, &failoverErr), "不可重试的上游错误不得换号")
-			require.Equal(t, http.StatusBadGateway, rec.Code)
+			require.Equal(t, tc.wantStatus, rec.Code)
 			require.Contains(t, rec.Body.String(), tc.wantMsg)
 			require.Contains(t, rec.Header().Get("Content-Type"), "application/json")
 		})

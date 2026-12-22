@@ -73,9 +73,7 @@ type NonStreamOptions struct {
 	CountSSESearch                     func(string) int                                           // required SSE search counter
 	ExtractError                       func([]byte) string                                        // required terminal message extractor
 	CompactFallback                    func([]byte, string) error                                 // required compact recovery selector
-	TerminalFailover                   func(*http.Response, string, []byte, string, string) error // required bare-error failure policy
-	ProtocolError                      func(*http.Response, string) error                         // required protocol failure translator
-	FailedTerminal                     func(*http.Response, string, []byte, string) error         // required failed-response policy
+	FailedTerminal                     func(*http.Response, string, []byte, string, string) error // selected error event, payload, message and model
 	SupplementCompaction               func([]byte, string) []byte                                // required compaction output supplement
 }
 
@@ -119,6 +117,9 @@ func ReadNonStreamingResponse(ctx context.Context, resp *http.Response, c *upstr
 	if options.OAuthProvider && bodyLooksLikeSSE {
 		options.ObserveSSE(string(body))
 		return ReadSSEAsJSON(ctx, resp, c, options, body, originalModel, mappedModel)
+	}
+	if upstream.HasErrorObject(body) {
+		return nil, options.FailedTerminal(resp, "response.failed", body, ExtractOpenAISSEErrorMessage(body), mappedModel)
 	}
 	if options.GrokCompact {
 		body, err = options.ConvertCompact(body)
@@ -214,10 +215,7 @@ func ReadSSEAsJSON(ctx context.Context, resp *http.Response, c *upstream.OutputC
 		if compactErr := options.CompactFallback(terminalPayload, msg); compactErr != nil {
 			return nil, compactErr
 		}
-		if failoverErr := options.TerminalFailover(resp, terminalType, terminalPayload, msg, mappedModel); failoverErr != nil {
-			return nil, failoverErr
-		}
-		return nil, options.ProtocolError(resp, msg)
+		return nil, options.FailedTerminal(resp, terminalType, terminalPayload, msg, mappedModel)
 	}
 	finalResponse, ok := wire.ExtractCodexFinalResponse(bodyText)
 
@@ -264,7 +262,7 @@ func ReadSSEAsJSON(ctx context.Context, resp *http.Response, c *upstream.OutputC
 			if compactErr := options.CompactFallback(terminalPayload, msg); compactErr != nil {
 				return nil, compactErr
 			}
-			return nil, options.FailedTerminal(resp, mappedModel, terminalPayload, msg)
+			return nil, options.FailedTerminal(resp, terminalType, terminalPayload, msg, mappedModel)
 		}
 		usage, state = wire.ReadSSEUsage(bodyText)
 		if originalModel != mappedModel {

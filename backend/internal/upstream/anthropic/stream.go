@@ -144,7 +144,7 @@ func (e *StreamReadFailure) Error() string { return "upstream error: 502 (failov
 // before recorded writer commitment can invoke Failover, while
 // later read failures return partial state and selected client error events.
 //
-// An event:error frame returns StreamErrorEventError with no StreamResult
+// An event:error frame returns StreamErrorEventError and any prior usage
 // before a recorded client write failure. After that disconnection it ends
 // draining with accumulated state and nil error. Previous callback observations
 // remain available on either path. The shared request collector observes
@@ -280,7 +280,7 @@ func StreamResponse(ctx context.Context, resp *http.Response, c *upstream.Output
 		if options.Observe != nil {
 			options.Observe(wire.ObserveEvent(dataLine))
 		}
-		if eventName == "error" {
+		if eventName == "error" || gjson.Get(dataLine, "type").String() == "error" {
 			return nil, dataLine, nil, &StreamErrorEventError{RawData: dataLine}
 		}
 		// Named errors retain their existing terminal handling even without data.
@@ -458,6 +458,9 @@ func StreamResponse(ctx context.Context, resp *http.Response, c *upstream.Output
 				// that client another event.
 				if clientDisconnected {
 					return &StreamResult{Usage: usage, ClientDisconnect: true}, nil
+				}
+				if usage.HasObservedTokens() {
+					return &StreamResult{Usage: usage}, err
 				}
 				return nil, err
 			}

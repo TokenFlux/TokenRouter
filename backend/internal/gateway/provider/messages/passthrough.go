@@ -80,13 +80,14 @@ func (a *anthropicPassthroughAdapter) ExecutePassthrough(ctx context.Context, in
 			}
 		},
 	}
-	return (claude.Executor{}).Execute(ctx, upstream.AttemptInput{
+	result, err := (claude.Executor{}).Execute(ctx, upstream.AttemptInput{
 		Protocol:      protocolcore.ProtocolAnthropicMessages,
 		Body:          in.Body,
 		ResponseModel: in.OriginalModel,
 		Stream:        in.RequestStream,
 		Target:        target,
 	}, a.c.Sink())
+	return result, messageFailure(err)
 }
 
 // passthrough builds fresh attempt state and runs APIKeyPassthrough for the

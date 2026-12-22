@@ -3,6 +3,7 @@ package conversation
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -374,82 +375,59 @@ func Messages(ctx context.Context, p MessagePorts, in MessageInput, parsed *requ
 	if stopped {
 		return earlyResult, err
 	}
-	if reqStream {
-		if err != nil {
-			if raw, ok := p.StreamError(err); ok {
-				body := []byte(raw)
-				semanticStatus := 403
-				var semanticDecision failover.ErrorDecision
-				// An overload event before any new stream bytes uses synthetic 529
-				// health policy. Size excludes heartbeat traffic, while Written below
-				// determines whether a plain JSON error can still be presented.
-				if p.Size() == writerSizeBeforeStream && gjson.GetBytes(body, "error.type").String() == "overloaded_error" {
-					semanticStatus = 529
-					semanticDecision = p.Health(ctx, "failover_synthetic", semanticStatus, resp.Headers, body, reqModel)
-				}
-				upstreamMsg := p.Sanitize(strings.TrimSpace(upstream.ExtractErrorMessage(body)))
-
-				upstreamDetail := ""
-				if in.LogErrorBody {
-					maxBytes := in.LogErrorBodyMaxBytes
-					// Retain bounded detail when no positive budget was configured.
-					if maxBytes <= 0 {
-						maxBytes = 2048
-					}
-					upstreamDetail = p.Truncate(raw, maxBytes)
-				}
-
-				p.Observe(Notice{
-					Platform:           in.Platform,
-					ProviderID:         in.ProviderID,
-					ProviderName:       in.ProviderName,
-					UpstreamStatusCode: semanticStatus,
-					UpstreamRequestID:  resp.RequestID,
-					Kind:               "stream_error",
-					Message:            upstreamMsg,
-					Detail:             upstreamDetail,
-				})
-
-				// Bound routine stream-error logs separately from optional body detail.
-				p.Log(fmt.Sprintf(
-					"[Forward] SSE error event in stream: Provider=%d(%s) RequestID=%s Body=%s",
-					in.ProviderID, in.ProviderName, resp.RequestID,
-					p.Truncate(raw, 1000),
-				))
-
-				decision := semanticDecision
-				// Other stream events receive volatile 403 treatment even after bytes
-				// have progressed. Persist the observation only with unchanged size;
-				// HTTP commitment still prevents the later plain JSON output path.
-				if semanticStatus != 529 {
-					decision = p.Health(ctx, "volatile", 403, resp.Headers, body, reqModel)
-					if p.Size() == writerSizeBeforeStream {
-						decision = p.Health(ctx, "persist", 403, resp.Headers, body, reqModel)
-					}
-				}
-				// Plain JSON requires uncommitted HTTP headers. Provider recovery remains
-				// possible after heartbeat-only commitment because adjusted size excludes
-				// those bytes and no provider content has reached the client.
-				if decision.Generic && !p.Written() {
-					p.GenericError()
-					return nil, fmt.Errorf("upstream SSE error not in custom error codes")
-				}
-				if p.Size() <= 0 && decision.Failover {
-					return nil, p.FailoverError(semanticStatus, body, decision.RetrySameProvider)
-				}
-				return nil, err
+	if err != nil {
+		if event, ok := errors.AsType[*upstream.InBandError](err); ok {
+			body, semanticStatus := event.Body, event.Status
+			canRecover := p.Size() <= 0 && (!reqStream || p.Size() == writerSizeBeforeStream)
+			var decision failover.ErrorDecision
+			// Only actual provider failures can influence availability. Never feed
+			// validation or size errors to the permission-denial policy.
+			if canRecover && failover.ShouldFailover(semanticStatus) {
+				decision = p.Health(ctx, "failover_synthetic", semanticStatus, resp.Headers, body, reqModel)
 			}
-			// Ordinary reader failure can retain positive usage from the same attempt.
-			// Failover suppresses that partial result, and requested speed comes from
-			// selected wire bytes rather than the earlier logical preparation body.
+			upstreamMsg := p.Sanitize(strings.TrimSpace(upstream.ExtractErrorMessage(body)))
+
+			upstreamDetail := ""
+			if in.LogErrorBody {
+				maxBytes := in.LogErrorBodyMaxBytes
+				// Retain bounded detail when no positive budget was configured.
+				if maxBytes <= 0 {
+					maxBytes = 2048
+				}
+				upstreamDetail = p.Truncate(string(body), maxBytes)
+			}
+
+			p.Observe(Notice{
+				Platform:           in.Platform,
+				ProviderID:         in.ProviderID,
+				ProviderName:       in.ProviderName,
+				UpstreamStatusCode: semanticStatus,
+				UpstreamRequestID:  resp.RequestID,
+				Kind:               "stream_error",
+				Message:            upstreamMsg,
+				Detail:             upstreamDetail,
+			})
+
+			// Keep the provider body out of routine logs.
+			p.Log(fmt.Sprintf("[Forward] Messages rejection: Provider=%d RequestID=%s status=%d", in.ProviderID, resp.RequestID, semanticStatus))
+			// Plain JSON requires uncommitted HTTP headers. Provider recovery remains
+			// possible after heartbeat-only commitment because adjusted size excludes
+			// those bytes and no provider content has reached the client.
+			if decision.Generic && !p.Written() {
+				p.GenericError()
+				return nil, fmt.Errorf("upstream SSE error not in custom error codes")
+			}
+			if canRecover && decision.Failover {
+				return nil, p.FailoverError(semanticStatus, body, decision.RetrySameProvider)
+			}
+		}
+		if reqStream {
 			requestSpeed := gjson.GetBytes(lastWireBody, "speed").String()
 			if partial := PartialUsage(resp, streamResult, originalModel, mappedModel, startTime, requestSpeed, p.IsFailover(err)); partial != nil {
 				partial.UpstreamResponseModel = attempt.UpstreamResponseModel
 				return partial, err
 			}
-			return nil, err
 		}
-	} else if err != nil {
 		return nil, err
 	}
 	usage := &attempt.Usage

@@ -100,14 +100,8 @@ func (p *OpenAIResponseOutput) PassthroughOptions(ctx context.Context, c *gin.Co
 		stream.MaxLineSize = p.Options.MaxLineSize
 	}
 	nonstream := p.NonStreamOptions(ctx, c, provider)
-	nonstream.TerminalFailover = func(resp *http.Response, event string, body []byte, message, model string) error {
-		// A nil concrete failure means no failover proposal. Return nil as an
-		// interface so the buffered reader can choose its remaining protocol-error path.
-		//nolint:revive // Returning the concrete pointer directly would wrap a nil pointer in a non-nil error.
-		if failure := p.nonStreamingTerminalFailure(c, resp, provider, true, event, body, message, model); failure != nil {
-			return failure
-		}
-		return nil
+	nonstream.FailedTerminal = func(resp *http.Response, event string, body []byte, message, model string) error {
+		return p.failedResponseTerminal(ctx, c, provider, resp, event, body, message, model, true)
 	}
 	return upstreamopenai.PassthroughOptions{
 		ObserveModel: func(body []byte, event string) {

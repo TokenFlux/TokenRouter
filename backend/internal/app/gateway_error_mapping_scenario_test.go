@@ -99,6 +99,9 @@ func checkGatewayErrorMode(t *testing.T, row conversionRouteEntry, mode string, 
 	gw := httptest.NewServer(lab)
 	defer gw.Close()
 	got, _, payload := sendLabClientRequest(t, gw, client, req)
+	if status == 200 && want < 500 && (want != 429 || len(rules) > 0) {
+		assertUnbilledRejection(t, lab)
+	}
 	if status == 503 {
 		// A single unavailable target may be reopened once under its original budget.
 		require.Contains(t, []int32{1, 2}, calls.Load())

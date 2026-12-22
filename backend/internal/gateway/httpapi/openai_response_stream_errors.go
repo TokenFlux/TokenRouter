@@ -353,10 +353,9 @@ func openAIStreamFailedEventPassthroughBody(payload []byte, failedMessage string
 	return body
 }
 
-// ApplyOpenAIStreamFailedErrorRule matches final presentation using
-// event-derived status and normalized error fields. Callers pass the selected
-// provider platform so OpenAI and Grok rules remain scoped correctly; a miss
-// returns the shared default presentation alongside false.
+// ApplyOpenAIStreamFailedErrorRule selects an early response before SSE
+// delivery. An explicit size rejection can be returned as HTTP 413 even
+// without a rule. Other unmatched failures retain native stream framing.
 func ApplyOpenAIStreamFailedErrorRule(
 	c *gin.Context,
 	platform string,
@@ -366,7 +365,8 @@ func ApplyOpenAIStreamFailedErrorRule(
 	ruleBody := openAIStreamFailedEventPassthroughBody(payload, failedMessage)
 	upstreamStatus := openai.OpenAIStreamFailureStatus(payload, failedMessage)
 	fallback := errorpolicy.Rejection(upstreamStatus)
-	return ApplyErrorPassthroughRule(c, platform, upstreamStatus, ruleBody, fallback.Status, fallback.Type, fallback.Message)
+	status, kind, msg, matched := ApplyErrorPassthroughRule(c, platform, upstreamStatus, ruleBody, fallback.Status, fallback.Type, fallback.Message)
+	return status, kind, msg, matched || upstreamStatus == http.StatusRequestEntityTooLarge
 }
 
 // TerminalProviderEffects applies health effects eligible for the inferred

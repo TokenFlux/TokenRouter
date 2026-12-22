@@ -1513,8 +1513,8 @@ func TestGatewayService_Forward_PreOutputSSEOverloadedErrorUsesSemantic529(t *te
 
 // TestGatewayService_Forward_PostOutputSSEOverloadedErrorKeepsExistingStatus
 // receives an overloaded SSE error after message_start reaches output. The
-// returned typed event retains raw error JSON, and the recorder contains the
-// earlier lifecycle bytes.
+// typed event preserves its raw error and the returned observation retains
+// the previously measured input for partial settlement.
 func TestGatewayService_Forward_PostOutputSSEOverloadedErrorKeepsExistingStatus(t *testing.T) {
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)
@@ -1533,7 +1533,8 @@ func TestGatewayService_Forward_PostOutputSSEOverloadedErrorKeepsExistingStatus(
 	svc := newPartialRuntime(upstream, repo)
 	result, err := svc.Execute(context.Background(), gatewayhttp.NewMessageForwardBoundary(c, nil), newAnthropicOAuthProviderForPartialUsageTest(), parsed)
 	require.Error(t, err)
-	require.Nil(t, result)
+	require.NotNil(t, result)
+	require.EqualValues(t, 1, result.Usage.InputTokens)
 	var sseErr *claude.StreamErrorEventError
 	require.ErrorAs(t, err, &sseErr)
 	require.JSONEq(t, errorJSON, sseErr.RawData)

@@ -181,6 +181,9 @@ func (s *ResponseAdapter) HandleNativeNonStreamingResponse(c *upstream.OutputCon
 			respBody = unwrappedBody
 		}
 	}
+	if upstream.HasErrorObject(respBody) {
+		return nil, upstream.GeminiResponseError(respBody)
+	}
 	s.observeRaw(respBody)
 	s.Options.ObserveImages(respBody)
 

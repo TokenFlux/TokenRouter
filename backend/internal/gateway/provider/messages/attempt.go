@@ -10,8 +10,11 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/tidwall/gjson"
+
 	"github.com/TokenFlux/TokenRouter/internal/gateway/clientmeta"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
@@ -538,17 +541,17 @@ func (a *attempt) Execute(ctx context.Context, in conversation.MessageExecution)
 			}
 		},
 	}
-	return (claude.Executor{}).Execute(ctx, upstream.AttemptInput{Protocol: protocolcore.ProtocolAnthropicMessages, Body: in.Body, ResponseModel: in.OriginalModel, Stream: in.Stream, Target: target}, a.c.Sink())
+	result, err := (claude.Executor{}).Execute(ctx, upstream.AttemptInput{Protocol: protocolcore.ProtocolAnthropicMessages, Body: in.Body, ResponseModel: in.OriginalModel, Stream: in.Stream, Target: target}, a.c.Sink())
+	return result, messageFailure(err)
 }
 
-// StreamError extracts raw Anthropic error-event data from an error chain. The
-// boolean distinguishes a recognized typed event, including empty data, from an
-// unrelated failure for outer handling.
-func (a *attempt) StreamError(err error) (string, bool) {
-	if e, ok := errors.AsType[*claude.StreamErrorEventError](err); ok {
-		return e.RawData, true
+// messageFailure classifies both buffered envelopes and stream events.
+// Preserve the cause so previously observed usage survives a late rejection.
+func messageFailure(err error) error {
+	if event, ok := errors.AsType[*claude.StreamErrorEventError](err); ok {
+		return &upstream.InBandError{Status: errorpolicy.MessagesEventStatus(gjson.Get(event.RawData, "error.type").String()), Body: []byte(event.RawData), Cause: err}
 	}
-	return "", false
+	return err
 }
 
 // Size returns the heartbeat-adjusted response byte count for this attempt.

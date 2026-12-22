@@ -69,6 +69,9 @@ func NonStreamResponse(ctx context.Context, resp *http.Response, c *upstream.Out
 	if err != nil {
 		return nil, err
 	}
+	if upstream.HasErrorObject(body) && gjson.GetBytes(body, "type").String() == "error" {
+		return nil, &StreamErrorEventError{RawData: string(body)}
+	}
 
 	var response struct {
 		Usage protocol.TokenUsage `json:"usage"` // decoded upstream token usage
@@ -163,6 +166,9 @@ func NonStreamResponsePassthrough(
 	body, err := options.ReadBody(resp.Body)
 	if err != nil {
 		return nil, err
+	}
+	if upstream.HasErrorObject(body) && gjson.GetBytes(body, "type").String() == "error" {
+		return nil, &StreamErrorEventError{RawData: string(body)}
 	}
 
 	if resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices {

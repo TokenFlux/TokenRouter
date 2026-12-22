@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/tidwall/gjson"
+
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	logger "github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -135,6 +137,7 @@ func StreamResponsePassthrough(
 		intervalTimer.Reset(streamInterval)
 	}
 
+	var errorEvent bool
 	var heartbeatFilter upstream.SSEHeartbeatLineFilter
 	// Filtered lines retain their delimiters; only complete forwarded frames flush.
 	// A write failure stops delivery while the scanner continues collecting usage.
@@ -212,7 +215,17 @@ func StreamResponsePassthrough(
 			resetIntervalTimer()
 
 			line := ev.line
+			if name, ok := strings.CutPrefix(line, "event:"); ok && strings.TrimSpace(name) == "error" {
+				errorEvent = true
+				continue
+			}
+			if errorEvent && strings.TrimSpace(line) == "" {
+				return &StreamResult{Usage: usage, ClientDisconnect: clientDisconnected}, &StreamErrorEventError{}
+			}
 			if data, ok := ExtractSSEDataLine(line); ok {
+				if errorEvent || gjson.Get(data, "type").String() == "error" {
+					return &StreamResult{Usage: usage, ClientDisconnect: clientDisconnected}, &StreamErrorEventError{RawData: data}
+				}
 				observation := wire.ObserveEvent(data)
 				if options.Observe != nil {
 					options.Observe(observation)
