@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
 	"math"
 	"net/http"
@@ -53,6 +54,9 @@ var (
 
 // AuthorizationSubscriptions reads and validates subscriptions, including usage window maintenance.
 type AuthorizationSubscriptions interface {
+	// HasReservedSubscriptionCapacity checks temporary contention only when
+	// ordinary auto funding found no balance or usable subscription.
+	HasReservedSubscriptionCapacity(context.Context, int64, int64) (bool, error)
 	// SubscriptionReader resolves funding subscriptions for the selected request group.
 	admission.SubscriptionReader
 	// SubscriptionValidator checks quota and completes required subscription usage-window maintenance.
@@ -250,6 +254,19 @@ func newAPIKeyAuthorization(apiKeyService *apikey.APIKeyService, subscriptionSer
 				case admission.SubscriptionInvalid:
 					renderer.abort(c, http.StatusForbidden, "SUBSCRIPTION_INVALID", failure.Error())
 				case admission.InsufficientBalance:
+					pending := apiKey.User.FrozenBalance > 0 && apiKey.User.Balance+apiKey.User.FrozenBalance > 0
+					if !pending && subscriptionService != nil && apiKey.GroupID != nil && apikey.APIKeyEffectiveBillingMode(apiKey) == billing.APIKeyBillingModeAuto {
+						var err error
+						pending, err = subscriptionService.HasReservedSubscriptionCapacity(c.Request.Context(), apiKey.User.ID, *apiKey.GroupID)
+						if err != nil {
+							renderer.abort(c, http.StatusServiceUnavailable, "BILLING_SERVICE_UNAVAILABLE", "Unable to check pending reservations")
+							return
+						}
+					}
+					if pending {
+						renderer.abort(c, http.StatusTooManyRequests, "CONCURRENT_COST_LIMIT_EXCEEDED", "Quota reserved by other requests. Please retry later.")
+						return
+					}
 					renderer.abort(c, http.StatusForbidden, "INSUFFICIENT_BALANCE", "Insufficient account balance")
 				}
 				return

@@ -124,13 +124,13 @@ func (r *creativeRunRepository) CreateCreativeRun(ctx context.Context, params cr
 		SetPromptHash(params.PromptHash).
 		SetRequestFingerprint(params.RequestFingerprint).
 		SetStatus(creative.CreativeRunStatusQueued).
-		SetEstimatedCost(params.EstimatedCost).
-		SetHoldAmount(params.HoldAmount).
-		SetBaseUnitPrice(params.BaseUnitPrice).
-		SetSubscriptionRateMultiplier(params.SubscriptionRateMultiplier).
-		SetBalanceRateMultiplier(params.BalanceRateMultiplier).
-		SetPeakMultiplier(params.PeakMultiplier).
-		SetEstimatedBaseAmountUsd(params.EstimatedBaseAmountUSD).
+		SetEstimatedCost(billing.QuantizeTaskAmount(params.EstimatedCost)).
+		SetHoldAmount(billing.QuantizeTaskAmount(params.HoldAmount)).
+		SetBaseUnitPrice(billing.QuantizeTaskAmount(params.BaseUnitPrice)).
+		SetSubscriptionRateMultiplier(billing.QuantizeTaskAmount(params.SubscriptionRateMultiplier)).
+		SetBalanceRateMultiplier(billing.QuantizeTaskAmount(params.BalanceRateMultiplier)).
+		SetPeakMultiplier(billing.QuantizeTaskAmount(params.PeakMultiplier)).
+		SetEstimatedBaseAmountUsd(billing.QuantizeTaskAmount(params.EstimatedBaseAmountUSD)).
 		SetProvisioningPhase(creative.CreativeProvisioningPhaseCreated)
 	if params.ImageUsage != nil {
 		builder.SetImagePricing(params.ImageUsage)
@@ -336,7 +336,10 @@ func (r *creativeRunRepository) TransitionCreativeRunStatus(ctx context.Context,
 		if target == "" {
 			target = creative.CreativeRunStatusFailed
 		}
-		builder.SetReleaseTargetStatus(target)
+		builder.SetReleaseTargetStatus(target).SetDispatchPending(false).ClearNextReconcileAt()
+		if opts.CountAttempt {
+			builder.AddAttemptCount(1)
+		}
 		if opts.ErrorCode != nil {
 			builder.SetErrorCode(*opts.ErrorCode)
 		}
@@ -745,30 +748,20 @@ func (r *creativeRunRepository) MarkCreativeRunTransientCleaned(ctx context.Cont
 	return err
 }
 
-// IncrementCreativeRunAttempt atomically adds one execution attempt, then
-// independently reads the counter. A missing row reports
-// ErrCreativeRunNotFound, and a later concurrent increment can be included in
-// the returned count.
-func (r *creativeRunRepository) IncrementCreativeRunAttempt(ctx context.Context, runID string) (int, error) {
-	affected, err := r.client.CreativeRun.Update().
-		Where(creativerun.RunIDEQ(runID)).
-		AddAttemptCount(1).
-		SetUpdatedAt(time.Now()).
-		Save(ctx)
+// ScheduleCreativeRunRetry rejects a decision for an obsolete attempt or
+// a provider result that has already been recorded.
+func (r *creativeRunRepository) ScheduleCreativeRunRetry(ctx context.Context, runID string, attempt int, dispatched bool, due time.Time) error {
+	n, err := r.client.CreativeRun.Update().Where(creativerun.RunIDEQ(runID), creativerun.AttemptCountEQ(attempt),
+		creativerun.StatusIn(creative.CreativeRunStatusQueued, creative.CreativeRunStatusRunning),
+		creativerun.DispatchPendingEQ(dispatched), creativerun.ProviderResultRecordedAtIsNil()).
+		AddAttemptCount(1).SetNextReconcileAt(due).SetDispatchPending(false).SetUpdatedAt(time.Now()).AddVersion(1).Save(ctx)
 	if err != nil {
-		return 0, err
+		return err
 	}
-	if affected == 0 {
-		return 0, creative.ErrCreativeRunNotFound
+	if n != 1 {
+		return creative.ErrCreativeInvalidTransition
 	}
-	entity, err := r.client.CreativeRun.Query().
-		Where(creativerun.RunIDEQ(runID)).
-		Select(creativerun.FieldAttemptCount).
-		Only(ctx)
-	if err != nil {
-		return 0, translatePersistenceError(err, creative.ErrCreativeRunNotFound, nil)
-	}
-	return entity.AttemptCount, nil
+	return nil
 }
 
 // IncrementCreativeRunSettlementAttempt adds one settlement recovery attempt
@@ -981,7 +974,7 @@ func capturedCosts(entity *dbent.CreativeRun) *billing.TaskUsageCosts {
 func (r *creativeRunRepository) SetDispatchPending(ctx context.Context, id string, pending bool) error {
 	n, err := r.client.CreativeRun.Update().Where(creativerun.RunIDEQ(id),
 		creativerun.StatusEQ(creative.CreativeRunStatusRunning), creativerun.ProviderResultRecordedAtIsNil(),
-		creativerun.DispatchPendingEQ(!pending)).SetDispatchPending(pending).SetUpdatedAt(time.Now()).Save(ctx)
+		creativerun.DispatchPendingEQ(!pending)).SetDispatchPending(pending).ClearNextReconcileAt().AddVersion(1).SetUpdatedAt(time.Now()).Save(ctx)
 	if err != nil {
 		return err
 	}

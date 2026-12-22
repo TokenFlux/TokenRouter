@@ -329,6 +329,7 @@ type CreateCreativeRunParams struct {
 // CreativeRunTransitionOptions supplies error details, a release target, and
 // an optional transition clock.
 type CreativeRunTransitionOptions struct {
+	CountAttempt        bool    // record a final retryable failure with its release decision
 	ErrorCode           *string // optional public failure classification
 	ErrorMessage        *string // optional formatted public failure text
 	ReleaseTargetStatus string  // terminal target after funds release
@@ -498,10 +499,9 @@ type CreativeRunRepository interface {
 	// the cutoff for a bounded cleanup batch. The read leaves metadata eligible,
 	// and callers delete transient keys while retaining run and output rows.
 	ListCreativeRunsDueForTransientCleanup(ctx context.Context, cutoff time.Time, limit int) ([]*CreativeRun, error)
-	// IncrementCreativeRunAttempt adds one retryable execution failure and
-	// returns the subsequently read count. The value can include a later
-	// concurrent increment, so callers treat it as the stored retry count.
-	IncrementCreativeRunAttempt(ctx context.Context, runID string) (int, error)
+	// ScheduleCreativeRunRetry persists retry eligibility and its deadline
+	// together with the failure count and dispatch fence.
+	ScheduleCreativeRunRetry(ctx context.Context, runID string, attempt int, dispatched bool, due time.Time) error
 	// IncrementCreativeRunSettlementAttempt adds one funding-capture recovery
 	// failure and returns its subsequently read count. This counter remains
 	// separate from execution retries and serves repeated-settlement diagnostics

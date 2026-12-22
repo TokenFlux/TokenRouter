@@ -45,6 +45,14 @@ func WriteAPICostRejectedError(c *gin.Context, source protocol.ProtocolID, err e
 		return
 	}
 	errType := apiCostErrorType(status)
+	if source == protocol.ProtocolImagesGenerations || source == protocol.ProtocolImagesEdits {
+		// An earlier attempt can have committed HTTP 200 with JSON whitespace.
+		// Only actual SSE commitment changes the error framing.
+		if WriteImageError(c, &ImageErrorResponse{Status: status, Type: errType, Code: code, Message: msg}) {
+			MarkResponseCommitted(c)
+		}
+		return
+	}
 	if source == protocol.ProtocolAnthropicMessages {
 		var reason string
 		if detailed {

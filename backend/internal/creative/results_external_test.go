@@ -303,7 +303,7 @@ func TestCreativeReconcileProvisionGuards(t *testing.T) {
 	store := testassert.MustType[*creativeFakeTransient](svc.TransientStore)
 
 	repo.runs["crun_done"] = &creative.CreativeRun{RunID: "crun_done", Status: creative.CreativeRunStatusSucceeded, ProvisioningPhase: creative.CreativeProvisioningPhaseEnqueued}
-	repo.runs["crun_running"] = &creative.CreativeRun{RunID: "crun_running", Status: creative.CreativeRunStatusRunning, ProvisioningPhase: creative.CreativeProvisioningPhaseTransientSaved}
+	repo.runs["crun_running"] = &creative.CreativeRun{RunID: "crun_running", Status: creative.CreativeRunStatusRunning, DispatchPending: true, ProvisioningPhase: creative.CreativeProvisioningPhaseTransientSaved}
 	repo.runs["crun_unavail"] = &creative.CreativeRun{RunID: "crun_unavail", Status: creative.CreativeRunStatusQueued, ProvisioningPhase: creative.CreativeProvisioningPhaseTransientSaved}
 	store.loadPayloadErr = creative.ErrCreativeTransientUnavailable
 

@@ -40,7 +40,7 @@ import (
 // KeyApiKeyAuthSnapshotVersion identifies the serialized fields accepted by
 // positive-cache reconstruction, requiring older snapshots to reload
 // authentication data.
-const KeyApiKeyAuthSnapshotVersion = 58
+const KeyApiKeyAuthSnapshotVersion = 59
 
 // KeyApiKeyAuthCacheConfig stores captured local, shared and negative cache
 // lifetime choices.
@@ -608,6 +608,7 @@ func (s *APIKeyService) KeySnapshotFromAPIKey(ctx context.Context, apiKey *APIKe
 			Status:                     apiKey.User.Status,
 			Role:                       apiKey.User.Role,
 			Balance:                    apiKey.User.Balance,
+			FrozenBalance:              apiKey.User.FrozenBalance,
 			Concurrency:                apiKey.User.Concurrency,
 			AllowedGroups:              slices.Clone(apiKey.User.AllowedGroups),
 			Email:                      apiKey.User.Email,
@@ -725,6 +726,7 @@ func (s *APIKeyService) keySnapshotToAPIKeyUncompiled(key string, snapshot *APIK
 			Status:                     snapshot.User.Status,
 			Role:                       snapshot.User.Role,
 			Balance:                    snapshot.User.Balance,
+			FrozenBalance:              snapshot.User.FrozenBalance,
 			Concurrency:                snapshot.User.Concurrency,
 			AllowedGroups:              slices.Clone(snapshot.User.AllowedGroups),
 			Email:                      snapshot.User.Email,

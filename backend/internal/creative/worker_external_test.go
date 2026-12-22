@@ -17,6 +17,11 @@ import (
 	testassert "github.com/TokenFlux/TokenRouter/internal/testutil/assertion"
 )
 
+type failedReleaseStore struct {
+	*creativeFakeRunRepo
+	once bool
+}
+
 // Worker fixtures observe internal task state, provider calls, funds counters,
 // and queue actions using in-memory dependencies. Capacity rejection,
 // persisted-output recovery, retry exhaustion, and delivery loss have separate
@@ -418,4 +423,36 @@ func TestCreativeWorkerSettlesCancelledSuccess(t *testing.T) {
 	require.Equal(t, 1, f.billing.captureN)
 	require.Equal(t, creative.CreativeRunStatusCancelled, run.Status)
 	require.NotNil(t, run.ActualCost)
+}
+
+func (r *failedReleaseStore) TransitionCreativeRunStatus(ctx context.Context, id, to string, opts creative.CreativeRunTransitionOptions) error {
+	if !r.once && to == creative.CreativeRunStatusReleasePending {
+		r.once = true
+		return errors.New("postgres release transaction rolled back")
+	}
+	return r.creativeFakeRunRepo.TransitionCreativeRunStatus(ctx, id, to, opts)
+}
+
+// TestCreativeWorkerFailureWriteRollback fails a nonretryable result transition after dispatch.
+func TestCreativeWorkerFailureWriteRollback(t *testing.T) {
+	f := newCreativeWorkerFixture()
+	const id = "crun_terminal_failure"
+	seedCreativeRun(f, id, true)
+	repo := &failedReleaseStore{creativeFakeRunRepo: f.repo}
+	bindCreativeRepoFixture(f.service, repo)
+	w := newCreativeWorkerFixtureForSources(f.queue, repo, f.store, f.exec, f.service, f.opts, nil)
+	f.exec.err = creative.CreativeImageResultError("IMAGE_DOWNLOAD_FAILED", "post-generation download failed")
+	_, err := w.Process(t.Context(), id)
+	require.ErrorContains(t, err, "postgres release transaction")
+	run := f.repo.runs[id]
+	require.True(t, run.DispatchPending)
+	require.Equal(t, creative.CreativeRunStatusRunning, run.Status)
+	res, err := w.Process(t.Context(), id)
+	require.NoError(t, err)
+	require.True(t, res.Terminal)
+	require.NotNil(t, run.LastReconcileError)
+	require.Equal(t, "provider_outcome_unknown", *run.LastReconcileError)
+	require.Zero(t, f.billing.releaseN)
+	require.Zero(t, f.billing.captureN)
+	require.Equal(t, 1, f.exec.calls, "recovery must not repeat completed generation after a nonretryable output failure")
 }

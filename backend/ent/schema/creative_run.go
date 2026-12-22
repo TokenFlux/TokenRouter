@@ -232,6 +232,8 @@ func (CreativeRun) Indexes() []ent.Index {
 		index.Fields("run_id").Unique(),
 		index.Fields("user_id", "created_at"),
 		index.Fields("updated_at", "id").StorageKey("creative_runs_funding_recovery_idx").Annotations(entsql.IndexWhere("status IN ('queued','provider_succeeded','settlement_pending','release_pending') OR (status = 'cancelled' AND provider_result_recorded_at IS NOT NULL AND actual_cost IS NULL)")),
+		index.Fields("updated_at", "id").StorageKey("creative_runs_safe_retry_idx").Annotations(entsql.IndexWhere("status = 'running' AND NOT dispatch_pending AND provider_result_recorded_at IS NULL")),
+		index.Fields("user_id").StorageKey("creative_runs_reserved_user_idx").Annotations(entsql.IndexWhere("funding_state = 'reserved'")),
 		index.Fields("user_id", "workspace_id", "created_at"),
 		index.Fields("status").Annotations(entsql.IndexWhere("status IN ('queued', 'running')")),
 		index.Fields("user_id", "workspace_id", "idempotency_key").

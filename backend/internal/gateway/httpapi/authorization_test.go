@@ -40,6 +40,7 @@ type authTestKeyRepo struct {
 }
 
 type authTestSubscriptions struct {
+	reserved  bool
 	calls     int
 	sub       *billing.UserSubscription
 	refreshed *billing.UserSubscription
@@ -333,4 +334,39 @@ func TestAPIKeyAuthorizationParityAndVideoReadBypass(t *testing.T) {
 			require.False(t, c.IsAborted(), "google=%v body=%s", google, rec.Body.String())
 		}
 	})
+}
+
+func (s *authTestSubscriptions) HasReservedSubscriptionCapacity(context.Context, int64, int64) (bool, error) {
+	return s.reserved, nil
+}
+
+// TestAuthorizationHeldQuota checks the status before model pricing when
+// a task has temporarily consumed the payer's entire available allowance.
+func TestAuthorizationHeldQuota(t *testing.T) {
+	for _, tc := range []struct {
+		mode    string
+		pending bool
+		frozen  float64
+		status  int
+	}{
+		{billing.APIKeyBillingModeAuto, true, 0, http.StatusTooManyRequests},
+		{billing.APIKeyBillingModeAuto, false, 0, http.StatusForbidden},
+		{billing.APIKeyBillingModeBalance, true, 0, http.StatusForbidden},
+		{billing.APIKeyBillingModeBalance, false, 8, http.StatusTooManyRequests},
+	} {
+		repo := &authTestKeyRepo{key: &apikey.APIKey{
+			ID: 3, Key: "sk-hold", Status: apikey.StatusAPIKeyActive, UserID: 12, GroupID: new(int64(6)), BillingMode: tc.mode,
+			Group: &routing.Group{ID: 6, Status: routing.StatusActive, Hydrated: true},
+			User:  &identity.User{ID: 12, Status: identity.StatusActive, FrozenBalance: tc.frozen, Role: "user"},
+		}}
+		keys := apikey.NewAPIKeyService(repo, nil, nil, nil, nil, &gatewayLimitCache{}, nil)
+		t.Cleanup(keys.Stop)
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/images/generations", nil)
+		c.Request.Header.Set("Authorization", "Bearer sk-hold")
+		NewAPIKeyAuthorization(keys, &authTestSubscriptions{reserved: tc.pending}, APIKeyAuthorizationOptions{})(c)
+		require.True(t, c.IsAborted())
+		require.Equal(t, tc.status, rec.Code, "mode=%s pending=%v frozen=%v body=%s", tc.mode, tc.pending, tc.frozen, rec.Body.String())
+	}
 }

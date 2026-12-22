@@ -1,6 +1,9 @@
 package billing
 
-import "math"
+import (
+	"math"
+	"strings"
+)
 
 // task_funding.go defines the persistent facts needed to replay a task
 // without consulting mutable prices, quotas or current balances.
@@ -22,7 +25,7 @@ type TaskFundingState struct {
 
 // Validate rejects corrupt inputs before any fund mutation.
 func (c *TaskFundsCommand) Validate() error {
-	if c.UserID <= 0 || c.APIKeyID <= 0 || c.Task.ID == "" || c.Task.ReserveRequestID == "" {
+	if c.UserID <= 0 || c.APIKeyID <= 0 || strings.TrimSpace(c.Task.ID) == "" || strings.TrimSpace(c.Task.ReserveRequestID) == "" {
 		return ErrTaskFundingConflict
 	}
 	for _, n := range []float64{c.BaseAmountUSD, c.ActualBaseAmountUSD, c.SubscriptionRateMultiplier, c.SubscriptionRateMultiplierScale, c.BalanceRateMultiplier, c.ProviderQuotaCost} {

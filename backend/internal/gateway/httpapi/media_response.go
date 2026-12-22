@@ -185,29 +185,27 @@ func IsExpectedGrokRealtimeClose(err error) bool {
 // WriteImageError attempts a final image error in JSON or SSE when actual
 // response content has not been written. Missing context, writer or value
 // returns false.
-// Callers provide usable adjustedWritten and stopKeepalive callbacks; true
-// reports attempted presentation, because Gin does not return the underlying
-// write error.
+// A true result denotes attempted presentation. Gin handles transport errors.
 //
 // Heartbeats can commit HTTP status while leaving adjusted output negative.
 // That case stops further activity and writes the error in the selected JSON
 // or SSE format. A response with nonnegative adjusted output is left intact.
 // Code and Param are trimmed and included only when populated; Type and Message
 // retain their supplied values.
-func WriteImageError(c *gin.Context, value *ImageErrorResponse, adjustedWritten func() int, stopKeepalive func()) bool {
+func WriteImageError(c *gin.Context, value *ImageErrorResponse) bool {
 	if c == nil || c.Writer == nil || value == nil {
 		return false
 	}
 	// Stop the shared SSE controller before inspecting bytes or writing errors;
 	// a pending beat must not race the decision between HTTP JSON and SSE framing.
 	StopOpenAICompactSSEKeepaliveCommitted(c)
+	jsonCommitted := StopOpenAIImagesJSONKeepaliveCommitted(c)
 	streamCommitted := c.Writer.Written() && strings.Contains(strings.ToLower(c.Writer.Header().Get("Content-Type")), "text/event-stream")
 	// Heartbeat-only commitment still permits one final error. The adjusted count
 	// prevents appending another terminal response after actual media output.
-	if c.Writer.Written() && adjustedWritten() >= 0 {
+	if c.Writer.Written() && HeartbeatAdjustedWrittenSize(c) >= 0 {
 		return false
 	}
-	stopKeepalive()
 	object := gin.H{"type": value.Type, "message": value.Message}
 	if code := strings.TrimSpace(value.Code); code != "" {
 		object["code"] = code
@@ -236,6 +234,9 @@ func WriteImageError(c *gin.Context, value *ImageErrorResponse, adjustedWritten 
 		}
 		c.Writer.Flush()
 		return true
+	}
+	if jsonCommitted {
+		RecordOpsStreamError(c, OpsStreamError{ErrType: value.Type, Code: value.Code, Message: value.Message, IntendedStatus: value.Status})
 	}
 	c.JSON(value.Status, gin.H{"error": object})
 	return true

@@ -532,10 +532,10 @@ func (w *CreativeRunWorker) Process(ctx context.Context, runID string) (Creative
 		return CreativeProcessResult{RequeueAfter: DefaultCreativeConcurrencyRequeueDelay}, nil
 	}
 	if err != nil {
-		return w.handleExecuteError(ctx, run, err)
+		return w.handleExecuteError(ctx, run, err, false)
 	}
 	if execution == nil || execution.Target == nil {
-		return w.handleExecuteError(ctx, run, errors.New("creative execution provider is unavailable"))
+		return w.handleExecuteError(ctx, run, errors.New("creative execution provider is unavailable"), false)
 	}
 
 	// Register provider capacity after the user slot so the lease releases them
@@ -607,13 +607,15 @@ func (w *CreativeRunWorker) Process(ctx context.Context, runID string) (Creative
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return CreativeProcessResult{}, err
 		}
-		if clearErr := w.repo.SetDispatchPending(ctx, runID, false); clearErr != nil {
-			return CreativeProcessResult{}, clearErr
-		}
+		// Only an explicit capacity deferral establishes that no request was
+		// sent. Other failures keep the fence until the retry or release commits.
 		if errors.Is(err, gatewayimage.ErrExecutionPending) {
+			if err := w.repo.SetDispatchPending(ctx, runID, false); err != nil {
+				return CreativeProcessResult{}, err
+			}
 			return CreativeProcessResult{RequeueAfter: DefaultCreativeConcurrencyRequeueDelay}, nil
 		}
-		return w.handleExecuteError(ctx, current, err)
+		return w.handleExecuteError(ctx, current, err, true)
 	}
 	if result == nil {
 		return CreativeProcessResult{}, errors.New("creative executor returned no result")
@@ -841,62 +843,30 @@ func (w *CreativeRunWorker) recoverPersistedProviderResult(ctx context.Context, 
 // returns a requeue delay below MaxAttempts. Nonretryable or exhausted errors
 // derive public error parts and enter failed release recovery.
 //
-// Retryable errors increment the stored counter before the budget decision;
-// counter failures propagate and nonretryable errors leave that count unchanged.
-// When execution cannot retry, FailRun persists and attempts the funds release
-// sequence before this method returns terminal. A release error returns for
-// later recovery, so queue acknowledgment cannot claim that this failed-work
-// recovery completed merely because generation stopped.
-func (w *CreativeRunWorker) handleExecuteError(ctx context.Context, run *CreativeRun, execErr error) (CreativeProcessResult, error) {
-	runID := ""
-	var userID, groupID, providerID int64
-	var model, platform string
-	if run != nil {
-		runID = run.RunID
-		userID = run.UserID
-		groupID = run.GroupID
-		model = run.Model
-		platform = run.Platform
-		if run.ProviderID != nil {
-			providerID = *run.ProviderID
-		}
-	}
+// Retry and release each clear the dispatch fence in the same write that
+// records the decision. If that write fails the next worker cannot infer
+// that it is safe to call the provider again.
+func (w *CreativeRunWorker) handleExecuteError(ctx context.Context, run *CreativeRun, execErr error, dispatched bool) (CreativeProcessResult, error) {
 	code, message := creativeExecuteErrorParts(execErr)
-	// Save the retryable failure count before comparing the execution budget.
-	// Returning a delay from an unchanged count could let another processing
-	// attempt repeat generation without consuming this failure from the limit.
-	if w.executor.IsRetryable(execErr) {
-		attempts, err := w.repo.IncrementCreativeRunAttempt(ctx, runID)
-		if err != nil {
-			return CreativeProcessResult{}, err
-		}
+	retryable := w.executor.IsRetryable(execErr)
+	attempts := run.AttemptCount
+	if retryable {
+		attempts++
 		if attempts < w.opts.MaxAttempts {
+			due := time.Now().Add(w.opts.ErrorRetryDelay)
+			if err := w.repo.ScheduleCreativeRunRetry(ctx, run.RunID, run.AttemptCount, dispatched, due); err != nil {
+				return CreativeProcessResult{}, err
+			}
 			return CreativeProcessResult{RequeueAfter: w.opts.ErrorRetryDelay}, nil
 		}
-		w.warn("creative.worker_attempts_exhausted",
-			"run_id", runID,
-			"user_id", userID,
-			"group_id", groupID,
-			"model", model,
-			"platform", platform,
-			"provider_id", providerID,
-			"error_code", code,
-			"attempts", attempts,
-			"error", execErr,
-		)
-	} else {
-		w.warn("creative.worker_run_failed",
-			"run_id", runID,
-			"user_id", userID,
-			"group_id", groupID,
-			"model", model,
-			"platform", platform,
-			"provider_id", providerID,
-			"error_code", code,
-			"error", execErr,
-		)
 	}
-	if err := w.service.FailRun(ctx, runID, code, message); err != nil {
+	event := "creative.worker_run_failed"
+	if retryable {
+		event = "creative.worker_attempts_exhausted"
+	}
+	w.warn(event, "run_id", run.RunID, "user_id", run.UserID, "group_id", run.GroupID, "model", run.Model,
+		"platform", run.Platform, "provider_id", CreativeDerefInt64(run.ProviderID), "error_code", code, "attempts", attempts, "error", execErr)
+	if err := w.service.failRun(ctx, run.RunID, code, message, retryable); err != nil {
 		return CreativeProcessResult{}, err
 	}
 	return CreativeProcessResult{Terminal: true}, nil

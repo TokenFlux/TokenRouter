@@ -55,6 +55,9 @@ func NewFunds(store FundsStore) *Funds { return &Funds{store: store} }
 // index. Production uses a single instance for all keys of one payer.
 func NewCoordinatedFunds(store FundsStore, holds *CostHoldManager, subs *SubscriptionService) *Funds {
 	holds.index.subs = subs
+	if holds.eligibility != nil {
+		holds.eligibility.subscriptions = subs
+	}
 	return &Funds{store: store, holds: holds}
 }
 

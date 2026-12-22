@@ -193,6 +193,13 @@ func (r *smokeFakeRunRepo) TransitionCreativeRunStatus(ctx context.Context, runI
 		return creative.ErrCreativeInvalidTransition
 	}
 	run.Status = toStatus
+	if toStatus == creative.CreativeRunStatusReleasePending {
+		run.DispatchPending = false
+		run.NextReconcileAt = nil
+		if opts.CountAttempt {
+			run.AttemptCount++
+		}
+	}
 	if opts.ReleaseTargetStatus != "" {
 		run.ReleaseTargetStatus = opts.ReleaseTargetStatus
 	}
@@ -319,16 +326,19 @@ func (r *smokeFakeRunRepo) ListCreativeRunsDueForTransientCleanup(ctx context.Co
 	return nil, nil
 }
 
-// IncrementCreativeRunAttempt increases and returns the execution attempt count
-// for a stored run. An absent run reports ErrCreativeRunNotFound; this memory
-// update participates only in the sequential smoke attempt.
-func (r *smokeFakeRunRepo) IncrementCreativeRunAttempt(ctx context.Context, runID string) (int, error) {
-	run, ok := r.runs[runID]
-	if !ok {
-		return 0, creative.ErrCreativeRunNotFound
+// ScheduleCreativeRunRetry commits an execution retry for the current attempt.
+func (r *smokeFakeRunRepo) ScheduleCreativeRunRetry(ctx context.Context, id string, attempt int, dispatched bool, due time.Time) error {
+	run := r.runs[id]
+	if run == nil {
+		return creative.ErrCreativeRunNotFound
+	}
+	if run.DispatchPending != dispatched || run.AttemptCount != attempt {
+		return creative.ErrCreativeInvalidTransition
 	}
 	run.AttemptCount++
-	return run.AttemptCount, nil
+	run.DispatchPending = false
+	run.NextReconcileAt = &due
+	return nil
 }
 
 // IncrementCreativeRunSettlementAttempt increases and returns the stored

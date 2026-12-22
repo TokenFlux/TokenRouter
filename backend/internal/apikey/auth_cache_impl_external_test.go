@@ -714,3 +714,25 @@ func TestHydrateTeamAPIKeyOnlyMapsMissingContextToMembershipError(t *testing.T) 
 func (r *teamContextErrorRepository) GetContextByUserID(context.Context, int64) (*team.TeamContext, error) {
 	return nil, r.err
 }
+
+// TestAuthSnapshotWalletFreeze requires a new load for old entries, then
+// verifies that serialization preserves spendable and frozen amounts separately.
+func TestAuthSnapshotWalletFreeze(t *testing.T) {
+	svc := newAPIKeyTestService(apiKeyTestDependencies{})
+	defer svc.Stop()
+	key := &apikey.APIKey{ID: 1, UserID: 2, Key: "sk-snapshot", User: &identity.User{ID: 2, Status: identity.StatusActive, Balance: 2, FrozenBalance: 8}}
+	entry := &apikey.APIKeyAuthCacheEntry{Snapshot: &apikey.APIKeyAuthSnapshot{Version: 58}}
+	_, ok, err := svc.KeyApplyAuthCacheEntry(key.Key, entry)
+	require.NoError(t, err)
+	require.False(t, ok)
+	entry.Snapshot = svc.KeySnapshotFromAPIKey(t.Context(), key)
+	raw, err := json.Marshal(entry)
+	require.NoError(t, err)
+	var loaded apikey.APIKeyAuthCacheEntry
+	require.NoError(t, json.Unmarshal(raw, &loaded))
+	restored, ok, err := svc.KeyApplyAuthCacheEntry(key.Key, &loaded)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, 2.0, restored.User.Balance)
+	require.Equal(t, 8.0, restored.User.FrozenBalance)
+}

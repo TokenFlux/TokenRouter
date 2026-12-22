@@ -272,6 +272,13 @@ func (s *Results) ReconcileCreativeProvision(ctx context.Context, run *CreativeR
 	if run == nil || IsTerminalCreativeRunStatus(run.Status) {
 		return nil
 	}
+	if run.Status == CreativeRunStatusRunning && !run.DispatchPending && run.ProviderResultRecordedAt == nil {
+		// The retry is safe, but never advance a backoff or disturb an active lease.
+		if run.NextReconcileAt != nil && run.NextReconcileAt.After(s.now()) {
+			return nil
+		}
+		return s.restoreQueueEntry(ctx, run.RunID)
+	}
 	if run.Status == CreativeRunStatusRunning || IsCreativeRunSettlementPending(run.Status) {
 		if run.ProvisioningPhase == CreativeProvisioningPhaseComplete {
 			return nil
@@ -594,6 +601,10 @@ func (s *Results) ReleaseRun(ctx context.Context, runID string) error {
 // wins. The outbox action is ensured before immediate release is attempted,
 // leaving recovery available when the funds operation returns an error.
 func (s *Results) FailRun(ctx context.Context, runID, errorCode, errorMessage string) error {
+	return s.failRun(ctx, runID, errorCode, errorMessage, false)
+}
+
+func (s *Results) failRun(ctx context.Context, runID, errorCode, errorMessage string, countAttempt bool) error {
 	if s == nil || s.Repo == nil {
 		return nil
 	}
@@ -616,6 +627,7 @@ func (s *Results) FailRun(ctx context.Context, runID, errorCode, errorMessage st
 	// funds release. A funds error can therefore leave the task recoverable through
 	// its stored release_pending state and action.
 	if err := s.Repo.TransitionCreativeRunStatus(ctx, runID, CreativeRunStatusReleasePending, CreativeRunTransitionOptions{
+		CountAttempt:        countAttempt,
 		ErrorCode:           &code,
 		ErrorMessage:        &message,
 		ReleaseTargetStatus: CreativeRunStatusFailed,

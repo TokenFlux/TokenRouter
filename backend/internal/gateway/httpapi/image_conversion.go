@@ -213,7 +213,7 @@ func writeImageFailure(c *gin.Context, client protocol.ProtocolID, diag *images.
 	if client == protocol.ProtocolGeminiGenerateContent {
 		WriteGoogleError(c, status, message)
 	} else {
-		WriteImageError(c, &ImageErrorResponse{Status: status, Type: kind, Code: code, Message: message}, func() int { return HeartbeatAdjustedWrittenSize(c) }, func() { StopOpenAIImagesJSONKeepaliveCommitted(c) })
+		WriteImageError(c, &ImageErrorResponse{Status: status, Type: kind, Code: code, Message: message})
 	}
 	if diag.UserError {
 		return apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", message)

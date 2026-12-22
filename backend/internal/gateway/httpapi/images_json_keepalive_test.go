@@ -69,7 +69,7 @@ func TestOpenAIImagesJSONKeepalive_FastErrorPreservesStatus(t *testing.T) {
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/images/generations", nil)
 
 	stop := StartOpenAIImagesJSONKeepalive(c, time.Second)
-	wrote := writeKeepaliveImageError(c, &ImageErrorResponse{
+	wrote := WriteImageError(c, &ImageErrorResponse{
 		Status:  http.StatusBadRequest,
 		Type:    "invalid_request_error",
 		Message: "invalid size",
@@ -94,7 +94,7 @@ func TestOpenAIImagesJSONKeepalive_LateErrorRemainsJSON(t *testing.T) {
 	defer stop()
 	waitForOpenAIImagesJSONKeepalive(t, c)
 
-	wrote := writeKeepaliveImageError(c, &ImageErrorResponse{
+	wrote := WriteImageError(c, &ImageErrorResponse{
 		Status:  http.StatusBadRequest,
 		Type:    "image_generation_user_error",
 		Code:    "moderation_blocked",
@@ -141,14 +141,6 @@ func waitForOpenAIImagesJSONKeepalive(t *testing.T, c *gin.Context) {
 		defer k.mu.Unlock()
 		return k.started
 	}, time.Second, time.Millisecond)
-}
-
-// writeKeepaliveImageError supplies heartbeat-adjusted size and stopping
-// callbacks to the image error writer. Provider error conversion is exercised
-// elsewhere; this helper presents the already sanitized error supplied by the
-// test.
-func writeKeepaliveImageError(c *gin.Context, in *ImageErrorResponse) bool {
-	return WriteImageError(c, in, func() int { return HeartbeatAdjustedWrittenSize(c) }, func() { StopOpenAIImagesJSONKeepaliveCommitted(c) })
 }
 
 // TestOpenAIImagesJSONKeepalive_KeepsOAuthNonStreamResponseValid delays an

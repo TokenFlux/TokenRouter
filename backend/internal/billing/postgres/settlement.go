@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -538,13 +537,14 @@ func (r *SettlementStore) applyTaskBalanceHold(
 	if r.taskProjections[cmd.Task.Scope] == nil {
 		return nil, fmt.Errorf("unsupported billing task scope: %s", cmd.Task.Scope)
 	}
-	cmd.Normalize()
-	if cmd.RequestID == "" {
+	if strings.TrimSpace(cmd.RequestID) == "" {
 		return nil, billing.ErrUsageBillingRequestIDRequired
 	}
+	// Reject invalid raw amounts before a tiny negative could round to zero.
 	if err := cmd.Validate(); err != nil {
 		return nil, err
 	}
+	cmd.Normalize()
 	original := cloneTaskBalanceHoldCommand(cmd)
 
 	// Start each retry from the normalized input snapshot. Publish computed
@@ -699,50 +699,41 @@ func (r *SettlementStore) applyTaskAllowance(ctx context.Context, tx *sql.Tx, cm
 			return err
 		}
 		return projection.SetAllowanceReserved(ctx, true)
-	case taskAllowanceCapture:
-		chargeAmount := cmd.ActualAmount
+	case taskAllowanceCapture, taskAllowanceRelease:
+		// Reconcile the exact values posted to each counter. A Key records eight
+		// places, while team membership records ten, even for the same charge.
+		held, actual := 0.0, 0.0
 		if cmd.AllowanceReserved {
-			// The saved flag identifies allowance already counted at submission. Refund
-			// only unused held usage; savepoint recovery keeps completed funding
-			// committable when paired counter refunds fail.
-			adjustment := cmd.HoldAmount - cmd.ActualAmount
-			chargeAmount = math.Max(-adjustment, 0)
-			if adjustment > 0 {
-				if err := rollbackTaskAllowanceBestEffort(ctx, tx, cmd.Task.ID, func() error {
-					if err := releaseTaskAPIKeyAllowance(ctx, tx, cmd.APIKeyID, adjustment, cmd.ReservedAt); err != nil {
+			held = cmd.HoldAmount
+		}
+		if operation == taskAllowanceCapture {
+			actual = billing.QuantizeTaskAmount(cmd.ActualAmount)
+		}
+		keyDelta := billing.QuantizeUsageBillingAmount(billing.QuantizeUsageBillingAmount(actual) - billing.QuantizeUsageBillingAmount(held))
+		memberDelta := billing.QuantizeTaskAmount(actual - held)
+		if keyDelta < 0 || memberDelta < 0 {
+			if err := rollbackTaskAllowanceBestEffort(ctx, tx, cmd.Task.ID, func() error {
+				if keyDelta < 0 {
+					if err := releaseTaskAPIKeyAllowance(ctx, tx, cmd.APIKeyID, -keyDelta, cmd.ReservedAt); err != nil {
 						return err
 					}
-					return releaseTaskMemberAllowance(ctx, tx, cmd, adjustment)
-				}); err != nil {
-					return err
 				}
-			}
-		}
-		if chargeAmount > 0 {
-			// Count accepted excess, or the full unreserved charge, only after funding
-			// succeeds. These writes share its transaction and cannot double-count a replay.
-			chargeAnchors := billing.APIKeyRateLimitAnchors(r.calendar.Now(), r.calendar)
-			if err := chargeTaskAPIKey(ctx, tx, cmd.APIKeyID, chargeAmount, chargeAnchors); err != nil {
+				if memberDelta < 0 {
+					return releaseTaskMemberAllowance(ctx, tx, cmd, -memberDelta)
+				}
+				return nil
+			}); err != nil {
 				return err
 			}
-			if cmd.TeamID != nil && cmd.ActorUserID > 0 && cmd.ActorUserID != cmd.UserID {
-				if err := r.incrementUsageBillingTeamMember(ctx, tx, *cmd.TeamID, cmd.ActorUserID, chargeAmount, time.Now()); err != nil {
-					return err
-				}
+		}
+		if keyDelta > 0 {
+			anchors := billing.APIKeyRateLimitAnchors(r.calendar.Now(), r.calendar)
+			if err := chargeTaskAPIKey(ctx, tx, cmd.APIKeyID, keyDelta, anchors); err != nil {
+				return err
 			}
 		}
-		return projection.SetAllowanceReserved(ctx, false)
-	case taskAllowanceRelease:
-		// Refund this cancellation's full recorded hold beneath one allowance
-		// savepoint. Paired Key/member updates can otherwise retain different counts
-		// when the later refund fails.
-		if cmd.AllowanceReserved {
-			if err := rollbackTaskAllowanceBestEffort(ctx, tx, cmd.Task.ID, func() error {
-				if err := releaseTaskAPIKeyAllowance(ctx, tx, cmd.APIKeyID, cmd.HoldAmount, cmd.ReservedAt); err != nil {
-					return err
-				}
-				return releaseTaskMemberAllowance(ctx, tx, cmd, cmd.HoldAmount)
-			}); err != nil {
+		if memberDelta > 0 && cmd.TeamID != nil && cmd.ActorUserID > 0 && cmd.ActorUserID != cmd.UserID {
+			if err := r.incrementUsageBillingTeamMember(ctx, tx, *cmd.TeamID, cmd.ActorUserID, memberDelta, r.calendar.Now()); err != nil {
 				return err
 			}
 		}
@@ -1112,7 +1103,7 @@ func (r *SettlementStore) applyUsageBillingEffects(ctx context.Context, tx *sql.
 
 	billableAmount := result.SubscriptionAmountUSD + result.BalanceAmountUSD
 	if cmd.TeamID != nil && cmd.ActorUserID > 0 && cmd.ActorUserID != cmd.UserID {
-		if err := r.incrementUsageBillingTeamMember(ctx, tx, *cmd.TeamID, cmd.ActorUserID, billableAmount, time.Now()); err != nil {
+		if err := r.incrementUsageBillingTeamMember(ctx, tx, *cmd.TeamID, cmd.ActorUserID, billing.QuantizeUsageBillingAmount(billableAmount), time.Now()); err != nil {
 			return err
 		}
 	}
@@ -1165,7 +1156,6 @@ func (r *SettlementStore) applyUsageBillingEffects(ctx context.Context, tx *sql.
 // active members receive each daily, weekly and monthly increment using starts
 // derived from the store calendar.
 func (r *SettlementStore) incrementUsageBillingTeamMember(ctx context.Context, tx *sql.Tx, teamID, actorUserID int64, amount float64, now time.Time) error {
-	amount = billing.QuantizeUsageBillingAmount(amount)
 	if amount <= 0 {
 		return nil
 	}
@@ -1640,7 +1630,7 @@ func reserveUsageBillingTaskBilling(ctx context.Context, tx *sql.Tx, projection 
 			RateMultiplier: billing.NonNegativeRate(cmd.BalanceRateMultiplier),
 		})
 	}
-	result.HoldAmountUSD = subscriptionAmount + balanceAmount
+	result.HoldAmountUSD = billing.QuantizeTaskAmount(subscriptionAmount + balanceAmount)
 	result.EstimatedAmountUSD = result.HoldAmountUSD
 	cmd.HoldAmount = result.HoldAmountUSD
 	if err := projection.SaveReservation(ctx, balanceAmount, allocations, result.HoldAmountUSD, result.EstimatedAmountUSD); err != nil {

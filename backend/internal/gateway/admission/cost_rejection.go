@@ -43,18 +43,23 @@ func (e *APICostRejection) CloseReason() string {
 
 // rejectAPICost limits the no-charge assurance to preflight denials with
 // known amounts. Service and eligibility errors keep their original presentation.
-func rejectAPICost(cause error, input APICostGuardInput, estimate float64, cfg billing.APICostGuardSettings) error {
+func rejectAPICost(cause error, input APICostGuardInput, cfg billing.APICostGuardSettings) error {
 	key := input.Key
 	advice := "shorten your conversation"
 	if input.image {
 		advice = "reduce the number, resolution or quality of images"
 	}
+	denial, ok := errors.AsType[*billing.CostHoldRejection](cause)
+	if !ok {
+		return fmt.Errorf("%w: %w", ErrAPICostRejected, cause)
+	}
+	estimate := denial.Estimated
 	var code, message string
 	if errors.Is(cause, billing.ErrRequestCostLimitExceeded) {
 		cost, limit := costAmounts(estimate, cfg.MaxRequestCost, cfg.BalanceUnitName)
 		code = "request_cost_limit_exceeded"
 		message = fmt.Sprintf("Estimated request cost (%s) exceeds the per-request limit (%s). Please %s or use a less expensive model.", cost, limit, advice)
-	} else if denial, ok := errors.AsType[*billing.CostHoldRejection](cause); ok {
+	} else {
 		cost, available := costAmounts(estimate, denial.Available, cfg.BalanceUnitName)
 		switch {
 		case errors.Is(cause, billing.ErrConcurrentCostLimitExceeded):

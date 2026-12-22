@@ -1022,6 +1022,13 @@ func (r *creativeFakeRunRepo) TransitionCreativeRunStatus(ctx context.Context, r
 		return creative.ErrCreativeInvalidTransition
 	}
 	run.Status = toStatus
+	if toStatus == creative.CreativeRunStatusReleasePending {
+		run.DispatchPending = false
+		run.NextReconcileAt = nil
+		if opts.CountAttempt {
+			run.AttemptCount++
+		}
+	}
 	if opts.ErrorCode != nil {
 		run.ErrorCode = opts.ErrorCode
 	}
@@ -1199,16 +1206,19 @@ func (r *creativeFakeRunRepo) MarkCreativeRunTransientCleaned(ctx context.Contex
 	return nil
 }
 
-// IncrementCreativeRunAttempt adds one to the retained task execution counter
-// and returns it. Missing tasks return ErrCreativeRunNotFound; concurrent
-// callers use an overriding wrapper because this base fake has no locking.
-func (r *creativeFakeRunRepo) IncrementCreativeRunAttempt(ctx context.Context, runID string) (int, error) {
-	run, ok := r.runs[runID]
-	if !ok {
-		return 0, creative.ErrCreativeRunNotFound
+// ScheduleCreativeRunRetry commits an execution retry for the current attempt.
+func (r *creativeFakeRunRepo) ScheduleCreativeRunRetry(ctx context.Context, id string, attempt int, dispatched bool, due time.Time) error {
+	run := r.runs[id]
+	if run == nil {
+		return creative.ErrCreativeRunNotFound
+	}
+	if run.DispatchPending != dispatched || run.AttemptCount != attempt {
+		return creative.ErrCreativeInvalidTransition
 	}
 	run.AttemptCount++
-	return run.AttemptCount, nil
+	run.DispatchPending = false
+	run.NextReconcileAt = &due
+	return nil
 }
 
 // IncrementCreativeRunSettlementAttempt adds one to the retained settlement

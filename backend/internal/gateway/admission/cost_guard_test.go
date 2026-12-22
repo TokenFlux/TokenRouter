@@ -6,6 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -37,6 +38,11 @@ type stubBalanceCache struct {
 type guardSubscriptions struct {
 	billing.UserSubscriptionRepository                            // unused repository operations
 	grants                             []billing.UserSubscription // active fixture grants
+}
+
+type grantReservationStore struct {
+	billing.FundsStore
+	repo *guardSubscriptions
 }
 
 // ListActiveByUserID returns a separate slice for the single fixture owner.
@@ -587,4 +593,46 @@ func TestEstimateChatRequestCostUsesCardIANATimezone(t *testing.T) {
 		}, baseModel, pricing.PricingSourceCatalog, true)
 		require.InDelta(t, baseCost, EstimateChatRequestCost(badCard, "token-model", body, 1, "", "", utc), 1e-12, "zone=%q", badZone)
 	}
+}
+
+func (s grantReservationStore) Reserve(_ context.Context, c *billing.TaskFundsCommand) (*billing.TaskFundsResult, error) {
+	s.repo.grants[0].MonthlyUsageUSD += c.BaseAmountUSD
+	return &billing.TaskFundsResult{Applied: true, SubscriptionAmountUSD: c.BaseAmountUSD}, nil
+}
+
+// TestAPICostGuardLongRequestRefresh rechecks the funding of a later attempt after the initial hold TTL.
+func TestAPICostGuardLongRequestRefresh(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		now := time.Now()
+		repo := &guardSubscriptions{grants: []billing.UserSubscription{{ID: 11, UserID: 7, PlanID: 11, Plan: &billing.SubscriptionPlan{ID: 11}, StartsAt: now.Add(-time.Hour), ExpiresAt: now.Add(28 * 24 * time.Hour), Status: billing.SubscriptionStatusActive, MonthlyWindowStart: &now, MonthlyLimitUSD: new(10.0)}}}
+		subs := billing.NewSubscriptionService(nil, repo, nil)
+		cached, _, err := subs.GetUsableSubscription(ctx, 7, 5)
+		require.NoError(t, err)
+		store := &stubCostHoldStore{holds: make(map[string]map[string]float64)}
+		eligibility := billing.NewEligibility(&stubBalanceCache{balance: 0}, nil, nil, func() billing.EligibilityOptions { return billing.EligibilityOptions{} }, nil)
+		m := billing.NewCostHoldManager(store, eligibility, 0, nil)
+		f := billing.NewCoordinatedFunds(grantReservationStore{repo: repo}, m, subs)
+		req := billing.CostHoldRequest{PayerID: 7, GroupID: 5, RequestID: "api-original", EstimatedCost: 1, BillingMode: billing.APIKeyBillingModeAuto, Subscription: cached}
+		lease, err := m.Acquire(ctx, req)
+		require.NoError(t, err)
+		defer lease.Release(ctx)
+		_, err = f.Reserve(ctx, &billing.TaskFundsCommand{UserID: 7, BaseAmountUSD: 8, Task: billing.TaskReference{Scope: "creative", ID: "one", ReserveRequestID: "hold"}})
+		require.NoError(t, err)
+		require.Equal(t, 0., cached.MonthlyUsageUSD)
+		require.Equal(t, 8., repo.grants[0].MonthlyUsageUSD)
+		req.EstimatedCost = 8
+		earlier := req
+		earlier.RequestID = "control"
+		_, err = m.Acquire(ctx, earlier)
+		require.Error(t, err)
+		t.Logf("control shortly after reservation: %v", err)
+		time.Sleep(301 * time.Second)
+		later, err := m.Acquire(ctx, req)
+		defer later.Release(ctx)
+		held, readErr := store.HeldByOthers(ctx, "s:11", "")
+		require.NoError(t, readErr)
+		t.Logf("after 301s: held=%g used=%g limit=10 error=%v", held, repo.grants[0].MonthlyUsageUSD, err)
+		require.Error(t, err, "stale failover must not spend an 8-unit hold against 2 units of remaining quota")
+	})
 }

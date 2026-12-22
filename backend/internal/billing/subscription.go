@@ -136,7 +136,8 @@ type UserSubscription struct {
 
 	// continuation belongs only to an automatic funding selection. Persistent
 	// grant reads and explicitly pinned subscriptions have no later candidates.
-	continuation *subscriptionContinuation
+	continuation  *subscriptionContinuation
+	fundingReadAt time.Time // start of the funding read, including any continuation
 }
 
 // subscriptionContinuation retains the rest of one group-filtered admission

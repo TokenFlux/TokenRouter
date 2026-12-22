@@ -465,6 +465,7 @@ func (r *KeyStore) GetByKeyForAuth(ctx context.Context, key string) (*keycore.AP
 				user.FieldStatus,
 				user.FieldRole,
 				user.FieldBalance,
+				user.FieldFrozenBalance,
 				user.FieldConcurrency,
 				user.FieldBalanceNotifyEnabled,
 				user.FieldBalanceNotifyThresholdType,

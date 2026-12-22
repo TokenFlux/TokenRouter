@@ -117,6 +117,7 @@ type cacheWriteTask struct {
 // Eligibility evaluates funding and spending prechecks and owns optional
 // cache-write workers.
 type Eligibility struct {
+	subscriptions *SubscriptionService // optional durable hold lookup on a denied precheck
 	// background is the first supplied runner and is used for Key-window
 	// maintenance. Nil runs that callback inline; cache workers use their own
 	// goroutines rather than this runner.
@@ -882,12 +883,26 @@ func (s *Eligibility) CheckBillingEligibility(ctx context.Context, user *UserSum
 			if !IsSubscriptionQuotaExceeded(err) {
 				return err
 			}
-			if err := s.checkBalanceEligibility(ctx, user.ID); err != nil {
+			subscription = nil
+		}
+	}
+	if subscription == nil {
+		if err := s.checkBalanceEligibility(ctx, user.ID); err != nil {
+			if !errors.Is(err, ErrInsufficientBalance) {
 				return err
 			}
-		}
-	} else {
-		if err := s.checkBalanceEligibility(ctx, user.ID); err != nil {
+			if user.FrozenBalance > 0 && !s.BalanceBelowEligibilityThreshold(user.Balance+user.FrozenBalance) {
+				return ErrConcurrentCostLimitExceeded
+			}
+			if billingMode == APIKeyBillingModeAuto && group != nil {
+				pending, lookupErr := s.subscriptions.HasReservedSubscriptionCapacity(ctx, user.ID, group.ID)
+				if lookupErr != nil {
+					return ErrBillingServiceUnavailable.WithCause(lookupErr)
+				}
+				if pending {
+					return ErrConcurrentCostLimitExceeded
+				}
+			}
 			return err
 		}
 	}

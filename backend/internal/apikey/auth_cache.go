@@ -127,11 +127,12 @@ type APIKeyAuthTeamSnapshot struct {
 // APIKeyAuthUserSnapshot stores payer identity, permission and funding
 // observation data.
 type APIKeyAuthUserSnapshot struct {
-	ID          int64   `json:"id"`          // hydrated payer user identifier
-	Status      string  `json:"status"`      // payer account lifecycle state
-	Role        string  `json:"role"`        // payer account authorization role
-	Balance     float64 `json:"balance"`     // observed payer wallet USD
-	Concurrency int     `json:"concurrency"` // payer active request allowance
+	FrozenBalance float64 `json:"frozen_balance,omitempty"` // reserved wallet USD, unavailable for spending
+	ID            int64   `json:"id"`                       // hydrated payer user identifier
+	Status        string  `json:"status"`                   // payer account lifecycle state
+	Role          string  `json:"role"`                     // payer account authorization role
+	Balance       float64 `json:"balance"`                  // observed payer wallet USD
+	Concurrency   int     `json:"concurrency"`              // payer active request allowance
 	// AllowedGroups lists exclusive grants, and DisabledPublicGroups lists public
 	// denials. KeySnapshotToAPIKey marks these restrictions loaded so bound
 	// public-group checks can use the reconstructed user.

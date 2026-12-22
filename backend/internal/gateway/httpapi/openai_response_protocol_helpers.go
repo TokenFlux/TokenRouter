@@ -73,7 +73,7 @@ func WriteOpenAIImagesUpstreamErrorResponse(c *gin.Context, err *openai.OpenAIIm
 	if err == nil {
 		return false
 	}
-	return WriteImageError(c, &ImageErrorResponse{Status: err.ClientStatusCode(), Type: err.ClientErrorType(), Message: err.ClientMessage(), Code: err.Code, Param: err.Param}, func() int { return HeartbeatAdjustedWrittenSize(c) }, func() { StopOpenAIImagesJSONKeepaliveCommitted(c) })
+	return WriteImageError(c, &ImageErrorResponse{Status: err.ClientStatusCode(), Type: err.ClientErrorType(), Message: err.ClientMessage(), Code: err.Code, Param: err.Param})
 }
 
 // TextStreamInterval returns the maximum read interval for text conversion

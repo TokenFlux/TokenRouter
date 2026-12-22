@@ -375,6 +375,8 @@ RequestLogger
 | 403 | `insufficient_estimated_quota` | 预估费用与可用额度，建议缩短对话或充值，自动结算另建议购买订阅 |
 | 403 | `insufficient_subscription_quota` | 预估费用与指定订阅剩余额度，建议缩短对话或切换订阅，符合条件的本人另提示可在面板撤销 |
 
+- Images 换号后若因费用保护被拒，已发送 JSON 空白保活的请求仍以 JSON 错误对象结束。已开始 SSE 的请求发送错误事件。均保留已提交的 HTTP 状态，在监控中记录原本要返回的状态。
+- 请求尚未估价时，如果鉴权发现仅因任务预占而没有可用额度，标准入口返回 429 和 `CONCURRENT_COST_LIMIT_EXCEEDED`，不附带金额。
 - 金额使用站点余额单位的英文显示名，缺少译文时回退到站点原文。默认两位小数，小额和相近的费用按需提高精度。不披露透支容忍值或估算系数。
 - OpenAI 与 Anthropic 在 `error.code` 返回错误码。已提交的 SSE 保留 HTTP 状态，Responses 使用 `response.failed` 的 `response.error`，Chat 与 Messages 使用 `event: error`。
 - Gemini 原生与转换路径保留 Google 数值 `error.code` 与 `status`，在 `error.details` 的 `google.rpc.ErrorInfo` 中提供大写 `reason` 和原码 `metadata.code`，流式为纯 data 帧。

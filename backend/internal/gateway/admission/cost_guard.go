@@ -155,6 +155,7 @@ func (g *APICostGuard) CheckImage(ctx context.Context, input APICostGuardInput, 
 func (g *APICostGuard) holdBase(ctx context.Context, input APICostGuardInput, cfg billing.APICostGuardSettings, baseEstimate float64) error {
 	handle, _ := requeststate.CostHoldHandleFromContext(ctx)
 	req := billing.CostHoldRequest{
+		MaxRequestCost: cfg.MaxRequestCost, RefreshFunding: input.retry,
 		RequestID:          input.RequestID,
 		PayerID:            input.Key.UserID,
 		BillingMode:        input.Key.BillingMode,
@@ -171,22 +172,10 @@ func (g *APICostGuard) holdBase(ctx context.Context, input APICostGuardInput, cf
 	if input.Key.Group != nil {
 		req.GroupRateMultiplier = &input.Key.Group.RateMultiplier
 	}
-	estimatedCost := req.EstimatedCharge()
-	if cfg.MaxRequestCost > 0 && estimatedCost > cfg.MaxRequestCost {
-		handle.Release(ctx)
-		return rejectAPICost(billing.ErrRequestCostLimitExceeded, input, estimatedCost, cfg)
-	}
-	if g.holds == nil || estimatedCost <= 0 || math.IsNaN(estimatedCost) || math.IsInf(estimatedCost, 0) {
-		// Clear any hold left by an earlier failover attempt when this attempt is
-		// free or no hold manager is configured.
-		handle.SetHolds(ctx, nil)
-		return nil
-	}
-
 	lease, err := g.holds.Acquire(ctx, req)
 	if err != nil {
 		handle.Release(ctx)
-		return rejectAPICost(err, input, estimatedCost, cfg)
+		return rejectAPICost(err, input, cfg)
 	}
 	if handle == nil {
 		// Only a request handle can transfer an active lease to completion.
@@ -194,13 +183,8 @@ func (g *APICostGuard) holdBase(ctx context.Context, input APICostGuardInput, cf
 		lease.Release(ctx)
 		return nil
 	}
-	if lease != nil {
-		// Register per-bucket release callbacks so overlapping buckets retain the
-		// fresh reservation while any bucket dropped by this retry releases now.
-		handle.SetHolds(ctx, lease.BucketReleases())
-	} else {
-		handle.SetHolds(ctx, nil)
-	}
+	// A nil lease also clears any previous provider's reservations.
+	handle.SetHolds(ctx, lease.BucketReleases())
 	return nil
 }
 

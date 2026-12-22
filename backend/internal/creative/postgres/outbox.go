@@ -105,8 +105,8 @@ func (r *creativeRunOutboxRepository) Claim(ctx context.Context, workerID string
 		return nil, err
 	}
 	// A successful Redis publish is not proof that a worker consumed it.
-	// Repair only stale SQL obligations, never running generations or live leases.
-	if err := r.recoverFunding(ctx, limit); err != nil {
+	// Repair only stale SQL obligations, never unresolved dispatches or live leases.
+	if err := r.recoverOutstanding(ctx, limit); err != nil {
 		return nil, err
 	}
 	// Candidate locking and lease publication share one statement, so workers
@@ -262,15 +262,17 @@ func newCreativeOutboxLeaseToken(workerID string) (string, error) {
 	return workerID + ":" + hex.EncodeToString(raw[:]), nil
 }
 
-// recoverFunding restores lost settlement and release notifications in bounded
+// recoverOutstanding restores lost queue and funding notifications in bounded
 // batches. The task state is checked again under lock by the funding transaction.
-func (r *creativeRunOutboxRepository) recoverFunding(ctx context.Context, limit int) error {
+func (r *creativeRunOutboxRepository) recoverOutstanding(ctx context.Context, limit int) error {
 	_, err := r.db.ExecContext(ctx, `
  WITH overdue AS (
-  SELECT run_id, CASE WHEN status='release_pending' THEN 'release' WHEN status='queued' THEN 'provision' ELSE 'settle' END AS operation, updated_at, id
+  SELECT run_id, CASE WHEN status='release_pending' THEN 'release' WHEN status IN ('queued','running') THEN 'provision' ELSE 'settle' END AS operation, updated_at, id
   FROM creative_runs
   WHERE updated_at < NOW()-INTERVAL '2 minutes'
+    AND (next_reconcile_at IS NULL OR next_reconcile_at<=NOW())
     AND (status IN ('queued','provider_succeeded','settlement_pending','release_pending')
+     OR (status='running' AND NOT dispatch_pending AND provider_result_recorded_at IS NULL)
      OR (status='cancelled' AND provider_result_recorded_at IS NOT NULL AND actual_cost IS NULL))
  )
  INSERT INTO creative_run_outbox(run_id,operation,status,available_at)

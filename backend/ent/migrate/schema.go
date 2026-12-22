@@ -435,6 +435,22 @@ var (
 				},
 			},
 			{
+				Name:    "creative_runs_safe_retry_idx",
+				Unique:  false,
+				Columns: []*schema.Column{CreativeRunsColumns[2], CreativeRunsColumns[0]},
+				Annotation: &entsql.IndexAnnotation{
+					Where: "status = 'running' AND NOT dispatch_pending AND provider_result_recorded_at IS NULL",
+				},
+			},
+			{
+				Name:    "creative_runs_reserved_user_idx",
+				Unique:  false,
+				Columns: []*schema.Column{CreativeRunsColumns[6]},
+				Annotation: &entsql.IndexAnnotation{
+					Where: "funding_state = 'reserved'",
+				},
+			},
+			{
 				Name:    "creativerun_user_id_workspace_id_created_at",
 				Unique:  false,
 				Columns: []*schema.Column{CreativeRunsColumns[6], CreativeRunsColumns[7], CreativeRunsColumns[1]},

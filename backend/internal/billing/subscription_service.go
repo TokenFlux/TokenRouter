@@ -1225,6 +1225,7 @@ func (s *SubscriptionService) GetSubscriptionForAPIKey(ctx context.Context, user
 	if s == nil || s.userSubRepo == nil || userID <= 0 || subscriptionID <= 0 {
 		return nil, ErrSubscriptionNotFound
 	}
+	readAt := time.Now()
 	subscription, err := s.GetByID(ctx, subscriptionID)
 	// Collapse failed, absent and foreign-user lookups into the same not-found
 	// result for Key selection. The original repository cause is not returned
@@ -1232,7 +1233,9 @@ func (s *SubscriptionService) GetSubscriptionForAPIKey(ctx context.Context, user
 	if err != nil || subscription == nil || subscription.UserID != userID {
 		return nil, ErrSubscriptionNotFound
 	}
-	return subscription, nil
+	selected := *subscription
+	selected.fundingReadAt = readAt
+	return &selected, nil
 }
 
 // GetActiveSubscription returns the first repository-active row with the
@@ -1266,6 +1269,7 @@ func (s *SubscriptionService) GetActiveSubscription(ctx context.Context, userID,
 // already carry local counter changes, while status rejection returns before
 // clearing usage. No usable result returns ErrSubscriptionNotFound.
 func (s *SubscriptionService) GetUsableSubscription(ctx context.Context, userID int64, groupID ...int64) (*UserSubscription, bool, error) {
+	readAt := time.Now()
 	subs, err := s.userSubRepo.ListActiveByUserID(ctx, userID)
 	if err != nil {
 		return nil, false, err
@@ -1291,14 +1295,12 @@ func (s *SubscriptionService) GetUsableSubscription(ctx context.Context, userID 
 		sub := &subs[i]
 		needsMaintenance, validateErr := s.ValidateAndCheckLimits(sub)
 		if validateErr == nil {
-			// Keep the selection separate from its backing slice. A retry can reuse
-			// later grants without retaining a self-reference or reloading plans.
+			selected := *sub
+			selected.fundingReadAt = readAt
 			if i+1 < len(subs) && len(groupID) > 0 && groupID[0] > 0 {
-				selected := *sub
 				selected.continuation = &subscriptionContinuation{groupID: groupID[0], grants: subs[i+1:]}
-				return &selected, needsMaintenance, nil
 			}
-			return sub, needsMaintenance, nil
+			return &selected, needsMaintenance, nil
 		}
 		// Skip only the listed quota or lifetime failures and inspect the next
 		// candidate. Other errors retain their classification and stop selection
@@ -1545,13 +1547,14 @@ func (s *SubscriptionService) EnsureWindowMaintenance(ctx context.Context, sub *
 	// conditional no-ops. Admission must use this stored snapshot instead of the
 	// locally cleared counters that another reset may have superseded.
 	refreshed, err := s.userSubRepo.GetByID(ctx, sub.ID)
-	if err != nil || refreshed == nil || sub.continuation == nil {
+	if err != nil || refreshed == nil {
 		return refreshed, err
 	}
 	// Preserve only the request's later candidates on a private copy. The
 	// selected grant's usage and window anchors must come from the reread.
 	selected := *refreshed
 	selected.continuation = sub.continuation
+	selected.fundingReadAt = sub.fundingReadAt
 	return &selected, nil
 }
 

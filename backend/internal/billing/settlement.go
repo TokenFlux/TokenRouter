@@ -294,13 +294,24 @@ func (c *UsageBillingCommand) quantizeMonetaryFields() {
 // pass through unchanged; callers perform financial validity checks separately
 // from precision normalization.
 func QuantizeUsageBillingAmount(v float64) float64 {
+	return quantizeAmount(v, UsageBillingMonetaryScale)
+}
+
+// QuantizeTaskAmount matches PostgreSQL NUMERIC(20,10) for durable task
+// amounts and rates. Format rounding of a binary float can differ at ties.
+// @project-doc docs/domains/routing_and_billing.md#usage_settlement
+func QuantizeTaskAmount(v float64) float64 {
+	return quantizeAmount(v, 10)
+}
+
+func quantizeAmount(v float64, scale int32) float64 {
 	if v == 0 || math.IsNaN(v) || math.IsInf(v, 0) {
 		return v
 	}
 	// Use the float's shortest decimal representation before rounding. The
 	// conversion's exactness result is discarded because the public result
 	// remains a float64 monetary amount.
-	quantized, _ := decimal.NewFromFloat(v).Round(UsageBillingMonetaryScale).Float64()
+	quantized, _ := decimal.NewFromFloat(v).Round(scale).Float64()
 	return quantized
 }
 
@@ -400,6 +411,12 @@ func (c *TaskFundsCommand) Normalize() {
 	if mode != APIKeyBillingModeSubscription {
 		c.PreferredSubscriptionID = nil
 	}
+	// Use the same decimal inputs before and after a database round trip.
+	c.BaseAmountUSD = QuantizeTaskAmount(c.BaseAmountUSD)
+	c.ActualBaseAmountUSD = QuantizeTaskAmount(c.ActualBaseAmountUSD)
+	c.SubscriptionRateMultiplier = QuantizeTaskAmount(c.SubscriptionRateMultiplier)
+	c.SubscriptionRateMultiplierScale = QuantizeTaskAmount(c.SubscriptionRateMultiplierScale)
+	c.BalanceRateMultiplier = QuantizeTaskAmount(c.BalanceRateMultiplier)
 	c.RequestFingerprint = buildTaskFundsFingerprint(c)
 }
 
