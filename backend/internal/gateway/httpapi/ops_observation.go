@@ -3,6 +3,7 @@ package httpapi
 import (
 	"errors"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -70,7 +71,7 @@ const (
 // opsRequestState consolidates internal per-request Ops flags, WebSocket turn
 // tracking, and retained in-band stream failures under one Gin context entry.
 type opsRequestState struct {
-	streamTurn             int              // active 1-based WebSocket turn or zero for HTTP
+	streamTurn             atomic.Int64     // active 1-based WebSocket turn or zero for HTTP
 	streamError            *OpsStreamError  // first HTTP stream error or latest WebSocket turn error
 	streamErrors           []OpsStreamError // bounded WebSocket per-turn stream failure history
 	routingCapacityLimited bool             // whether local provider capacity exhaustion occurred
@@ -421,6 +422,25 @@ func OpsClientBusinessLimitedReason(c *gin.Context) string {
 	return strings.TrimSpace(reason)
 }
 
+// BeginOpsStreamTurn starts a new logical WebSocket turn. A provider retry
+// of the same turn retains its attempt evidence. Prior failures have already
+// copied their own diagnostics and rule choices into the bounded history.
+func BeginOpsStreamTurn(c *gin.Context, turn int) {
+	if c == nil || turn < 1 {
+		return
+	}
+	state := getOrCreateOpsRequestState(c)
+	if state.streamTurn.Swap(int64(turn)) == int64(turn) {
+		return
+	}
+	c.Set(OpsSkipPassthroughKey, false)
+	c.Set(OpsSkipSLAPassthroughKey, false)
+	c.Set(OpsUpstreamErrorsKey, []*ops.OpsUpstreamErrorEvent{})
+	c.Set(OpsUpstreamStatusCodeKey, 0)
+	c.Set(OpsUpstreamErrorMessageKey, "")
+	c.Set(OpsUpstreamErrorDetailKey, "")
+}
+
 // MarkOpsStreamError records the first ordinary in-band failure for the current
 // HTTP request or WebSocket turn without forcing SLA failure status.
 func MarkOpsStreamError(c *gin.Context, errType, message string, intendedStatus int) {
@@ -466,13 +486,17 @@ func RecordOpsStreamError(c *gin.Context, streamErr OpsStreamError) {
 	streamErr.ErrType = strings.TrimSpace(streamErr.ErrType)
 	streamErr.Code = strings.TrimSpace(streamErr.Code)
 	streamErr.Message = strings.TrimSpace(streamErr.Message)
-	streamErr.SkipMonitoring = shouldSkipFinalOpsFailure(c)
-	streamErr.SkipSLA = shouldSkipFinalOpsSLA(c)
+	streamErr.SkipMonitoring = streamErr.SkipMonitoring || shouldSkipFinalOpsFailure(c)
+	streamErr.SkipSLA = streamErr.SkipSLA || shouldSkipFinalOpsSLA(c)
 	snapshotOpsStreamErrorContext(c, &streamErr)
 	if GetOpenAIClientTransport(c) == OpenAIClientTransportWS {
-		streamErr.Turn = state.streamTurn
-		if len(state.streamErrors) > 0 && state.streamErrors[len(state.streamErrors)-1].Turn == streamErr.Turn {
-			return
+		if streamErr.Turn == 0 {
+			streamErr.Turn = int(state.streamTurn.Load())
+		}
+		for _, prior := range state.streamErrors {
+			if prior.Turn == streamErr.Turn {
+				return
+			}
 		}
 		state.streamErrors = append(state.streamErrors, streamErr)
 		if len(state.streamErrors) > maxOpsStreamErrorsPerRequest {

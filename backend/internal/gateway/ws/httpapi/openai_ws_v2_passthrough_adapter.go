@@ -58,7 +58,8 @@ type openAIWSCoreFrames struct {
 // passthroughClientFrames wraps client WebSocket delivery so response identity
 // is published before the client observes any text frame carrying response.id.
 type passthroughClientFrames struct {
-	gatewayhttp.WSClientFrames              // underlying client WebSocket frame adapter
+	gatewayhttp.WSClientFrames // underlying client WebSocket frame adapter
+	observeFailure             func(string, []byte)
 	bindResponse               func(string) // deduplicated response identity publisher
 }
 
@@ -89,7 +90,14 @@ func (f passthroughClientFrames) Write(ctx context.Context, typ int, body []byte
 			f.bindResponse(respID)
 		}
 	}
-	return f.WSClientFrames.Write(ctx, typ, body)
+	if err := f.WSClientFrames.Write(ctx, typ, body); err != nil {
+		return err
+	}
+	if typ == int(coderws.MessageText) && f.observeFailure != nil {
+		event, _, _ := openai.ParseWSEventEnvelope(body)
+		f.observeFailure(event, body)
+	}
+	return nil
 }
 
 // proxyResponsesWebSocketV2Passthrough binds a selected provider and client
@@ -198,6 +206,7 @@ func (s *OpenAIWebSocketExecutor) proxyResponsesWebSocketV2Passthrough(
 	return runtime.Run(ctx, passthroughClientFrames{
 		WSClientFrames: gatewayhttp.WSClientFrames{Conn: clientConn},
 		bindResponse:   bindResponseOnce,
+		observeFailure: func(event string, payload []byte) { markOpenAIWSClientVisibleFailure(c, event, payload, 0) },
 	}, firstClientMessage)
 }
 

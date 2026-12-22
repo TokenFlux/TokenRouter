@@ -125,3 +125,22 @@ func TestWSRootRejectionStatus(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, 413, got.IntendedStatus)
 }
+
+// TestWSConflictingReasonWithCorrectType strips stale retry metadata even
+// when the error type itself agrees with the final status.
+func TestWSConflictingReasonWithCorrectType(t *testing.T) {
+	c, _ := gin.CreateTestContext(nil)
+	provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{Platform: capability.PlatformOpenAI}}
+	raw := []byte(`{"type":"error","status":413,"error":{"type":"invalid_request_error","code":"rate_limit_exceeded","param":"quota","message":"too large"}}`)
+	client := clientFailureFrame(c, provider, raw)
+	require.Equal(t, 413, openAIWSErrorPolicyStatus(client))
+	require.Equal(t, "invalid_request_error", gjson.GetBytes(client, "error.code").String())
+	require.False(t, gjson.GetBytes(client, "error.param").Exists())
+}
+
+// TestBridgeRetainsStatusOnBareFailure exercises the event synthesized at
+// EOF, where a source status would otherwise be lost before rule matching.
+func TestBridgeRetainsStatusOnBareFailure(t *testing.T) {
+	event := buildOpenAIWSHTTPBridgeFailedEvent("resp_client", "model", []byte(`{"type":"error","status_code":413,"error":{"type":"invalid_request_error","message":"too large"}}`), "")
+	require.Equal(t, 413, openAIWSErrorPolicyStatus(event))
+}

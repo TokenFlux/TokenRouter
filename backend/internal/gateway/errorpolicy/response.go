@@ -142,3 +142,28 @@ func MessagesEventStatus(kind string) int {
 		return 502
 	}
 }
+
+// CodeCompatible checks a machine-readable reason independently of whether
+// the provider also supplied a type. Unknown details are retained only when
+// the category is compatible with the same logical status.
+func CodeCompatible(status int, code, kind string) bool {
+	switch strings.ToLower(strings.TrimSpace(code)) {
+	case "context_length_exceeded", "context_too_large":
+		return status == 400 || status == 413
+	case "request_too_large", "request_too_large_error", "payload_too_large", "request_body_too_large":
+		return status == 413
+	case "rate_limit_error", "rate_limit_exceeded", "insufficient_quota", "usage_limit_reached", "usage_limit_exceeded":
+		return status == 429
+	case "authentication_error", "invalid_api_key", "unauthorized":
+		return status == 401
+	case "permission_error", "forbidden":
+		return status == 403 || status == 451
+	case "not_found_error", "resource_not_found":
+		return status == 404
+	case "invalid_request_error", "invalid_request":
+		return ClientType(status) == "invalid_request_error"
+	case "server_error", "upstream_error", "internal_error", "server_is_overloaded", "overloaded_error":
+		return status >= 500
+	}
+	return kind == "" || kind == ClientType(status)
+}

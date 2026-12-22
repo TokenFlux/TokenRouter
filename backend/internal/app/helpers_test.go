@@ -903,7 +903,9 @@ type labProvider struct {
 // labOptions configures providers, group protocol routing, and timeouts for
 // newProtocolLabRouter.
 type labOptions struct {
-	SocketDialer openai.WSClientDialer
+	// StreamFailures receives final immutable snapshots after relay teardown.
+	StreamFailures func([]gatewayhttp.OpsStreamError)
+	SocketDialer   openai.WSClientDialer
 
 	// LocalTarget forces all HTTP exchanges onto a disposable test server.
 	LocalTarget         string
@@ -5865,6 +5867,9 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 	}
 
 	router := gin.New()
+	if opts.StreamFailures != nil {
+		router.Use(func(c *gin.Context) { c.Next(); opts.StreamFailures(gatewayhttp.GetOpsStreamErrors(c)) })
+	}
 	if opts.OnTelemetry != nil {
 		router.Use(func(c *gin.Context) {
 			reqID := infratelemetry.RequestIDValue(c.Request.Context())

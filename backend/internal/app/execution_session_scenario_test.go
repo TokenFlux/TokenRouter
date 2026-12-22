@@ -14,7 +14,10 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
+	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -36,10 +39,17 @@ func (d matrixDialer) Dial(ctx context.Context, target string, headers http.Head
 	return openai.NewDefaultWSClientDialer().Dial(ctx, "ws"+strings.TrimPrefix(d.local, "http")+d.endpoint, headers, "", nil)
 }
 
-func (r executionRoute) executeSocket(t *testing.T) { r.socketExchange(t, false) }
+func (r executionRoute) executeSocket(t *testing.T) { r.socketExchange(t, "success") }
 
-// socketExchange validates both the normal and rejected first turn.
-func (r executionRoute) socketExchange(t *testing.T, reject bool) {
+// socketExchange checks live delivery, closure and per-turn observation.
+func (r executionRoute) socketExchange(t *testing.T, scenario string) {
+	reject := scenario != "success"
+	paired := scenario == "pooled" || scenario == "per_session"
+	var rules []*errorpolicy.ErrorPassthroughRule
+	if paired || scenario == "rewrite" {
+		rules = []*errorpolicy.ErrorPassthroughRule{{Enabled: true, Platforms: []string{r.platform}, ErrorCodes: []int{413, 422}, MatchMode: errorpolicy.MatchModeAny, ResponseCode: new(429), CustomMessage: new("Retry later"), SkipMonitoring: true}}
+	}
+	var snapshots []gatewayhttp.OpsStreamError
 	rt := r.Operation == capability.RealtimeVoice
 	native := r.UpstreamProtocol != protocol.ProtocolOpenAIResponses
 	endpoint, model := "/v1/responses", "gpt-5.4"
@@ -53,13 +63,16 @@ func (r executionRoute) socketExchange(t *testing.T, reject bool) {
 	if reject {
 		completed = `{"type":"error","status":413,"error":{"type":"invalid_request_error","status_code":413,"message":"Request body too large"}}`
 	}
+	if paired {
+		completed = `{"type":"response.failed","response":{"id":"resp_a","status":"failed","error":{"type":"invalid_request_error","status_code":422,"message":"first"}}}`
+	}
 	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		calls.Add(1)
 		if !matrixCredential(req, r.mode) {
 			t.Error("upstream socket missing auth")
 		}
 		if !native {
+			calls.Add(1)
 			if req.Method != http.MethodPost || !strings.Contains(req.URL.Path, "/responses") {
 				t.Errorf("unexpected bridge path %s", req.URL.Path)
 			}
@@ -77,25 +90,42 @@ func (r executionRoute) socketExchange(t *testing.T, reject bool) {
 		defer cancel()
 		_, body, err := peer.Read(ctx)
 		if err != nil {
-			t.Error(err)
-			return
+			if scenario != "pooled" {
+				t.Error(err)
+			}
+			return // idle prewarmed connections carry no turn
 		}
+		calls.Add(1)
 		if !bytes.Contains(body, []byte("matrix-ping")) {
 			t.Error("missing request marker")
 		}
 		if err := peer.Write(ctx, websocket.MessageText, []byte(completed)); err != nil {
 			t.Error(err)
+			return
+		}
+		if paired {
+			if _, _, err := peer.Read(ctx); err != nil {
+				t.Error(err)
+				return
+			}
+			calls.Add(1)
+			if err := peer.Write(ctx, websocket.MessageText, []byte(`{"type":"response.failed","response":{"id":"resp_b","status":"failed","error":{"code":"context_length_exceeded","status_code":400,"message":"maximum context length exceeded"}}}`)); err != nil {
+				t.Error(err)
+			}
 		}
 	}))
 	defer server.Close()
 	p := labProvider{ID: 701, Platform: r.platform, Type: r.kind, BaseURL: server.URL, Model: model, EnabledProtocols: []protocol.ProtocolID{r.UpstreamProtocol}, Extra: map[string]any{}}
 	if native {
 		p.Extra["responses_ws_connection_mode"] = "per_session"
+		if paired {
+			p.Extra["responses_ws_connection_mode"] = scenario
+		}
 	}
 	if r.platform == capability.PlatformGrok {
 		p.BaseURL = "https://api.x.ai"
 	}
-	lab := newProtocolLabRouter(t, labOptions{LocalTarget: server.URL, SocketDialer: matrixDialer{server.URL, strings.TrimPrefix(endpoint, "/v1")}, Providers: []labProvider{withMatrixAuth(t, p, r.mode)}, AllowedProtocols: []protocol.ProtocolID{r.ClientProtocol}})
+	lab := newProtocolLabRouter(t, labOptions{ErrorRules: rules, StreamFailures: func(events []gatewayhttp.OpsStreamError) { snapshots = events }, LocalTarget: server.URL, SocketDialer: matrixDialer{server.URL, strings.TrimPrefix(endpoint, "/v1")}, Providers: []labProvider{withMatrixAuth(t, p, r.mode)}, AllowedProtocols: []protocol.ProtocolID{r.ClientProtocol}})
 	finished := make(chan struct{})
 	gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		defer close(finished)
@@ -119,11 +149,27 @@ func (r executionRoute) socketExchange(t *testing.T, reject bool) {
 		_, body, readErr := client.Read(ctx)
 		if !native && r.platform == capability.PlatformOpenAI {
 			// An exhausted first-turn HTTP bridge closes without replaying the request.
-			require.Equal(t, websocket.StatusPolicyViolation, websocket.CloseStatus(readErr))
-			require.ErrorContains(t, readErr, "Request payload is too large")
+			if scenario == "rewrite" {
+				require.Equal(t, websocket.StatusTryAgainLater, websocket.CloseStatus(readErr))
+				require.ErrorContains(t, readErr, "Retry later")
+			} else {
+				require.Equal(t, websocket.StatusPolicyViolation, websocket.CloseStatus(readErr))
+				require.ErrorContains(t, readErr, "Request payload is too large")
+			}
 		} else {
 			require.NoError(t, readErr)
-			require.Contains(t, string(body), "Request body too large")
+			if len(rules) > 0 {
+				require.Contains(t, string(body), "Retry later")
+				require.Contains(t, string(body), "rate_limit_error")
+			} else {
+				require.Contains(t, string(body), "Request body too large")
+			}
+		}
+		if paired {
+			require.NoError(t, client.Write(ctx, websocket.MessageText, []byte(frame)))
+			_, next, readErr := client.Read(ctx)
+			require.NoError(t, readErr)
+			require.Equal(t, "context_length_exceeded", gjson.GetBytes(next, "response.error.code").String(), string(next))
 		}
 		// Wait for the end of the upstream turn, even when the client
 		// received the error before the relay published its completion.
@@ -133,7 +179,22 @@ func (r executionRoute) socketExchange(t *testing.T, reject bool) {
 		case <-ctx.Done():
 			t.Fatal("session failed to release after client close")
 		}
-		require.EqualValues(t, 1, calls.Load())
+		if paired {
+			require.EqualValues(t, 2, calls.Load())
+			require.Len(t, snapshots, 2)
+			require.Equal(t, 1, snapshots[0].Turn)
+			require.True(t, snapshots[0].SkipMonitoring)
+			require.Equal(t, 429, snapshots[0].IntendedStatus)
+			require.Equal(t, 2, snapshots[1].Turn)
+			require.False(t, snapshots[1].SkipMonitoring)
+			require.False(t, snapshots[1].SkipSLA)
+			require.Equal(t, 400, snapshots[1].IntendedStatus)
+		} else {
+			require.EqualValues(t, 1, calls.Load())
+			require.Len(t, snapshots, 1)
+			require.Equal(t, 1, snapshots[0].Turn)
+			require.Equal(t, len(rules) > 0, snapshots[0].SkipMonitoring)
+		}
 		require.Empty(t, lab.UsageLogs())
 		return
 	}

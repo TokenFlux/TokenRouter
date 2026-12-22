@@ -895,11 +895,16 @@ func (t *openAIWSEntryTarget) Run(ctx context.Context, client gatewayws.ClientSo
 		EffortModel:            hooks.EffortModel,
 		ResolveFastModePolicy:  hooks.ResolveFastModePolicy,
 		ResolveRoutingModel:    hooks.ResolveRoutingModel,
-		TurnStarted:            hooks.TurnStarted,
-		BeforeTurn:             hooks.BeforeTurn,
-		BeforeRequest:          hooks.BeforeRequest,
-		OnUpstreamError:        hooks.OnUpstreamError,
-		AfterTurn:              hooks.AfterTurn,
+		TurnStarted: func(turn int, at time.Time) {
+			gatewayhttp.BeginOpsStreamTurn(t.root.c, turn)
+			if hooks.TurnStarted != nil {
+				hooks.TurnStarted(turn, at)
+			}
+		},
+		BeforeTurn:      hooks.BeforeTurn,
+		BeforeRequest:   hooks.BeforeRequest,
+		OnUpstreamError: hooks.OnUpstreamError,
+		AfterTurn:       hooks.AfterTurn,
 	}
 	return t.root.bindings.Relay(ctx, t.root.c, frames.Conn, t.provider, t.token, first, old)
 }

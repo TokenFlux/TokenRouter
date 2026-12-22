@@ -194,7 +194,14 @@ func TestProtocolLabGatewayRuleMapping(t *testing.T) {
 func (r executionRoute) executeRejection(t *testing.T) {
 	t.Helper()
 	if r.Operation == capability.ResponsesSession || r.Operation == capability.RealtimeVoice {
-		r.socketExchange(t, true)
+		for _, scenario := range []string{"reject", "rewrite"} {
+			t.Run(scenario, func(t *testing.T) { r.socketExchange(t, scenario) })
+		}
+		if r.Operation == capability.ResponsesSession && r.UpstreamProtocol == r.ClientProtocol && r.kind == capability.ProviderTypeAPIKey {
+			for _, mode := range []string{"per_session", "pooled"} {
+				t.Run(mode, func(t *testing.T) { r.socketExchange(t, mode) })
+			}
+		}
 		return
 	}
 	t.Run("413", func(t *testing.T) { r.rejectHTTP(t, 413, 0) })
