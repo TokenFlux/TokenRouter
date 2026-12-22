@@ -1,20 +1,54 @@
 package errorpolicy
 
 import (
+	"regexp"
 	"strings"
 
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 )
 
-// response.go selects the public error after the owner of an operation has
-// decided whether it can recover. The observed status and evidence used by
-// health policy are never replaced with the administrator's display values.
+var (
+	// response.go selects the public error after the owner of an operation has
+	// decided whether it can recover. The observed status and evidence used by
+	// health policy are never replaced with the administrator's display values.
+
+	// Restrict public size hints to a bounded decimal followed by a unit and
+	// directly preceded by limit wording. Never copy the surrounding message.
+	sizeHint = regexp.MustCompile(`(?i)\b(?:exceed(?:s|ed)?(?: the)?|larger than|limit(?: of| is)?|maximum(?: size)?(?: of| is)?)[ \t:]+([1-9][0-9]{0,8}(?:\.[0-9]{1,3})?)[ \t]*(bytes?|[kmgt]i?b)\b`)
+
+	// diagnosticURL strips the whole URL, including paths and credentials.
+	diagnosticURL = regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^\s]+`)
+)
 
 // Response contains no provider identifiers, credentials or raw response body.
 type Response struct {
 	Status  int
 	Type    string
 	Message string
+}
+
+// PayloadLimitMessage never exposes upstream URLs, project IDs or prompt
+// fragments, including when a rule changes the public status.
+func PayloadLimitMessage(raw string) string {
+	if match := sizeHint.FindStringSubmatch(raw[:min(len(raw), 1024)]); match != nil {
+		return "Request payload exceeds the " + match[1] + " " + match[2] + " limit."
+	}
+	return Rejection(413).Message
+}
+
+// SafeMessage rejects diagnostic material whose private extent is unknown.
+// A caller can fall back to its protocol's generic public message.
+func SafeMessage(raw string) string {
+	if strings.Contains(raw, "://") {
+		raw = diagnosticURL.ReplaceAllString(raw, "[URL]")
+	}
+	lower := strings.ToLower(raw)
+	for _, marker := range []string{"://", "projects/", "authorization:", "cookie:", "prompt:", "prompt=", "private_key"} {
+		if strings.Contains(lower, marker) {
+			return ""
+		}
+	}
+	return strings.TrimSpace(logredact.RedactText(logredact.SanitizeUpstreamQueries(raw)))
 }
 
 // ValidStatus excludes redirects and successful responses from error rules.
@@ -104,8 +138,12 @@ func (r *ErrorPassthroughRule) Resolve(upstreamStatus int, extracted string, fal
 	}
 	message := fallback.Message
 	if r.PassthroughBody {
-		if safe := strings.TrimSpace(logredact.RedactText(logredact.SanitizeUpstreamQueries(extracted))); safe != "" {
+		if upstreamStatus == 413 {
+			message = PayloadLimitMessage(extracted)
+		} else if safe := SafeMessage(extracted); safe != "" {
 			message = safe
+		} else if strings.TrimSpace(extracted) != "" {
+			message = Rejection(status).Message
 		}
 	} else if r.CustomMessage != nil {
 		message = *r.CustomMessage

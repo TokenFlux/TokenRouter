@@ -42,7 +42,7 @@ func newBaseStreamOptions(corrector *CodexToolCorrector, codex bool) StreamOptio
 		},
 		WriteLocalStreamError: func([]byte) (int, error) { return 0, nil },
 		IsCommitted:           func() bool { return committed },
-		MarkCommitted:         func() { committed = true },
+		WriteRejection:        func(int, string, string) { committed = true },
 		ClientOutputStarted:   func(started bool) bool { return started },
 		ClearDisconnect:       func() {},
 		RecordDisconnect:      func(error, string) {},

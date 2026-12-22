@@ -67,8 +67,11 @@ func (p *OpenAIResponseOutput) StreamOptions(ctx context.Context, c *gin.Context
 		WriteLocalStreamError: func(frame []byte) (int, error) {
 			return c.Writer.Write(frame)
 		},
-		IsCommitted:         func() bool { return IsResponseCommitted(c) },
-		MarkCommitted:       func() { MarkResponseCommitted(c) },
+		IsCommitted: func() bool { return IsResponseCommitted(c) },
+		WriteRejection: func(status int, kind, msg string) {
+			MarkResponseCommitted(c)
+			DefaultOpenAIErrorOutput().StreamError(c, status, kind, msg, CommittedSSE(c))
+		},
 		ClientOutputStarted: func(started bool) bool { return OpenAIStreamClientOutputStarted(c, started) },
 
 		ClearDisconnect: func() {

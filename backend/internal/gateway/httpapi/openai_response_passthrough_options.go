@@ -52,7 +52,10 @@ func (p *OpenAIResponseOutput) PassthroughOptions(ctx context.Context, c *gin.Co
 		Logf: func(format string, args ...any) {
 			logging.LegacyPrintf("service.openai_gateway", format, args...)
 		},
-		MarkCommitted:       func() { MarkResponseCommitted(c) },
+		WriteRejection: func(status int, kind, msg string) {
+			MarkResponseCommitted(c)
+			DefaultOpenAIErrorOutput().StreamError(c, status, kind, msg, CommittedSSE(c))
+		},
 		ClientOutputStarted: func(started bool) bool { return OpenAIStreamClientOutputStarted(c, started) },
 		ClearDisconnect: func() {
 			gatewayhealth.ClearProxyStreamDisconnect(p.ProxyCircuit, provider.View())

@@ -1,6 +1,7 @@
 package anthropic
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/sse"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
@@ -69,8 +71,8 @@ func NonStreamResponse(ctx context.Context, resp *http.Response, c *upstream.Out
 	if err != nil {
 		return nil, err
 	}
-	if upstream.HasErrorObject(body) && gjson.GetBytes(body, "type").String() == "error" {
-		return nil, &StreamErrorEventError{RawData: string(body)}
+	if failure := bufferedMessageFailure(body); failure != nil {
+		return nil, failure
 	}
 
 	var response struct {
@@ -167,8 +169,8 @@ func NonStreamResponsePassthrough(
 	if err != nil {
 		return nil, err
 	}
-	if upstream.HasErrorObject(body) && gjson.GetBytes(body, "type").String() == "error" {
-		return nil, &StreamErrorEventError{RawData: string(body)}
+	if failure := bufferedMessageFailure(body); failure != nil {
+		return nil, failure
 	}
 
 	if resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices {
@@ -213,4 +215,28 @@ func ReplaceModelInResponseBody(body []byte, fromModel, toModel string) []byte {
 		return newBody
 	}
 	return body
+}
+
+// bufferedMessageFailure handles a unary error or the first non-heartbeat
+// frame of a compatible endpoint that streams despite a buffered request.
+func bufferedMessageFailure(body []byte) *StreamErrorEventError {
+	if upstream.HasErrorObject(body) && gjson.GetBytes(body, "type").String() == "error" {
+		return &StreamErrorEventError{RawData: string(body)}
+	}
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) == 0 || trimmed[0] == '{' || trimmed[0] == '[' {
+		return nil
+	}
+	reader := sse.NewReader(bytes.NewReader(trimmed))
+	for reader.Scan() {
+		f := reader.Frame()
+		if upstream.IsSSEHeartbeatEvent(f.Event, string(f.Data)) {
+			continue
+		}
+		if isError, _, _ := parseAnthropicErrorFrame(f.Event, f.Data); isError {
+			return &StreamErrorEventError{RawData: string(f.Data)}
+		}
+		break
+	}
+	return nil
 }

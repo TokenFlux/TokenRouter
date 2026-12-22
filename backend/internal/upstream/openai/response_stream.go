@@ -107,10 +107,9 @@ type StreamOptions struct {
 	// HTTP writer commitment and visible-payload evidence are measured separately
 	// by this reader.
 	IsCommitted func() bool
-	// MarkCommitted records caller retry commitment before a matched error rule
-	// writes JSON, preventing that custom presentation from remaining
-	// replay-eligible.
-	MarkCommitted func()
+	// WriteRejection lets the HTTP owner select JSON or an already
+	// committed SSE stream after an early rejection. It seals retry state.
+	WriteRejection func(int, string, string)
 	// ClientOutputStarted combines the local delivery flag with caller writer
 	// observations; the gateway can exclude tracked heartbeat bytes when deciding
 	// safe pre-output recovery.
@@ -147,9 +146,7 @@ type StreamOptions struct {
 	// CompactFallback can classify an error for configured Compact recovery before
 	// client output; a nonnil result ends this reader's attempt immediately.
 	CompactFallback func([]byte, string) error
-	// ErrorRule supplies selected client status/type/message when matched before
-	// output; the reader records evidence and marks retry commitment before writing
-	// that JSON.
+	// ErrorRule selects a public failure before semantic output.
 	ErrorRule func([]byte, string) (int, string, string, bool)
 	// CapacitySuppressed records one native OpenAI capacity failure after output
 	// has made failover unavailable; this reader suppresses repeated logging for
@@ -757,15 +754,8 @@ func ReadStreamingResponse(ctx context.Context, resp *http.Response, c *upstream
 							lifecycle.MarkEarlyFailure()
 							// Record upstream errors even when a passthrough rule handles the client response.
 							options.RecordError(upstreamRequestID, "http_error", dataBytes, failedMessage)
-							options.MarkCommitted()
-							c.Writer.Header().Set("Content-Type", "application/json; charset=utf-8")
-							c.JSON(status, map[string]any{
-								"error": map[string]any{
-									"type":    errType,
-									"message": errMsg,
-								},
-							})
-							streamEarlyErr = fmt.Errorf("upstream response failed: passthrough rule matched message=%s", errMsg)
+							options.WriteRejection(status, errType, errMsg)
+							streamEarlyErr = fmt.Errorf("upstream response rejected: %d", status)
 							return
 						}
 					}

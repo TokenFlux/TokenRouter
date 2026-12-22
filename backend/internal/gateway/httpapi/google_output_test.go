@@ -10,7 +10,9 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
+	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/server/httpx"
@@ -76,4 +78,46 @@ func TestGoogleOutputReadBodySelectsProtocolOversizeError(t *testing.T) {
 			tc.assert(t, rec.Body.Bytes())
 		})
 	}
+}
+
+// TestGeminiSizeMessageIsolation injects provider and request metadata that
+// must never be reflected in a default or passthrough size rejection.
+func TestGeminiSizeMessageIsolation(t *testing.T) {
+	const raw = "Gemini request exceeds 20 MiB on https://relay.example.test/v1/projects/internal-sample/locations/europe-west1?key=secret user prompt: INPUT_CANARY"
+	for _, tc := range []struct {
+		name    string
+		rule    *errorpolicy.ErrorPassthroughRule
+		want    int
+		message string
+	}{
+		{"default", nil, 413, "Request payload exceeds the 20 MiB limit."},
+		{"passthrough", &errorpolicy.ErrorPassthroughRule{Enabled: true, ErrorCodes: []int{413}, MatchMode: errorpolicy.MatchModeAll, PassthroughBody: true, ResponseCode: new(429)}, 429, "Request payload exceeds the 20 MiB limit."},
+		{"custom", gatewaytestkit.NonFailoverRule(413, "exceeds", 422, "Please reduce the attachment size."), 422, "Please reduce the attachment size."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			if tc.rule != nil {
+				rules := gatewaytestkit.ErrorRules([]*errorpolicy.ErrorPassthroughRule{tc.rule})
+				t.Cleanup(rules.Stop)
+				BindErrorPassthroughService(c, rules)
+			}
+			output := &GeminiOutput{GoogleOutput: GoogleOutput{Context: c}}
+			for _, pool := range []bool{false, true} {
+				for _, messages := range []bool{false, true} {
+					out := output.resolveGeminiRejection("gemini", 413, []byte(`{"error":{"message":"`+raw+`"}}`), raw, messages, pool)
+					require.Equal(t, tc.want, out.Status)
+					require.Equal(t, tc.message, out.Message)
+				}
+			}
+		})
+	}
+}
+
+// TestSizeHintRequiresLimitWording excludes arbitrary echoed sizes and
+// never reconstructs anything except the captured number and unit.
+func TestSizeHintRequiresLimitWording(t *testing.T) {
+	for _, msg := range []string{"input contains 17 MB", "projects/private/123", "limit 42 tokens", "exceeds 1 MiB_SECRET", "exceeds 12345678901 bytes", strings.Repeat("x", 1030) + " exceeds 20 MiB"} {
+		require.Equal(t, "Request payload is too large", errorpolicy.PayloadLimitMessage(msg))
+	}
+	require.Equal(t, "Request payload exceeds the 12.5 MB limit.", errorpolicy.PayloadLimitMessage("Maximum size: 12.5 MB; secret"))
 }

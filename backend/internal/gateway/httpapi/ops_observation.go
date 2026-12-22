@@ -425,6 +425,7 @@ func OpsClientBusinessLimitedReason(c *gin.Context) string {
 // BeginOpsStreamTurn starts a new logical WebSocket turn. A provider retry
 // of the same turn retains its attempt evidence. Prior failures have already
 // copied their own diagnostics and rule choices into the bounded history.
+// @project-doc docs/operations/ops_monitoring_and_alerting.md#gateway_wire_status
 func BeginOpsStreamTurn(c *gin.Context, turn int) {
 	if c == nil || turn < 1 {
 		return

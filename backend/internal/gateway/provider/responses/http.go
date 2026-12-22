@@ -179,7 +179,7 @@ func readHTTPAttemptResponse(ctx context.Context, resp *http.Response, body []by
 		boundResponseID = trimmed
 		o.BindResponseOwner(ctx, trimmed)
 	}
-	if input.Stream {
+	if input.Stream && !upstream.JSONResponse(resp) {
 		streamOpts := o.StreamOptions()
 		priorOnResponseID := streamOpts.OnResponseID
 		streamOpts.OnResponseID = func(id string) {

@@ -205,7 +205,7 @@ func (Executor) Execute(ctx context.Context, input upstream.AttemptInput, sink u
 		}
 	}
 	output := upstream.NewOutputContext(sink)
-	if input.Stream {
+	if input.Stream && !upstream.JSONResponse(resp) {
 		if target.BeforeStream != nil {
 			target.BeforeStream()
 		}

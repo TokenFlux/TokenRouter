@@ -113,6 +113,10 @@ func (s *GeminiOutput) GeminiNativeUpstreamError(provider *gatewayprovider.Execu
 		WriteGoogleError(c, status, msg)
 		return fmt.Errorf("gemini upstream error: %d (passthrough rule matched)", resp.StatusCode)
 	}
+	if resp.StatusCode == http.StatusRequestEntityTooLarge {
+		WriteGoogleError(c, resp.StatusCode, errorpolicy.PayloadLimitMessage(upstreamMsg))
+		return fmt.Errorf("gemini upstream error: %d", resp.StatusCode)
+	}
 	contentType := resp.Header.Get("Content-Type")
 	if contentType == "" {
 		contentType = "application/json"
@@ -207,8 +211,8 @@ func (s *GeminiOutput) resolveGeminiRejection(platform string, status int, body 
 	if messages {
 		switch status {
 		case http.StatusBadRequest:
-			if upstreamMsg != "" {
-				out.Message = upstreamMsg
+			if safe := errorpolicy.SafeMessage(upstreamMsg); safe != "" {
+				out.Message = safe
 			}
 		case http.StatusUnauthorized:
 			out.Type = "authentication_error"
@@ -231,8 +235,12 @@ func (s *GeminiOutput) resolveGeminiRejection(platform string, status int, body 
 	if status == 529 {
 		out = errorpolicy.Response{Status: http.StatusServiceUnavailable, Type: "overloaded_error", Message: "Upstream service overloaded, please retry later"}
 	}
-	if !messages && upstreamMsg != "" && (pool || status == http.StatusRequestEntityTooLarge) && errorpolicy.RequestRejection(status) {
-		out.Message = logredact.RedactText(upstreamMsg)
+	if status == http.StatusRequestEntityTooLarge {
+		out.Message = errorpolicy.PayloadLimitMessage(upstreamMsg)
+	} else if !messages && pool && errorpolicy.RequestRejection(status) {
+		if safe := errorpolicy.SafeMessage(upstreamMsg); safe != "" {
+			out.Message = safe
+		}
 	}
 	out = resolveUpstreamResponse(s.Context, platform, status, body, out)
 	if messages {

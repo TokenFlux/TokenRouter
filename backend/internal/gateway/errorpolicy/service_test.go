@@ -1362,3 +1362,12 @@ func TestErrorRuleStatusBounds(t *testing.T) {
 		require.NoError(t, rule.Validate())
 	}
 }
+
+// TestSafeMessage keeps actionable model information while removing URL
+// paths, embedded credentials and echoed private data.
+func TestSafeMessage(t *testing.T) {
+	require.Equal(t, "Unsupported model gpt-test. See [URL]", SafeMessage("Unsupported model gpt-test. See https://relay.example.test/v1/projects/example?access_token=PRIVATE"))
+	for _, value := range []string{"request to projects/private-id failed", "Authorization: Bearer PRIVATE", "Prompt: PRIVATE", "cookie: SESSION"} {
+		require.Empty(t, SafeMessage(value))
+	}
+}

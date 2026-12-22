@@ -9,6 +9,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	egressprovider "github.com/TokenFlux/TokenRouter/internal/egress/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/generatecontent"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
@@ -98,6 +99,10 @@ func (o GoogleOutput) GeminiErrorBody(status int, content string, body []byte) {
 	// must match the actual upstream platform.
 	if st, _, msg, matched := ApplyErrorPassthroughRule(o.Context, capability.PlatformAntigravity, status, body, status, "upstream_error", "Upstream request failed"); matched {
 		WriteGoogleError(o.Context, st, msg)
+		return
+	}
+	if status == http.StatusRequestEntityTooLarge {
+		WriteGoogleError(o.Context, status, errorpolicy.PayloadLimitMessage(upstream.ExtractErrorMessage(body)))
 		return
 	}
 	if !o.Context.Writer.Written() {

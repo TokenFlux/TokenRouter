@@ -78,6 +78,11 @@ type NativeStreamResult struct {
 func (s *ResponseAdapter) CompleteNative(c *upstream.OutputContext, resp *http.Response, startTime time.Time, stream, useUpstreamStream, isOAuth bool) (*protocol.TokenUsage, error) {
 	var usage *protocol.TokenUsage
 
+	if upstream.JSONResponse(resp) {
+		stream, useUpstreamStream = false, false
+	} else if strings.HasPrefix(strings.ToLower(resp.Header.Get("Content-Type")), "text/event-stream") {
+		useUpstreamStream = true
+	}
 	if stream {
 		streamRes, err := s.HandleNativeStreamingResponse(c, resp, startTime, isOAuth)
 		if err != nil {

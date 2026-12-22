@@ -131,6 +131,9 @@ func (s *AntigravityOutput) resolveMappedClaudeError(
 			out.Message = antigravity.GetPassthroughOrDefault(upstreamMsg, out.Message)
 		}
 	}
+	if upstreamStatus == http.StatusRequestEntityTooLarge {
+		out.Message = errorpolicy.PayloadLimitMessage(upstreamMsg)
+	}
 	out = resolveUpstreamResponse(c, provider.Record.Platform, upstreamStatus, body, out)
 	return out.Status, errorpolicy.MessagesType(out.Status, out.Type), out.Message, retErr
 }
@@ -249,6 +252,9 @@ func (s *AntigravityOutput) resolveMappedCompatError(
 	})
 	mappedStatus := failover.MapStatus(upstreamStatus)
 	clientMessage := antigravity.GetPassthroughOrDefault(message, "Upstream request failed")
+	if upstreamStatus == http.StatusRequestEntityTooLarge {
+		clientMessage = errorpolicy.PayloadLimitMessage(message)
+	}
 	out := resolveUpstreamResponse(c, provider.Record.Platform, upstreamStatus, body, errorpolicy.Response{Status: mappedStatus, Type: errorpolicy.ClientType(mappedStatus), Message: clientMessage})
 	return out.Status, out.Type, out.Message, fmt.Errorf("upstream error: %d %s", upstreamStatus, message)
 }

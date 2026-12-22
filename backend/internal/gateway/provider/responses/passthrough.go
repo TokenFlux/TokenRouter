@@ -470,7 +470,7 @@ func RunPassthrough(ctx context.Context, in PassthroughInput, p PassthroughPorts
 			bindResponseOnce(id)
 		}
 
-		if reqStream {
+		if reqStream && !upstream.JSONResponse(resp) {
 			result, handleErr := openai.ReadPassthroughStreaming(ctx, resp, upstream.NewOutputContext(p.Sink()), responseOpts, startTime, reqModel, upstreamPassthroughModel)
 			if handleErr != nil && !errors.Is(handleErr, wire.ErrGIFResultInvalid) {
 				// The installed Compact signal helper closes a rejected response when it

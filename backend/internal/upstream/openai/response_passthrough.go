@@ -320,19 +320,10 @@ func ReadPassthroughStreaming(ctx context.Context, resp *http.Response, c *upstr
 						}
 						if !cyberHit && !lifecycle.sawBareError {
 							if status, errType, errMsg, matched := options.ErrorRule(dataBytes, failedMessage); matched {
-								// A matched rule commits its JSON client error after recording
-								// upstream evidence, keeping observation available despite customized
-								// status/type/message presentation.
+								// Observe the original failure before any display override.
 								options.RecordError(upstreamRequestID, "http_error", dataBytes, failedMessage)
-								options.MarkCommitted()
-								c.Writer.Header().Set("Content-Type", "application/json; charset=utf-8")
-								c.JSON(status, map[string]any{
-									"error": map[string]any{
-										"type":    errType,
-										"message": errMsg,
-									},
-								})
-								return resultWithUsage(), fmt.Errorf("upstream response failed: passthrough rule matched message=%s", errMsg)
+								options.WriteRejection(status, errType, errMsg)
+								return resultWithUsage(), fmt.Errorf("upstream response rejected: %d", status)
 							}
 						}
 					}
