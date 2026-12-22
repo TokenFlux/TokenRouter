@@ -321,7 +321,7 @@ func TestOpenAIHTTPAccessStateBadRequestDoesNotDisableProvider(t *testing.T) {
 
 // TestOpenAIStreamEchoedAccessStateMessageDoesNotDisableOrFailover supplies
 // request-validation wording inside a failed Response. It checks no
-// access-state/failover classification, default terminal status and no
+// access-state/failover classification, request validation status and no
 // provider-error or block observation.
 func TestOpenAIStreamEchoedAccessStateMessageDoesNotDisableOrFailover(t *testing.T) {
 	repo := &openAIStream403ProviderRepo{}
@@ -333,7 +333,7 @@ func TestOpenAIStreamEchoedAccessStateMessageDoesNotDisableOrFailover(t *testing
 	require.False(t, openai.IsOpenAIUpstreamAccessStateError(message, payload))
 	require.False(t, openai.OpenAIStreamFailedEventShouldFailover(payload, message))
 	status, disabled := svc.Output.TerminalProviderEffects(nil, provider, payload, message, nil)
-	require.Equal(t, http.StatusBadGateway, status)
+	require.Equal(t, http.StatusBadRequest, status)
 	require.False(t, disabled)
 	require.Zero(t, repo.setErrorCalls)
 	require.False(t, wsFixtureProviderBlocked(svc, provider))

@@ -122,6 +122,9 @@ type StreamOptions struct {
 	// cancellation and known client sink failure use their separate returned-error
 	// paths.
 	RecordDisconnect func(error, string)
+	// CustomFailover admits a provider-configured terminal status before
+	// presentation. It is independent of administrator display rules.
+	CustomFailover func(int) bool
 	// TerminalSideEffects applies post-output provider policy; Codex bare errors
 	// defer it until response.failed or EOF synthesis supplies the selected
 	// terminal outcome.
@@ -741,7 +744,7 @@ func ReadStreamingResponse(ctx context.Context, resp *http.Response, c *upstream
 						if eventType == "error" {
 							shouldFailover = OpenAIStreamErrorEventShouldFailover(dataBytes, failedMessage)
 						} else {
-							shouldFailover = OpenAIStreamFailedEventShouldFailover(dataBytes, failedMessage)
+							shouldFailover = options.shouldFailoverTerminal(dataBytes, failedMessage)
 						}
 					}
 					if shouldFailover {
@@ -1134,4 +1137,16 @@ func ReadStreamingResponse(ctx context.Context, resp *http.Response, c *upstream
 			)
 		}
 	}
+}
+
+// shouldFailoverTerminal keeps custom provider recovery available for explicit
+// rejections while honoring the context-window replay veto.
+func (options StreamOptions) shouldFailoverTerminal(body []byte, message string) bool {
+	if OpenAIStreamFailedEventShouldFailover(body, message) {
+		return true
+	}
+	if options.CustomFailover == nil || IsOpenAIContextWindowError(message, body) {
+		return false
+	}
+	return options.CustomFailover(OpenAIStreamFailureStatus(body, message))
 }

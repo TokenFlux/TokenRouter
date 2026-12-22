@@ -270,35 +270,22 @@ func SanitizeOpenAICapacityShedErrorCodeForClient(payload []byte) ([]byte, bool)
 	return updated, changed
 }
 
-// OpenAIStreamFailedEventSemanticStatus derives an HTTP category from
-// context-window evidence, nested explicit statuses, and error
-// type/code/message. Context-window evidence takes precedence here; then nested
-// status values in the 400-599 range remain authoritative.
-//
-// Selected root status codes and rate-limit evidence precede generic
-// invalid-request type and authentication/permission inference. Structured
-// access-state failure becomes 403, capacity shedding becomes 503, and unknown
-// evidence uses 502. This semantic mapping differs from
-// OpenAIStreamFailureStatus, whose valid explicit statuses are checked again
-// and whose allowed inferred statuses are narrower.
-func OpenAIStreamFailedEventSemanticStatus(payload []byte, message string) int {
+// OpenAIStreamFailureStatus is the common HTTP, SSE and WebSocket event
+// classifier. A numeric failure survives broader type, code and message
+// evidence. Context length still vetoes replay independently of the status.
+func OpenAIStreamFailureStatus(payload []byte, message string) int {
+	if !gjson.ValidBytes(payload) {
+		return http.StatusBadGateway
+	}
+	for _, path := range []string{"response.error.status_code", "response.error.status", "error.status_code", "error.status", "status_code", "status"} {
+		v := gjson.GetBytes(payload, path)
+		if n := int(v.Int()); n >= 400 && n <= 599 && v.Float() == float64(n) {
+			return n
+		}
+	}
 	if IsOpenAIContextWindowError(message, payload) {
 		return http.StatusBadRequest
 	}
-	// Nested HTTP-style error statuses can ride an HTTP 200 stream; preserve their
-	// selected value after context classification so caller policy can match codes such as 422.
-	for _, path := range []string{
-		"response.error.status_code",
-		"response.error.status",
-		"error.status_code",
-		"error.status",
-	} {
-		status := int(gjson.GetBytes(payload, path).Int())
-		if status >= http.StatusBadRequest && status <= 599 {
-			return status
-		}
-	}
-
 	code := strings.ToLower(strings.TrimSpace(gjson.GetBytes(payload, "response.error.code").String()))
 	if code == "" {
 		code = strings.ToLower(strings.TrimSpace(gjson.GetBytes(payload, "error.code").String()))
@@ -308,20 +295,12 @@ func OpenAIStreamFailedEventSemanticStatus(payload []byte, message string) int {
 		errType = strings.ToLower(strings.TrimSpace(gjson.GetBytes(payload, "error.type").String()))
 	}
 	combined := strings.TrimSpace(errType + " " + code + " " + strings.ToLower(strings.TrimSpace(message)))
-	for _, path := range []string{"response.error.status_code", "error.status_code", "status_code"} {
-		if status := int(gjson.GetBytes(payload, path).Int()); status == http.StatusUnauthorized ||
-			status == http.StatusForbidden || status == http.StatusTooManyRequests || status == 529 {
-			return status
-		}
-	}
 	switch {
-	// Rate-limit evidence can accompany a generic invalid-request type; classify
-	// it first so caller recovery sees the quota failure instead of a client-input verdict.
-	case strings.Contains(combined, "rate_limit"):
-		return http.StatusTooManyRequests
 	case isPayloadLimit(code, errType):
 		return http.StatusRequestEntityTooLarge
-	case strings.Contains(errType, "invalid_request") || code == "invalid_request_error":
+	case IsWSRateLimitError(code, errType, message) || strings.Contains(combined, "rate_limit"):
+		return http.StatusTooManyRequests
+	case strings.Contains(errType, "invalid_request") || strings.Contains(code, "invalid_request") || strings.Contains(code, "bad_request") || code == "invalid_encrypted_content" || code == "previous_response_not_found":
 		return http.StatusBadRequest
 	case strings.Contains(combined, "authentication") || strings.Contains(combined, "unauthorized") || strings.Contains(combined, "invalid_api_key"):
 		return http.StatusUnauthorized
@@ -346,40 +325,6 @@ func isPayloadLimit(code, kind string) bool {
 		}
 	}
 	return false
-}
-
-// OpenAIStreamFailureStatus selects the status used by stream failure/retry
-// policy. Blank or invalid JSON returns 502. A valid explicit nested or root
-// status in the 400-599 range wins, including when semantic classification
-// found a context-window failure.
-//
-// Without such a status, inferred authentication, permission, rate-limit, and
-// 529 categories remain available. Inferred 503 is retained only for recognized
-// capacity shedding; other semantic categories reduce to 502. Callers use their
-// separate context-window and client-error checks before deciding presentation
-// or failover from this status.
-func OpenAIStreamFailureStatus(payload []byte, message string) int {
-	if len(bytes.TrimSpace(payload)) == 0 || !gjson.ValidBytes(payload) {
-		return http.StatusBadGateway
-	}
-	semanticStatus := OpenAIStreamFailedEventSemanticStatus(payload, message)
-	// Actual valid error statuses outrank inferred semantic categories here, so
-	// provider policy can match a supplied custom status even when earlier inference differs.
-	for _, path := range []string{"response.error.status_code", "response.error.status", "error.status_code", "error.status", "status_code"} {
-		status := int(gjson.GetBytes(payload, path).Int())
-		if status >= http.StatusBadRequest && status <= 599 {
-			return status
-		}
-	}
-	switch semanticStatus {
-	case http.StatusUnauthorized, http.StatusForbidden, http.StatusTooManyRequests, 529:
-		return semanticStatus
-	case http.StatusServiceUnavailable:
-		if IsOpenAIUpstreamCapacityShedEvent(payload) {
-			return semanticStatus
-		}
-	}
-	return http.StatusBadGateway
 }
 
 // OpenAIStreamCredentialAuthFailure recognizes credential evidence in valid
@@ -443,6 +388,10 @@ func OpenAIStreamFailedEventShouldFailover(payload []byte, message string) bool 
 		return true
 	}
 	semanticStatus := OpenAIStreamFailureStatus(payload, message)
+	switch semanticStatus {
+	case 413, 415, 422, 451:
+		return false
+	}
 	if semanticStatus == http.StatusForbidden {
 		return OpenAIStream403ProviderFailure(payload, message)
 	}
@@ -506,7 +455,9 @@ func OpenAIStreamErrorEventShouldFailover(payload []byte, message string) bool {
 	if IsOpenAIUpstreamAccessStateError(message, payload) {
 		return true
 	}
-	switch OpenAIStreamFailedEventSemanticStatus(payload, message) {
+	switch OpenAIStreamFailureStatus(payload, message) {
+	case 413, 415, 422, 451:
+		return false
 	case http.StatusForbidden:
 		return OpenAIStream403ProviderFailure(payload, message)
 	case http.StatusUnauthorized, http.StatusTooManyRequests, 529:

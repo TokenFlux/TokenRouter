@@ -74,3 +74,24 @@ func TestExtractOpenAISSETerminalEventUsesEventField(t *testing.T) {
 	require.Equal(t, "error", eventType)
 	require.Equal(t, "provider failed", ExtractOpenAISSEErrorMessage(payload))
 }
+
+// TestEventFailureStatus separates explicit terminal status from remediation.
+func TestEventFailureStatus(t *testing.T) {
+	for _, tc := range []struct {
+		payload string
+		want    int
+	}{
+		{`{"type":"error","status_code":413,"error":{"type":"invalid_request_error"}}`, 413},
+		{`{"type":"response.failed","response":{"error":{"status_code":413,"code":"context_length_exceeded"}}}`, 413},
+		{`{"error":{"status_code":415,"type":"rate_limit_error"}}`, 415},
+		{`{"error":{"type":"invalid_request_error","code":"context_length_exceeded"}}`, 400},
+		{`{"error":{"code":"request_too_large"}}`, 413},
+		{`{"status":422,"error":{"message":"please retry"}}`, 422},
+	} {
+		payload := []byte(tc.payload)
+		msg := ExtractOpenAISSEErrorMessage(payload)
+		require.Equal(t, tc.want, OpenAIStreamFailureStatus(payload, msg))
+		require.False(t, OpenAIStreamFailedEventShouldFailover(payload, msg))
+		require.False(t, OpenAIStreamErrorEventShouldFailover(payload, msg))
+	}
+}

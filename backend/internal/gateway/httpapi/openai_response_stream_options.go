@@ -77,6 +77,7 @@ func (p *OpenAIResponseOutput) StreamOptions(ctx context.Context, c *gin.Context
 		RecordDisconnect: func(err error, requestID string) {
 			gatewayhealth.RecordProxyStreamDisconnect(p.ProxyCircuit, provider.View(), err, requestID)
 		},
+		CustomFailover: providerStreamFailover(provider),
 		TerminalSideEffects: func(body []byte, message string, headers http.Header, model string) {
 			p.TerminalProviderEffects(c, provider, body, message, headers, model)
 		},

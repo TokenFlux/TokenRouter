@@ -122,42 +122,13 @@ func openAIWSPayloadTransientStatus(payload []byte) int {
 	}
 }
 
-// openAIWSErrorPolicyStatus resolves a provider-policy status from an event
-// payload. It checks valid 400 through 599 numeric fields in top-level error
-// before response.error, using status_code before status at each location.
-// Empty payloads return zero; absent or invalid numeric fields continue to
-// protocol classification.
-//
-// Code and type come from ParseWSErrorEventFields, with missing values filled
-// individually from response.error. WSErrorHTTPStatusFromRaw supplies the
-// final mapping. Retaining an explicit status keeps custom provider rules, 429
-// handling, and close presentation tied to the event's supplied failure rather
-// than its broader error label.
+// openAIWSErrorPolicyStatus shares the stream classifier with HTTP bridges.
+// An absent event has no status and must not trigger provider feedback.
 func openAIWSErrorPolicyStatus(payload []byte) int {
 	if len(payload) == 0 {
 		return 0
 	}
-	for _, path := range []string{
-		"error.status_code",
-		"error.status",
-		"response.error.status_code",
-		"response.error.status",
-		"status_code",
-		"status",
-	} {
-		status := int(gjson.GetBytes(payload, path).Int())
-		if status >= http.StatusBadRequest && status <= 599 {
-			return status
-		}
-	}
-	codeRaw, errTypeRaw, _ := openai.ParseWSErrorEventFields(payload)
-	if codeRaw == "" {
-		codeRaw = strings.TrimSpace(gjson.GetBytes(payload, "response.error.code").String())
-	}
-	if errTypeRaw == "" {
-		errTypeRaw = strings.TrimSpace(gjson.GetBytes(payload, "response.error.type").String())
-	}
-	return upstreamopenai.WSErrorHTTPStatusFromRaw(codeRaw, errTypeRaw)
+	return upstreamopenai.OpenAIStreamFailureStatus(payload, upstreamopenai.ExtractOpenAISSEErrorMessage(payload))
 }
 
 // handleOpenAIWSTerminalTransientFailure returns terminal identity and applied

@@ -307,7 +307,7 @@ func OpenAIStreamFailureRetryable(provider *ExecutionProvider, payload []byte, m
 	if !provider.View().IsPoolMode() {
 		return false
 	}
-	semanticStatus := openai.OpenAIStreamFailedEventSemanticStatus(payload, message)
+	semanticStatus := openai.OpenAIStreamFailureStatus(payload, message)
 	return provider.View().IsPoolModeRetryableStatus(semanticStatus) ||
 		openai.IsOpenAITransientProcessingError(http.StatusBadRequest, message, payload)
 }

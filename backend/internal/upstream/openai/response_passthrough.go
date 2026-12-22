@@ -311,7 +311,7 @@ func ReadPassthroughStreaming(ctx context.Context, resp *http.Response, c *upstr
 							if eventType == "error" {
 								shouldFailover = OpenAIStreamErrorEventShouldFailover(dataBytes, failedMessage)
 							} else {
-								shouldFailover = OpenAIStreamFailedEventShouldFailover(dataBytes, failedMessage)
+								shouldFailover = options.shouldFailoverTerminal(dataBytes, failedMessage)
 							}
 						}
 						if shouldFailover {

@@ -364,7 +364,7 @@ func ApplyOpenAIStreamFailedErrorRule(
 	failedMessage string,
 ) (status int, errType string, errMsg string, matched bool) {
 	ruleBody := openAIStreamFailedEventPassthroughBody(payload, failedMessage)
-	upstreamStatus := openai.OpenAIStreamFailedEventSemanticStatus(payload, failedMessage)
+	upstreamStatus := openai.OpenAIStreamFailureStatus(payload, failedMessage)
 	fallback := errorpolicy.Rejection(upstreamStatus)
 	return ApplyErrorPassthroughRule(c, platform, upstreamStatus, ruleBody, fallback.Status, fallback.Type, fallback.Message)
 }
@@ -440,7 +440,7 @@ func (p *OpenAIResponseOutput) ApplyStreamFailurePolicy(
 	payload []byte,
 	message string,
 ) (int, providercore.UpstreamErrorDecision) {
-	status := openai.OpenAIStreamFailedEventSemanticStatus(payload, message)
+	status := openai.OpenAIStreamFailureStatus(payload, message)
 	// A failed lifecycle event needs an error status even when its payload
 	// lacks one; 502 lets provider health evaluate the failure under that condition.
 	if status < http.StatusBadRequest {
@@ -466,7 +466,7 @@ func (p *OpenAIResponseOutput) RecordStreamError(
 	if message == "" {
 		message = "OpenAI upstream response failed"
 	}
-	statusCode := openai.OpenAIStreamFailedEventSemanticStatus(payload, message)
+	statusCode := openai.OpenAIStreamFailureStatus(payload, message)
 	detail := ""
 	if len(payload) > 0 && p != nil && p.Options.Configured && p.Options.LogUpstreamErrorBody {
 		maxBytes := p.Options.LogUpstreamErrorBodyMaxBytes
@@ -671,4 +671,15 @@ func (p *OpenAIResponseOutput) nonStreamingTerminalFailure(
 		upstreamRequestID = strings.TrimSpace(resp.Header.Get("x-request-id"))
 	}
 	return p.NewStreamFailureWithModel(c, provider, passthrough, upstreamRequestID, payload, message, requeststate.FirstNonEmpty(canonicalModel...), headers)
+}
+
+// providerStreamFailover preserves explicitly configured provider statuses
+// when the built-in stream classifier would keep a request rejection local.
+func providerStreamFailover(target *gatewayprovider.ExecutionProvider) func(int) bool {
+	if target == nil || !target.View().IsCustomErrorCodesEnabled() {
+		return nil
+	}
+	return func(status int) bool {
+		return errorpolicy.RequestRejection(status) && target.View().ShouldHandleErrorCode(status)
+	}
 }

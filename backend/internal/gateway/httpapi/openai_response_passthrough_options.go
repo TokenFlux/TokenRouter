@@ -60,6 +60,7 @@ func (p *OpenAIResponseOutput) PassthroughOptions(ctx context.Context, c *gin.Co
 		RecordDisconnect: func(err error, id string) {
 			gatewayhealth.RecordProxyStreamDisconnect(p.ProxyCircuit, provider.View(), err, id)
 		},
+		CustomFailover: providerStreamFailover(provider),
 		TerminalSideEffects: func(body []byte, message string, headers http.Header, model string) {
 			p.TerminalProviderEffects(c, provider, body, message, headers, model)
 		},
