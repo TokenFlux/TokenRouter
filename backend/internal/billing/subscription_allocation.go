@@ -55,7 +55,8 @@ type SettlementSubscription struct {
 // SubscriptionAllocationPlan carries calculated grant updates and ordered
 // funding records for transaction persistence.
 type SubscriptionAllocationPlan struct {
-	UncontendedRemaining float64 // base gap without soft holds, used for admission errors
+	Exchanges            []HoldExchange // conditional on a successful database commit
+	UncontendedRemaining float64        // base gap without soft holds, used for admission errors
 	// Remaining and SubscriptionAmount use different bases when UsesBaseAmount is
 	// true: Remaining is uncovered base USD, while SubscriptionAmount adds billed
 	// subscription USD after each selected multiplier. Otherwise both use
@@ -345,7 +346,6 @@ func AllocateSubscriptions(cmd *UsageBillingCommand, subscriptions []SettlementS
 	if !query {
 		return SubscriptionAllocationPlan{Remaining: amountUSD}, nil
 	}
-	updates := make([]SettlementSubscription, 0, len(subscriptions))
 	// An empty preferred selection cannot fund the positive request. Return
 	// insufficiency here so the caller does not reinterpret a missing preferred
 	// grant as automatic balance funding.
@@ -353,49 +353,30 @@ func AllocateSubscriptions(cmd *UsageBillingCommand, subscriptions []SettlementS
 		return SubscriptionAllocationPlan{}, ErrPreferredSubscriptionInsufficient
 	}
 
-	remaining := amountUSD
-	subscriptionAmount := 0.0
-	allocations := make([]BillingAllocation, 0, len(subscriptions))
-
+	grants := make([]grantShare, 0, len(subscriptions))
 	for _, row := range subscriptions {
-		if remaining <= 0 {
-			break
-		}
-
 		row = NormalizeSettlementSubscription(row, now)
-
-		rateMultiplier := 1.0
+		rate := 1.
 		if UsesBaseAmount(cmd) {
-			rateMultiplier = SettlementSubscriptionRateMultiplier(row, cmd.GroupID, cmd.SubscriptionRateMultiplier, cmd.SubscriptionRateMultiplierScale)
-			// A zero rate consumes this row's remaining base coverage as free usage.
-			// Finish selection before appending counters or funding records for that
-			// row.
-			if rateMultiplier <= 0 {
-				remaining = 0
-				break
-			}
+			rate = SettlementSubscriptionRateMultiplier(row, cmd.GroupID, cmd.SubscriptionRateMultiplier, cmd.SubscriptionRateMultiplierScale)
 		}
-		remainingBillable := remaining
-		if UsesBaseAmount(cmd) {
-			// Translate uncovered base USD into this grant's billed quota basis before
-			// comparing it with window capacity.
-			remainingBillable = remaining * rateMultiplier
-		}
-
-		available := SubscriptionAvailableAmount(
-			remainingBillable,
+		available := SubscriptionAvailableAmount(amountUSD*rate,
 			RemainingWindowAmount(row.DailyLimitUSD, row.DailyUsageUSD),
 			RemainingWindowAmount(row.WeeklyLimitUSD, row.WeeklyUsageUSD),
-			RemainingWindowAmount(row.MonthlyLimitUSD, row.MonthlyUsageUSD),
-		)
-		if held := cmd.SoftHolds[row.ID]; held > 0 && (PositiveSubscriptionLimit(row.DailyLimitUSD) || PositiveSubscriptionLimit(row.WeeklyLimitUSD) || PositiveSubscriptionLimit(row.MonthlyLimitUSD)) {
-			available -= held
-		}
-		allocated, coveredBaseAmount := AllocateShare(remaining, rateMultiplier, available)
-		if allocated <= 0 {
+			RemainingWindowAmount(row.MonthlyLimitUSD, row.MonthlyUsageUSD))
+		held := cmd.SoftHolds.Subscriptions[row.ID]
+		grants = append(grants, grantShare{row: row, rate: rate, free: max(0, available-held), held: min(held, available)})
+	}
+	remaining, exchanges := fundShares(cmd, grants, amountUSD)
+	if cmd.SoftHolds.restricted && remaining > 0 {
+		return SubscriptionAllocationPlan{}, errCoverageChanged
+	}
+	plan := SubscriptionAllocationPlan{Remaining: remaining, Exchanges: exchanges}
+	for _, grant := range grants {
+		if grant.amount <= 0 {
 			continue
 		}
-
+		row, allocated := grant.row, grant.amount
 		// Day, week and month quotas overlap for this charge. Increment every
 		// positive-limit counter by the same allocation while leaving
 		// unlimited-period counters as observed.
@@ -409,7 +390,7 @@ func AllocateSubscriptions(cmd *UsageBillingCommand, subscriptions []SettlementS
 			row.MonthlyUsageUSD += allocated
 		}
 
-		updates = append(updates, row)
+		plan.Updates = append(plan.Updates, row)
 
 		// Capture this row's grant and plan IDs in per-allocation storage so each
 		// returned funding record retains its own selected identity after iteration
@@ -423,15 +404,14 @@ func AllocateSubscriptions(cmd *UsageBillingCommand, subscriptions []SettlementS
 			PlanID:         &planID,
 		}
 		if cmd.IncludeAllocationPricing {
-			allocation.BaseAmountUSD = coveredBaseAmount
-			allocation.RateMultiplier = rateMultiplier
+			allocation.BaseAmountUSD = grant.base
+			allocation.RateMultiplier = grant.rate
 		}
-		allocations = append(allocations, allocation)
-		subscriptionAmount += allocated
-		remaining = max(0, remaining-coveredBaseAmount)
+		plan.Allocations = append(plan.Allocations, allocation)
+		plan.SubscriptionAmount += allocated
 	}
 
-	return SubscriptionAllocationPlan{Remaining: remaining, SubscriptionAmount: subscriptionAmount, Allocations: allocations, Updates: updates}, nil
+	return plan, nil
 }
 
 // AllocateShare prices one source and translates its bounded coverage back
@@ -473,10 +453,12 @@ func RetainReservation(base float64, holds []BillingAllocation) (remaining float
 }
 
 // AllocationCommand converts a task's frozen rate policy to the same charge
-// basis used by gateway completion. Soft holds apply only during reservation.
+// basis used by gateway completion. The locked wallet portion bounds exchanges.
 func (c *TaskFundsCommand) AllocationCommand(base float64) *UsageBillingCommand {
+	holds := c.SoftHolds
+	holds.budget = c.BalanceHoldAmount
 	return &UsageBillingCommand{
-		APIKeyBillingMode: c.APIKeyBillingMode, PreferredSubscriptionID: c.PreferredSubscriptionID, UserID: c.UserID, GroupID: c.GroupID,
+		SoftHolds: holds, APIKeyBillingMode: c.APIKeyBillingMode, PreferredSubscriptionID: c.PreferredSubscriptionID, UserID: c.UserID, GroupID: c.GroupID,
 		BaseAmountUSD: base, SubscriptionRateMultiplier: c.SubscriptionRateMultiplier, SubscriptionRateMultiplierScale: c.SubscriptionRateMultiplierScale,
 		BalanceRateMultiplier: c.BalanceRateMultiplier, IncludeAllocationPricing: true,
 	}

@@ -94,7 +94,7 @@ func (e SettlementEffects) Finalize(input SettlementEffectInput) {
 	if input.Cost == nil {
 		return
 	}
-	if input.Result != nil && input.Result.BalanceAmountUSD > 0 && input.HasUser {
+	if input.Result != nil && !input.Result.balanceSynced && input.Result.BalanceAmountUSD > 0 && input.HasUser {
 		// Reconcile against the committed result independently of request
 		// cancellation; the supplied background context itself adds no deadline to
 		// this invalidation path.

@@ -3,10 +3,7 @@ package billing
 import (
 	"context"
 	"errors"
-	"maps"
 	"slices"
-	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -14,8 +11,8 @@ import (
 )
 
 // cost_hold_lifecycle.go coordinates durable task admission with overlapping
-// soft holds in the single gateway instance. The local index tracks ownership,
-// while Redis determines the amounts still held by live requests.
+// soft holds in the single gateway instance. Admission checks Redis, while
+// settlement protects the live shares tracked by the coordinating gateway.
 
 const (
 	payerExclusive   int64 = 1 << 30
@@ -40,35 +37,36 @@ type RenewableHolds interface {
 }
 
 type payerHolds struct {
+	// gate excludes changes to other requests' funding. visibility protects
+	// grant reads during the much shorter commit-to-release handoff.
 	gate       *semaphore.Weighted
+	visibility *semaphore.Weighted
 	users      int
 	freshUntil time.Time
-	changedAt  time.Time // last invalidation of a captured subscription
-	replan     bool      // protected by the payer gate, not the renewal clock
-	entries    map[holdKey]liveHold
+	changedAt  time.Time                  // last invalidation of a captured subscription
+	pending    map[string]HoldReplacement // unacknowledged committed transfers
+	entries    map[string]*holdIntent
 }
 
-type (
-	holdKey  struct{ bucket, request string }
-	liveHold struct {
-		id      HoldIdentity
-		intent  *holdIntent
-		amount  float64
-		expires time.Time
-	}
-)
+type liveHold struct {
+	id             HoldIdentity
+	grant          int64
+	walletPerQuota float64
+	amount         float64
+	expires        time.Time
+}
 
 type holdIndex struct {
-	sequence uint64
-	mu       sync.Mutex
-	payers   map[int64]*payerHolds
-	subs     *SubscriptionService
-	cancel   context.CancelFunc
-	done     chan struct{}
+	mu     sync.Mutex
+	payers map[int64]*payerHolds
+	subs   *SubscriptionService
+	cancel context.CancelFunc
+	done   chan struct{}
 }
 
-// enterPayer allows overlapping API admissions but serializes task writes
-// against admission. No lock is held across a model call or queue wait.
+// enterPayer admits readers and fully covered payments concurrently. Only
+// shared funding decisions take the exclusive gate. Acquire visibility
+// second when needed, and never hold either across an upstream call.
 func (m *CostHoldManager) enterPayer(ctx context.Context, id, weight int64) (*payerHolds, func(), error) {
 	idx := &m.index
 	idx.mu.Lock()
@@ -77,7 +75,7 @@ func (m *CostHoldManager) enterPayer(ctx context.Context, id, weight int64) (*pa
 	}
 	p := idx.payers[id]
 	if p == nil {
-		p = &payerHolds{gate: semaphore.NewWeighted(payerExclusive), entries: make(map[holdKey]liveHold)}
+		p = &payerHolds{gate: semaphore.NewWeighted(payerExclusive), visibility: semaphore.NewWeighted(payerExclusive), entries: make(map[string]*holdIntent)}
 		idx.payers[id] = p
 	}
 	p.users++
@@ -97,8 +95,8 @@ func (m *CostHoldManager) enterPayer(ctx context.Context, id, weight int64) (*pa
 	return p, func() { p.gate.Release(weight); drop() }, nil
 }
 
-// enterAdmission keeps the normal API path concurrent. Only the first
-// reader after a funding change needs an exclusive turn to move active holds.
+// enterAdmission shares the normal path even after a debit. Only an
+// unconfirmed Redis transfer needs a repair before admitting new work.
 func (m *CostHoldManager) enterAdmission(ctx context.Context, id int64) (*payerHolds, func(), error) {
 	wait, cancel := context.WithTimeout(ctx, costHoldReleaseTimeout)
 	defer cancel()
@@ -106,15 +104,19 @@ func (m *CostHoldManager) enterAdmission(ctx context.Context, id int64) (*payerH
 	if err != nil {
 		return nil, nil, err
 	}
-	if !p.replan {
-		return p, leave, nil
+	if len(p.pending) == 0 {
+		if err := p.visibility.Acquire(wait, 1); err != nil {
+			leave()
+			return nil, nil, ErrBillingServiceUnavailable.WithCause(err)
+		}
+		return p, func() { p.visibility.Release(1); leave() }, nil
 	}
 	leave()
 	p, leave, err = m.enterPayer(wait, id, payerExclusive)
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := m.rebalance(wait, p, id); err != nil {
+	if err := m.flushTransfers(wait, p); err != nil {
 		leave()
 		return nil, nil, err
 	}
@@ -175,10 +177,12 @@ func (m *CostHoldManager) renewDue(ctx context.Context, now time.Time) {
 			delete(idx.payers, id)
 			continue
 		}
-		for _, h := range p.entries {
-			if !h.expires.After(now.Add(renewalLead)) {
-				ids = append(ids, h.id)
-				payers = append(payers, p)
+		for _, a := range p.entries {
+			for _, h := range a.parts {
+				if !h.expires.After(now.Add(renewalLead)) {
+					ids = append(ids, h.id)
+					payers = append(payers, p)
+				}
 			}
 		}
 	}
@@ -194,70 +198,67 @@ func (m *CostHoldManager) renewDue(ctx context.Context, now time.Time) {
 		}
 		idx.mu.Lock()
 		for i, id := range batch {
-			k := holdKey{id.Bucket, id.RequestID}
-			entries := payers[offset+i].entries
-			if entries[k].id != id {
+			p := payers[offset+i]
+			a := p.entries[id.RequestID]
+			if a == nil {
 				continue
 			}
-			if renewed[i] {
-				entry := entries[k]
-				entry.expires = now.Add(m.ttl)
-				entries[k] = entry
-			} else {
-				delete(entries, k)
+			for j, h := range a.parts {
+				if h.id != id {
+					continue
+				}
+				if renewed[i] {
+					a.parts[j].expires = now.Add(m.ttl)
+				} else if _, waiting := p.pending[id.RequestID]; !waiting {
+					a.parts = slices.Delete(a.parts, j, j+1)
+					if len(a.parts) == 0 {
+						delete(p.entries, id.RequestID)
+					}
+				}
+				break
 			}
 		}
 		idx.mu.Unlock()
 	}
 }
 
-func (m *CostHoldManager) snapshot(ctx context.Context, p *payerHolds, payer int64) (SoftHolds, error) {
-	var pressure SoftHolds
+// reservationPressure verifies the local reservation totals against Redis
+// before freezing durable funds. Failed inspection cannot authorize a task.
+func (m *CostHoldManager) reservationPressure(ctx context.Context, p *payerHolds, payer int64) (SoftHolds, error) {
+	holds := m.claims(p, "", false)
 	if m.store == nil {
-		return pressure, nil
+		return holds, nil
 	}
-	wallet := costHoldUserBucket(payer)
-	buckets := map[string]bool{wallet: true}
-	m.index.mu.Lock()
-	for k := range p.entries {
-		buckets[k.bucket] = true
+	keys := []string{costHoldUserBucket(payer)}
+	ids := make([]int64, 0, len(holds.Subscriptions))
+	for id := range holds.Subscriptions {
+		keys = append(keys, costHoldSubscriptionBucket(id))
+		ids = append(ids, id)
 	}
-	m.index.mu.Unlock()
-	keys := slices.Collect(maps.Keys(buckets))
-	values := make([]float64, len(keys))
+	var values []float64
 	if store, ok := m.store.(RenewableHolds); ok {
 		var err error
 		values, err = store.HeldAmounts(ctx, keys)
 		if err != nil {
-			return pressure, err
+			return SoftHolds{}, err
 		}
 	} else {
-		for i, k := range keys {
-			v, err := m.store.HeldByOthers(ctx, k, "")
+		for _, bucket := range keys {
+			v, err := m.store.HeldByOthers(ctx, bucket, "")
 			if err != nil {
-				return pressure, err
+				return SoftHolds{}, err
 			}
-			values[i] = v
+			values = append(values, v)
 		}
 	}
-	for i, k := range keys {
-		if values[i] <= 0 {
-			continue
-		}
-		if k == wallet {
-			pressure.Wallet = values[i]
-			continue
-		}
-		sub, err := strconv.ParseInt(strings.TrimPrefix(k, "s:"), 10, 64)
-		if err != nil {
-			return pressure, err
-		}
-		if pressure.Subscriptions == nil {
-			pressure.Subscriptions = map[int64]float64{}
-		}
-		pressure.Subscriptions[sub] = values[i]
+	if len(values) != len(keys) {
+		return SoftHolds{}, ErrBillingServiceUnavailable
 	}
-	return pressure, nil
+	holds.Wallet = max(holds.Wallet, values[0])
+	for i, id := range ids {
+		holds.Subscriptions[id] = max(holds.Subscriptions[id], values[i+1])
+	}
+	return holds, nil
 }
 
 // refreshFunding replaces pre-wait evidence when settlement, a long wait or

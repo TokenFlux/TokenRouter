@@ -619,3 +619,16 @@ func TestRecordPersistsProtocolConversionAndLeavesPassthroughNil(t *testing.T) {
 	require.Len(t, logs3.rows, 1)
 	require.Equal(t, input3.Result.ProtocolConversion, logs3.rows[0].ProtocolConversion)
 }
+
+// TestCompletionKeepsLocalHoldIdentity verifies the queue copies the HTTP
+// or WebSocket turn identifier independently of the financial replay key.
+func TestCompletionKeepsLocalHoldIdentity(t *testing.T) {
+	recorder, store, _, input, _ := recordFixture()
+	input.BillingKey = "provider-operation"
+	ctx := context.WithValue(t.Context(), telemetry.RequestID, "local-turn")
+	SubmitTask(nil, ctx, func(task context.Context) {
+		require.NoError(t, recorder.Record(task, input))
+	}, Mandatory, SubmissionOptions{})
+	require.Equal(t, "local-turn", store.command.HoldRequestID)
+	require.Equal(t, input.BillingKey, store.command.RequestID)
+}

@@ -1,7 +1,9 @@
 package billing
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
 )
 
@@ -60,42 +62,115 @@ func NewCoordinatedFunds(store FundsStore, holds *CostHoldManager, subs *Subscri
 	return &Funds{store: store, holds: holds}
 }
 
-// Apply serializes the database commit with new admissions for this payer.
-// The completion owner still synchronizes the wallet cache before releasing
-// its lease. A committed debit invalidates older grant reads immediately.
+// Apply protects other live reservations inside the SQL allocation. Retire
+// the submitted lease at commit, before usage logging or notifications.
+// @project-doc docs/domains/routing_and_billing.md#api_cost_guard
 func (f *Funds) Apply(ctx context.Context, c *UsageBillingCommand) (*UsageBillingApplyResult, error) {
 	if c == nil || f.holds == nil {
 		return f.store.Apply(ctx, c)
 	}
 	m := f.holds
+	request := cmp.Or(c.HoldRequestID, c.RequestID)
+	if c.BaseAmountUSD > 0 && c.APIKeyBillingMode != APIKeyBillingModeBalance {
+		if result, err := f.payReserved(ctx, c, request); !errors.Is(err, errCoverageChanged) {
+			return result, err
+		}
+	}
 	p, leave, err := m.enterPayer(ctx, c.UserID, payerExclusive)
 	if err != nil {
 		return nil, err
 	}
 	defer leave()
+	if c.APIKeyBillingMode != APIKeyBillingModeBalance {
+		c.SoftHolds = m.claims(p, request, true)
+	}
 	result, err := f.store.Apply(ctx, c)
-	if err != nil || result != nil && result.Applied && result.SubscriptionAmountUSD > 0 {
-		m.changed(p, false)
+	if err != nil {
+		m.changed(p, true)
+		return nil, err
+	}
+	if result != nil && result.Applied {
+		if result.SubscriptionAmountUSD > 0 {
+			m.changed(p, false)
+		}
+		if result.BalanceAmountUSD > 0 && m.eligibility != nil {
+			effects := SettlementEffects{Cache: m.eligibility}
+			effects.SyncBalance(ctx, c.UserID, result)
+			result.balanceSynced = true
+		}
+		m.transfer(ctx, p, result.Exchanges)
+	}
+	m.discard(ctx, m.retire(p, request))
+	return result, nil
+}
+
+// payReserved allows overlapping SQL transactions only when they spend
+// their own already held quota. SQL rechecks coverage against locked rows
+// before writing. Keep the old lease visible to admissions until the debit
+// invalidates their snapshots. Wallet or shared funding needs the full gate.
+func (f *Funds) payReserved(ctx context.Context, c *UsageBillingCommand, request string) (*UsageBillingApplyResult, error) {
+	m := f.holds
+	p, leave, err := m.enterPayer(ctx, c.UserID, 1)
+	if err != nil {
+		return nil, err
+	}
+	defer leave()
+	shares := m.reservedShares(p, request, c.BaseAmountUSD*max(1, c.SubscriptionRateMultiplierScale))
+	if len(shares) == 0 {
+		return nil, errCoverageChanged
+	}
+	c.SoftHolds = SoftHolds{owned: shares, restricted: true}
+	result, err := f.store.Apply(ctx, c)
+	if errors.Is(err, errCoverageChanged) {
+		return nil, err
+	}
+	// Always finish the handoff, including when the caller cancels after COMMIT.
+	if lockErr := p.visibility.Acquire(context.Background(), payerExclusive); lockErr != nil {
+		return nil, lockErr
+	}
+	defer p.visibility.Release(payerExclusive)
+	if err != nil || result != nil && result.Applied {
+		m.changed(p, err != nil)
+	}
+	if err == nil {
+		m.discard(ctx, m.retire(p, request))
 	}
 	return result, err
 }
 
+func (m *CostHoldManager) reservedShares(p *payerHolds, request string, base float64) map[int64]float64 {
+	m.index.mu.Lock()
+	defer m.index.mu.Unlock()
+	a := p.entries[request]
+	if a == nil || len(p.pending) > 0 || base > a.estimate {
+		return nil
+	}
+	owned := make(map[int64]float64, len(a.parts))
+	for _, h := range a.parts {
+		if h.grant == 0 {
+			return nil
+		}
+		owned[h.grant] = h.amount
+	}
+	return owned
+}
+
 // Reserve checks temporary pressure before entering the SQL transaction.
 func (f *Funds) Reserve(ctx context.Context, c *TaskFundsCommand) (*TaskFundsResult, error) {
-	return f.apply(ctx, c, true, f.store.Reserve)
+	return f.apply(ctx, c, TaskFundingReserved, f.store.Reserve)
 }
 
 // Capture prices completed usage independently of Redis availability.
 func (f *Funds) Capture(ctx context.Context, c *TaskFundsCommand) (*TaskFundsResult, error) {
-	return f.apply(ctx, c, false, f.store.Capture)
+	return f.apply(ctx, c, TaskFundingCaptured, f.store.Capture)
 }
 
 // Release returns the original reservation regardless of other in-flight work.
 func (f *Funds) Release(ctx context.Context, c *TaskFundsCommand) (*TaskFundsResult, error) {
-	return f.apply(ctx, c, false, f.store.Release)
+	return f.apply(ctx, c, TaskFundingReleased, f.store.Release)
 }
 
-func (f *Funds) apply(ctx context.Context, c *TaskFundsCommand, reserve bool, action func(context.Context, *TaskFundsCommand) (*TaskFundsResult, error)) (*TaskFundsResult, error) {
+func (f *Funds) apply(ctx context.Context, c *TaskFundsCommand, operation string, action func(context.Context, *TaskFundsCommand) (*TaskFundsResult, error)) (*TaskFundsResult, error) {
 	if c == nil {
 		return action(ctx, c)
 	}
@@ -107,7 +182,7 @@ func (f *Funds) apply(ctx context.Context, c *TaskFundsCommand, reserve bool, ac
 		return action(ctx, c)
 	}
 	wait := ctx
-	if reserve {
+	if operation == TaskFundingReserved {
 		var cancel context.CancelFunc
 		wait, cancel = context.WithTimeout(ctx, costHoldReleaseTimeout)
 		defer cancel()
@@ -117,18 +192,25 @@ func (f *Funds) apply(ctx context.Context, c *TaskFundsCommand, reserve bool, ac
 		return nil, err
 	}
 	defer leave()
-	if reserve {
-		if err := m.rebalance(wait, p, c.UserID); err != nil {
+	switch operation {
+	case TaskFundingReserved:
+		if err := m.flushTransfers(wait, p); err != nil {
 			return nil, err
 		}
-		inspect, cancel := context.WithTimeout(ctx, costHoldReleaseTimeout)
-		c.SoftHolds, err = m.snapshot(inspect, p, c.UserID)
-		cancel()
+		c.SoftHolds, err = m.reservationPressure(wait, p, c.UserID)
 		if err != nil {
 			return nil, ErrBillingServiceUnavailable.WithCause(err)
 		}
+	case TaskFundingCaptured:
+		c.SoftHolds = m.claims(p, "", true)
 	}
 	result, err := action(ctx, c)
+	if err == nil {
+		if result == nil || !result.Applied {
+			return result, nil
+		}
+		m.transfer(ctx, p, result.Exchanges)
+	}
 	// Even a failed commit acknowledgement can represent a successful debit.
 	// Invalidate instead of decrementing cached balances on every retry.
 	m.changed(p, true)

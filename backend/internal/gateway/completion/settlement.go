@@ -8,6 +8,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
+	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/usage"
 )
 
@@ -224,6 +225,9 @@ func (s *Recorder) Apply(ctx context.Context, requestID string, usageLog *usage.
 		return false, fmt.Errorf("usage billing command is invalid")
 	}
 
+	// Admission uses the local HTTP or WebSocket turn identity. The financial
+	// key may instead be a client or provider identifier.
+	cmd.HoldRequestID = telemetry.RequestIDValue(ctx)
 	billingCtx, cancel := detachedBillingContext(ctx)
 	defer cancel()
 

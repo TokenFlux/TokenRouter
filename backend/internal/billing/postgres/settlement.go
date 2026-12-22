@@ -1079,6 +1079,7 @@ func (r *SettlementStore) applyUsageBillingEffects(ctx context.Context, tx *sql.
 	if err != nil {
 		return err
 	}
+	result.Exchanges = plan.Exchanges
 	result.BillingAllocations = allocations
 	result.SubscriptionAmountUSD = subscriptionAmount
 
@@ -1302,9 +1303,9 @@ func allocateUsageBillingSubscriptions(ctx context.Context, tx *sql.Tx, cmd *bil
 		return plan, err
 	}
 	plan.UncontendedRemaining = plan.Remaining
-	if reserve && len(cmd.SoftHolds) > 0 && plan.Remaining > 0 {
+	if reserve && len(cmd.SoftHolds.Subscriptions) > 0 && plan.Remaining > 0 {
 		unheld := *cmd
-		unheld.SoftHolds = nil
+		unheld.SoftHolds = billing.SoftHolds{}
 		baseline, err := billing.AllocateSubscriptions(&unheld, snapshots, now)
 		if err != nil {
 			return plan, err
@@ -1577,11 +1578,10 @@ func deductUsageBillingBalance(ctx context.Context, tx *sql.Tx, userID int64, am
 }
 
 // reserveUsageBillingTaskBilling locks quota before freezing any wallet gap.
-// Existing API holds constrain admission only, never committed usage.
+// A new task cannot exchange the wallet portions of existing reservations.
 func reserveUsageBillingTaskBilling(ctx context.Context, tx *sql.Tx, projection TaskProjection, cmd *billing.TaskFundsCommand, now time.Time) (*billing.TaskFundsResult, error) {
 	result := &billing.TaskFundsResult{}
 	allocationCommand := cmd.AllocationCommand(cmd.BaseAmountUSD)
-	allocationCommand.SoftHolds = cmd.SoftHolds.Subscriptions
 	plan, err := allocateUsageBillingSubscriptions(ctx, tx, allocationCommand, now, true)
 	remainingBase, subscriptionAmount, allocations := plan.Remaining, plan.SubscriptionAmount, plan.Allocations
 	if err != nil {
@@ -1668,6 +1668,7 @@ func captureUsageBillingTaskBilling(ctx context.Context, tx *sql.Tx, cmd *billin
 		return nil, err
 	}
 	cmd.ActualAmount = subscription + wallet
+	balanceResult.Exchanges = plan.Exchanges
 	balanceResult.SubscriptionAmountUSD = subscription
 	balanceResult.BalanceAmountUSD = wallet
 	balanceResult.HoldAmountUSD = cmd.HoldAmount

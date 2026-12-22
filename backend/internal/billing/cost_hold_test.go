@@ -649,23 +649,3 @@ func TestCostHoldRenewalSchedule(t *testing.T) {
 	tick(620)
 	require.Equal(t, 3, store.renewals)
 }
-
-// TestHoldIntentAllocation prices a displaced share at each next grant's
-// rate. Ineligible grants remain untouched and pinned work never borrows
-// quota from a sibling plan.
-func TestHoldIntentAllocation(t *testing.T) {
-	makeGrants := func() []grantBudget {
-		return []grantBudget{
-			{grant: UserSubscription{ID: 11, MonthlyLimitUSD: new(20.0), Plan: &SubscriptionPlan{GroupIDs: []int64{5}, GroupRateMultipliers: map[int64]float64{5: 0.5}}}, available: 1},
-			{grant: UserSubscription{ID: 12, MonthlyLimitUSD: new(20.0), Plan: &SubscriptionPlan{GroupIDs: []int64{6}}}, available: 20},
-			{grant: UserSubscription{ID: 13, MonthlyLimitUSD: new(20.0), Plan: &SubscriptionPlan{GroupIDs: []int64{5}, GroupRateMultipliers: map[int64]float64{5: 2}}}, available: 4},
-		}
-	}
-	grants := makeGrants()
-	active := holdIntent{mode: APIKeyBillingModeAuto, group: 5, base: 5, rate: 3}
-	require.Equal(t, map[string]float64{"s:11": 1, "s:13": 4, "u:7": 3}, active.allocate(7, grants))
-	require.Equal(t, map[string]float64{"u:7": 15}, active.allocate(7, grants))
-	require.Equal(t, 20.0, grants[1].available)
-	active.mode, active.preferred = APIKeyBillingModeSubscription, 11
-	require.Equal(t, map[string]float64{"s:11": 1, "u:7": 9}, active.allocate(7, makeGrants()))
-}

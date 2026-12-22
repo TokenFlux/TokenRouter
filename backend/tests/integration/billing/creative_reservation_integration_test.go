@@ -319,9 +319,9 @@ func TestCreativeRetryFenceAndDeadline(t *testing.T) {
 	s.checkWallet(10, 0)
 }
 
-func settleGatewayUsage(t *testing.T, s *reservationFixture, key int64, amount float64) *billing.UsageBillingApplyResult {
+func settleGatewayUsage(t *testing.T, s *reservationFixture, key int64, hold string, amount float64) *billing.UsageBillingApplyResult {
 	t.Helper()
-	result, err := s.funds.Apply(s.ctx, &billing.UsageBillingCommand{RequestID: uuid.NewString(), UserID: s.uid, ActorUserID: s.uid, APIKeyID: key, GroupID: &s.gid, APIKeyBillingMode: billing.APIKeyBillingModeAuto, BaseAmountUSD: amount, BillableAmountUSD: amount, SubscriptionRateMultiplier: 1, SubscriptionRateMultiplierScale: 1, BalanceRateMultiplier: 1, APIKeyQuotaCost: amount, APIKeyRateLimitCost: amount, Model: "image", ImageCount: 1})
+	result, err := s.funds.Apply(s.ctx, &billing.UsageBillingCommand{HoldRequestID: hold, RequestID: uuid.NewString(), UserID: s.uid, ActorUserID: s.uid, APIKeyID: key, GroupID: &s.gid, APIKeyBillingMode: billing.APIKeyBillingModeAuto, BaseAmountUSD: amount, BillableAmountUSD: amount, SubscriptionRateMultiplier: 1, SubscriptionRateMultiplierScale: 1, BalanceRateMultiplier: 1, APIKeyQuotaCost: amount, APIKeyRateLimitCost: amount, Model: "image", ImageCount: 1})
 	require.NoError(t, err)
 	require.True(t, result.Applied)
 	require.InDelta(t, amount, result.SubscriptionAmountUSD+result.BalanceAmountUSD, 1e-9)
@@ -343,10 +343,10 @@ func captureStudioUsage(t *testing.T, s *reservationFixture, run *creative.Creat
 	require.Zero(t, actual.BalanceAmountUSD)
 }
 
-// TestReallocateAfterStudioCapture keeps A alive while B changes the
+// TestWalletExchangeAtStudioCapture keeps A alive while B changes the
 // remaining coverage of A's grant. Both entry points must see exactly four
 // dollars left, including after the submitting handler hands A to completion.
-func TestReallocateAfterStudioCapture(t *testing.T) {
+func TestWalletExchangeAtStudioCapture(t *testing.T) {
 	for _, entry := range []string{"studio", "api"} {
 		t.Run(entry, func(t *testing.T) {
 			s := newReservationFixture(t, 10, 10, 1)
@@ -386,7 +386,7 @@ func TestReallocateAfterStudioCapture(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, []float64{2, 6}, held)
 			require.NoError(t, check(4))
-			charge := settleGatewayUsage(t, s, s.kid, 8)
+			charge := settleGatewayUsage(t, s, s.kid, request.RequestID, 8)
 			require.Equal(t, 6.0, charge.BalanceAmountUSD)
 			a.Release(ctx)
 			held, err = s.store.HeldAmounts(ctx, buckets)
@@ -410,7 +410,7 @@ func TestQueuedAPIRechecksSettledQuota(t *testing.T) {
 	first, err := s.m.Acquire(ctx, req)
 	require.NoError(t, err)
 	require.NotNil(t, first)
-	settleGatewayUsage(t, s, s.kid, 8)
+	settleGatewayUsage(t, s, s.kid, req.RequestID, 8)
 	first.Release(ctx)
 	req.Subscription = stale
 	req.RequestID = "api-B"
@@ -441,9 +441,8 @@ func TestQueuedAPIRecognizesWalletFreeze(t *testing.T) {
 	require.ErrorIs(t, err, billing.ErrConcurrentCostLimitExceeded)
 }
 
-// TestConcurrentAdmissionAfterReallocation races new requests against the
-// first recalculation. All winning leases stay live until the last decision.
-func TestConcurrentAdmissionAfterReallocation(t *testing.T) {
+// TestConcurrentAdmissionAfterExchange races new requests after capture. All winning leases stay live until the last decision.
+func TestConcurrentAdmissionAfterExchange(t *testing.T) {
 	s := newReservationFixture(t, 10, 10, 1)
 	ctx := s.ctx
 	sub, _, err := s.svc.GetUsableSubscription(ctx, s.uid, s.gid)

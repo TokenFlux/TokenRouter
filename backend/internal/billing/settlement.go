@@ -83,8 +83,11 @@ type UsageBillingCommand struct {
 	SubscriptionRateMultiplier      float64 // default subscription charge factor
 	SubscriptionRateMultiplierScale float64 // plan override scaling factor
 	BalanceRateMultiplier           float64 // uncovered balance charge factor
-	// SoftHolds is only populated for admission of a durable reservation.
-	SoftHolds map[int64]float64
+	// HoldRequestID links this completion to its local admission even when
+	// a provider operation supplies a different financial deduplication key.
+	HoldRequestID string
+	// SoftHolds describes concurrent reservations, outside the replay identity.
+	SoftHolds SoftHolds
 	// IncludeAllocationPricing asks AllocateSubscriptions to retain covered base
 	// amount and chosen factor on returned subscription allocations. Request
 	// fingerprinting omits this storage-detail flag.
@@ -135,6 +138,9 @@ type ProviderQuotaState struct {
 // UsageBillingApplyResult reports whether request funding was newly applied
 // and the resulting source charges and quota observations.
 type UsageBillingApplyResult struct {
+	// Exchanges are post-commit lease transfers, never replayed.
+	Exchanges     []HoldExchange
+	balanceSynced bool
 	// Applied distinguishes newly committed financial work from a matching
 	// replay. Settlement effects are triggered by the owning caller after
 	// examining this application result.
@@ -187,7 +193,7 @@ type TaskFundsCommand struct {
 	ProviderID                      int64
 	ProviderType                    string
 	ProviderQuotaCost               float64
-	// Admission pressure is transient and does not affect settlement or replay.
+	// Current reservation pressure is never included in the replay identity.
 	SoftHolds SoftHolds
 	// The following amounts are populated by the funding transaction.
 	HoldAmount                  float64
@@ -199,6 +205,12 @@ type TaskFundsCommand struct {
 
 // SoftHolds contains existing in-flight API reservations for the payer.
 type SoftHolds struct {
+	restricted bool
+	// Only the settling request can spend its owned reservations. An offered
+	// share remains protected until the planner funds its replacement.
+	owned         map[int64]float64
+	budget        float64
+	offers        map[int64][]quotaOffer
 	Wallet        float64
 	Subscriptions map[int64]float64
 }
@@ -206,6 +218,8 @@ type SoftHolds struct {
 // TaskFundsResult carries the committed breakdown on both first application
 // and replay. Wallet and provider observations are only valid on first commit.
 type TaskFundsResult struct {
+	// Exchanges apply only to the first successful capture.
+	Exchanges             []HoldExchange
 	BaseAmountUSD         float64 // unmultiplied amount captured
 	UsageCosts            *TaskUsageCosts
 	Applied               bool

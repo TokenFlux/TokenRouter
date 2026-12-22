@@ -1,17 +1,16 @@
 package billing
 
 import (
-	"cmp"
 	"context"
+	"errors"
 	"maps"
-	"math"
 	"slices"
 	"time"
 )
 
-// hold_reallocation.go keeps the funding policy of each admitted request,
-// independent of where Redis currently holds its money. Only amounts and
-// funding identities survive the request, never the prompt or credentials.
+// hold_reallocation.go tracks admitted shares by request and transfers only
+// quota used by a committed exchange. The payer gate excludes settlement
+// while an admission is publishing, and the index mutex protects renewal.
 
 // HoldReplacement moves an existing lease without changing its expiration.
 // Each prior bucket has its own ownership token. All replacement buckets
@@ -28,95 +27,92 @@ type HoldReallocator interface {
 }
 
 type holdIntent struct {
-	request          string
-	payer            int64
-	mode             string
-	group, preferred int64
-	base, rate       float64
-	order            uint64
-	parts            []liveHold
-	uncertain        []HoldIdentity // possible destinations of an unacknowledged move
+	estimate float64
+	request  string
+	payer    int64
+	parts    []liveHold
 }
 
-type grantBudget struct {
-	grant     UserSubscription
-	available float64
+func (a *holdIntent) add(bucket string, res CostHoldReserveResult, grant int64, walletPerQuota float64) {
+	a.parts = append(a.parts, liveHold{
+		id:    HoldIdentity{Bucket: bucket, RequestID: a.request, Owner: res.Owner},
+		grant: grant, amount: res.Reserved, walletPerQuota: walletPerQuota,
+	})
 }
 
-func newHoldIntent(r CostHoldRequest) *holdIntent {
-	mode, _ := NormalizeAPIKeyBillingMode(r.BillingMode)
-	a := &holdIntent{request: r.RequestID, payer: r.PayerID, mode: mode, group: r.GroupID, base: r.EstimatedCost, rate: r.groupRate()}
-	if mode == APIKeyBillingModeSubscription && r.Subscription != nil {
-		a.preferred = r.Subscription.ID
-	}
-	return a
-}
-
-func (a *holdIntent) add(bucket string, res CostHoldReserveResult) {
-	a.parts = append(a.parts, liveHold{id: HoldIdentity{Bucket: bucket, RequestID: a.request, Owner: res.Owner}, intent: a, amount: res.Reserved})
-}
-
-// publish installs an attempt only after all of its sources were admitted.
-// Overlapping buckets now belong to this attempt, so a late release by its
-// predecessor cannot touch them.
+// publish replaces a retry as one logical lease. The Redis owner already
+// changed on overlapping buckets, so only the old, disjoint shares need cleanup.
 func (m *CostHoldManager) publish(ctx context.Context, p *payerHolds, a *holdIntent) *CostHoldLease {
 	if len(a.parts) == 0 {
 		return nil
 	}
-	var retired []liveHold
-	m.index.mu.Lock()
-	m.index.sequence++
-	a.order = m.index.sequence
-	for _, h := range a.parts {
-		h.expires = time.Now().Add(m.ttl)
-		p.entries[holdKey{h.id.Bucket, a.request}] = h
+	expiry := time.Now().Add(m.ttl)
+	for i := range a.parts {
+		a.parts[i].expires = expiry
 	}
-	// Only the new policy may participate in a later reallocation. Drop
-	// non-overlapping retry buckets before leaving the payer gate.
-	for k, h := range p.entries {
-		if k.request == a.request && h.intent != a {
-			retired = append(retired, h)
-			delete(p.entries, k)
+	m.index.mu.Lock()
+	prev := p.entries[a.request]
+	p.entries[a.request] = a
+	var retired []liveHold
+	if prev != nil {
+		for _, h := range prev.parts {
+			if !slices.ContainsFunc(a.parts, func(n liveHold) bool { return n.id.Bucket == h.id.Bucket }) {
+				retired = append(retired, h)
+			}
 		}
 	}
-	a.parts = nil
 	m.index.mu.Unlock()
 	m.discard(ctx, retired)
 	return &CostHoldLease{release: func(ctx context.Context) { m.releaseIntent(ctx, p, a) }}
 }
 
+// releaseIntent normally finds that Apply already retired the lease. A
+// cancelled request or an independent settlement still owns its final cleanup.
 func (m *CostHoldManager) releaseIntent(ctx context.Context, p *payerHolds, a *holdIntent) {
-	// Completion, not the HTTP caller, owns this final cleanup. Keep the
-	// payer pinned through the same barrier as settlement and redistribution.
+	m.index.mu.Lock()
+	active := p.entries[a.request] == a
+	m.index.mu.Unlock()
+	if !active {
+		return
+	}
 	current, leave, err := m.enterPayer(context.Background(), a.payer, payerExclusive)
 	if err != nil {
 		return
 	}
 	defer leave()
-	if current != p {
+	m.index.mu.Lock()
+	active = current == p && p.entries[a.request] == a
+	m.index.mu.Unlock()
+	if !active {
 		return
 	}
-	var parts []liveHold
-	subHeld := false
-	wallet := costHoldUserBucket(a.payer)
-	m.index.mu.Lock()
-	for k, h := range p.entries {
-		if h.intent == a {
-			parts = append(parts, h)
-			delete(p.entries, k)
-			subHeld = subHeld || k.bucket != wallet
-		}
-	}
-	m.index.mu.Unlock()
-	for _, id := range a.uncertain {
-		parts = append(parts, liveHold{id: id})
-	}
-	m.discard(ctx, parts)
-	// A release is also the handoff boundary for consumers that settled via
-	// another store instance. Never let a queued grant outlive it.
-	if subHeld {
+	parts := m.retire(p, a.request)
+	// A caller can settle through another store before returning the lease.
+	// Invalidate pre-existing grant reads without recomputing other holds.
+	if slices.ContainsFunc(parts, func(h liveHold) bool { return h.grant != 0 }) {
 		m.changed(p, false)
 	}
+	m.discard(ctx, parts)
+}
+
+// retire removes an exact request while the caller owns the payer gate.
+// Include both possible Redis owners when a move acknowledgement was lost.
+func (m *CostHoldManager) retire(p *payerHolds, request string) []liveHold {
+	m.index.mu.Lock()
+	defer m.index.mu.Unlock()
+	a := p.entries[request]
+	if a == nil {
+		return nil
+	}
+	delete(p.entries, request)
+	parts := a.parts
+	if mv, ok := p.pending[request]; ok {
+		for _, id := range mv.Previous {
+			parts = append(parts, liveHold{id: id})
+		}
+		delete(p.pending, request)
+	}
+	return parts
 }
 
 func (m *CostHoldManager) discard(ctx context.Context, parts []liveHold) {
@@ -141,7 +137,7 @@ func (m *CostHoldManager) discard(ctx context.Context, parts []liveHold) {
 	}
 }
 
-// changed runs under the payer's exclusive gate. Invalidation outlives the
+// changed holds the exclusive payer or visibility gate. Invalidation outlives the
 // current entries so a waiter with an older subscription must refresh it.
 func (m *CostHoldManager) changed(p *payerHolds, refreshWallet bool) {
 	m.index.mu.Lock()
@@ -150,135 +146,134 @@ func (m *CostHoldManager) changed(p *payerHolds, refreshWallet bool) {
 	if refreshWallet {
 		p.freshUntil = p.changedAt.Add(defaultCostHoldTTL)
 	}
-	p.replan = len(p.entries) > 0 && m.index.subs != nil
 }
 
-// allocate walks the same expiry order and per-plan rates as admission.
-// Already accepted work can overflow its original grant, even in pinned
-// mode. Protect the full remainder on the wallet until that work settles.
-func (a *holdIntent) allocate(payer int64, grants []grantBudget) map[string]float64 {
-	left := a.base
-	next := map[string]float64{}
-	for i := range grants {
-		if left <= 0 || a.mode == APIKeyBillingModeBalance {
-			break
-		}
-		g := &grants[i]
-		sub := &g.grant
-		if (a.preferred != 0 && sub.ID != a.preferred) || !SubscriptionAllowsGroup(sub, a.group) {
-			continue
-		}
-		rate := SettlementSubscriptionRateMultiplier(SettlementSubscription{PlanGroupRateMultipliers: sub.Plan.GroupRateMultipliers}, &a.group, a.rate, 1)
-		if !sub.HasQuotaLimit() || rate == 0 {
-			left = 0
-			break
-		}
-		amount, covered := AllocateShare(left, rate, g.available)
-		if amount > 0 {
-			next[costHoldSubscriptionBucket(sub.ID)] = amount
-			g.available -= amount
-			left = max(0, left-covered)
+// claims snapshots the single gateway's live reservations under the payer
+// gate, without making SQL settlement dependent on Redis availability.
+func (m *CostHoldManager) claims(p *payerHolds, request string, exchange bool) SoftHolds {
+	var holds SoftHolds
+	_, canMove := m.store.(HoldReallocator)
+	m.index.mu.Lock()
+	defer m.index.mu.Unlock()
+	for id, a := range p.entries {
+		for _, h := range a.parts {
+			if request != "" && id == request {
+				if h.grant == 0 {
+					holds.budget = h.amount
+					continue
+				}
+				if holds.owned == nil {
+					holds.owned = make(map[int64]float64)
+				}
+				holds.owned[h.grant] = h.amount
+				continue
+			}
+			if h.grant == 0 {
+				holds.Wallet += h.amount
+				continue
+			}
+			if holds.Subscriptions == nil {
+				holds.Subscriptions = make(map[int64]float64)
+			}
+			holds.Subscriptions[h.grant] += h.amount
+			if exchange && canMove && h.walletPerQuota > 0 && len(p.pending) == 0 {
+				if holds.offers == nil {
+					holds.offers = make(map[int64][]quotaOffer)
+				}
+				holds.offers[h.grant] = append(holds.offers[h.grant], quotaOffer{request: id, amount: h.amount, walletPerQuota: h.walletPerQuota})
+			}
 		}
 	}
-	if amount := left * a.rate; amount > costHoldEpsilon {
-		next[costHoldUserBucket(payer)] = amount
-	}
-	return next
+	return holds
 }
 
-// rebalance is lazy: a settlement never waits for Redis. The next admission
-// under the exclusive gate loads all grants once and projects every live
-// request in admission order. Unchanged requests cause no Redis writes.
-// @project-doc docs/domains/routing_and_billing.md#api_cost_guard
-func (m *CostHoldManager) rebalance(ctx context.Context, p *payerHolds, payer int64) error {
-	if !p.replan {
-		return nil
+// transfer replaces only the requests named in the committed plan. Keep
+// the new logical coverage even if Redis loses the acknowledgement. No
+// admission may spend the newly released wallet until Redis agrees.
+func (m *CostHoldManager) transfer(ctx context.Context, p *payerHolds, exchanges []HoldExchange) {
+	if len(exchanges) == 0 {
+		return
 	}
 	m.index.mu.Lock()
-	current := map[*holdIntent][]liveHold{}
-	for _, h := range p.entries {
-		if h.intent.mode != APIKeyBillingModeBalance {
-			current[h.intent] = append(current[h.intent], h)
+	p.pending = make(map[string]HoldReplacement)
+	for _, x := range exchanges {
+		a := p.entries[x.request]
+		if a == nil {
+			continue
 		}
+		mv := p.pending[x.request]
+		if mv.Amounts == nil {
+			mv.Amounts = make(map[string]float64)
+			for _, h := range a.parts {
+				mv.Previous = append(mv.Previous, h.id)
+				mv.Amounts[h.id.Bucket] = h.amount
+			}
+		}
+		k := costHoldSubscriptionBucket(x.grant)
+		mv.Amounts[k] = QuantizeUsageBillingAmount(mv.Amounts[k] - x.quota)
+		if mv.Amounts[k] <= 0 {
+			delete(mv.Amounts, k)
+		}
+		mv.Amounts[costHoldUserBucket(a.payer)] += x.wallet
+		p.pending[x.request] = mv
+	}
+	for id, mv := range p.pending {
+		a := p.entries[id]
+		owner := mv.Previous[0].Owner
+		expiry := a.parts[0].expires
+		var next []liveHold
+		for _, h := range a.parts {
+			if h.expires.Before(expiry) {
+				expiry = h.expires
+			}
+			if amount := mv.Amounts[h.id.Bucket]; h.grant != 0 && amount > 0 {
+				h.id.Owner = owner
+				h.amount = amount
+				next = append(next, h)
+			}
+		}
+		wallet := costHoldUserBucket(a.payer)
+		next = append(next, liveHold{id: HoldIdentity{Bucket: wallet, RequestID: id, Owner: owner}, amount: mv.Amounts[wallet]})
+		for i := range next {
+			next[i].expires = expiry
+		}
+		a.parts = next
 	}
 	m.index.mu.Unlock()
-	if len(current) == 0 {
-		p.replan = false
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), costHoldReleaseTimeout)
+	defer cancel()
+	if err := m.flushTransfers(cleanup, p); err != nil {
+		m.warnStoreError("exchange", "active", err)
+	}
+}
+
+// flushTransfers replays only owner-fenced, committed moves. Missing or
+// replaced owners stay fenced until the affected request exits.
+func (m *CostHoldManager) flushTransfers(ctx context.Context, p *payerHolds) error {
+	if len(p.pending) == 0 {
 		return nil
 	}
-	subs, err := m.index.subs.userSubRepo.ListActiveByUserID(ctx, payer)
+	store, ok := m.store.(HoldReallocator)
+	if !ok {
+		return ErrBillingServiceUnavailable
+	}
+	moves := slices.Collect(maps.Values(p.pending))
+	applied, err := store.Reallocate(ctx, moves)
 	if err != nil {
 		return ErrBillingServiceUnavailable.WithCause(err)
 	}
-	sortFundingGrants(subs)
-	grants := make([]grantBudget, 0, len(subs))
-	for i := range subs {
-		sub, err := m.effectiveSubscriptionCopy(&subs[i])
-		if err == nil && sub.UserID == payer && sub.Plan != nil {
-			grants = append(grants, grantBudget{sub, sub.AvailableQuotaUSD()})
+	m.index.mu.Lock()
+	defer m.index.mu.Unlock()
+	if len(applied) != len(moves) {
+		return ErrBillingServiceUnavailable
+	}
+	for i, ok := range applied {
+		if ok {
+			delete(p.pending, moves[i].Previous[0].RequestID)
 		}
 	}
-	ordered := slices.Collect(maps.Keys(current))
-	slices.SortFunc(ordered, func(a, b *holdIntent) int { return cmp.Compare(a.order, b.order) })
-	var moves []HoldReplacement
-	var owners []*holdIntent
-	for _, a := range ordered {
-		next := a.allocate(payer, grants)
-		before := map[string]float64{}
-		var ids []HoldIdentity
-		for _, h := range current[a] {
-			before[h.id.Bucket] = h.amount
-			ids = append(ids, h.id)
-		}
-		if maps.EqualFunc(before, next, func(x, y float64) bool { return math.Abs(x-y) < costHoldEpsilon }) {
-			continue
-		}
-		slices.SortFunc(ids, func(a, b HoldIdentity) int { return cmp.Compare(a.Bucket, b.Bucket) })
-		moves = append(moves, HoldReplacement{Previous: ids, Amounts: next})
-		owners = append(owners, a)
+	if len(p.pending) > 0 {
+		return ErrBillingServiceUnavailable.WithCause(errors.New("unconfirmed reservation transfer"))
 	}
-	if len(moves) > 0 {
-		store, ok := m.store.(HoldReallocator)
-		if !ok {
-			return ErrBillingServiceUnavailable
-		}
-		applied, err := store.Reallocate(ctx, moves)
-		if err != nil {
-			// Redis may have executed some moves before losing the reply.
-			// Cleanup must fence and release both possible sets of owners.
-			for i, mv := range moves {
-				a := owners[i]
-				for bucket := range mv.Amounts {
-					id := HoldIdentity{Bucket: bucket, RequestID: a.request, Owner: mv.Previous[0].Owner}
-					if !slices.Contains(a.uncertain, id) {
-						a.uncertain = append(a.uncertain, id)
-					}
-				}
-			}
-			m.warnStoreError("reallocate", "active", err)
-			return ErrBillingServiceUnavailable.WithCause(err)
-		}
-		m.index.mu.Lock()
-		for i, mv := range moves {
-			a := owners[i]
-			expiry := current[a][0].expires
-			for _, h := range current[a] {
-				delete(p.entries, holdKey{h.id.Bucket, a.request})
-				if h.expires.Before(expiry) {
-					expiry = h.expires
-				}
-			}
-			if !applied[i] {
-				continue
-			}
-			a.uncertain = nil
-			for bucket, amount := range mv.Amounts {
-				id := HoldIdentity{Bucket: bucket, RequestID: a.request, Owner: mv.Previous[0].Owner}
-				p.entries[holdKey{bucket, a.request}] = liveHold{id: id, intent: a, expires: expiry, amount: amount}
-			}
-		}
-		m.index.mu.Unlock()
-	}
-	p.replan = false
 	return nil
 }

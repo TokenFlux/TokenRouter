@@ -6,7 +6,12 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 )
+
+// appliedWallet records the wallet amount committed by the funds store.
+type appliedWallet struct{ FundsStore }
 
 // TestSyncBalanceCacheAfterDeductionInvalidatesExhaustedBalance provides a
 // negative committed balance with a previously eligible cached amount. It
@@ -84,4 +89,22 @@ func TestSyncBalanceCacheAfterDeductionQueuesDeductWhenBalanceStillEligible(t *t
 	require.Eventually(t, func() bool {
 		return cache.deductCalls.Load() == 1
 	}, 2*time.Second, 10*time.Millisecond)
+}
+
+func (appliedWallet) Apply(context.Context, *UsageBillingCommand) (*UsageBillingApplyResult, error) {
+	return &UsageBillingApplyResult{Applied: true, NewBalance: new(8.), BalanceAmountUSD: 2}, nil
+}
+
+func TestCoordinatedWalletReconcilesCacheOnlyOnce(t *testing.T) {
+	cache := &balanceEligibilityCacheStub{balance: 10}
+	svc := newEligibilityForTest(cache, nil, nil, &EligibilityOptions{})
+	m := NewCostHoldManager(newMemoryCostHoldStore(), svc, 0, nil)
+	funds := NewCoordinatedFunds(appliedWallet{}, m, nil)
+	cmd := &UsageBillingCommand{RequestID: "paid", UserID: 1, APIKeyBillingMode: APIKeyBillingModeBalance, BaseAmountUSD: 2}
+	result, err := funds.Apply(t.Context(), cmd)
+	require.NoError(t, err)
+	require.Equal(t, int64(1), cache.deductCalls.Load())
+	effects := SettlementEffects{Cache: svc}
+	effects.Finalize(SettlementEffectInput{UserID: 1, HasUser: true, Cost: &pricing.CostBreakdown{ActualCost: 2}, Result: result})
+	require.Equal(t, int64(1), cache.deductCalls.Load())
 }

@@ -229,8 +229,12 @@ func (m *CostHoldManager) Acquire(ctx context.Context, req CostHoldRequest) (*Co
 		// The payer invalidation record is bounded. An older grant may predate
 		// an already evicted record, even if its Redis hold is still renewing.
 		now := time.Now()
-		stale := req.Subscription != nil && (req.Subscription.fundingReadAt.Before(payer.changedAt) || now.Sub(req.Subscription.fundingReadAt) >= defaultCostHoldTTL)
-		if req.RefreshFunding || stale || now.Before(payer.freshUntil) {
+		stale := req.Subscription != nil && (!req.Subscription.fundingReadAt.After(payer.changedAt) || now.Sub(req.Subscription.fundingReadAt) >= defaultCostHoldTTL)
+		recentTask := now.Before(payer.freshUntil)
+		req.freshBalance = recentTask && m.eligibility != nil && m.eligibility.userRepo != nil
+		// A grant read after the last task transaction is already current. A
+		// missing grant has no read timestamp and can hide newly returned quota.
+		if req.RefreshFunding || stale || (recentTask && req.Subscription == nil) {
 			if err := m.refreshFunding(ctx, &req); err != nil {
 				return nil, err
 			}
@@ -243,7 +247,7 @@ func (m *CostHoldManager) Acquire(ctx context.Context, req CostHoldRequest) (*Co
 	if m == nil || estimated <= 0 || math.IsNaN(estimated) || math.IsInf(estimated, 0) {
 		return nil, nil
 	}
-	req.pending = newHoldIntent(req)
+	req.pending = &holdIntent{request: req.RequestID, payer: req.PayerID, estimate: req.EstimatedCost}
 	err := m.acquireSources(ctx, req)
 	if err == nil {
 		return m.publish(ctx, payer, req.pending), nil
@@ -308,7 +312,7 @@ func (m *CostHoldManager) acquireLockedSubscription(ctx context.Context, req Cos
 	if m.store != nil && req.RequestID != "" {
 		res, reserveErr := m.store.Reserve(ctx, bucket, req.RequestID, amount, limit, m.ttl, false)
 		if reserveErr == nil && res.Allowed {
-			req.pending.add(bucket, res)
+			req.pending.add(bucket, res, effective.ID, 0)
 			return nil
 		}
 		if reserveErr != nil {
@@ -382,7 +386,7 @@ func (m *CostHoldManager) acquireAuto(ctx context.Context, req CostHoldRequest) 
 		// A grant's quota is denominated at its own plan rate. Deduct its
 		// base coverage before pricing the shortfall at the next plan's rate.
 		amount := remaining * rate
-		covered := m.reserveAutoGrant(ctx, req, effective.ID, amount, limit)
+		covered := m.reserveAutoGrant(ctx, req, effective.ID, amount, limit, rate)
 		uncontended = max(0, uncontended-limit/rate)
 		if amount-covered <= costHoldEpsilon {
 			remaining = 0
@@ -401,7 +405,7 @@ func (m *CostHoldManager) acquireAuto(ctx context.Context, req CostHoldRequest) 
 // reserveAutoGrant returns the quota covered by one bounded subscription.
 // Only a stored hold gets a release callback. A missing or failed store uses
 // the same snapshot limit without assuming that any Redis write succeeded.
-func (m *CostHoldManager) reserveAutoGrant(ctx context.Context, req CostHoldRequest, id int64, amount, limit float64) float64 {
+func (m *CostHoldManager) reserveAutoGrant(ctx context.Context, req CostHoldRequest, id int64, amount, limit, rate float64) float64 {
 	if m.store == nil || req.RequestID == "" {
 		return min(amount, limit)
 	}
@@ -416,7 +420,7 @@ func (m *CostHoldManager) reserveAutoGrant(ctx context.Context, req CostHoldRequ
 	if !res.Allowed {
 		return 0
 	}
-	req.pending.add(bucket, res)
+	req.pending.add(bucket, res, id, req.groupRate()/rate)
 	// Recover sub-cent precision only within one storage unit. Propagating
 	// rounded partial holds can create a fictitious spill into an empty wallet.
 	coverage := min(amount, max(0, limit-res.HeldBefore))
@@ -506,7 +510,7 @@ func (m *CostHoldManager) acquireBalance(ctx context.Context, req CostHoldReques
 		}
 		return req.walletRejection(ErrInsufficientBalance, uncontended, available)
 	}
-	req.pending.add(bucket, res)
+	req.pending.add(bucket, res, 0, 0)
 	return nil
 }
 
