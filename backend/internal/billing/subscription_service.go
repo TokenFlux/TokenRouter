@@ -1280,17 +1280,7 @@ func (s *SubscriptionService) GetUsableSubscription(ctx context.Context, userID 
 			return nil, false, err
 		}
 	}
-	// Match settlement's final ID tie-breaker so equal lifetimes never put the
-	// preflight reservation and the committed charge on different grants.
-	sort.Slice(subs, func(i, j int) bool {
-		if !subs[i].ExpiresAt.Equal(subs[j].ExpiresAt) {
-			return subs[i].ExpiresAt.Before(subs[j].ExpiresAt)
-		}
-		if !subs[i].StartsAt.Equal(subs[j].StartsAt) {
-			return subs[i].StartsAt.Before(subs[j].StartsAt)
-		}
-		return subs[i].ID < subs[j].ID
-	})
+	sortFundingGrants(subs)
 	for i := range subs {
 		sub := &subs[i]
 		needsMaintenance, validateErr := s.ValidateAndCheckLimits(sub)
@@ -1831,4 +1821,18 @@ func withLockedSubscription[T any](s *SubscriptionService, ctx context.Context, 
 		return err
 	})
 	return result, err
+}
+
+func sortFundingGrants(subs []UserSubscription) {
+	// Match settlement's final ID tie-breaker so equal lifetimes never put the
+	// preflight reservation and the committed charge on different grants.
+	sort.Slice(subs, func(i, j int) bool {
+		if !subs[i].ExpiresAt.Equal(subs[j].ExpiresAt) {
+			return subs[i].ExpiresAt.Before(subs[j].ExpiresAt)
+		}
+		if !subs[i].StartsAt.Equal(subs[j].StartsAt) {
+			return subs[i].StartsAt.Before(subs[j].StartsAt)
+		}
+		return subs[i].ID < subs[j].ID
+	})
 }

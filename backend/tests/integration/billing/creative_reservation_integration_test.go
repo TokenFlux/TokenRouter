@@ -29,6 +29,8 @@ import (
 )
 
 type reservationFixture struct {
+	elig          *billing.Eligibility
+	funds         *billing.Funds
 	ctx           context.Context
 	t             *testing.T
 	uid, gid, kid int64
@@ -55,10 +57,10 @@ func newReservationFixture(t *testing.T, balance, quota, rate float64) *reservat
 	store := billingredis.NewCostHoldStore(rdb)
 	manager := billing.NewCostHoldManager(store, eligibility, 0, nil)
 	subs := billing.NewSubscriptionService(nil, billingpg.NewUserSubscriptionRepository(client), nil)
-	funds := creative.Funding{Store: billing.NewCoordinatedFunds(newSettlementFixture(integrationDB), manager, subs)}
+	funds := billing.NewCoordinatedFunds(newSettlementFixture(integrationDB), manager, subs)
 	return &reservationFixture{
 		ctx: t.Context(), t: t, uid: u.ID, gid: g.ID, kid: k.ID,
-		repo: creativepg.NewCreativeRunRepository(client), f: funds, m: manager, svc: subs, store: store,
+		repo: creativepg.NewCreativeRunRepository(client), f: creative.Funding{Store: funds}, funds: funds, elig: eligibility, m: manager, svc: subs, store: store,
 	}
 }
 
@@ -315,4 +317,174 @@ func TestCreativeRetryFenceAndDeadline(t *testing.T) {
 	require.Equal(t, 2, saved.AttemptCount)
 	require.NoError(t, s.f.Release(ctx, saved))
 	s.checkWallet(10, 0)
+}
+
+func settleGatewayUsage(t *testing.T, s *reservationFixture, key int64, amount float64) *billing.UsageBillingApplyResult {
+	t.Helper()
+	result, err := s.funds.Apply(s.ctx, &billing.UsageBillingCommand{RequestID: uuid.NewString(), UserID: s.uid, ActorUserID: s.uid, APIKeyID: key, GroupID: &s.gid, APIKeyBillingMode: billing.APIKeyBillingModeAuto, BaseAmountUSD: amount, BillableAmountUSD: amount, SubscriptionRateMultiplier: 1, SubscriptionRateMultiplierScale: 1, BalanceRateMultiplier: 1, APIKeyQuotaCost: amount, APIKeyRateLimitCost: amount, Model: "image", ImageCount: 1})
+	require.NoError(t, err)
+	require.True(t, result.Applied)
+	require.InDelta(t, amount, result.SubscriptionAmountUSD+result.BalanceAmountUSD, 1e-9)
+	return result
+}
+
+func captureStudioUsage(t *testing.T, s *reservationFixture, run *creative.CreativeRun, amount float64) {
+	t.Helper()
+	p := mustCreateProvider(t, committedEntitlementClient(t), &provider.Record{Name: "audit-" + uuid.NewString(), Platform: "openai", Type: "apikey"})
+	require.NoError(t, s.repo.MarkCreativeRunRunning(s.ctx, run.RunID, p.ID, time.Now()))
+	outcomes, ok := s.repo.(creative.ProviderOutcomeStore)
+	require.True(t, ok)
+	require.NoError(t, outcomes.RecordProviderOutcome(s.ctx, run.RunID, p.ID, []creative.CreativeRunOutput{{OutputIndex: 0, Status: creative.CreativeRunOutputStatusSucceeded}}, time.Now(), creative.CreativeOutcomeMetadata{UsageSource: "upstream", ActualBaseAmountUSD: &amount}))
+	reloaded, readErr := s.repo.GetCreativeRunByRunID(s.ctx, run.RunID)
+	require.NoError(t, readErr)
+	actual, err := s.f.Capture(s.ctx, reloaded, 1)
+	require.NoError(t, err)
+	require.Equal(t, amount, actual.SubscriptionAmountUSD)
+	require.Zero(t, actual.BalanceAmountUSD)
+}
+
+// TestReallocateAfterStudioCapture keeps A alive while B changes the
+// remaining coverage of A's grant. Both entry points must see exactly four
+// dollars left, including after the submitting handler hands A to completion.
+func TestReallocateAfterStudioCapture(t *testing.T) {
+	for _, entry := range []string{"studio", "api"} {
+		t.Run(entry, func(t *testing.T) {
+			s := newReservationFixture(t, 10, 10, 1)
+			ctx := s.ctx
+			sub, _, err := s.svc.GetUsableSubscription(ctx, s.uid, s.gid)
+			require.NoError(t, err)
+			request := billing.CostHoldRequest{PayerID: s.uid, GroupID: s.gid, BillingMode: billing.APIKeyBillingModeAuto, EstimatedCost: 8, Subscription: sub, RequestID: "first"}
+			a, err := s.m.Acquire(ctx, request)
+			require.NoError(t, err)
+			require.NotNil(t, a)
+			defer a.Release(ctx)
+			b, err := s.reserve(8)
+			require.NoError(t, err)
+			s.checkWallet(4, 6)
+			captureStudioUsage(t, s, b, 8)
+			s.checkWallet(10, 0)
+			check := func(amount float64) error {
+				if entry == "studio" {
+					task, err := s.reserve(amount)
+					if err != nil {
+						return err
+					}
+					return s.f.Release(ctx, task)
+				}
+				next := request
+				next.RequestID = "third"
+				next.EstimatedCost = amount
+				c, err := s.m.Acquire(ctx, next)
+				if c != nil {
+					c.Release(ctx)
+				}
+				return err
+			}
+			require.ErrorIs(t, check(10), billing.ErrConcurrentCostLimitExceeded)
+			buckets := []string{fmt.Sprintf("s:%d", sub.ID), fmt.Sprintf("u:%d", s.uid)}
+			held, err := s.store.HeldAmounts(ctx, buckets)
+			require.NoError(t, err)
+			require.Equal(t, []float64{2, 6}, held)
+			require.NoError(t, check(4))
+			charge := settleGatewayUsage(t, s, s.kid, 8)
+			require.Equal(t, 6.0, charge.BalanceAmountUSD)
+			a.Release(ctx)
+			held, err = s.store.HeldAmounts(ctx, buckets)
+			require.NoError(t, err)
+			require.Equal(t, []float64{0, 0}, held)
+			s.checkWallet(4, 0)
+		})
+	}
+}
+
+// TestQueuedAPIRechecksSettledQuota uses two snapshots acquired before
+// the first request finishes, without a task write or a long delay.
+func TestQueuedAPIRechecksSettledQuota(t *testing.T) {
+	s := newReservationFixture(t, 0, 10, 1)
+	ctx := s.ctx
+	sub, _, err := s.svc.GetUsableSubscription(ctx, s.uid, s.gid)
+	require.NoError(t, err)
+	stale, _, err := s.svc.GetUsableSubscription(ctx, s.uid, s.gid)
+	require.NoError(t, err)
+	req := billing.CostHoldRequest{PayerID: s.uid, GroupID: s.gid, BillingMode: billing.APIKeyBillingModeAuto, EstimatedCost: 8, Subscription: sub, RequestID: "api-A"}
+	first, err := s.m.Acquire(ctx, req)
+	require.NoError(t, err)
+	require.NotNil(t, first)
+	settleGatewayUsage(t, s, s.kid, 8)
+	first.Release(ctx)
+	req.Subscription = stale
+	req.RequestID = "api-B"
+	precheck := admission.NewFundingAdmission(s.elig, nil)
+	key := &apikey.APIKey{ID: s.kid, UserID: s.uid, User: &identity.User{ID: s.uid}, GroupID: &s.gid, Group: &routing.Group{ID: s.gid, RateMultiplier: 1}, BillingMode: billing.APIKeyBillingModeAuto}
+	err = precheck.CheckKey(ctx, key, stale, "", true)
+	require.NoError(t, err)
+	_, err = s.m.Acquire(ctx, req)
+	require.ErrorIs(t, err, billing.ErrInsufficientBalance)
+	s.checkWallet(0, 0)
+}
+
+// TestQueuedAPIRecognizesWalletFreeze compares preflight after waiting
+// with the same payer's priced admission.
+func TestQueuedAPIRecognizesWalletFreeze(t *testing.T) {
+	s := newReservationFixture(t, 10, 0, 1)
+	ctx := s.ctx
+	key := &apikey.APIKey{ID: s.kid, UserID: s.uid, User: &identity.User{ID: s.uid, Balance: 10}, GroupID: &s.gid, Group: &routing.Group{ID: s.gid, RateMultiplier: 1}, BillingMode: billing.APIKeyBillingModeBalance}
+	admit := admission.NewFundingAdmission(s.elig, nil)
+	require.NoError(t, admit.CheckKey(ctx, key, nil, "", false))
+	run, err := s.reserve(10)
+	require.NoError(t, err)
+	require.Equal(t, 10.0, run.BalanceHoldAmount)
+	err = admit.CheckKey(ctx, key, nil, "", true)
+	req := billing.CostHoldRequest{RequestID: "wallet", PayerID: s.uid, GroupID: s.gid, BillingMode: billing.APIKeyBillingModeBalance, EstimatedCost: 5}
+	_, direct := s.m.Acquire(ctx, req)
+	require.ErrorIs(t, direct, billing.ErrConcurrentCostLimitExceeded)
+	require.ErrorIs(t, err, billing.ErrConcurrentCostLimitExceeded)
+}
+
+// TestConcurrentAdmissionAfterReallocation races new requests against the
+// first recalculation. All winning leases stay live until the last decision.
+func TestConcurrentAdmissionAfterReallocation(t *testing.T) {
+	s := newReservationFixture(t, 10, 10, 1)
+	ctx := s.ctx
+	sub, _, err := s.svc.GetUsableSubscription(ctx, s.uid, s.gid)
+	require.NoError(t, err)
+	req := billing.CostHoldRequest{PayerID: s.uid, GroupID: s.gid, BillingMode: billing.APIKeyBillingModeAuto, EstimatedCost: 8, Subscription: sub, RequestID: "active"}
+	active, err := s.m.Acquire(ctx, req)
+	require.NoError(t, err)
+	defer active.Release(ctx)
+	run, err := s.reserve(8)
+	require.NoError(t, err)
+	captureStudioUsage(t, s, run, 8)
+	type decision struct {
+		lease *billing.CostHoldLease
+		err   error
+	}
+	const count = 8
+	start := make(chan struct{})
+	decisions := make(chan decision, count)
+	for i := range count {
+		go func() {
+			<-start
+			next := req
+			next.RequestID = fmt.Sprintf("concurrent-%d", i)
+			next.EstimatedCost = 1
+			lease, err := s.m.Acquire(ctx, next)
+			decisions <- decision{lease, err}
+		}()
+	}
+	close(start)
+	var admitted int
+	for range count {
+		d := <-decisions
+		if d.lease != nil {
+			defer d.lease.Release(ctx)
+			admitted++
+		} else {
+			require.ErrorIs(t, d.err, billing.ErrConcurrentCostLimitExceeded)
+		}
+	}
+	require.Equal(t, 4, admitted)
+	held, err := s.store.HeldAmounts(ctx, []string{fmt.Sprintf("s:%d", sub.ID), fmt.Sprintf("u:%d", s.uid)})
+	require.NoError(t, err)
+	require.Equal(t, []float64{2, 10}, held)
 }

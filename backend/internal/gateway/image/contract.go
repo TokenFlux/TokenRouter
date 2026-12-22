@@ -27,9 +27,15 @@ const (
 	maxSanitizedMessageChars = 500 // maximum public message length in runes
 )
 
-// ErrExecutionPending requests a short requeue when provider concurrency
-// admission is temporarily unavailable.
-var ErrExecutionPending = errors.New("creative execution is pending concurrency admission")
+var (
+	// ErrOutcomeUnknown prevents another paid submission or a refund when
+	// the provider may have accepted a request but no completion was observed.
+	ErrOutcomeUnknown = errors.New("image provider outcome unknown")
+
+	// ErrExecutionPending requests a short requeue when provider concurrency
+	// admission is temporarily unavailable.
+	ErrExecutionPending = errors.New("creative execution is pending concurrency admission")
+)
 
 // InputImage pairs caller-owned image bytes with the MIME label used by
 // provider request builders.
@@ -104,9 +110,15 @@ type TokenUsage struct {
 	HasUsage             bool // true for populated usage metadata
 }
 
-// ExecuteResult contains the selected provider's image outputs, final route
-// attribution, and observed token usage.
+// LostImage retains the billing evidence of a completed but undeliverable file.
+type LostImage struct {
+	Size       string
+	FrameCount int
+}
+
+// ExecuteResult contains confirmed work, provider identity and token usage.
 type ExecuteResult struct {
+	Lost               *LostImage      // mutually exclusive with delivered outputs
 	ServedImageQuality string          // explicit quality evidence from the upstream receipt
 	Outputs            []images.Output // normalized provider image result values
 	ProviderID         int64           // final executing provider identifier

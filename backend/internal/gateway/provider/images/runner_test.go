@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -865,4 +866,56 @@ func TestRunSession_InitialAdmittedConsumedWithoutReResolve(t *testing.T) {
 	require.Equal(t, "gpt-image-2", session.currentModel)
 	require.Equal(t, int64(9), session.currentSel.Provider.Record.ID)
 	require.Nil(t, session.initial)
+}
+
+// TestTaskStreamOutcome tests transport transitions after sending a paid
+// request. Only completed images can be delivered and counted as work.
+func TestTaskStreamOutcome(t *testing.T) {
+	const model = "gpt-image-2"
+	const frame = "data: " + `{"type":"image_generation.completed","b64_json":"` + tinyPNGB64 + `","usage":{"output_tokens":55}}` + "\n\n"
+	const preview = "data: " + `{"type":"image_generation.partial_image","b64_json":"` + tinyPNGB64 + `"}` + "\n\n"
+	for _, tc := range []struct {
+		name, stream string
+		wantOutput   bool
+	}{
+		{"timeout_before_headers", "", false},
+		{"timeout_after_preview", preview, false},
+		{"timeout_after_completion", frame, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			group := &routing.Group{ID: 69, Status: "active", AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolImagesGenerations}}
+			prov := gatewayprovider.NewExecutionProvider(&providercore.Record{
+				ID: 55, Platform: "openai", Type: "apikey", Status: "active", Schedulable: true, GroupIDs: []int64{group.ID},
+				Credentials: map[string]any{"api_key": "fixture", "images_generations_mode": "streaming", "model_whitelist": []string{model}},
+			})
+			tr := &fakeImageTransport{handlers: map[int64]func(*http.Request) (*http.Response, error){
+				55: func(r *http.Request) (*http.Response, error) {
+					n, err := io.Copy(io.Discard, r.Body)
+					require.NoError(t, err)
+					require.Positive(t, n)
+					if tc.stream == "" {
+						return nil, context.DeadlineExceeded
+					}
+					body := io.MultiReader(strings.NewReader(tc.stream), iotest.ErrReader(context.DeadlineExceeded))
+					return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/event-stream"}}, Body: io.NopCloser(body)}, nil
+				},
+			}}
+			d := Dependencies{
+				Requests: fakeImageRequests{}, Transport: tr, Credentials: &providercore.OpenAIExecutionCredentials{},
+				Attributes: &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView}},
+			}
+			task := gatewayimage.Task{RunID: "crun_receipt", GroupID: group.ID, UserID: 7, APIKeyID: 9, Model: model, Operation: "generate", ImageSize: "1024x1024", ResponseMIMEType: "image/png"}
+			result, err := d.Execute(t.Context(), group, nil, model, nil, &gatewayprovider.SelectionResult{Provider: prov, Acquired: true, ReleaseFunc: func() {}}, task, gatewayimage.TaskPayload{Prompt: "draw"})
+			require.Len(t, tr.calls, 1)
+			if !tc.wantOutput {
+				require.ErrorIs(t, err, gatewayimage.ErrOutcomeUnknown)
+				require.Nil(t, result)
+				return
+			}
+			require.NoError(t, err)
+			require.Len(t, result.Outputs, 1)
+			require.NotEmpty(t, result.Outputs[0].Bytes)
+			require.Equal(t, 55, result.Usage.OutputTokens)
+		})
+	}
 }

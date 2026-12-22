@@ -79,3 +79,41 @@ func (s *BillingCacheSuite) TestCostHoldStoreRenewal() {
 	require.Equal(t, []bool{false}, ok)
 	require.True(t, reserve("b", 8).Allowed)
 }
+
+// TestHoldReallocation preserves other owners and expiration when moving
+// between grants and a wallet. A release or replacement fences a stale move.
+func (s *BillingCacheSuite) TestHoldReallocation() {
+	t := s.T()
+	ctx := t.Context()
+	store := NewCostHoldStore(s.RDB)
+	now := time.Now()
+	store.now = func() time.Time { return now }
+	reserve := func(id string) billing.HoldIdentity {
+		h, err := store.Reserve(ctx, "s:88", id, 8, 20, 5*time.Minute, false)
+		require.NoError(t, err)
+		require.True(t, h.Allowed)
+		return billing.HoldIdentity{Bucket: "s:88", RequestID: id, Owner: h.Owner}
+	}
+	original := reserve("one")
+	replacement := reserve("one")
+	other := reserve("two")
+	move := func(owner billing.HoldIdentity, want bool) {
+		ok, err := store.Reallocate(ctx, []billing.HoldReplacement{{Previous: []billing.HoldIdentity{owner}, Amounts: map[string]float64{"s:88": 2, "u:88": 6}}})
+		require.NoError(t, err)
+		require.Equal(t, []bool{want}, ok)
+	}
+	now = now.Add(120 * time.Second)
+	move(original, false)
+	move(replacement, true)
+	move(replacement, true) // retry after a missing acknowledgement
+	require.NoError(t, store.ReleaseOwned(ctx, other))
+	move(other, false)
+	amounts, err := store.HeldAmounts(ctx, []string{"s:88", "u:88"})
+	require.NoError(t, err)
+	require.Equal(t, []float64{2, 6}, amounts)
+	now = now.Add(181 * time.Second)
+	amounts, err = store.HeldAmounts(ctx, []string{"s:88", "u:88"})
+	require.NoError(t, err)
+	require.Equal(t, []float64{0, 0}, amounts)
+	move(replacement, false)
+}

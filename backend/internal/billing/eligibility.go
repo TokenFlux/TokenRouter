@@ -206,6 +206,13 @@ type billingCircuitBreaker struct {
 	halfOpenRemaining int // remaining half-open admission count
 }
 
+// walletSnapshot keeps the available and frozen amounts from one read.
+// Redis only caches available balance; a cache hit lacks freeze evidence.
+type walletSnapshot struct {
+	available, frozen float64
+	cached            bool
+}
+
 // NewEligibility retains funding/cache dependencies and samples callable
 // options to construct its optional breaker. It starts no workers; callers
 // Start before queue use and quiesce producers before Stop. Only the first
@@ -468,60 +475,46 @@ func (s *Eligibility) logCacheWriteDrop(task cacheWriteTask, reason string) {
 // can be returned even when queued population is dropped; storage failure
 // propagates, and an unexpected shared value type becomes an error.
 func (s *Eligibility) GetUserBalance(ctx context.Context, userID int64) (float64, error) {
-	// Without cache, use the caller context directly rather than the independent
-	// shared load. The database helper still requires a usable nonnil service and
-	// reader.
-	if s == nil || s.cache == nil {
-		return s.getUserBalanceFromDB(ctx, userID)
-	}
+	wallet, err := s.readWallet(ctx, userID, false)
+	return wallet.available, err
+}
 
-	balance, err := s.cache.GetUserBalance(ctx, userID)
-	if err == nil {
-		return balance, nil
+func (s *Eligibility) readWallet(ctx context.Context, userID int64, fresh bool) (walletSnapshot, error) {
+	if fresh || s.cache == nil {
+		return s.loadWallet(ctx, userID)
 	}
-
-	// Coalesce this instance's same-user cache errors under a background load
-	// budget; callers wait through Do, so their canceled request does not cancel
-	// the shared read.
+	if balance, err := s.cache.GetUserBalance(ctx, userID); err == nil {
+		return walletSnapshot{available: balance, cached: true}, nil
+	}
 	value, err, _ := s.balanceLoadSF.Do(strconv.FormatInt(userID, 10), func() (any, error) {
 		loadCtx, cancel := context.WithTimeout(context.Background(), balanceLoadTimeout)
 		defer cancel()
-
-		balance, err := s.getUserBalanceFromDB(loadCtx, userID)
+		wallet, err := s.loadWallet(loadCtx, userID)
 		if err != nil {
 			return nil, err
 		}
-
-		// Population may be dropped by a full or unavailable pool. Keep the
-		// successfully loaded balance as this request's result regardless of that
-		// cache admission outcome.
-		_ = s.enqueueCacheWrite(cacheWriteTask{
-			kind:    cacheWriteSetBalance,
-			userID:  userID,
-			balance: balance,
-		})
-		return balance, nil
+		_ = s.enqueueCacheWrite(cacheWriteTask{kind: cacheWriteSetBalance, userID: userID, balance: wallet.available})
+		return wallet, nil
 	})
 	if err != nil {
-		return 0, err
+		return walletSnapshot{}, err
 	}
-	balance, ok := value.(float64)
+	wallet, ok := value.(walletSnapshot)
 	if !ok {
-		return 0, fmt.Errorf("unexpected balance type: %T", value)
+		return walletSnapshot{}, fmt.Errorf("unexpected balance type: %T", value)
 	}
-	return balance, nil
+	return wallet, nil
 }
 
-// getUserBalanceFromDB reads the supplied user's stored balance and wraps read
-// failures with their cause. It requires an initialized service, usable reader
-// and nonnil successful user result, then returns that result's Balance
-// without cache access.
-func (s *Eligibility) getUserBalanceFromDB(ctx context.Context, userID int64) (float64, error) {
+func (s *Eligibility) loadWallet(ctx context.Context, userID int64) (walletSnapshot, error) {
 	user, err := s.userRepo.GetByID(ctx, userID)
 	if err != nil {
-		return 0, fmt.Errorf("get user balance: %w", err)
+		return walletSnapshot{}, fmt.Errorf("get user balance: %w", err)
 	}
-	return user.Balance, nil
+	if user == nil {
+		return walletSnapshot{}, ErrUserNotFound
+	}
+	return walletSnapshot{available: user.Balance, frozen: user.FrozenBalance}, nil
 }
 
 // setBalanceCache attempts absolute cache population and passes failures to
@@ -887,12 +880,9 @@ func (s *Eligibility) CheckBillingEligibility(ctx context.Context, user *UserSum
 		}
 	}
 	if subscription == nil {
-		if err := s.checkBalanceEligibility(ctx, user.ID); err != nil {
+		if err := s.checkBalanceEligibility(ctx, user); err != nil {
 			if !errors.Is(err, ErrInsufficientBalance) {
 				return err
-			}
-			if user.FrozenBalance > 0 && !s.BalanceBelowEligibilityThreshold(user.Balance+user.FrozenBalance) {
-				return ErrConcurrentCostLimitExceeded
 			}
 			if billingMode == APIKeyBillingModeAuto && group != nil {
 				pending, lookupErr := s.subscriptions.HasReservedSubscriptionCapacity(ctx, user.ID, group.ID)
@@ -1004,8 +994,16 @@ func (s *Eligibility) BalanceBelowEligibilityThreshold(balance float64) bool {
 // this funding check. Cache and direct/coalesced storage behavior come from
 // GetUserBalance; subscription-only paths bypassing balance skip these outcome
 // callbacks altogether.
-func (s *Eligibility) checkBalanceEligibility(ctx context.Context, userID int64) error {
-	balance, err := s.GetUserBalance(ctx, userID)
+func (s *Eligibility) checkBalanceEligibility(ctx context.Context, payer *UserSummary) error {
+	userID := payer.ID
+	wallet, err := s.readWallet(ctx, userID, false)
+	if err == nil && wallet.cached && s.BalanceBelowEligibilityThreshold(wallet.available) {
+		if s.userRepo != nil {
+			wallet, err = s.loadWallet(ctx, userID)
+		} else {
+			wallet.frozen = payer.FrozenBalance
+		}
+	}
 	if err != nil {
 		if s.circuitBreaker != nil {
 			s.circuitBreaker.OnFailure(err)
@@ -1017,7 +1015,10 @@ func (s *Eligibility) checkBalanceEligibility(ctx context.Context, userID int64)
 		s.circuitBreaker.OnSuccess()
 	}
 
-	if s.BalanceBelowEligibilityThreshold(balance) {
+	if s.BalanceBelowEligibilityThreshold(wallet.available) {
+		if wallet.frozen > 0 && !s.BalanceBelowEligibilityThreshold(wallet.available+wallet.frozen) {
+			return ErrConcurrentCostLimitExceeded
+		}
 		return ErrInsufficientBalance
 	}
 

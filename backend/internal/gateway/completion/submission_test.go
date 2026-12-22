@@ -87,9 +87,7 @@ func TestSubmitTaskCostHoldHandoffAndDrop(t *testing.T) {
 	t.Run("inline_execution_releases_after_task", func(t *testing.T) {
 		ctx, handle := requeststate.WithCostHoldHandle(t.Context())
 		released := 0
-		handle.SetHolds(t.Context(), map[string]func(context.Context){
-			"u:1": func(context.Context) { released++ },
-		})
+		handle.Replace(t.Context(), func(context.Context) { released++ })
 
 		sawUnreleasedDuringTask := false
 		SubmitTask(nil, ctx, func(context.Context) {
@@ -114,9 +112,7 @@ func TestSubmitTaskCostHoldHandoffAndDrop(t *testing.T) {
 
 		ctx, handle := requeststate.WithCostHoldHandle(t.Context())
 		released := 0
-		handle.SetHolds(t.Context(), map[string]func(context.Context){
-			"u:1": func(context.Context) { released++ },
-		})
+		handle.Replace(t.Context(), func(context.Context) { released++ })
 
 		SubmitTask(pool, ctx, func(context.Context) { t.Error("dropped completion executed") }, BestEffort, SubmissionOptions{})
 		require.Equal(t, 1, released)

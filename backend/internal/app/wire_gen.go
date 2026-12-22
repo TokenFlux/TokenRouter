@@ -505,7 +505,7 @@ func initializeApplication(ctx context.Context, cfg *config.Config, info BuildIn
 	openAIHTTPResources := provideOpenAIHTTPResources(concurrencyService, cfg)
 	cyberBlocks := provideCyberBlocks(gatewayCache, moderationRuntimeSettings)
 	appGatewayBillingRates := provideGatewayBillingRates(groupRateStore, cfg)
-	gatewayCompletionRecorders := ProvideGatewayCompletionRecorders(service, appGatewayBillingRates, calculator, priceResolver, settlementStore, usageLogRepository, pricingConfigService, eligibility, deferredService, balanceNotifyService, apiKeyService, appProviderHealthRuntime, tasks, cfg)
+	gatewayCompletionRecorders := ProvideGatewayCompletionRecorders(service, appGatewayBillingRates, calculator, priceResolver, funds, usageLogRepository, pricingConfigService, eligibility, deferredService, balanceNotifyService, apiKeyService, appProviderHealthRuntime, tasks, cfg)
 	cyberHandler := provideCyberHTTP(cyberBlocks, gatewayCompletionRecorders, tasks, contentModerationService, opsService, errorLogQueue)
 	usageRecordWorkerPool := provideUsageRecordWorkerPool(cfg)
 	antigravityErrorObserver := provideAntigravityErrorObserver(antigravityRetry, providerStore, appProviderHealthRuntime, cfg)

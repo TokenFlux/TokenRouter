@@ -12,6 +12,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/billing/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	catalog "github.com/TokenFlux/TokenRouter/internal/modelcatalog/testkit"
@@ -87,4 +88,54 @@ func TestGenerationCostGeminiImage(t *testing.T) {
 	require.NoError(t, CheckGenerationCost(ctx, guard, prices, target, protocol.ProtocolGeminiGenerateContent, input))
 	ctx = requeststate.WithImageIntent(ctx, protocol.ImageIntent{Explicit: true})
 	require.ErrorIs(t, CheckGenerationCost(ctx, guard, prices, target, protocol.ProtocolGeminiGenerateContent, input), billing.ErrRequestCostLimitExceeded)
+}
+
+// TestResponsesImagePriceSelection uses the same receipt to compare guard
+// decisions with the recorder across source, remapping and carrier choices.
+func TestResponsesImagePriceSelection(t *testing.T) {
+	const im = "gpt-image-2.6-flare"
+	const driver = "gpt-5.4"
+	g := &routing.Group{ID: *testkit.GroupID(), Hydrated: true, Status: routing.StatusActive, RateMultiplier: 1, DefaultImageModel: im}
+	baseCtx := routing.WithModelAttributes(requeststate.WithGroup(t.Context(), g), &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: catalog.OfflineView}})
+	key := &apikey.APIKey{UserID: 9, Group: g, GroupID: &g.ID, BillingMode: billing.APIKeyBillingModeBalance}
+	calc := testkit.ResolverCalculator()
+	for _, rates := range []struct{ image, driver float64 }{{1, 8}, {8, 1}} {
+		prices := &admission.ModelPricing{Resolver: testkit.ResolverWithCards(t, calc, []pricing.ModelPricingEntry{
+			{Models: []string{im}, BillingMode: pricing.BillingModeImage, PerRequestPrice: &rates.image},
+			{Models: []string{driver, "designer"}, BillingMode: pricing.BillingModePerRequest, PerRequestPrice: &rates.driver},
+		})}
+		rec := completion.NewRecorder(completion.Dependencies{Prices: prices.Resolver, Calculator: calc, Models: gatewayprovider.CompletionModels{}}, completion.RecorderOptions{DefaultMultiplier: 1})
+		cfg := billing.NewCostGuardSettingsRuntime(nil, nil)
+		cfg.Publish(billing.APICostGuardSettings{Enabled: true, MaxRequestCost: 5, EstimateMultiplier: 1})
+		guard := admission.NewAPICostGuard(nil, cfg)
+		for _, item := range []struct{ source, request string }{{"upstream", driver}, {"requested", driver}, {"group_mapped", "designer"}, {"group_mapped", driver}} {
+			for _, source := range []protocol.ProtocolID{protocol.ProtocolOpenAIResponses, protocol.ProtocolResponsesWebSocket} {
+				mapping := routing.GroupMappingResult{PricingConfigID: 1, MappedModel: driver, Mapped: item.request != driver, BillingModelSource: item.source}
+				plan := routing.Plan(routing.PlanInput{GroupID: key.GroupID, RequestedModel: item.request, GroupMapping: mapping})
+				ctx := requeststate.WithRoutePlan(baseCtx, plan)
+				target := gatewayprovider.NewExecutionProvider(&provider.Record{ID: 1, Platform: "openai", Type: "apikey"})
+				body := []byte(`{"model":"` + item.request + `","input":"draw","tools":[{"type":"image_generation","model":"gpt-image-2.6-flare","quality":"medium","size":"1024x1024"}],"tool_choice":{"type":"image_generation"}}`)
+				bmodel, price, err := ResolveTextModelPricing(ctx, prices, key, target, item.request, driver, nil, source)
+				require.NoError(t, err)
+				require.NotNil(t, price)
+				in := admission.APICostGuardInput{RequestID: "check", Key: key, ResolvedPricing: price, BillingModel: bmodel, Body: body}
+				if source == protocol.ProtocolOpenAIResponses {
+					err = CheckGenerationCost(ctx, guard, prices, target, source, in)
+				} else {
+					err = CheckWSGenerationCost(ctx, guard, prices, target, driver, in)
+				}
+				cfgImage, e := gatewayprovider.ResolveResponsesImageBilling(ctx, target, body, nil)
+				require.NoError(t, e)
+				result := &completion.Result{Model: item.request, UpstreamModel: driver, BillingModel: cfgImage.Model, ImageCount: 1, ImageSize: "1K"}
+				billName := completion.OpenAIUsageBillingModel(result, plan.Mapping().ToUsageFields(item.request, driver))
+				charge, e := rec.CalculateOpenAIRecordUsageCostAt(ctx, result, &completion.KeySnapshot{GroupID: &g.ID, Group: &completion.GroupSnapshot{ID: g.ID, RateMultiplier: 1}}, gatewayprovider.CompletionModels{}.Candidates(billName, im), 1, 1, 1, 1, pricing.UsageTokens{}, "", time.Now())
+				require.NoError(t, e)
+				if charge.TotalCost > 5 {
+					require.ErrorIs(t, err, billing.ErrRequestCostLimitExceeded, "%s %s %s", source, item.source, item.request)
+				} else {
+					require.NoError(t, err, "%s %s %s", source, item.source, item.request)
+				}
+			}
+		}
+	}
 }

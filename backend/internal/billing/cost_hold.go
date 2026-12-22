@@ -2,9 +2,9 @@ package billing
 
 import (
 	"context"
-	"maps"
 	"math"
 	"strconv"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -101,8 +101,9 @@ type CostHoldStore interface {
 
 // CostHoldRequest describes one API request's funding scope and estimated cost.
 type CostHoldRequest struct {
-	MaxRequestCost float64 // zero disables the per-request cap
-	RefreshFunding bool    // a retry can outlive its initial funding source
+	pending        *holdIntent // local until every required bucket has succeeded
+	MaxRequestCost float64     // zero disables the per-request cap
+	RefreshFunding bool        // a retry can outlive its initial funding source
 	freshBalance   bool
 	RequestID      string // unique request or turn identifier
 	PayerID        int64  // paying user identifier
@@ -124,9 +125,10 @@ type CostHoldRequest struct {
 	OverdraftTolerance float64 // site balance units
 }
 
-// CostHoldLease owns the acquired bucket holds for one request until released.
+// CostHoldLease owns one logical request across changes of funding source.
 type CostHoldLease struct {
-	releases map[string]func(context.Context)
+	release func(context.Context)
+	once    sync.Once
 }
 
 // CostHoldManager evaluates estimated-cost affordability and coordinates holds.
@@ -155,24 +157,11 @@ func NewCostHoldManager(store CostHoldStore, eligibility *Eligibility, ttl time.
 	}
 }
 
-// Release removes all bucket holds owned by the lease using a detached timeout
-// so request cancellation cannot abandon Redis holds. Repeated or nil calls are
-// safe no-ops.
+// Release returns whichever buckets still belong to this attempt.
 func (l *CostHoldLease) Release(ctx context.Context) {
-	if l == nil {
-		return
+	if l != nil {
+		l.once.Do(func() { l.release(ctx) })
 	}
-	for _, release := range l.releases {
-		release(ctx)
-	}
-}
-
-// BucketReleases transfers each idempotent callback to a request owner.
-func (l *CostHoldLease) BucketReleases() map[string]func(context.Context) {
-	if l == nil {
-		return nil
-	}
-	return maps.Clone(l.releases)
 }
 
 // Error preserves the existing diagnostic without exposing funding details.
@@ -228,8 +217,11 @@ func (m *CostHoldManager) Acquire(ctx context.Context, req CostHoldRequest) (*Co
 	if req.EstimatedCost <= 0 || math.IsNaN(req.EstimatedCost) || math.IsInf(req.EstimatedCost, 0) {
 		return nil, nil
 	}
+	var payer *payerHolds
 	if m != nil {
-		payer, leave, err := m.enterPayer(ctx, req.PayerID, 1)
+		var leave func()
+		var err error
+		payer, leave, err = m.enterAdmission(ctx, req.PayerID)
 		if err != nil {
 			return nil, err
 		}
@@ -237,7 +229,7 @@ func (m *CostHoldManager) Acquire(ctx context.Context, req CostHoldRequest) (*Co
 		// The payer invalidation record is bounded. An older grant may predate
 		// an already evicted record, even if its Redis hold is still renewing.
 		now := time.Now()
-		stale := req.Subscription != nil && now.Sub(req.Subscription.fundingReadAt) >= defaultCostHoldTTL
+		stale := req.Subscription != nil && (req.Subscription.fundingReadAt.Before(payer.changedAt) || now.Sub(req.Subscription.fundingReadAt) >= defaultCostHoldTTL)
 		if req.RefreshFunding || stale || now.Before(payer.freshUntil) {
 			if err := m.refreshFunding(ctx, &req); err != nil {
 				return nil, err
@@ -251,7 +243,12 @@ func (m *CostHoldManager) Acquire(ctx context.Context, req CostHoldRequest) (*Co
 	if m == nil || estimated <= 0 || math.IsNaN(estimated) || math.IsInf(estimated, 0) {
 		return nil, nil
 	}
-	lease, err := m.acquireSources(ctx, req)
+	req.pending = newHoldIntent(req)
+	err := m.acquireSources(ctx, req)
+	if err == nil {
+		return m.publish(ctx, payer, req.pending), nil
+	}
+	m.discard(ctx, req.pending.parts)
 	if denial, ok := err.(*CostHoldRejection); ok {
 		denial.Estimated = estimated
 		if denial.cause == ErrPreferredSubscriptionInsufficient {
@@ -265,12 +262,12 @@ func (m *CostHoldManager) Acquire(ctx context.Context, req CostHoldRequest) (*Co
 			}
 		}
 	}
-	return lease, err
+	return nil, err
 }
 
 // acquireSources uses exactly the grants that passed the cap check. The
 // caller owns the payer gate through every bucket write and rollback.
-func (m *CostHoldManager) acquireSources(ctx context.Context, req CostHoldRequest) (*CostHoldLease, error) {
+func (m *CostHoldManager) acquireSources(ctx context.Context, req CostHoldRequest) error {
 	mode, _ := NormalizeAPIKeyBillingMode(req.BillingMode)
 	if mode == APIKeyBillingModeSubscription {
 		return m.acquireLockedSubscription(ctx, req)
@@ -289,20 +286,20 @@ func (m *CostHoldManager) acquireSources(ctx context.Context, req CostHoldReques
 // When the stored reservation fails, a positive competing hold explains
 // rejection only if the full estimate would fit this grant alone. Otherwise
 // the caller receives a preferred subscription quota error.
-func (m *CostHoldManager) acquireLockedSubscription(ctx context.Context, req CostHoldRequest) (*CostHoldLease, error) {
+func (m *CostHoldManager) acquireLockedSubscription(ctx context.Context, req CostHoldRequest) error {
 	sub := req.Subscription
 	if sub == nil {
-		return nil, ErrPreferredSubscriptionInvalid
+		return ErrPreferredSubscriptionInvalid
 	}
 	if req.GroupID > 0 && !SubscriptionAllowsGroup(sub, req.GroupID) {
-		return nil, ErrPreferredSubscriptionGroup
+		return ErrPreferredSubscriptionGroup
 	}
 	effective, err := m.effectiveSubscriptionCopy(sub)
 	if err != nil {
-		return nil, ErrPreferredSubscriptionInvalid
+		return ErrPreferredSubscriptionInvalid
 	}
 	if !effective.HasQuotaLimit() {
-		return nil, nil
+		return nil
 	}
 
 	amount := req.EstimatedCharge()
@@ -311,24 +308,25 @@ func (m *CostHoldManager) acquireLockedSubscription(ctx context.Context, req Cos
 	if m.store != nil && req.RequestID != "" {
 		res, reserveErr := m.store.Reserve(ctx, bucket, req.RequestID, amount, limit, m.ttl, false)
 		if reserveErr == nil && res.Allowed {
-			return &CostHoldLease{releases: map[string]func(context.Context){bucket: m.track(req.PayerID, bucket, req.RequestID, res)}}, nil
+			req.pending.add(bucket, res)
+			return nil
 		}
 		if reserveErr != nil {
 			// A failed store still permits a request covered by the snapshot.
 			m.warnStoreError("reserve subscription hold", bucket, reserveErr)
 		} else if res.HeldBefore > costHoldEpsilon && amount <= limit+costHoldEpsilon {
-			return nil, &CostHoldRejection{
+			return &CostHoldRejection{
 				cause:     ErrConcurrentCostLimitExceeded,
 				Available: max(0, limit-res.HeldBefore),
 			}
 		} else {
-			return nil, req.subscriptionRejection(effective, limit)
+			return req.subscriptionRejection(effective, limit)
 		}
 	}
 	if amount > limit+costHoldEpsilon {
-		return nil, req.subscriptionRejection(effective, limit)
+		return req.subscriptionRejection(effective, limit)
 	}
-	return nil, nil
+	return nil
 }
 
 // subscriptionRejection uses the same maintained snapshot as the quota check.
@@ -349,13 +347,12 @@ func (r CostHoldRequest) subscriptionRejection(sub UserSubscription, limit float
 // The uncontended remainder ignores other requests' reservations. Comparing
 // its wallet cost with the actual shortfall distinguishes retryable contention
 // from a request that could never fit, even when plan rates differ.
-func (m *CostHoldManager) acquireAuto(ctx context.Context, req CostHoldRequest) (*CostHoldLease, error) {
+func (m *CostHoldManager) acquireAuto(ctx context.Context, req CostHoldRequest) error {
 	first := req.Subscription
 	var later []UserSubscription
 	if next := first.continuation; next != nil && next.groupID == req.GroupID {
 		later = next.grants
 	}
-	lease := &CostHoldLease{releases: make(map[string]func(context.Context))}
 	remaining, uncontended := req.EstimatedCost, req.EstimatedCost
 	for i := 0; i <= len(later); i++ {
 		grant := first
@@ -385,7 +382,7 @@ func (m *CostHoldManager) acquireAuto(ctx context.Context, req CostHoldRequest) 
 		// A grant's quota is denominated at its own plan rate. Deduct its
 		// base coverage before pricing the shortfall at the next plan's rate.
 		amount := remaining * rate
-		covered := m.reserveAutoGrant(ctx, lease, req, effective.ID, amount, limit)
+		covered := m.reserveAutoGrant(ctx, req, effective.ID, amount, limit)
 		uncontended = max(0, uncontended-limit/rate)
 		if amount-covered <= costHoldEpsilon {
 			remaining = 0
@@ -396,27 +393,15 @@ func (m *CostHoldManager) acquireAuto(ctx context.Context, req CostHoldRequest) 
 	}
 
 	if remaining > 0 {
-		wallet, err := m.acquireBalance(ctx, req, remaining, uncontended)
-		if err != nil {
-			// No completion worker will take this rejected request. Roll back all
-			// successful grant reservations even if the request was canceled.
-			lease.Release(ctx)
-			return nil, err
-		}
-		if wallet != nil {
-			maps.Copy(lease.releases, wallet.releases)
-		}
+		return m.acquireBalance(ctx, req, remaining, uncontended)
 	}
-	if len(lease.releases) == 0 {
-		return nil, nil
-	}
-	return lease, nil
+	return nil
 }
 
 // reserveAutoGrant returns the quota covered by one bounded subscription.
 // Only a stored hold gets a release callback. A missing or failed store uses
 // the same snapshot limit without assuming that any Redis write succeeded.
-func (m *CostHoldManager) reserveAutoGrant(ctx context.Context, lease *CostHoldLease, req CostHoldRequest, id int64, amount, limit float64) float64 {
+func (m *CostHoldManager) reserveAutoGrant(ctx context.Context, req CostHoldRequest, id int64, amount, limit float64) float64 {
 	if m.store == nil || req.RequestID == "" {
 		return min(amount, limit)
 	}
@@ -431,7 +416,7 @@ func (m *CostHoldManager) reserveAutoGrant(ctx context.Context, lease *CostHoldL
 	if !res.Allowed {
 		return 0
 	}
-	lease.releases[bucket] = m.track(req.PayerID, bucket, req.RequestID, res)
+	req.pending.add(bucket, res)
 	// Recover sub-cent precision only within one storage unit. Propagating
 	// rounded partial holds can create a fictitious spill into an empty wallet.
 	coverage := min(amount, max(0, limit-res.HeldBefore))
@@ -450,29 +435,20 @@ func (m *CostHoldManager) reserveAutoGrant(ctx context.Context, lease *CostHoldL
 // by in-flight subscription holds. Uncontended excludes those holds. If
 // even that amount exceeds the wallet ceiling, releasing concurrent requests
 // cannot help and the caller receives a permanent funds rejection.
-func (m *CostHoldManager) acquireBalance(ctx context.Context, req CostHoldRequest, remaining, uncontended float64) (*CostHoldLease, error) {
+func (m *CostHoldManager) acquireBalance(ctx context.Context, req CostHoldRequest, remaining, uncontended float64) error {
 	// Wallet funding uses the group rate independently of the last plan.
 	amount := remaining * req.groupRate()
 	if amount <= costHoldEpsilon || m.eligibility == nil || req.PayerID <= 0 {
-		return nil, nil
+		return nil
 	}
-	var balance, frozen float64
-	if req.freshBalance {
-		user, err := m.eligibility.userRepo.GetByID(ctx, req.PayerID)
-		if err != nil || user == nil {
-			return nil, ErrBillingServiceUnavailable.WithCause(err)
-		}
-		balance, frozen = user.Balance, user.FrozenBalance
-	} else {
-		var err error
-		balance, err = m.eligibility.GetUserBalance(ctx, req.PayerID)
-		if err != nil {
-			return nil, ErrBillingServiceUnavailable.WithCause(err)
-		}
+	wallet, err := m.eligibility.readWallet(ctx, req.PayerID, req.freshBalance)
+	if err != nil {
+		return ErrBillingServiceUnavailable.WithCause(err)
 	}
 	// Only positive spendable balances receive the buffer. Zero balances
 	// cannot absorb even a small spill from the last subscription.
-	available := balance - m.eligibility.MinimumBalanceReserve()
+	reserve := m.eligibility.MinimumBalanceReserve()
+	available := wallet.available - reserve
 	ceiling := func(spendable float64) float64 {
 		if spendable <= 0 {
 			return 0
@@ -480,23 +456,23 @@ func (m *CostHoldManager) acquireBalance(ctx context.Context, req CostHoldReques
 		return spendable + max(req.OverdraftTolerance, 0)
 	}
 	limit := ceiling(available)
-	if uncontended*req.groupRate() > limit+costHoldEpsilon {
-		// A cold cache or process restart may not yet have observed a freeze.
-		if !req.freshBalance && m.eligibility.userRepo != nil {
-			user, err := m.eligibility.userRepo.GetByID(ctx, req.PayerID)
-			if err != nil || user == nil {
-				return nil, ErrBillingServiceUnavailable.WithCause(err)
-			}
-			frozen = user.FrozenBalance
+	if wallet.cached && m.eligibility.userRepo != nil && uncontended*req.groupRate() > limit+costHoldEpsilon {
+		wallet, err = m.eligibility.loadWallet(ctx, req.PayerID)
+		if err != nil {
+			return ErrBillingServiceUnavailable.WithCause(err)
 		}
+		available = wallet.available - reserve
+		limit = ceiling(available)
+	}
+	if uncontended*req.groupRate() > limit+costHoldEpsilon {
 		restored, err := m.index.subs.reservedBase(ctx, req)
 		if err != nil {
-			return nil, ErrBillingServiceUnavailable.WithCause(err)
+			return ErrBillingServiceUnavailable.WithCause(err)
 		}
-		if max(0, uncontended-restored)*req.groupRate() <= ceiling(available+frozen)+costHoldEpsilon {
-			return nil, req.walletRejection(ErrConcurrentCostLimitExceeded, remaining, available)
+		if max(0, uncontended-restored)*req.groupRate() <= ceiling(available+wallet.frozen)+costHoldEpsilon {
+			return req.walletRejection(ErrConcurrentCostLimitExceeded, remaining, available)
 		}
-		return nil, req.walletRejection(ErrInsufficientBalance, uncontended, available)
+		return req.walletRejection(ErrInsufficientBalance, uncontended, available)
 	}
 	if amount > limit+costHoldEpsilon {
 		// Competing subscription holds already forced a denial before a wallet
@@ -510,10 +486,10 @@ func (m *CostHoldManager) acquireBalance(ctx context.Context, req CostHoldReques
 				available -= held
 			}
 		}
-		return nil, req.walletRejection(ErrConcurrentCostLimitExceeded, remaining, available)
+		return req.walletRejection(ErrConcurrentCostLimitExceeded, remaining, available)
 	}
 	if m.store == nil || req.RequestID == "" {
-		return nil, nil
+		return nil
 	}
 
 	bucket := costHoldUserBucket(req.PayerID)
@@ -522,15 +498,16 @@ func (m *CostHoldManager) acquireBalance(ctx context.Context, req CostHoldReques
 		// The snapshot already covers the full wallet amount. Keep that decision
 		// when Redis cannot report competing wallet reservations for this request.
 		m.warnStoreError("reserve balance hold", bucket, err)
-		return nil, nil
+		return nil
 	}
 	if !res.Allowed {
 		if res.HeldBefore > costHoldEpsilon {
-			return nil, req.walletRejection(ErrConcurrentCostLimitExceeded, remaining, available-res.HeldBefore)
+			return req.walletRejection(ErrConcurrentCostLimitExceeded, remaining, available-res.HeldBefore)
 		}
-		return nil, req.walletRejection(ErrInsufficientBalance, uncontended, available)
+		return req.walletRejection(ErrInsufficientBalance, uncontended, available)
 	}
-	return &CostHoldLease{releases: map[string]func(context.Context){bucket: m.track(req.PayerID, bucket, req.RequestID, res)}}, nil
+	req.pending.add(bucket, res)
+	return nil
 }
 
 // walletRejection converts the grants' coverage and spendable wallet balance

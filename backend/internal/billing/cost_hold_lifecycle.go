@@ -43,6 +43,8 @@ type payerHolds struct {
 	gate       *semaphore.Weighted
 	users      int
 	freshUntil time.Time
+	changedAt  time.Time // last invalidation of a captured subscription
+	replan     bool      // protected by the payer gate, not the renewal clock
 	entries    map[holdKey]liveHold
 }
 
@@ -50,16 +52,19 @@ type (
 	holdKey  struct{ bucket, request string }
 	liveHold struct {
 		id      HoldIdentity
+		intent  *holdIntent
+		amount  float64
 		expires time.Time
 	}
 )
 
 type holdIndex struct {
-	mu     sync.Mutex
-	payers map[int64]*payerHolds
-	subs   *SubscriptionService
-	cancel context.CancelFunc
-	done   chan struct{}
+	sequence uint64
+	mu       sync.Mutex
+	payers   map[int64]*payerHolds
+	subs     *SubscriptionService
+	cancel   context.CancelFunc
+	done     chan struct{}
 }
 
 // enterPayer allows overlapping API admissions but serializes task writes
@@ -80,58 +85,40 @@ func (m *CostHoldManager) enterPayer(ctx context.Context, id, weight int64) (*pa
 	drop := func() {
 		idx.mu.Lock()
 		p.users--
-		if p.users == 0 && len(p.entries) == 0 && time.Now().After(p.freshUntil) {
+		if p.users == 0 && len(p.entries) == 0 && time.Now().After(p.freshUntil) && time.Since(p.changedAt) >= defaultCostHoldTTL {
 			delete(idx.payers, id)
 		}
 		idx.mu.Unlock()
 	}
-	wait, cancel := context.WithTimeout(ctx, costHoldReleaseTimeout)
-	defer cancel()
-	if err := p.gate.Acquire(wait, weight); err != nil {
+	if err := p.gate.Acquire(ctx, weight); err != nil {
 		drop()
 		return nil, nil, ErrBillingServiceUnavailable.WithCause(err)
 	}
 	return p, func() { p.gate.Release(weight); drop() }, nil
 }
 
-// track registers only successfully written buckets. The returned closure is
-// handed from the handler to completion without extending the request context.
-func (m *CostHoldManager) track(payer int64, bucket, request string, res CostHoldReserveResult) func(context.Context) {
-	id := HoldIdentity{Bucket: bucket, RequestID: request, Owner: res.Owner}
-	key := holdKey{bucket, request}
-	idx := &m.index
-	idx.mu.Lock()
-	p := idx.payers[payer]
-	p.entries[key] = liveHold{id, time.Now().Add(m.ttl)}
-	idx.mu.Unlock()
-	var once sync.Once
-	return func(ctx context.Context) {
-		once.Do(func() {
-			idx.mu.Lock()
-			current := p.entries[key].id == id
-			if current {
-				delete(p.entries, key)
-			}
-			idx.mu.Unlock()
-			if !current {
-				return
-			}
-			if ctx == nil {
-				ctx = context.Background()
-			}
-			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), costHoldReleaseTimeout)
-			defer cancel()
-			var err error
-			if store, ok := m.store.(RenewableHolds); ok {
-				err = store.ReleaseOwned(cleanup, id)
-			} else {
-				err = m.store.Release(cleanup, bucket, request)
-			}
-			if err != nil {
-				m.warnStoreError("release", bucket, err)
-			}
-		})
+// enterAdmission keeps the normal API path concurrent. Only the first
+// reader after a funding change needs an exclusive turn to move active holds.
+func (m *CostHoldManager) enterAdmission(ctx context.Context, id int64) (*payerHolds, func(), error) {
+	wait, cancel := context.WithTimeout(ctx, costHoldReleaseTimeout)
+	defer cancel()
+	p, leave, err := m.enterPayer(wait, id, 1)
+	if err != nil {
+		return nil, nil, err
 	}
+	if !p.replan {
+		return p, leave, nil
+	}
+	leave()
+	p, leave, err = m.enterPayer(wait, id, payerExclusive)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := m.rebalance(wait, p, id); err != nil {
+		leave()
+		return nil, nil, err
+	}
+	return p, leave, nil
 }
 
 // Start runs one renewal loop independent of client cancellation.
@@ -184,7 +171,7 @@ func (m *CostHoldManager) renewDue(ctx context.Context, now time.Time) {
 	var ids []HoldIdentity
 	var payers []*payerHolds
 	for id, p := range idx.payers {
-		if p.users == 0 && len(p.entries) == 0 && now.After(p.freshUntil) {
+		if p.users == 0 && len(p.entries) == 0 && now.After(p.freshUntil) && now.Sub(p.changedAt) >= defaultCostHoldTTL {
 			delete(idx.payers, id)
 			continue
 		}
@@ -213,7 +200,9 @@ func (m *CostHoldManager) renewDue(ctx context.Context, now time.Time) {
 				continue
 			}
 			if renewed[i] {
-				entries[k] = liveHold{id, now.Add(m.ttl)}
+				entry := entries[k]
+				entry.expires = now.Add(m.ttl)
+				entries[k] = entry
 			} else {
 				delete(entries, k)
 			}
@@ -271,8 +260,8 @@ func (m *CostHoldManager) snapshot(ctx context.Context, p *payerHolds, payer int
 	return pressure, nil
 }
 
-// refreshFunding replaces stale authentication evidence only for payers
-// recently changed by a durable task. Existing Redis holds remain separate.
+// refreshFunding replaces pre-wait evidence when settlement, a long wait or
+// a retry can have changed the initial funding source.
 func (m *CostHoldManager) refreshFunding(ctx context.Context, req *CostHoldRequest) error {
 	req.freshBalance = m.eligibility != nil && m.eligibility.userRepo != nil
 	reader := m.index.subs

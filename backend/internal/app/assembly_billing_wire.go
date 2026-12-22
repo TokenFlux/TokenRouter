@@ -7,7 +7,6 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	billinghttpapi "github.com/TokenFlux/TokenRouter/internal/billing/httpapi"
-	billingpostgres "github.com/TokenFlux/TokenRouter/internal/billing/postgres"
 	billingredis "github.com/TokenFlux/TokenRouter/internal/billing/rediscache"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
@@ -24,7 +23,7 @@ import (
 // settlement, subscription, redeem, and cache implementations for consumers.
 var billingAssemblyProviders = wire.NewSet(
 	wire.Bind(new(identity.DefaultSubscriptionAssigner), new(*billing.SubscriptionService)),
-	wire.Bind(new(completion.Store), new(*billingpostgres.SettlementStore)),
+	wire.Bind(new(completion.Store), new(*billing.Funds)),
 	provideBalanceNotifications,
 	provideProviderUsage,
 	provideGroupRateAdmin,

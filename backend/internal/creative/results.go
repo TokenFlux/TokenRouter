@@ -441,7 +441,7 @@ func (s *Results) SucceedRun(ctx context.Context, runID string, providerID int64
 	}
 	outputs := make([]ProviderOutput, 0, len(results))
 	for _, result := range results {
-		outputs = append(outputs, ProviderOutput{Index: result.Index, Success: result.Success, Bytes: result.Bytes, Mime: result.Mime, ErrorCode: result.ErrorCode, ErrorMessage: gatewayimage.SanitizeMessage(result.ErrorMessage)})
+		outputs = append(outputs, ProviderOutput{Index: result.Index, Success: result.Success, Lost: result.Lost, Bytes: result.Bytes, Mime: result.Mime, ErrorCode: result.ErrorCode, ErrorMessage: gatewayimage.SanitizeMessage(result.ErrorMessage)})
 	}
 	if err := s.CreativeDelivery().Record(ctx, runID, providerID, outputs, outcome...); err != nil {
 		return nil, err

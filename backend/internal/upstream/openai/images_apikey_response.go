@@ -172,7 +172,9 @@ func ReadImagesSSEToJSON(ctx context.Context, resp *http.Response, sink upstream
 	if options.Consume != nil {
 		result, err := ReadImagesSSE(ctx, resp, options, nil, nil)
 		sizes := result.Counter.Sizes()
-		if err == nil {
+		// A task can consume complete, validated frames without requiring
+		// the final separator of a later event. Public delivery stays strict.
+		if err == nil || (options.OnCompleted != nil && len(result.Items) >= max(1, options.ExpectedImages)) {
 			doc := &result.Document
 			err = options.consumeImages(doc, &result.Usage)
 			if doc.HasGIF && err == nil {

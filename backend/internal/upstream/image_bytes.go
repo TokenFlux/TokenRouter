@@ -298,6 +298,17 @@ func (r *ImageResponse) Observe(resp *http.Response) {
 // overflow without making a truncated prefix available to protocol parsers.
 // @project-doc docs/interfaces/configuration.md#image_response_limits
 func (r *ImageResponse) Read(resp *http.Response) ([]byte, error) {
+	body, err := r.ReadWithPartial(resp)
+	if err != nil {
+		return nil, err
+	}
+	return body, nil
+}
+
+// ReadWithPartial preserves bounded bytes on transport failure for a worker
+// that can recover complete SSE frames. Size and protocol failures never
+// expose a partial document.
+func (r *ImageResponse) ReadWithPartial(resp *http.Response) ([]byte, error) {
 	r.Observe(resp)
 	limit := r.ResponseLimitBytes
 	n := resp.ContentLength
@@ -314,7 +325,7 @@ func (r *ImageResponse) Read(resp *http.Response) ([]byte, error) {
 		got, err := io.ReadFull(resp.Body, b)
 		r.BytesRead = int64(got)
 		if err != nil {
-			return nil, err
+			return b[:got], err
 		}
 		var probe [1]byte
 		extra, err := io.ReadFull(resp.Body, probe[:])
@@ -323,7 +334,7 @@ func (r *ImageResponse) Read(resp *http.Response) ([]byte, error) {
 			return b, nil
 		}
 		if err != nil {
-			return nil, err
+			return b, err
 		}
 		if r.BytesRead > limit {
 			return nil, ImageOverflow("read")
@@ -337,7 +348,7 @@ func (r *ImageResponse) Read(resp *http.Response) ([]byte, error) {
 		return nil, ImageOverflow("read")
 	}
 	if err != nil {
-		return nil, err
+		return buf.Bytes(), err
 	}
 	return buf.Bytes(), nil
 }

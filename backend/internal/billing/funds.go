@@ -3,7 +3,6 @@ package billing
 import (
 	"context"
 	"fmt"
-	"time"
 )
 
 // funds.go exposes request settlement and task reservation, capture, and
@@ -61,6 +60,26 @@ func NewCoordinatedFunds(store FundsStore, holds *CostHoldManager, subs *Subscri
 	return &Funds{store: store, holds: holds}
 }
 
+// Apply serializes the database commit with new admissions for this payer.
+// The completion owner still synchronizes the wallet cache before releasing
+// its lease. A committed debit invalidates older grant reads immediately.
+func (f *Funds) Apply(ctx context.Context, c *UsageBillingCommand) (*UsageBillingApplyResult, error) {
+	if c == nil || f.holds == nil {
+		return f.store.Apply(ctx, c)
+	}
+	m := f.holds
+	p, leave, err := m.enterPayer(ctx, c.UserID, payerExclusive)
+	if err != nil {
+		return nil, err
+	}
+	defer leave()
+	result, err := f.store.Apply(ctx, c)
+	if err != nil || result != nil && result.Applied && result.SubscriptionAmountUSD > 0 {
+		m.changed(p, false)
+	}
+	return result, err
+}
+
 // Reserve checks temporary pressure before entering the SQL transaction.
 func (f *Funds) Reserve(ctx context.Context, c *TaskFundsCommand) (*TaskFundsResult, error) {
 	return f.apply(ctx, c, true, f.store.Reserve)
@@ -87,12 +106,21 @@ func (f *Funds) apply(ctx context.Context, c *TaskFundsCommand, reserve bool, ac
 	if m == nil {
 		return action(ctx, c)
 	}
-	p, leave, err := m.enterPayer(ctx, c.UserID, payerExclusive)
+	wait := ctx
+	if reserve {
+		var cancel context.CancelFunc
+		wait, cancel = context.WithTimeout(ctx, costHoldReleaseTimeout)
+		defer cancel()
+	}
+	p, leave, err := m.enterPayer(wait, c.UserID, payerExclusive)
 	if err != nil {
 		return nil, err
 	}
 	defer leave()
 	if reserve {
+		if err := m.rebalance(wait, p, c.UserID); err != nil {
+			return nil, err
+		}
 		inspect, cancel := context.WithTimeout(ctx, costHoldReleaseTimeout)
 		c.SoftHolds, err = m.snapshot(inspect, p, c.UserID)
 		cancel()
@@ -103,9 +131,7 @@ func (f *Funds) apply(ctx context.Context, c *TaskFundsCommand, reserve bool, ac
 	result, err := action(ctx, c)
 	// Even a failed commit acknowledgement can represent a successful debit.
 	// Invalidate instead of decrementing cached balances on every retry.
-	m.index.mu.Lock()
-	p.freshUntil = time.Now().Add(defaultCostHoldTTL)
-	m.index.mu.Unlock()
+	m.changed(p, true)
 	if m.eligibility != nil {
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), costHoldReleaseTimeout)
 		defer cancel()

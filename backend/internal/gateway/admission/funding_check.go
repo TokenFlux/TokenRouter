@@ -73,7 +73,7 @@ func (a *FundingAdmission) CheckKey(ctx context.Context, key *apikey.APIKey, sub
 	var payer *billing.UserSummary
 	var user *scheduler.RPMUser
 	if key.User != nil {
-		payer = &billing.UserSummary{ID: key.User.ID}
+		payer = &billing.UserSummary{ID: key.User.ID, Balance: key.User.Balance, FrozenBalance: key.User.FrozenBalance}
 		user = &scheduler.RPMUser{ID: key.User.ID, RPMLimit: key.User.RPMLimit, UserGroupRPMOverride: key.User.UserGroupRPMOverride}
 	}
 	var group *billing.GroupSnapshot

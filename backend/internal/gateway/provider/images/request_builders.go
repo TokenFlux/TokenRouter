@@ -26,7 +26,8 @@ import (
 // imageAttempt keeps the encoded payload with its request identity so a
 // credential recovery can replay it without rebuilding or remapping the IR.
 type imageAttempt struct {
-	fixedTier      string // populated only for resolution-priced dialects
+	exchange       *taskExchange // set only for durable worker execution
+	fixedTier      string        // populated only for resolution-priced dialects
 	quality        string
 	body           []byte
 	contentType    string

@@ -466,8 +466,11 @@ func truncateDiagnosticRunes(value string, maxRunes int) string {
 }
 
 // IsRetryableError returns the embedded retry decision when err wraps
-// UpstreamError. Every other nonnil error permits retry; nil reports false.
+// UpstreamError. An unconfirmed dispatch is never eligible for replay.
 func IsRetryableError(err error) bool {
+	if errors.Is(err, ErrOutcomeUnknown) {
+		return false
+	}
 	if upstreamErr, ok := errors.AsType[*UpstreamError](err); ok {
 		return upstreamErr.Retryable
 	}

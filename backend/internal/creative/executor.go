@@ -182,6 +182,14 @@ func (t *preparedExecution) Execute(ctx context.Context, run CreativeRun, payloa
 	if result == nil {
 		return nil, gatewayimage.NonRetryableError("creative executor returned no result")
 	}
+	if result.Lost != nil {
+		// A completed stream can provide billing evidence without a deliverable
+		// file. A GIF still needs a verified count before frame-based charging.
+		if run.FrameCount > 0 && result.Lost.FrameCount <= 0 {
+			return nil, gatewayimage.ErrOutcomeUnknown
+		}
+		return result, nil
+	}
 	result.Outputs, err = normalizeCreativeOutputs(result.Outputs, t.maxOutputBytes)
 	if err != nil {
 		return nil, err

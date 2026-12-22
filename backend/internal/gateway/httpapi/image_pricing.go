@@ -90,6 +90,7 @@ func CheckGenerationCost(ctx context.Context, guard *admission.APICostGuard, pri
 			}
 			req.Model = requeststate.FirstNonEmpty(mapping.MappedModel, requested, input.BillingModel)
 			quote := EstimateImageRequest(ctx, target, req, mapping, requested)
+			quote.ServiceTier = input.ServiceTier
 			return guard.CheckImage(ctx, input, prices.Resolver, quote)
 		}
 	case protocol.ProtocolOpenAIResponses, protocol.ProtocolResponsesWebSocket:
@@ -98,6 +99,7 @@ func CheckGenerationCost(ctx context.Context, guard *admission.APICostGuard, pri
 			return rejectImageParameters(err)
 		}
 		if ok {
+			quote.ServiceTier = input.ServiceTier
 			return guard.CheckImage(ctx, input, prices.Resolver, quote)
 		}
 	}
@@ -187,7 +189,21 @@ func responsesImageEstimate(ctx context.Context, target *gatewayprovider.Executi
 	if usage.SourceCount > 0 || tool.Get("action").String() == "edit" {
 		operation = "edit"
 	}
-	quote = billing.ImageEstimate{PricingInput: billing.PricingInput{Model: cfg.Model}, Operation: operation, RequestedModel: cfg.Model, UpstreamModel: cfg.Model, Usage: usage}
+	// Use completion's source policy for the price card, but keep the
+	// actual image model for geometry and token estimation.
+	requested := gjson.GetBytes(body, "model").String()
+	mapping := routing.GroupMappingResult{MappedModel: requested}
+	if plan, ok := requeststate.RoutePlanFromContext(ctx); ok {
+		mapping = plan.Mapping()
+		requested = plan.Models().RequestedModel
+	}
+	mapped := requeststate.FirstNonEmpty(mapping.MappedModel, requested)
+	driver := gatewayprovider.ExecutionModelPolicy(target).UpstreamModel(ctx, mapped)
+	if target.Capabilities != nil && target.Capabilities.Target.Model != "" {
+		driver = target.Capabilities.Target.Model
+	}
+	name := completion.OpenAIUsageBillingModel(&completion.Result{Model: mapped, UpstreamModel: driver, BillingModel: cfg.Model, ImageCount: usage.OutputCount}, mapping.ToUsageFields(requested, driver))
+	quote = billing.ImageEstimate{PricingInput: billing.PricingInput{Model: name}, Operation: operation, RequestedModel: cfg.Model, UpstreamModel: cfg.Model, Usage: usage}
 	attachImageReference(ctx, target, &quote)
 	return quote, true, nil
 }

@@ -470,13 +470,7 @@ func (w *CreativeRunWorker) Process(ctx context.Context, runID string) (Creative
 	}
 
 	if run.DispatchPending {
-		// An earlier worker may have dispatched or even received an image. Neither
-		// resending nor refunding is safe until the outcome can be reconciled.
-		w.warn("creative.provider_outcome_unknown", "run_id", runID)
-		if err := w.repo.SetCreativeRunReconcileError(ctx, runID, "provider_outcome_unknown", time.Time{}); err != nil {
-			return CreativeProcessResult{}, err
-		}
-		return CreativeProcessResult{Terminal: true}, nil
+		return w.unconfirmed(ctx, runID)
 	}
 	payload, err := w.loadPayload(ctx, runID)
 	if err != nil {
@@ -604,6 +598,9 @@ func (w *CreativeRunWorker) Process(ctx context.Context, runID string) (Creative
 		return CreativeProcessResult{}, ErrCreativeLeaseLost
 	}
 	if err != nil {
+		if errors.Is(err, gatewayimage.ErrOutcomeUnknown) {
+			return w.unconfirmed(ctx, runID)
+		}
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return CreativeProcessResult{}, err
 		}
@@ -639,6 +636,9 @@ func (w *CreativeRunWorker) Process(ctx context.Context, runID string) (Creative
 			Bytes:   output.Bytes,
 			Mime:    output.Mime,
 		})
+	}
+	if result.Lost != nil {
+		results = []ProviderOutput{{Success: true, Mime: current.ResponseMIMEType, Lost: result.Lost}}
 	}
 	settledUsage := result.Usage
 	usageSource := ""
@@ -718,7 +718,7 @@ func (w *CreativeRunWorker) Process(ctx context.Context, runID string) (Creative
 		}
 		valid := len(results) > 0
 		for _, output := range results {
-			if len(output.Bytes) == 0 {
+			if len(output.Bytes) == 0 && output.Lost == nil {
 				valid = false
 			}
 		}
@@ -1118,7 +1118,7 @@ func applyCreativeImageOutcomePricing(
 	successCount := 0
 	actualFrames := 0
 	for _, out := range outputs {
-		if !out.Success || len(out.Bytes) == 0 {
+		if !out.Success || (len(out.Bytes) == 0 && out.Lost == nil) {
 			continue
 		}
 		successCount++
@@ -1169,4 +1169,14 @@ func applyCreativeImageOutcomePricing(
 		actualBase := computed.BaseAmountUSD
 		outcome.ActualBaseAmountUSD = &actualBase
 	}
+}
+
+// unconfirmed keeps the durable dispatch marker intact. Acknowledging this
+// queue delivery must not resubmit the task or release its reservation.
+func (w *CreativeRunWorker) unconfirmed(ctx context.Context, id string) (CreativeProcessResult, error) {
+	w.warn("creative.provider_outcome_unknown", "run_id", id)
+	if err := w.repo.SetCreativeRunReconcileError(ctx, id, "provider_outcome_unknown", time.Time{}); err != nil {
+		return CreativeProcessResult{}, err
+	}
+	return CreativeProcessResult{Terminal: true}, nil
 }

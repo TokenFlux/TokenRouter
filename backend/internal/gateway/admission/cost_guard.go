@@ -94,7 +94,7 @@ func (g *APICostGuard) CheckAndHold(ctx context.Context, input APICostGuardInput
 	if !cfg.Enabled || input.ResolvedPricing == nil {
 		// Release any hold left by an earlier failover attempt when the guard is
 		// disabled at runtime.
-		handle.SetHolds(ctx, nil)
+		handle.Release(ctx)
 		return nil
 	}
 
@@ -127,13 +127,13 @@ func (g *APICostGuard) CheckImage(ctx context.Context, input APICostGuardInput, 
 	handle, _ := requeststate.CostHoldHandleFromContext(ctx)
 	input.retry = !handle.BeginCostCheck()
 	if !cfg.Enabled {
-		handle.SetHolds(ctx, nil)
+		handle.Release(ctx)
 		return nil
 	}
 	quote.GroupID = input.Key.GroupID
 	base, peak, err := prices.EstimateImage(ctx, quote, g.now())
 	if err != nil {
-		handle.SetHolds(ctx, nil)
+		handle.Release(ctx)
 		if errors.Is(err, billing.ErrNoImageBenchmark) {
 			slog.WarnContext(ctx, "image estimate unavailable", "model", quote.Model)
 			return nil
@@ -155,7 +155,8 @@ func (g *APICostGuard) CheckImage(ctx context.Context, input APICostGuardInput, 
 func (g *APICostGuard) holdBase(ctx context.Context, input APICostGuardInput, cfg billing.APICostGuardSettings, baseEstimate float64) error {
 	handle, _ := requeststate.CostHoldHandleFromContext(ctx)
 	req := billing.CostHoldRequest{
-		MaxRequestCost: cfg.MaxRequestCost, RefreshFunding: input.retry,
+		MaxRequestCost:     cfg.MaxRequestCost,
+		RefreshFunding:     input.retry,
 		RequestID:          input.RequestID,
 		PayerID:            input.Key.UserID,
 		BillingMode:        input.Key.BillingMode,
@@ -177,14 +178,11 @@ func (g *APICostGuard) holdBase(ctx context.Context, input APICostGuardInput, cf
 		handle.Release(ctx)
 		return rejectAPICost(err, input, cfg)
 	}
-	if handle == nil {
-		// Only a request handle can transfer an active lease to completion.
-		// Without an owner, do not register a hold that could renew forever.
-		lease.Release(ctx)
-		return nil
+	if lease == nil {
+		handle.Release(ctx)
+	} else {
+		handle.Replace(ctx, lease.Release)
 	}
-	// A nil lease also clears any previous provider's reservations.
-	handle.SetHolds(ctx, lease.BucketReleases())
 	return nil
 }
 

@@ -456,3 +456,46 @@ func TestCreativeWorkerFailureWriteRollback(t *testing.T) {
 	require.Zero(t, f.billing.captureN)
 	require.Equal(t, 1, f.exec.calls, "recovery must not repeat completed generation after a nonretryable output failure")
 }
+
+// TestCreativeWorkerUnknownOutcome cannot spend, refund or repeat work whose
+// provider accepted the upload but returned no reliable completion.
+func TestCreativeWorkerUnknownOutcome(t *testing.T) {
+	f := newCreativeWorkerFixture()
+	const id = "crun_no_receipt"
+	seedCreativeRun(f, id, true)
+	f.exec.err = gatewayimage.ErrOutcomeUnknown
+	for range 2 {
+		result, err := f.worker.Process(t.Context(), id)
+		require.NoError(t, err)
+		require.True(t, result.Terminal)
+	}
+	require.Equal(t, 1, f.exec.calls)
+	require.Zero(t, f.billing.captureN)
+	require.Zero(t, f.billing.releaseN)
+	require.True(t, f.repo.runs[id].DispatchPending)
+	require.Equal(t, "provider_outcome_unknown", *f.repo.runs[id].LastReconcileError)
+}
+
+// TestCreativeWorkerChargesLostReceipt records a confirmed image even when
+// its bytes are unavailable. Delivery and funding remain independently final.
+func TestCreativeWorkerChargesLostReceipt(t *testing.T) {
+	f := newCreativeWorkerFixture()
+	const id = "crun_lost_receipt"
+	seedCreativeRun(f, id, true)
+	run := f.repo.runs[id]
+	run.BaseUnitPrice = .02
+	f.exec.result = &gatewayimage.ExecuteResult{ProviderID: 55, Lost: &gatewayimage.LostImage{Size: "1536x1024"}, Usage: gatewayimage.TokenUsage{OutputTokens: 55, HasUsage: true}}
+	for range 2 {
+		result, err := f.worker.Process(t.Context(), id)
+		require.NoError(t, err)
+		require.True(t, result.Terminal)
+	}
+	require.Equal(t, creative.CreativeRunStatusResultLost, run.Status)
+	require.Equal(t, 55, run.OutputTokens)
+	require.Equal(t, 1, f.exec.calls)
+	require.Equal(t, 1, f.billing.captureN)
+	require.Zero(t, f.billing.releaseN)
+	require.Equal(t, 1536, f.repo.outputs[id][0].Width)
+	require.Equal(t, creative.OutputDeliveryLost, *f.repo.outputs[id][0].ErrorCode)
+	require.Empty(t, f.store.outputs)
+}

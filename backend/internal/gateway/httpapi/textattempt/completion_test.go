@@ -61,9 +61,7 @@ func TestTextSession_CompleteHandsOffCostHoldBeforeHandlerExit(t *testing.T) {
 			require.True(t, ok)
 
 			var released atomic.Int32
-			handle.SetHolds(c.Request.Context(), map[string]func(context.Context){
-				"balance": func(context.Context) { released.Add(1) },
-			})
+			handle.Replace(c.Request.Context(), func(context.Context) { released.Add(1) })
 
 			pool := completion.NewUsageRecordWorkerPoolWithOptions(completion.UsageRecordWorkerPoolOptions{
 				WorkerCount: 1,

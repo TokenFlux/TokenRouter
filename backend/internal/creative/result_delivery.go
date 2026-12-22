@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
+	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
@@ -38,6 +39,7 @@ const (
 // ProviderOutput contains a provider result; image bytes pass through worker
 // memory and temporary storage.
 type ProviderOutput struct {
+	Lost *gatewayimage.LostImage // confirmed receipt without retrievable bytes
 	// Success controls whether Bytes must be nonempty and saved; Mime labels the
 	// delivered data. ErrorCode and ErrorMessage describe failed provider outputs.
 	// Keep the byte slice stable while synchronous delivery consumes this value.
@@ -106,7 +108,8 @@ type ResultDelivery struct {
 }
 
 // Record persists provider outcome metadata before saving each successful
-// output for retrieval. Successful outputs require nonempty bytes; failed
+// output for retrieval. Delivered outputs require nonempty bytes. Lost receipts persist as
+// successful work with DELIVERY_LOST, without transient writes. Failed
 // outputs retain their error metadata and are not saved.
 //
 // All saves share a bounded child context, with at most three attempts per
@@ -127,11 +130,14 @@ func (d ResultDelivery) Record(ctx context.Context, id string, providerID int64,
 		status := CreativeRunOutputStatusFailed
 		code, message := output.ErrorCode, output.ErrorMessage
 		if output.Success {
-			if len(output.Bytes) == 0 {
+			if output.Lost == nil && len(output.Bytes) == 0 {
 				return ErrCreativeTransientFailed.WithCause(errors.New("creative output is empty"))
 			}
 			status = CreativeRunOutputStatusSucceeded
 			code = OutputDeliveryPending
+			if output.Lost != nil {
+				code = OutputDeliveryLost
+			}
 			message = ""
 		}
 		width, height, frameCount, err := output.geometry()
@@ -161,7 +167,7 @@ func (d ResultDelivery) Record(ctx context.Context, id string, providerID int64,
 	saveCtx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	for _, output := range outputs {
-		if !output.Success {
+		if !output.Success || output.Lost != nil {
 			continue
 		}
 		var saved bool
@@ -261,6 +267,10 @@ func (d ResultDelivery) now() time.Time {
 func (output ProviderOutput) geometry() (int, int, int, error) {
 	if !output.Success {
 		return 0, 0, 0, nil
+	}
+	if output.Lost != nil {
+		w, h, _ := gatewayimage.ParsePixelDimensions(output.Lost.Size)
+		return w, h, output.Lost.FrameCount, nil
 	}
 	if output.Mime == "image/gif" {
 		info, err := protocol.ParseGIFMetadata(output.Bytes)
