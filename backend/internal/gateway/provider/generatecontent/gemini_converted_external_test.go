@@ -15,7 +15,6 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayexchange "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/exchange"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/generatecontent"
@@ -283,7 +282,7 @@ func TestGeminiForwardConverted_CursorInputShapedChatSingleHopPreservesToolMapAn
 	c.Set("api_key", &apikey.APIKey{ID: 44})
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(cursorBody))
 
-	res, err := svc.ForwardConverted(t.Context(), httpapi.NewGoogleBoundary(c, svc.Options, false), provider, protocol.ProtocolOpenAIChatCompletions, []byte(cursorBody))
+	res, err := svc.ForwardConverted(t.Context(), gatewayexchange.NewGoogleBoundary(c, svc.Options, false), provider, protocol.ProtocolOpenAIChatCompletions, []byte(cursorBody))
 	require.NoError(t, err)
 	require.NotNil(t, res)
 	require.NotNil(t, res.ReasoningEffort)
@@ -343,7 +342,7 @@ func TestGeminiForwardConverted_AIStudioSearchNormalizationAndCodeAssistWrapping
 		c, _ := gin.CreateTestContext(rec)
 		c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(reqBody))
 
-		res, err := svc.ForwardConverted(t.Context(), httpapi.NewGoogleBoundary(c, svc.Options, false), provider, protocol.ProtocolOpenAIResponses, []byte(reqBody))
+		res, err := svc.ForwardConverted(t.Context(), gatewayexchange.NewGoogleBoundary(c, svc.Options, false), provider, protocol.ProtocolOpenAIResponses, []byte(reqBody))
 		require.NoError(t, err)
 		require.NotNil(t, res)
 		require.Contains(t, capturedURL, "/v1beta/models/gemini-2.5-flash:generateContent")
@@ -384,7 +383,7 @@ func TestGeminiForwardConverted_AIStudioSearchNormalizationAndCodeAssistWrapping
 		c, _ := gin.CreateTestContext(rec)
 		c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(reqBody))
 
-		res, err := svc.ForwardConverted(t.Context(), httpapi.NewGoogleBoundary(c, svc.Options, false), provider, protocol.ProtocolOpenAIResponses, []byte(reqBody))
+		res, err := svc.ForwardConverted(t.Context(), gatewayexchange.NewGoogleBoundary(c, svc.Options, false), provider, protocol.ProtocolOpenAIResponses, []byte(reqBody))
 		require.NoError(t, err)
 		require.NotNil(t, res)
 		require.Contains(t, capturedURL, "/v1internal:streamGenerateContent?alt=sse")
@@ -454,7 +453,7 @@ func TestGeminiForwardConverted_InvalidRequestsReturn400ModelCapabilityUnsupport
 					c.Writer.Flush()
 				}
 
-				res, err := svc.ForwardConverted(t.Context(), httpapi.NewGoogleBoundary(c, svc.Options, false), provider, proto, []byte(tc.body))
+				res, err := svc.ForwardConverted(t.Context(), gatewayexchange.NewGoogleBoundary(c, svc.Options, false), provider, proto, []byte(tc.body))
 				require.Nil(t, res)
 				require.Error(t, err)
 				require.Equal(t, "MODEL_CAPABILITY_UNSUPPORTED", apperror.Reason(err))
@@ -515,7 +514,7 @@ func TestGeminiForwardConverted_SinglePassHealthEvaluationOnHTTPAndStreamFailure
 				},
 			}
 			c, _ := newGeminiNativeTestContext(t)
-			output := &geminiFailureOutput{Output: httpapi.NewGoogleBoundary(c, svc.Options, false), trace: trace}
+			output := &geminiFailureOutput{Output: gatewayexchange.NewGoogleBoundary(c, svc.Options, false), trace: trace}
 			res, err := svc.ForwardConverted(t.Context(), output, provider, proto, validBodyForProto(proto, true))
 			require.Nil(t, res)
 			var fo *failover.UpstreamFailoverError
@@ -560,7 +559,7 @@ func TestGeminiForwardConverted_SinglePassHealthEvaluationOnHTTPAndStreamFailure
 				rec := httptest.NewRecorder()
 				c, _ := gin.CreateTestContext(rec)
 				c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
-				output := &geminiFailureOutput{Output: httpapi.NewGoogleBoundary(c, svc.Options, false), trace: trace}
+				output := &geminiFailureOutput{Output: gatewayexchange.NewGoogleBoundary(c, svc.Options, false), trace: trace}
 
 				res, err := svc.ForwardConverted(t.Context(), output, provider, protocol.ProtocolOpenAIResponses, validBodyForProto(protocol.ProtocolOpenAIResponses, true))
 				require.Error(t, err)
@@ -628,7 +627,7 @@ func TestGeminiForwardConverted_SinglePassHealthEvaluationOnHTTPAndStreamFailure
 				c.Writer.WriteHeader(http.StatusOK)
 				c.Writer.Flush()
 
-				boundary := httpapi.NewGoogleBoundary(c, svc.Options, false)
+				boundary := gatewayexchange.NewGoogleBoundary(c, svc.Options, false)
 				res, err := svc.ForwardConverted(t.Context(), boundary, provider, proto, validBodyForProto(proto, true))
 				require.Nil(t, res)
 				require.Error(t, err)
@@ -687,7 +686,7 @@ func TestGeminiForwardConverted_SinglePassHealthEvaluationOnHTTPAndStreamFailure
 		c, _ := gin.CreateTestContext(rec)
 		c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
 
-		res, err := svc.ForwardConverted(t.Context(), httpapi.NewGoogleBoundary(c, svc.Options, false), provider, protocol.ProtocolOpenAIResponses, legacyResponsesBody)
+		res, err := svc.ForwardConverted(t.Context(), gatewayexchange.NewGoogleBoundary(c, svc.Options, false), provider, protocol.ProtocolOpenAIResponses, legacyResponsesBody)
 		require.NoError(t, err)
 		require.NotNil(t, res)
 		require.Contains(t, string(stub.requestBodies[0]), "9007199254740993")

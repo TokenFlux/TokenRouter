@@ -226,7 +226,7 @@ func (s *Executor) writeUpstreamError(c *gin.Context, platform string, failure *
 	c.Data(failure.Status, contentType, failure.Body)
 }
 
-// WriteDeepSeekToolsFailoverExhausted presents an exhausted DeepSeek tool
+// writeFailoverExhausted presents an exhausted DeepSeek tool
 // failover error when no response has been written yet. It preserves
 // Retry-After, applies administrator error passthrough rules, and records Ops
 // upstream error metadata.

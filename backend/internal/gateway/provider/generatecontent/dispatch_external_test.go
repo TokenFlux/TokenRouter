@@ -15,6 +15,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	gatewayexchange "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/exchange"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/generatecontent"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
@@ -52,7 +53,7 @@ func TestAntigravityClassifiedExchangeFailure(t *testing.T) {
 			p := newAntigravityCompatProvider(capability.ProviderTypeOAuth)
 			p.Record.Credentials["pool_mode"] = true
 			p.Record.Credentials["pool_mode_retry_count"] = 2
-			_, e := svc.ForwardConverted(t.Context(), gatewayhttp.NewGoogleBoundary(c, svc.Options, true), p, protocol.ProtocolAnthropicMessages, body)
+			_, e := svc.ForwardConverted(t.Context(), gatewayexchange.NewGoogleBoundary(c, svc.Options, true), p, protocol.ProtocolAnthropicMessages, body)
 			var f *failover.UpstreamFailoverError
 			require.False(t, c.Writer.Written())
 			require.Empty(t, w.Body.String())
@@ -109,10 +110,10 @@ func TestGeminiCredentialFailureDoesNotExposeCause(t *testing.T) {
 		c, rec := newAntigravityCompatContext(http.MethodPost, "/v1beta/models/gemini-2.5-flash:generateContent", nil)
 		var err error
 		if native {
-			_, err = svc.ForwardNative(t.Context(), gatewayhttp.NewGoogleBoundary(c, svc.Options, false), p, "gemini-2.5-flash", "generateContent", false, []byte(`{"contents":[{"parts":[{"text":"hi"}]}]}`))
+			_, err = svc.ForwardNative(t.Context(), gatewayexchange.NewGoogleBoundary(c, svc.Options, false), p, "gemini-2.5-flash", "generateContent", false, []byte(`{"contents":[{"parts":[{"text":"hi"}]}]}`))
 		} else {
 			c, rec = newAntigravityCompatContext(http.MethodPost, "/v1/messages", nil)
-			_, err = svc.ForwardConverted(t.Context(), gatewayhttp.NewGoogleBoundary(c, svc.Options, false), p, protocol.ProtocolAnthropicMessages, []byte(`{"model":"gemini-2.5-flash","max_tokens":64,"messages":[{"role":"user","content":"hello"}]}`))
+			_, err = svc.ForwardConverted(t.Context(), gatewayexchange.NewGoogleBoundary(c, svc.Options, false), p, protocol.ProtocolAnthropicMessages, []byte(`{"model":"gemini-2.5-flash","max_tokens":64,"messages":[{"role":"user","content":"hello"}]}`))
 		}
 		var failure *failover.UpstreamFailoverError
 		require.ErrorAs(t, err, &failure)

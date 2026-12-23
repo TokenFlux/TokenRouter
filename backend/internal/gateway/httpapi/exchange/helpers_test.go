@@ -2288,7 +2288,7 @@ func (p *diagnosticHTTPTransport) DoWithTLS(req *http.Request, proxy string, id 
 	return p.Do(req, proxy, id, n)
 }
 
-// imagePlan supplies the same admitted client model and route as MediaHandler.
+// imagePlan supplies the same admitted client model and route as the generation handler.
 func imagePlan(ctx context.Context, parsed *upstreamcore.ImageRequest) context.Context {
 	ctx = requeststate.WithClientProtocol(ctx, parsed.Protocol())
 	ctx = requeststate.WithImageIntent(ctx, parsed.ImageIntent())

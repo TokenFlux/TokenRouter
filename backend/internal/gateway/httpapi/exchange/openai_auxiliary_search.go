@@ -330,7 +330,7 @@ func (s *InferenceExecutor) forwardDeepSeekAlphaSearch(
 // HTTP failures follow the shared search recovery rules. Native execution
 // closes its original response body even when error handling installs a replay
 // reader. Handled responses with no successful search return nil result,
-// leaving completion eligibility to the outer media caller.
+// leaving completion eligibility to the inference handler.
 func (s *InferenceExecutor) forwardAlphaSearchViaResponsesWebSearch(
 	ctx context.Context,
 	c *gin.Context,

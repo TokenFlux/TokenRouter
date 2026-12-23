@@ -41,7 +41,7 @@ func WriteAPICostRejectedError(c *gin.Context, source protocol.ProtocolID, err e
 				"metadata": gin.H{"code": code},
 			}},
 		}})
-		writeGoogleErrorBody(c, status, body)
+		WriteGoogleErrorBody(c, status, body)
 		return
 	}
 	errType := APICostErrorType(status)

@@ -304,7 +304,7 @@ func TestAntigravityForwardConverted_CursorInputChatAndLegacyResponsesIngress(t 
 		}`)
 		c, rec := newAntigravityCompatContext(http.MethodPost, "/v1/chat/completions", cursorBody)
 
-		res, err := svc.ForwardConverted(t.Context(), gatewayhttp.NewGoogleBoundary(c, svc.Options, true), newAntigravityCompatProvider(capability.ProviderTypeOAuth), protocol.ProtocolOpenAIChatCompletions, cursorBody)
+		res, err := svc.ForwardConverted(t.Context(), gatewayexchange.NewGoogleBoundary(c, svc.Options, true), newAntigravityCompatProvider(capability.ProviderTypeOAuth), protocol.ProtocolOpenAIChatCompletions, cursorBody)
 		require.NoError(t, err)
 		require.NotNil(t, res)
 		require.True(t, res.Stream)
@@ -333,7 +333,7 @@ func TestAntigravityForwardConverted_CursorInputChatAndLegacyResponsesIngress(t 
 		}`)
 		c, rec := newAntigravityCompatContext(http.MethodPost, "/v1/responses", legacyBody)
 
-		res, err := svc.ForwardConverted(t.Context(), gatewayhttp.NewGoogleBoundary(c, svc.Options, true), newAntigravityCompatProvider(capability.ProviderTypeOAuth), protocol.ProtocolOpenAIResponses, legacyBody)
+		res, err := svc.ForwardConverted(t.Context(), gatewayexchange.NewGoogleBoundary(c, svc.Options, true), newAntigravityCompatProvider(capability.ProviderTypeOAuth), protocol.ProtocolOpenAIResponses, legacyBody)
 		require.NoError(t, err)
 		require.NotNil(t, res)
 		require.Equal(t, http.StatusOK, rec.Code)
@@ -358,7 +358,7 @@ func TestAntigravityForwardConverted_CursorInputChatAndLegacyResponsesIngress(t 
 		}`)
 		c, _ := newAntigravityCompatContext(http.MethodPost, "/v1/chat/completions", chatBody)
 
-		res, err := svc.ForwardConverted(t.Context(), gatewayhttp.NewGoogleBoundary(c, svc.Options, true), newAntigravityCompatProvider(capability.ProviderTypeOAuth), protocol.ProtocolOpenAIChatCompletions, chatBody)
+		res, err := svc.ForwardConverted(t.Context(), gatewayexchange.NewGoogleBoundary(c, svc.Options, true), newAntigravityCompatProvider(capability.ProviderTypeOAuth), protocol.ProtocolOpenAIChatCompletions, chatBody)
 		require.NoError(t, err)
 		require.NotNil(t, res)
 		require.Len(t, upstreamStub.requestBodies, 1)
@@ -468,7 +468,7 @@ func TestAntigravityForwardConverted_ClientValidationAndWhitelistSkipSchedulerPe
 					c.Writer.WriteHeaderNow()
 				}
 
-				boundary := gatewayhttp.NewGoogleBoundary(c, svc.Options, true)
+				boundary := gatewayexchange.NewGoogleBoundary(c, svc.Options, true)
 				var res *gatewayexecution.NativeResult
 				var err error
 				switch tc.source {
@@ -522,7 +522,7 @@ func TestAntigravityForwardConverted_UpstreamErrorsStickyFailoverAndStripEffort(
 		body := []byte(`{"model":"claude-opus-4-6-thinking","max_tokens":64,"messages":[{"role":"user","content":"hello"}]}`)
 		c, _ := newAntigravityCompatContext(http.MethodPost, "/v1/messages", body)
 
-		res, err := svc.ForwardConverted(t.Context(), gatewayhttp.NewGoogleBoundary(c, svc.Options, true), newAntigravityCompatProvider(capability.ProviderTypeOAuth), protocol.ProtocolAnthropicMessages, body)
+		res, err := svc.ForwardConverted(t.Context(), gatewayexchange.NewGoogleBoundary(c, svc.Options, true), newAntigravityCompatProvider(capability.ProviderTypeOAuth), protocol.ProtocolAnthropicMessages, body)
 		require.Nil(t, res)
 		require.Error(t, err)
 		require.Equal(t, http.StatusBadRequest, c.Writer.Status())
@@ -547,7 +547,7 @@ func TestAntigravityForwardConverted_UpstreamErrorsStickyFailoverAndStripEffort(
 		body := []byte(`{"model":"gemini-3.1-pro-high","input":"hello"}`)
 		c, _ := newAntigravityCompatContext(http.MethodPost, "/v1/responses", body)
 
-		res, err := svc.ForwardConverted(t.Context(), gatewayhttp.NewGoogleBoundary(c, svc.Options, true), newAntigravityCompatProvider(capability.ProviderTypeOAuth), protocol.ProtocolOpenAIResponses, body)
+		res, err := svc.ForwardConverted(t.Context(), gatewayexchange.NewGoogleBoundary(c, svc.Options, true), newAntigravityCompatProvider(capability.ProviderTypeOAuth), protocol.ProtocolOpenAIResponses, body)
 		require.Nil(t, res)
 		var failoverErr *failover.UpstreamFailoverError
 		require.ErrorAs(t, err, &failoverErr)
@@ -566,7 +566,7 @@ func TestAntigravityForwardConverted_UpstreamErrorsStickyFailoverAndStripEffort(
 		body := []byte(`{"model":"gemini-3.1-pro-high","messages":[{"role":"user","content":"hello"}]}`)
 		c, rec := newAntigravityCompatContext(http.MethodPost, "/v1/chat/completions", body)
 
-		res, err := svc.ForwardConverted(t.Context(), gatewayhttp.NewGoogleBoundary(c, svc.Options, true), newAntigravityCompatProvider(capability.ProviderTypeOAuth), protocol.ProtocolOpenAIChatCompletions, body)
+		res, err := svc.ForwardConverted(t.Context(), gatewayexchange.NewGoogleBoundary(c, svc.Options, true), newAntigravityCompatProvider(capability.ProviderTypeOAuth), protocol.ProtocolOpenAIChatCompletions, body)
 		require.Nil(t, res)
 		var failoverErr *failover.UpstreamFailoverError
 		require.ErrorAs(t, err, &failoverErr)
@@ -619,7 +619,7 @@ func TestAntigravityForwardConverted_UpstreamErrorsStickyFailoverAndStripEffort(
 			c.Status(http.StatusOK)
 			c.Writer.WriteHeaderNow()
 
-			_, err := svc.ForwardConverted(t.Context(), gatewayhttp.NewGoogleBoundary(c, svc.Options, true), newAntigravityCompatProvider(capability.ProviderTypeOAuth), source, body)
+			_, err := svc.ForwardConverted(t.Context(), gatewayexchange.NewGoogleBoundary(c, svc.Options, true), newAntigravityCompatProvider(capability.ProviderTypeOAuth), source, body)
 			require.Error(t, err)
 			if source == protocol.ProtocolOpenAIResponses {
 				require.Contains(t, rec.Body.String(), "event: response.failed")
@@ -646,7 +646,7 @@ func TestAntigravityForwardConverted_UpstreamErrorsStickyFailoverAndStripEffort(
 		body := []byte(`{"model":"gemini-tier-alias","max_tokens":64,"output_config":{"effort":"high"},"messages":[{"role":"user","content":"strip check"}]}`)
 		c, _ := newAntigravityCompatContext(http.MethodPost, "/v1/messages", body)
 
-		res, err := svc.ForwardConverted(t.Context(), gatewayhttp.NewGoogleBoundary(c, svc.Options, true), prov, protocol.ProtocolAnthropicMessages, body)
+		res, err := svc.ForwardConverted(t.Context(), gatewayexchange.NewGoogleBoundary(c, svc.Options, true), prov, protocol.ProtocolAnthropicMessages, body)
 		require.NoError(t, err)
 		require.NotNil(t, res)
 		require.Equal(t, "gemini-tier-alias", res.Model)
@@ -680,7 +680,7 @@ func TestAntigravityForwardConverted_UpstreamErrorsStickyFailoverAndStripEffort(
 			body := []byte(`{"model":"` + model + `","messages":[{"role":"user","content":"hello"}]}`)
 			c, _ := newAntigravityCompatContext(http.MethodPost, "/v1/chat/completions", body)
 
-			res, err := svc.ForwardConverted(t.Context(), gatewayhttp.NewGoogleBoundary(c, svc.Options, true), prov, protocol.ProtocolOpenAIChatCompletions, body)
+			res, err := svc.ForwardConverted(t.Context(), gatewayexchange.NewGoogleBoundary(c, svc.Options, true), prov, protocol.ProtocolOpenAIChatCompletions, body)
 			require.NoError(t, err)
 			require.NotNil(t, res)
 			require.Len(t, upstreamStub.requestBodies, 1)
@@ -727,7 +727,7 @@ func TestAntigravityForwardConverted_UpstreamErrorsStickyFailoverAndStripEffort(
 
 		_, err := svc.ForwardConverted(
 			t.Context(),
-			gatewayhttp.NewGoogleBoundary(c, svc.Options, true),
+			gatewayexchange.NewGoogleBoundary(c, svc.Options, true),
 			newAntigravityCompatProvider(capability.ProviderTypeOAuth),
 			protocol.ProtocolAnthropicMessages,
 			body,
@@ -962,7 +962,7 @@ func TestAntigravityForwardConverted_StreamingAndBufferedResponsesAllCells(t *te
 
 					res, err := svc.ForwardConverted(
 						t.Context(),
-						gatewayhttp.NewGoogleBoundary(c, svc.Options, true),
+						gatewayexchange.NewGoogleBoundary(c, svc.Options, true),
 						prov,
 						source,
 						reqBody,
@@ -1037,7 +1037,7 @@ func TestAntigravityForwardConverted_StreamControlFailoverCommittedSSEAndDisconn
 
 		res, err := svc.ForwardConverted(
 			t.Context(),
-			gatewayhttp.NewGoogleBoundary(c, svc.Options, true),
+			gatewayexchange.NewGoogleBoundary(c, svc.Options, true),
 			newAntigravityCompatProvider(capability.ProviderTypeOAuth),
 			protocol.ProtocolOpenAIResponses,
 			reqBody,
@@ -1074,7 +1074,7 @@ func TestAntigravityForwardConverted_StreamControlFailoverCommittedSSEAndDisconn
 
 		res, err := svc.ForwardConverted(
 			t.Context(),
-			gatewayhttp.NewGoogleBoundary(c, svc.Options, true),
+			gatewayexchange.NewGoogleBoundary(c, svc.Options, true),
 			newAntigravityCompatProvider(capability.ProviderTypeOAuth),
 			protocol.ProtocolOpenAIResponses,
 			reqBody,
@@ -1117,7 +1117,7 @@ func TestAntigravityForwardConverted_StreamControlFailoverCommittedSSEAndDisconn
 
 		res, err := svc.ForwardConverted(
 			t.Context(),
-			gatewayhttp.NewGoogleBoundary(c, svc.Options, true),
+			gatewayexchange.NewGoogleBoundary(c, svc.Options, true),
 			newAntigravityCompatProvider(capability.ProviderTypeOAuth),
 			protocol.ProtocolOpenAIChatCompletions,
 			reqBody,
@@ -1184,7 +1184,7 @@ func TestAntigravityForwardConverted_ClaudeIRAndGeminiRecoveryPipelines(t *testi
 		})
 
 		c, rec := newAntigravityCompatContext(http.MethodPost, "/v1/responses", reqBody)
-		res, execErr := svc.ForwardConverted(t.Context(), gatewayhttp.NewGoogleBoundary(c, svc.Options, true), newAntigravityCompatProvider(capability.ProviderTypeOAuth), protocol.ProtocolOpenAIResponses, reqBody)
+		res, execErr := svc.ForwardConverted(t.Context(), gatewayexchange.NewGoogleBoundary(c, svc.Options, true), newAntigravityCompatProvider(capability.ProviderTypeOAuth), protocol.ProtocolOpenAIResponses, reqBody)
 		require.NoError(t, execErr)
 		require.NotNil(t, res)
 		require.Equal(t, "req-sig-2", res.RequestID)
@@ -1228,7 +1228,7 @@ func TestAntigravityForwardConverted_ClaudeIRAndGeminiRecoveryPipelines(t *testi
 		})
 
 		c, rec := newAntigravityCompatContext(http.MethodPost, "/v1/messages", reqBody)
-		res, err := svc.ForwardConverted(t.Context(), gatewayhttp.NewGoogleBoundary(c, svc.Options, true), newAntigravityCompatProvider(capability.ProviderTypeOAuth), protocol.ProtocolAnthropicMessages, reqBody)
+		res, err := svc.ForwardConverted(t.Context(), gatewayexchange.NewGoogleBoundary(c, svc.Options, true), newAntigravityCompatProvider(capability.ProviderTypeOAuth), protocol.ProtocolAnthropicMessages, reqBody)
 		require.NoError(t, err)
 		require.NotNil(t, res)
 		require.Equal(t, http.StatusOK, rec.Code)
@@ -1284,7 +1284,7 @@ func TestAntigravityForwardConverted_ClaudeIRAndGeminiRecoveryPipelines(t *testi
 		})
 
 		c, rec := newAntigravityCompatContext(http.MethodPost, "/v1/responses", reqBody)
-		res, execErr := svc.ForwardConverted(t.Context(), gatewayhttp.NewGoogleBoundary(c, svc.Options, true), newAntigravityCompatProvider(capability.ProviderTypeOAuth), protocol.ProtocolOpenAIResponses, reqBody)
+		res, execErr := svc.ForwardConverted(t.Context(), gatewayexchange.NewGoogleBoundary(c, svc.Options, true), newAntigravityCompatProvider(capability.ProviderTypeOAuth), protocol.ProtocolOpenAIResponses, reqBody)
 		require.NoError(t, execErr)
 		require.NotNil(t, res)
 		require.Equal(t, http.StatusOK, rec.Code)

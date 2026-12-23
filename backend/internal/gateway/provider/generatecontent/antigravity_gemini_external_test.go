@@ -19,6 +19,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	gatewayexchange "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/exchange"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/generatecontent"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
@@ -157,7 +158,7 @@ func TestAntigravityGatewayService_ForwardGemini_UsesConfiguredProjectFallback(t
 		},
 	}
 
-	result, err := svc.ForwardGemini(context.Background(), gatewayhttp.NewGoogleBoundary(c, svc.Options, true), provider, "gemini-2.5-flash", "streamGenerateContent", true, body)
+	result, err := svc.ForwardGemini(context.Background(), gatewayexchange.NewGoogleBoundary(c, svc.Options, true), provider, "gemini-2.5-flash", "streamGenerateContent", true, body)
 	require.NoError(t, err)
 	require.NotNil(t, result)
 	require.Len(t, upstream.requestBodies, 1)
@@ -223,7 +224,7 @@ func TestAntigravityGatewayService_ForwardGemini_ImageUsesDefaultMappingAndOAuth
 		},
 	}
 
-	result, err := svc.ForwardGemini(context.Background(), gatewayhttp.NewGoogleBoundary(c, svc.Options, true), provider, "gemini-3.1-flash-image", "generateContent", true, body)
+	result, err := svc.ForwardGemini(context.Background(), gatewayexchange.NewGoogleBoundary(c, svc.Options, true), provider, "gemini-3.1-flash-image", "generateContent", true, body)
 
 	require.NoError(t, err)
 	require.NotNil(t, result)
@@ -286,7 +287,7 @@ func TestAntigravityGatewayService_ForwardGemini_PreservesServerSideToolInvocati
 		},
 	}
 
-	result, err := svc.ForwardGemini(context.Background(), gatewayhttp.NewGoogleBoundary(c, svc.Options, true), provider, "gemini-2.5-flash", "generateContent", false, body)
+	result, err := svc.ForwardGemini(context.Background(), gatewayexchange.NewGoogleBoundary(c, svc.Options, true), provider, "gemini-2.5-flash", "generateContent", false, body)
 	require.NoError(t, err)
 	require.NotNil(t, result)
 	require.Len(t, upstream.requestBodies, 1)
@@ -341,7 +342,7 @@ func TestAntigravityGatewayService_ForwardGemini_CleansParametersJSONSchemaBoole
 		},
 	}
 
-	result, err := svc.ForwardGemini(context.Background(), gatewayhttp.NewGoogleBoundary(c, svc.Options, true), provider, "gemini-2.5-flash", "streamGenerateContent", true, body)
+	result, err := svc.ForwardGemini(context.Background(), gatewayexchange.NewGoogleBoundary(c, svc.Options, true), provider, "gemini-2.5-flash", "streamGenerateContent", true, body)
 	require.NoError(t, err)
 	require.NotNil(t, result)
 	require.Len(t, upstream.requestBodies, 1)
@@ -403,7 +404,7 @@ func TestAntigravityGatewayService_ForwardGemini_MissingProjectReturnsLocalError
 		},
 	}
 
-	result, err := svc.ForwardGemini(context.Background(), gatewayhttp.NewGoogleBoundary(c, svc.Options, true), provider, "gemini-2.5-flash", "streamGenerateContent", true, body)
+	result, err := svc.ForwardGemini(context.Background(), gatewayexchange.NewGoogleBoundary(c, svc.Options, true), provider, "gemini-2.5-flash", "streamGenerateContent", true, body)
 	require.Nil(t, result)
 	require.ErrorIs(t, err, antigravity.ErrProjectIDRequired)
 	require.Equal(t, http.StatusBadRequest, writer.Code)
@@ -469,7 +470,7 @@ func TestAntigravityGatewayService_ForwardGemini_ModelRateLimitTriggersFailover(
 		},
 	}
 
-	result, err := svc.ForwardGemini(context.Background(), gatewayhttp.NewGoogleBoundary(c, svc.Options, true), provider, "gemini-2.5-flash", "generateContent", false, body)
+	result, err := svc.ForwardGemini(context.Background(), gatewayexchange.NewGoogleBoundary(c, svc.Options, true), provider, "gemini-2.5-flash", "generateContent", false, body)
 	require.Nil(t, result, "ForwardGemini should not return result when model rate limited")
 	require.NotNil(t, err, "ForwardGemini should return error")
 
@@ -555,7 +556,7 @@ func TestAntigravityGatewayService_ForwardGemini_ClearsStickySessionOnGeminiRate
 		},
 	}
 
-	result, err := svc.ForwardGemini(context.Background(), gatewayhttp.NewGoogleBoundary(c, svc.Options, true), provider, "gemini-3-flash", "generateContent", false, body, conversation.WithGeminiSession(77, "gemini:sticky-runtime"))
+	result, err := svc.ForwardGemini(context.Background(), gatewayexchange.NewGoogleBoundary(c, svc.Options, true), provider, "gemini-3-flash", "generateContent", false, body, conversation.WithGeminiSession(77, "gemini:sticky-runtime"))
 
 	require.Nil(t, result)
 	var failoverErr *failover.UpstreamFailoverError
@@ -635,7 +636,7 @@ func TestAntigravityGatewayService_ForwardGemini_BillsWithMappedModel(t *testing
 		},
 	}
 
-	result, err := svc.ForwardGemini(context.Background(), gatewayhttp.NewGoogleBoundary(c, svc.Options, true), provider, "gemini-2.5-flash", "generateContent", true, body)
+	result, err := svc.ForwardGemini(context.Background(), gatewayexchange.NewGoogleBoundary(c, svc.Options, true), provider, "gemini-2.5-flash", "generateContent", true, body)
 	require.NoError(t, err)
 	require.NotNil(t, result)
 	require.Equal(t, "gemini-2.5-flash", result.Model)
@@ -733,7 +734,7 @@ func TestAntigravityGatewayService_ForwardGemini_RetriesCorruptedThoughtSignatur
 		},
 	}
 
-	result, err := svc.ForwardGemini(context.Background(), gatewayhttp.NewGoogleBoundary(c, svc.Options, true), provider, originalModel, "streamGenerateContent", true, body)
+	result, err := svc.ForwardGemini(context.Background(), gatewayexchange.NewGoogleBoundary(c, svc.Options, true), provider, originalModel, "streamGenerateContent", true, body)
 	require.NoError(t, err)
 	require.NotNil(t, result)
 	require.Equal(t, originalModel, result.Model)
@@ -848,7 +849,7 @@ func TestAntigravityGatewayService_ForwardGemini_SignatureRetryPropagatesFailove
 		httpUpstream: upstream,
 	})
 
-	result, err := svc.ForwardGemini(context.Background(), gatewayhttp.NewGoogleBoundary(c, svc.Options, true), provider, originalModel, "streamGenerateContent", true, body)
+	result, err := svc.ForwardGemini(context.Background(), gatewayexchange.NewGoogleBoundary(c, svc.Options, true), provider, originalModel, "streamGenerateContent", true, body)
 	require.Nil(t, result)
 
 	var failoverErr *failover.UpstreamFailoverError
@@ -967,7 +968,7 @@ func TestAntigravityGatewayService_ForwardGemini_RecordsReasoningEffort(t *testi
 				requeststate.ExtractRoutingReasoningEffort(body, protocolcore.ProtocolGeminiGenerateContent),
 			)
 
-			result, err := svc.ForwardGemini(ctx, gatewayhttp.NewGoogleBoundary(c, svc.Options, true), provider, "gemini-3.1-pro", tc.action, tc.stream, body)
+			result, err := svc.ForwardGemini(ctx, gatewayexchange.NewGoogleBoundary(c, svc.Options, true), provider, "gemini-3.1-pro", tc.action, tc.stream, body)
 			require.NoError(t, err)
 			require.NotNil(t, result)
 			if tc.wantEffort == "" {

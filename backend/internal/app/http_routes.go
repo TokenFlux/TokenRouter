@@ -130,6 +130,7 @@ func provideGatewayRouteMount(eCountTokensHTTP *countinghttp.CountTokensHandler,
 
 // bindGatewayEndpoints keeps the public route table independent of handler
 // types. Integration fixtures use these same method values and aliases.
+// @project-doc docs/architecture/backend_modules.md#gateway_collaboration
 func bindGatewayEndpoints(
 	rules *errorpolicy.ErrorPassthroughService,
 	counts *countinghttp.CountTokensHandler, textHTTP *conversationhttp.TextHandler, tokens *countinghttp.OpenAITokensHandler,

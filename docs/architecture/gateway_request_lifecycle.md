@@ -20,14 +20,14 @@
 
 ## 入口族与处理器
 
-`RegisterGatewayRoutes` 在面板 `/api/v1` 之外注册客户端协议入口：
+`app.bindGatewayEndpoints` 绑定处理函数。生产服务和协议实验室共用一份绑定，`RegisterGatewayRoutes` 在面板 `/api/v1` 之外注册协议入口与别名。
 
 | 入口族 | 主要用途 | 处理器分派 |
 | --- | --- | --- |
-| `/v1`，以及裸 `/models`、`/responses` 等兼容别名 | Anthropic Messages、OpenAI Responses/Chat/Embeddings、图片、视频、模型列表和用量 | 进入统一文本、媒体和模型入口，选号后按实际提供商执行 |
-| `/v1beta` | Gemini 原生模型、生成、流式生成和 token 统计 | 按 Google 方式认证后进入 `GeminiNativeHandler` 或 `ModelsHandler` |
+| `/v1`，以及裸 `/models`、`/responses` 等兼容别名 | Anthropic Messages、OpenAI Responses/Chat/Embeddings、图片、视频、模型列表和用量 | 分别绑定对话、计数、推理、生成、模型目录和用量。模型目录与用量走本地查询 |
+| `/v1beta` | Gemini 原生模型、生成、流式生成和 token 统计 | Google 认证后，生成与计数由 `conversation/httpapi` 分派，目录和详情由 `modeldisplay/httpapi` 读取 |
 | `/antigravity/v1`、`/antigravity/v1beta` | 限定 Antigravity 平台的 Claude 和 Gemini 专用入口 | 在上下文写入强制平台，再走通用 handler 和调度 |
-| `/backend-api/codex` | Codex/ChatGPT 风格的 Responses 与 Alpha Search | `TextHandler`、`ResponsesWSHandler` 和 `AuxiliaryHandler`，部分路径有专用认证与路由限制 |
+| `/backend-api/codex` | Codex/ChatGPT 风格的 Responses 与 Alpha Search | POST Responses 进入对话，GET 升级进入 `ws/httpapi`，Alpha 搜索进入 `inference/httpapi` |
 
 - `/v1/messages`、`/v1/responses` 和 `/v1/chat/completions` 共用文本提供商循环；HTTP 路由层不看分组平台，选号后按实际提供商所属平台执行单次调用。媒体与 WS 各自管理资源生命周期。
 - `/antigravity/*` 附加的强制平台过滤在分组回退后仍然生效。
@@ -91,7 +91,9 @@
 
 | 模块 | 职责边界 |
 | --- | --- |
-| `gateway/httpapi`、`gateway/ws` | HTTP/WS 协议适配、同步写入与 Flush、连接与 turn 生命周期 |
+| `gateway/httpapi` | 集中注册路由、公共准入、同步写入与 Flush、心跳和观测 |
+| `gateway/httpapi/exchange` | 使用单个已选目标构建上游请求，调用协议适配并交接响应和收据 |
+| `gateway/ws`、`gateway/ws/httpapi` | 核心分别管理连接租约、轮次和恢复，适配层负责升级、连接池、HTTP 桥接与关闭 |
 | `gateway/conversation`、`gateway/counting`、`gateway/execution` | 对话提供商切换循环、计数预检、请求准备与转换策略 |
 | `gateway/generation`、`gateway/image`、`gateway/video` | 生成的选择与恢复、图片收据、视频任务归属与完成认领 |
 | `gateway/audio`、`gateway/realtime`、`gateway/inference`、`gateway/deepseektools/httpapi` | 语音、实时会话、向量、独立 Alpha 搜索与 DeepSeek 工具的资源管理和计量 |
@@ -182,6 +184,10 @@ client_model
 
 <a id="account_selection_and_failover"></a>
 ## 提供商选择与故障转移
+
+向量与独立 Alpha 搜索在 `inference/httpapi` 准入，再由 `inference.Run` 共享尝试循环。每次释放提供商槽后才报告调度结果，成功的同一份观测用于完成交接。向量请求每次从原始报文重写模型。Alpha 搜索要求分组，准入后只改写一次，保留会话哈希与单独的同号重选预算。Web/X 搜索和工具模拟由 `searchtools` 处理。
+
+Messages 和 Responses 计数在 `counting/httpapi` 选择目标。Messages 采用只选不占槽的方式，禁止释放其他请求的共享会话。Responses 在带 `previous_response_id` 时校验续接能力，若选择器返回释放函数，在下一次重试前执行。计数只依赖 `TokenCounter` 的出站请求、输出与活动跟踪，不接收独立搜索的认证服务。
 
 HTTP 文本生成统一由 `gateway/conversation` 逐次驱动 `conversation/httpapi`。请求保留客户端协议、原始正文与已准入的分组路由。每轮按当前候选决定原生或转换路线，使用同一解析目标完成能力复核、查价、费用保护与转发。计数操作不提交生成用量。
 

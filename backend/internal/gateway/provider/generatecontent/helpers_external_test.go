@@ -16,7 +16,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
-	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	gatewayexchange "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/exchange"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/generatecontent"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
@@ -534,7 +534,7 @@ func newGeminiImageTestContext(t *testing.T) *generatecontent.AttemptForTest {
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Request = httptest.NewRequest(http.MethodPost,
 		"/v1beta/models/nana-banana-2:generateContent", strings.NewReader("{}"))
-	return &generatecontent.AttemptForTest{Output: gatewayhttp.NewGoogleBoundary(c, generatecontent.Options{ResponseReadLimit: 128 << 20}, false)}
+	return &generatecontent.AttemptForTest{Output: gatewayexchange.NewGoogleBoundary(c, generatecontent.Options{ResponseReadLimit: 128 << 20}, false)}
 }
 
 // geminiImageResponse wraps supplied parts JSON in a successful model-candidate

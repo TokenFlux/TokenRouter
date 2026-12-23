@@ -1,4 +1,4 @@
-package httpapi
+package exchange
 
 import (
 	"bufio"
@@ -13,6 +13,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
+	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/generatecontent"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
@@ -51,8 +52,8 @@ type AntigravityOutput struct {
 func (s *AntigravityOutput) ClaudeError(status int, errType, message string) error {
 	c := s.Context
 
-	MarkResponseCommitted(c)
-	WriteAnthropicStreamError(c, status, errType, "", message, CommittedSSE(c), MarkOpsStreamError)
+	gatewayhttp.MarkResponseCommitted(c)
+	gatewayhttp.WriteAnthropicStreamError(c, status, errType, "", message, gatewayhttp.CommittedSSE(c), gatewayhttp.MarkOpsStreamError)
 	return fmt.Errorf("%s", message)
 }
 
@@ -70,9 +71,9 @@ func (s *AntigravityOutput) ClaudeError(status int, errType, message string) err
 func (s *AntigravityOutput) MappedClaudeError(provider *gatewayprovider.ExecutionProvider, upstreamStatus int, upstreamRequestID string, body []byte) error {
 	c := s.Context
 
-	MarkResponseCommitted(c)
+	gatewayhttp.MarkResponseCommitted(c)
 	statusCode, errType, errMsg, retErr := s.resolveMappedClaudeError(provider, upstreamStatus, upstreamRequestID, body)
-	WriteAnthropicStreamError(c, statusCode, errType, "", errMsg, CommittedSSE(c), MarkOpsStreamError)
+	gatewayhttp.WriteAnthropicStreamError(c, statusCode, errType, "", errMsg, gatewayhttp.CommittedSSE(c), gatewayhttp.MarkOpsStreamError)
 	return retErr
 }
 
@@ -91,8 +92,8 @@ func (s *AntigravityOutput) resolveMappedClaudeError(
 	upstreamMsg = logredact.SanitizeUpstreamQueries(upstreamMsg)
 	logBody, maxBytes := s.Options.LogConfig()
 	upstreamDetail := s.Options.ErrorDetail(body)
-	SetOpsUpstreamError(c, upstreamStatus, upstreamMsg, upstreamDetail)
-	AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
+	gatewayhttp.SetOpsUpstreamError(c, upstreamStatus, upstreamMsg, upstreamDetail)
+	gatewayhttp.AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
 		RuleBody:           body,
 		Platform:           provider.Record.Platform,
 		ProviderID:         provider.Record.ID,
@@ -124,7 +125,7 @@ func (s *AntigravityOutput) resolveMappedClaudeError(
 			out.Message = errorpolicy.Rejection(upstreamStatus).Message
 		}
 	}
-	out = ResolveUpstreamResponse(c, provider.Record.Platform, upstreamStatus, body, out)
+	out = gatewayhttp.ResolveUpstreamResponse(c, provider.Record.Platform, upstreamStatus, body, out)
 	return out.Status, errorpolicy.MessagesType(out.Status, out.Type), out.Message, retErr
 }
 
@@ -134,7 +135,7 @@ func (s *AntigravityOutput) resolveMappedClaudeError(
 func (s *AntigravityOutput) GoogleError(status int, message string) error {
 	c := s.Context
 
-	MarkResponseCommitted(c)
+	gatewayhttp.MarkResponseCommitted(c)
 	statusStr := "UNKNOWN"
 	switch status {
 	case 400, 415, 422:
@@ -156,7 +157,7 @@ func (s *AntigravityOutput) GoogleError(status int, message string) error {
 			"status":  statusStr,
 		},
 	})
-	writeGoogleErrorBody(c, status, body)
+	gatewayhttp.WriteGoogleErrorBody(c, status, body)
 	return fmt.Errorf("%s", message)
 }
 
@@ -172,9 +173,9 @@ func (s *AntigravityOutput) AntigravityCompatError(
 ) error {
 	c := s.Context
 
-	MarkResponseCommitted(c)
-	if CommittedSSE(c) {
-		DefaultOpenAIErrorOutput().StreamError(c, status, errType, message, true)
+	gatewayhttp.MarkResponseCommitted(c)
+	if gatewayhttp.CommittedSSE(c) {
+		gatewayhttp.DefaultOpenAIErrorOutput().StreamError(c, status, errType, message, true)
 		return errors.New(message)
 	}
 	c.JSON(status, gin.H{
@@ -201,10 +202,10 @@ func (s *AntigravityOutput) MappedAntigravityCompatError(
 ) error {
 	c := s.Context
 
-	MarkResponseCommitted(c)
+	gatewayhttp.MarkResponseCommitted(c)
 	mappedStatus, errType, clientMessage, retErr := s.resolveMappedCompatError(provider, upstreamStatus, upstreamRequestID, body)
-	if CommittedSSE(c) {
-		DefaultOpenAIErrorOutput().StreamError(c, mappedStatus, errType, clientMessage, true)
+	if gatewayhttp.CommittedSSE(c) {
+		gatewayhttp.DefaultOpenAIErrorOutput().StreamError(c, mappedStatus, errType, clientMessage, true)
 		return retErr
 	}
 	c.JSON(mappedStatus, gin.H{
@@ -230,8 +231,8 @@ func (s *AntigravityOutput) resolveMappedCompatError(
 ) (int, string, string, error) {
 	c := s.Context
 	message := logredact.SanitizeUpstreamQueries(strings.TrimSpace(google.ExtractPlatformMessage(body)))
-	SetOpsUpstreamError(c, upstreamStatus, message, s.Options.ErrorDetail(body))
-	AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
+	gatewayhttp.SetOpsUpstreamError(c, upstreamStatus, message, s.Options.ErrorDetail(body))
+	gatewayhttp.AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
 		RuleBody:           body,
 		Platform:           provider.Record.Platform,
 		ProviderID:         provider.Record.ID,
@@ -246,7 +247,7 @@ func (s *AntigravityOutput) resolveMappedCompatError(
 	if upstreamStatus == http.StatusRequestEntityTooLarge {
 		clientMessage = errorpolicy.PayloadLimitMessage(message)
 	}
-	out := ResolveUpstreamResponse(c, provider.Record.Platform, upstreamStatus, body, errorpolicy.Response{Status: mappedStatus, Type: errorpolicy.ClientType(mappedStatus), Message: clientMessage})
+	out := gatewayhttp.ResolveUpstreamResponse(c, provider.Record.Platform, upstreamStatus, body, errorpolicy.Response{Status: mappedStatus, Type: errorpolicy.ClientType(mappedStatus), Message: clientMessage})
 	return out.Status, out.Type, out.Message, fmt.Errorf("upstream error: %d %s", upstreamStatus, message)
 }
 

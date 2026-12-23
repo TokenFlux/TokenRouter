@@ -5350,10 +5350,8 @@ func (r *protocolLabRouter) cloneGroup(id int64) *routing.Group {
 
 // newProtocolLabRouter assembles the production gateway HTTP route graph over
 // in-memory stores, a real httpclient.UpstreamPool, and configurable provider
-// candidates. All twelve RouteEndpoints (including ModelsHandler,
-// CountTokensHandler, OpenAITokensHandler,
-// TextHandler, Antigravity, and Qoder) plus an in-memory
-// session.GatewayCache are wired so client protocols and real CLI subprocesses
+// candidates. Production endpoint bindings and an in-memory session cache
+// let client protocols and real CLI subprocesses
 // exercise authentic routing, SSE framing, keepalive, failover, and usage
 // recording with in-memory defaults or caller-supplied settlement stores.
 //

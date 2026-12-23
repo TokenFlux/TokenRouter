@@ -236,7 +236,7 @@ func (s *Executor) writeUpstreamError(c *gin.Context, platform string, failure *
 	c.Data(failure.Status, contentType, failure.Body)
 }
 
-// WriteSystemOneFailoverExhausted presents a nonnil exhausted Jev failure
+// writeFailoverExhausted presents a nonnil exhausted Jev failure
 // while the response is unwritten. It retains Retry-After, applies
 // status/message defaults then administrator response rules, and records the
 // original upstream failure for Ops.

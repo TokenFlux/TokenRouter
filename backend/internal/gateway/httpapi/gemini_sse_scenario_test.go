@@ -87,6 +87,7 @@ func TestGeminiSSEFinalError(t *testing.T) {
 			}
 			WriteGoogleError(c, http.StatusBadGateway, "fixture failure")
 			WriteGoogleError(c, http.StatusInternalServerError, "duplicate failure")
+			require.Equal(t, heartbeat, TerminalSSEDelivered(c))
 			time.Sleep(25 * time.Millisecond)
 			synctest.Wait()
 			body := rec.Text()
@@ -117,7 +118,7 @@ func TestGeminiSSEErrorEnvelopeTypes(t *testing.T) {
 		_, err := c.Writer.WriteString("\n\n")
 		require.NoError(t, err)
 		c.Writer.Flush()
-		writeGoogleErrorBody(c, http.StatusTooManyRequests, []byte(`{"error":{"code":"429","status":null,"message":"quota","details":[{"reason":"retry"}]}}`))
+		WriteGoogleErrorBody(c, http.StatusTooManyRequests, []byte(`{"error":{"code":"429","status":null,"message":"quota","details":[{"reason":"retry"}]}}`))
 		body := strings.TrimSpace(strings.TrimPrefix(strings.TrimLeft(rec.Text(), "\n"), "data: "))
 		require.Equal(t, gjson.Number, gjson.Get(body, "error.code").Type)
 		require.Equal(t, int64(429), gjson.Get(body, "error.code").Int())

@@ -13,7 +13,9 @@ const (
 
 	retired = `internal/service/... internal/repository/... internal/handler/... internal/domain/... internal/model/...
 internal/platform/... internal/routes/... internal/app/legacybridge/... internal/gateway/forward/... internal/gateway/text/...
-internal/gateway/media/... internal/gateway/provider/openaiforward/... internal/gateway/provider/messageforward/...
+internal/gateway/media/... internal/gateway/embedding/... internal/gateway/search/...
+internal/gateway/httpapi/attemptsupport/... internal/gateway/httpapi/dto/... internal/gateway/httpapi/mediaentry/...
+internal/gateway/httpapi/textattempt/... internal/gateway/provider/openaiforward/... internal/gateway/provider/messageforward/...
 internal/gateway/provider/googleforward/... internal/gateway/provider/grokforward/... internal/gateway/provider/imageforward/...`
 )
 
@@ -267,17 +269,22 @@ func (l location) projectImport(target string) string {
 		return "业务代码不能反向依赖应用装配层"
 	}
 	if !l.test && l.role != "fixture" {
-		// Shared request and delivery code stays independent of all outbound
-		// executors. Catalogue and administration have no provider exchange.
-		if within(target, "internal/gateway/httpapi/exchange") && (l.dir == "internal/gateway/httpapi" || gatewayHTTPBusiness(l.dir) == "modeldisplay" || gatewayHTTPBusiness(l.dir) == "admin") {
-			return "公共 HTTP、目录和管理入口不能依赖上游交换"
+		// Only an operation or the assembly layer may acquire a provider.
+		if within(l.dir, "internal/gateway/httpapi") && within(target, "internal/gateway/provider/selection") {
+			return "公共 HTTP 与单次交换不能选择提供商"
 		}
-		// Model discovery resolves the local catalogue. No selection or
-		// provider exchange is needed even for a Gemini resource lookup.
-		if gatewayHTTPBusiness(l.dir) == "modeldisplay" && within(target, "internal/gateway/provider") {
+		business := gatewayHTTPBusiness(l.dir)
+		// Registration, shared writers, discovery and management have no
+		// dependencies on outbound protocol executors.
+		if l.dir == "internal/gateway/httpapi" || business == "admin" || business == "modeldisplay" {
+			if within(target, "internal/gateway/httpapi/exchange") || protocolAdapter(target) != "" {
+				return "路由、公共读写、目录与管理入口不能依赖上游执行器"
+			}
+		}
+		if business == "modeldisplay" && within(target, "internal/gateway/provider") {
 			return "模型列表和详情只能查询本地目录"
 		}
-		if to := gatewayHTTPBusiness(target); to != "" && within(l.dir, "internal/gateway") && gatewayHTTPBusiness(l.dir) != to {
+		if to := gatewayHTTPBusiness(target); to != "" && within(l.dir, "internal/gateway") && business != to {
 			return "业务 HTTP 处理器只能由本业务或应用装配层调用"
 		}
 		if from, to := protocolAdapter(l.dir), protocolAdapter(target); from != "" && to != "" && from != to {

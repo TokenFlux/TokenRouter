@@ -34,6 +34,12 @@ OpenAI、DeepSeek、Kimi 等平台可共用部分执行能力。一个兼容平�
 
 计数复用原协议准入和适用的原生计数或本地估算，独立于生成完成。创作台、分组探针、手动与定时测试按需要复用路线、采样约束、请求与交换能力，同时保留各自的[任务状态机](../domains/creative_studio.md#creative_task_lifecycle)和[探针参数及系统成本](../operations/provider_maintenance.md#provider_probe_parameters)。
 
+### 业务与 HTTP 的分界
+
+`app` 组装路由方法和具体能力。业务的 `httpapi` 子包处理本业务的输入与交付，核心决定换号、资源持有期限和完成资格。共享 HTTP 交换由 `httpapi/exchange` 承接，调用者显式传入已选目标。原生或转换的响应都从同一处交还观察结果。通用路由和协议读取器均不负责重新选择提供商。
+
+向量和独立 Alpha 搜索共用 `inference` 的释放、反馈与完成顺序，分组策略和重选预算归各自适配器。SystemOne 同号等待保留槽位，且每次派发重新核资。声音资源写入受未知结果保护，实时语音持有会话租约。这三类操作各自保留执行流程。WebSocket 按连接管理租约，按逻辑轮次冻结凭据复核、审核和计量证据。
+
 ## 模块迁移对照
 
 下表的相对路径以 `backend/internal/gateway/` 为起点。跨到外部模块时显式标注 `internal/`。
@@ -42,12 +48,12 @@ OpenAI、DeepSeek、Kimi 等平台可共用部分执行能力。一个兼容平�
 | --- | --- |
 | `text` | `conversation` 管理对话，`counting` 管理计数，`failover` 共享选择与失败证据 |
 | `forward` | `execution` 持有原生结果与类型化观测，`conversation` 编排转换，`failover` 负责错误与恢复，`requeststate` 采集响应模型 |
-| `provider/openaiforward` | `provider` 负责兼容入口，`provider/responses`、`provider/chat`、`provider/messages` 分别执行目标协议。Messages 请求构造和响应读取移入 `internal/upstream/anthropic` |
-| `provider/messageforward` | `provider/messages` 负责官方和兼容端点适配，`conversation` 共用一次 Messages 编码和签名恢复 |
+| `provider/openaiforward` | `provider/compat` 负责兼容入口，`provider/responses`、`provider/chat`、`provider/messages` 分别执行目标协议。Messages 请求构造和响应读取移入 `internal/upstream/anthropic` |
+| `provider/messageforward` | `provider/messages` 负责官方和兼容端点适配，原生与转换按目标共用 Messages 编码和签名恢复 |
 | `provider/googleforward` | `provider/generatecontent` 保留 Gemini 和 Antigravity 方言，采样许可由 `internal/provider/modelrules` 与探针共享 |
 | `provider/grokforward` | `provider/responses` 内的 Grok 组合请求和图片描述，Grok 媒体仍有独立执行入口 |
 | `provider/imageforward` | `image` 还原创作台 IR，`provider/images` 负责能力适配和执行，`generation` 负责生成尝试 |
-| `media` | `generation`、`image`、`video`、`audio`、`realtime`、`embedding`、`search`，模型提取归 `requeststate` |
+| `media` | `generation`、`image`、`video`、`audio`、`realtime`、`inference`、`searchtools`，模型提取归 `requeststate` |
 | HTTP 中的工具重试与视频完成 | `failover`、`video`。HTTP 层继续管理输出头、上传读取与边界、同步写出和终态呈现 |
 | 提供商认证和观测 | `provider/credentials`、`provider/health` 与已有 `provider/transport`，凭据存储仍归 `internal/provider` |
 | 其余独立生命周期 | `ws`、`compact`、`systemone`、`session`、`completion` 保留专用规则并使用共享执行证据 |

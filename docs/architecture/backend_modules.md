@@ -50,6 +50,7 @@ backend/
 │   │   ├── admin/httpapi/                               管理员错误规则与纠正设置
 │   │   ├── admission/                                   消费资格与分组准入
 │   │   ├── audio/                                       语音合成、识别和声音资源请求
+│   │   │   └── httpapi/                                 语音请求、资源写入保护和按收据交接用量
 │   │   ├── clientmeta/                                  客户端识别、版本规则与审查亲缘线索解析
 │   │   ├── compact/                                     压缩请求恢复、流观察与回退规则
 │   │   ├── completion/                                  完成快照、结算、记录和有界任务池
@@ -62,38 +63,44 @@ backend/
 │   │   ├── execution/                                   请求、执行契约、原生用量与结果观测
 │   │   ├── failover/                                    切号状态、重试预算与退避
 │   │   ├── generation/                                  图片与视频共用的候选循环、尝试释放和重试窗口
+│   │   │   └── httpapi/                                 图片和视频的请求适配、下载与任务交付
 │   │   ├── httpapi/                                     网关协议入口路由与响应写出
-│   │   │   ├── attemptsupport/                          文本、媒体和 WS 共用的 HTTP 调度与响应支持
-│   │   ├── inference/                                   向量与独立 Alpha 搜索的尝试调度、反馈和完成
+│   │   │   └── exchange/                                已选提供商的请求构建、单次调用与响应适配
 │   │   ├── image/                                       生图意图、权限与成图判断
+│   │   ├── inference/                                   向量与独立 Alpha 搜索的尝试调度、反馈和完成
+│   │   │   └── httpapi/                                 向量和独立 Alpha 搜索的准入、改写与计量
 │   │   ├── modeldisplay/                                公开模型目录的展示数据和能力信息
+│   │   │   └── httpapi/                                 本地模型列表、别名与 Gemini 详情
 │   │   ├── modeltrace/                                  Key、分组、工具模型的变换追踪与响应恢复
 │   │   ├── moderationflow/                              网关审核主体、Cyber 标记与完成输入
 │   │   ├── promptpolicy/                                用户提示词替换及运行规则缓存
-│   │   ├── provider/                                    组合提供商、路由、传输与平台执行的具体适配
+│   │   ├── provider/                                    执行目标、路由计划、模型资格与动态设置
 │   │   │   ├── capture/                                 从已选目标冻结计费、价格与关联身份
 │   │   │   ├── catalogue/                               模型目录、可用性与市场展示
-│   │   │   ├── compat/                                  跨协议复用的请求兼容规则
-│   │   │   ├── grok/                                    Grok 出站约束、媒体资格与计量规则
-│   │   │   ├── modelinput/                              根据最终路由处理模型属性、推理与签名
-│   │   │   ├── qoder/                                   Qoder 会话、请求与错误协作
-│   │   │   ├── search/                                  独立搜索出站执行与运行设置
 │   │   │   ├── chat/                                    Chat 原生与转换请求执行
+│   │   │   ├── compat/                                  跨协议复用的请求兼容规则
 │   │   │   ├── credentials/                             请求内令牌获取、失败恢复及共享身份封锁
 │   │   │   ├── generatecontent/                         Gemini 与 Antigravity 请求准备和协议执行适配
+│   │   │   ├── grok/                                    Grok 出站约束、媒体资格与计量规则
 │   │   │   ├── health/                                  请求健康证据与代理断流反馈
 │   │   │   ├── images/                                  网关与创作台共享的生图 IR 适配、上游执行、健康与诊断
 │   │   │   ├── messages/                                Anthropic Messages、计数和兼容协议执行适配
 │   │   │   ├── modelidentity/                           平台模型别名、推理身份和定价身份
+│   │   │   ├── modelinput/                              根据最终路由处理模型属性、推理与签名
+│   │   │   ├── qoder/                                   Qoder 会话、请求与错误协作
 │   │   │   ├── requestdebug/                            请求调试追踪和文件句柄管理
 │   │   │   ├── responses/                               Responses 原生、转换、透传与 Grok 专用执行适配
-│   │   │   ├── selection/                               通用、OpenAI/Grok、Gemini 选号和诊断数据
+│   │   │   ├── search/                                  独立搜索出站执行与运行设置
+│   │   │   ├── selection/                               通用与兼容平台选号、绑定目标及诊断数据
 │   │   │   └── transport/                               请求级出站策略与平台 HTTP 传输组合
 │   │   ├── realtime/                                    语音连接准入、租约与音频时长观测
+│   │   │   └── httpapi/                                 握手、音频帧中继与断开交接
 │   │   ├── requeststate/                                请求及尝试副本、路由提示、工具恢复与凭据预算
 │   │   ├── searchtools/                                 工具识别、启用规则、搜索模拟与合成输出
+│   │   │   └── httpapi/                                 独立 Web 和 X 搜索的 HTTP 入口
 │   │   ├── session/                                     会话摘要、隔离、归属与续接状态
 │   │   ├── systemone/                                   SystemOne 决策请求的提供商尝试与完成判断
+│   │   │   └── httpapi/                                 决策请求、Jev 交换与终态交付
 │   │   ├── telemetry/                                   完成观测、诊断与缺失用量采样
 │   │   ├── tierpolicy/                                  Fast/Ultrafast 服务档位准入与分组/Key 策略解析
 │   │   ├── tokenestimate/                               本地 token 数估算
@@ -292,22 +299,31 @@ flowchart TB
 
 [全协议执行边界](../decisions/gateway_execution.md)区分业务操作、客户端协议和实际目标。HTTP 文本由 `gateway/conversation` 编排。恢复策略位于 `gateway/failover`，提供商选择与准入、结果快照及协议输出由 `gateway/conversation/httpapi` 绑定。模型列表和 Gemini 模型详情只查本地目录，不派发上游请求，生成请求共用文本选号。媒体与 WS 自主管理生命周期。
 
+多个入口共享的单次调用放在 `gateway/httpapi/exchange`。单一业务独占的 Jev、DeepSeek 工具交换随处理器放置。请求构造器和协议执行器可以使用公共响应写入能力，路由与中间件不反向导入执行器。执行存储在 `app` 按消费方接线，目录、调度与转发分别声明所需读写能力。
+
 以下三张图使用虚线箭头表示运行时调用或能力委托。跨模块能力由 `app` 注入或通过适配器桥接，业务根包之间未必存在直接 Go import。
 
 ```mermaid
 flowchart LR
-    http["gateway/httpapi"] -. "认证" .-> key["apikey / identity / team"]
-    http -. "执行" .-> gateway["gateway 编排"]
-    gateway -. "准入与结算" .-> billing["billing"]
+    app["app.bindGatewayEndpoints"] --> routes["gateway/httpapi 集中路由"]
+    routes -. "认证" .-> key["apikey / identity / team"]
+    routes -. "处理函数" .-> handler["各业务的 httpapi"]
+    handler --> gateway["业务核心"]
+    handler --> shared["公共 HTTP 读写、错误与观测"]
+    gateway -. "准入" .-> billing["billing"]
     gateway -. "路线与模型" .-> routing["routing"]
     gateway -. "选择与租约" .-> scheduler["scheduler"]
     gateway -. "审核裁决" .-> moderation["moderation"]
     gateway -. "工具模拟" .-> search["search"]
-    gateway -. "单次执行" .-> adapter["gateway/provider"]
+    gateway -. "已选目标" .-> exchange["协议交换适配"]
+    exchange --> shared
+    exchange --> adapter["gateway/provider 及目标协议包"]
     adapter -. "凭据与健康" .-> provider["provider"]
     adapter -. "代理与 TLS 策略" .-> egress["egress"]
     adapter -. "供应商交换" .-> upstream["upstream"]
-    gateway -. "完成记录" .-> usage["usage"]
+    gateway -. "冻结收据" .-> completion["gateway/completion"]
+    completion --> billing
+    completion -. "完成记录" .-> usage["usage"]
 ```
 
 HTTP 层负责客户端输出，`gateway` 负责提供商循环与完成资格，`upstream` 负责单次供应商调用。完成器入队前拷贝提供商、Key、付款主体和用量快照，后台任务只读副本而将 Gin Context 留在请求内；流控与结算边界见[请求生命周期](gateway_request_lifecycle.md)。

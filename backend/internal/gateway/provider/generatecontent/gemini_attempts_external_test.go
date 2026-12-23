@@ -87,7 +87,7 @@ func TestGeminiNativeStreamFailurePreservesUsage(t *testing.T) {
 	svc := newGeminiFixture(geminiDependencies{httpUpstream: stub, cfg: &generatecontent.Options{}})
 	provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, ID: 203, Platform: capability.PlatformGemini, Type: capability.ProviderTypeAPIKey, Concurrency: 1, Credentials: map[string]any{"api_key": "fixture-key"}}}
 	c, recorder := newGeminiNativeTestContext(t)
-	result, err := svc.ForwardNative(context.Background(), gatewayhttp.NewGoogleBoundary(c, svc.Options, false), provider, "gemini-2.5-flash", "streamGenerateContent", true, []byte(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`))
+	result, err := svc.ForwardNative(context.Background(), gatewayexchange.NewGoogleBoundary(c, svc.Options, false), provider, "gemini-2.5-flash", "streamGenerateContent", true, []byte(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`))
 	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
 	require.NotNil(t, result)
 	require.Equal(t, 3, result.Usage.InputTokens)
@@ -133,7 +133,7 @@ func TestGeminiForwardNative_PoolModeSkipped400PassthroughRealStatus(t *testing.
 	svc, _ := newGeminiErrorFixture(http.StatusBadRequest, upstreamBody)
 	c, rec := newGeminiNativeTestContext(t)
 
-	result, err := svc.ForwardNative(context.Background(), gatewayhttp.NewGoogleBoundary(c, svc.Options, false), geminiPoolModeAPIKeyProvider(), "gemini-2.5-flash", "generateContent", false, []byte(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`))
+	result, err := svc.ForwardNative(context.Background(), gatewayexchange.NewGoogleBoundary(c, svc.Options, false), geminiPoolModeAPIKeyProvider(), "gemini-2.5-flash", "generateContent", false, []byte(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`))
 
 	require.Nil(t, result)
 	require.Error(t, err)
@@ -151,7 +151,7 @@ func TestGeminiForwardNative_PoolModeSkipped503Failover(t *testing.T) {
 	svc, _ := newGeminiErrorFixture(http.StatusServiceUnavailable, `{"error":{"message":"Upstream service temporarily unavailable"}}`)
 	c, rec := newGeminiNativeTestContext(t)
 
-	result, err := svc.ForwardNative(context.Background(), gatewayhttp.NewGoogleBoundary(c, svc.Options, false), geminiPoolModeAPIKeyProvider(), "gemini-2.5-flash", "generateContent", false, []byte(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`))
+	result, err := svc.ForwardNative(context.Background(), gatewayexchange.NewGoogleBoundary(c, svc.Options, false), geminiPoolModeAPIKeyProvider(), "gemini-2.5-flash", "generateContent", false, []byte(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`))
 
 	require.Nil(t, result)
 	var failoverErr *failover.UpstreamFailoverError
@@ -167,7 +167,7 @@ func TestGeminiForwardNative_CustomCodesMiss400HiddenAs500(t *testing.T) {
 	svc, _ := newGeminiErrorFixture(http.StatusBadRequest, geminiSkippedTestUpstreamBody())
 	c, rec := newGeminiNativeTestContext(t)
 
-	result, err := svc.ForwardNative(context.Background(), gatewayhttp.NewGoogleBoundary(c, svc.Options, false), geminiCustomCodesAPIKeyProvider(), "gemini-2.5-flash", "generateContent", false, []byte(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`))
+	result, err := svc.ForwardNative(context.Background(), gatewayexchange.NewGoogleBoundary(c, svc.Options, false), geminiCustomCodesAPIKeyProvider(), "gemini-2.5-flash", "generateContent", false, []byte(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`))
 
 	require.Nil(t, result)
 	require.Error(t, err)
@@ -189,7 +189,7 @@ func TestGeminiForwardNative_CustomCodesMiss500Failover(t *testing.T) {
 	svc, _ := newGeminiErrorFixture(http.StatusInternalServerError, `{"error":{"message":"internal"}}`)
 	c, rec := newGeminiNativeTestContext(t)
 
-	result, err := svc.ForwardNative(context.Background(), gatewayhttp.NewGoogleBoundary(c, svc.Options, false), geminiCustomCodesAPIKeyProvider(), "gemini-2.5-flash", "generateContent", false, []byte(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`))
+	result, err := svc.ForwardNative(context.Background(), gatewayexchange.NewGoogleBoundary(c, svc.Options, false), geminiCustomCodesAPIKeyProvider(), "gemini-2.5-flash", "generateContent", false, []byte(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`))
 
 	require.Nil(t, result)
 	var failoverErr *failover.UpstreamFailoverError
@@ -208,7 +208,7 @@ func TestWriteGeminiMappedError_400KeepsUpstreamMessage(t *testing.T) {
 	c, _ := gin.CreateTestContext(rec)
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
 
-	err := gatewayhttp.NewGoogleBoundary(c, svc.Options, false).GeminiMappedError(&gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, ID: 702, Platform: capability.PlatformGemini}}, http.StatusBadRequest, "req-1", []byte(geminiSkippedTestUpstreamBody()))
+	err := gatewayexchange.NewGoogleBoundary(c, svc.Options, false).GeminiMappedError(&gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, ID: 702, Platform: capability.PlatformGemini}}, http.StatusBadRequest, "req-1", []byte(geminiSkippedTestUpstreamBody()))
 
 	require.Error(t, err)
 	require.Equal(t, http.StatusBadRequest, rec.Code)
@@ -1015,7 +1015,7 @@ func TestGeminiWriteGeminiMappedError_NoRuleKeepsDefault(t *testing.T) {
 	respBody := []byte(`{"error":{"code":422,"message":"Invalid schema for field messages","status":"INVALID_ARGUMENT"}}`)
 	provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, ID: 13, Platform: capability.PlatformGemini, Type: capability.ProviderTypeAPIKey}}
 
-	err := gatewayhttp.NewGoogleBoundary(c, svc.Options, false).GeminiMappedError(provider, http.StatusUnprocessableEntity, "req-2", respBody)
+	err := gatewayexchange.NewGoogleBoundary(c, svc.Options, false).GeminiMappedError(provider, http.StatusUnprocessableEntity, "req-2", respBody)
 	require.Error(t, err)
 	assert.Equal(t, http.StatusUnprocessableEntity, rec.Code)
 	require.JSONEq(t, `{"type":"error","error":{"type":"invalid_request_error","message":"Invalid request parameters"}}`, rec.Body.String())
@@ -1035,7 +1035,7 @@ func TestGeminiWriteGeminiMappedError_AppliesRuleFor422(t *testing.T) {
 	respBody := []byte(`{"error":{"code":422,"message":"Invalid schema for field messages","status":"INVALID_ARGUMENT"}}`)
 	provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, ID: 3, Platform: capability.PlatformGemini, Type: capability.ProviderTypeAPIKey}}
 
-	err := gatewayhttp.NewGoogleBoundary(c, svc.Options, false).GeminiMappedError(provider, http.StatusUnprocessableEntity, "req-1", respBody)
+	err := gatewayexchange.NewGoogleBoundary(c, svc.Options, false).GeminiMappedError(provider, http.StatusUnprocessableEntity, "req-1", respBody)
 	require.Error(t, err)
 	assert.Equal(t, http.StatusTeapot, rec.Code)
 
@@ -1059,7 +1059,7 @@ func TestGeminiWriteGeminiMappedError_SetsResponseCommitted(t *testing.T) {
 	body := []byte(`{"error":{"message":"invalid field"}}`)
 	provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, ID: 102, Platform: capability.PlatformGemini, Type: capability.ProviderTypeAPIKey}}
 
-	err := gatewayhttp.NewGoogleBoundary(c, svc.Options, false).GeminiMappedError(provider, http.StatusBadRequest, "req-99", body)
+	err := gatewayexchange.NewGoogleBoundary(c, svc.Options, false).GeminiMappedError(provider, http.StatusBadRequest, "req-99", body)
 	require.Error(t, err)
 	assert.True(t, gatewayhttp.IsResponseCommitted(c), "Gemini path must mark response committed")
 }
@@ -1113,7 +1113,7 @@ func TestGeminiMessagesCompatServiceForward_OAuthAppliesProviderModelMapping(t *
 	body := []byte(`{"model":"group-model","max_tokens":16,"messages":[{"role":"user","content":"hello"}]}`)
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", bytes.NewReader(body))
 
-	result, err := svc.ForwardConverted(context.Background(), gatewayhttp.NewGoogleBoundary(c, svc.Options, false), provider, protocolcore.ProtocolAnthropicMessages, body)
+	result, err := svc.ForwardConverted(context.Background(), gatewayexchange.NewGoogleBoundary(c, svc.Options, false), provider, protocolcore.ProtocolAnthropicMessages, body)
 	require.NoError(t, err)
 	require.NotNil(t, result)
 	require.Equal(t, "group-model", result.Model)
@@ -1173,7 +1173,7 @@ func TestGeminiMessagesCompatServiceForwardNative_OAuthAppliesProviderModelMappi
 	body := []byte(`{"contents":[{"role":"user","parts":[{"text":"hello"}]}]}`)
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1beta/models/group-model:generateContent", bytes.NewReader(body))
 
-	result, err := svc.ForwardNative(context.Background(), gatewayhttp.NewGoogleBoundary(c, svc.Options, false), provider, "group-model", "generateContent", false, body)
+	result, err := svc.ForwardNative(context.Background(), gatewayexchange.NewGoogleBoundary(c, svc.Options, false), provider, "group-model", "generateContent", false, body)
 	require.NoError(t, err)
 	require.NotNil(t, result)
 	require.Equal(t, "group-model", result.Model)
@@ -1227,7 +1227,7 @@ func TestGeminiMessagesCompatServiceForward_StreamingClosesToolUseBeforeText(t *
 	body := []byte(`{"model":"gemini-2.5-flash","stream":true,"messages":[{"role":"user","content":"hi"}]}`)
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", bytes.NewReader(body))
 
-	result, err := svc.ForwardConverted(context.Background(), gatewayhttp.NewGoogleBoundary(c, svc.Options, false), provider, protocolcore.ProtocolAnthropicMessages, body)
+	result, err := svc.ForwardConverted(context.Background(), gatewayexchange.NewGoogleBoundary(c, svc.Options, false), provider, protocolcore.ProtocolAnthropicMessages, body)
 	require.NoError(t, err)
 	require.NotNil(t, result)
 
@@ -1495,7 +1495,7 @@ func TestGeminiMessagesCompatServiceForward_PreservesRequestedModelAndMappedUpst
 	}
 	body := []byte(`{"model":"claude-sonnet-4","max_tokens":16,"messages":[{"role":"user","content":"hello"}]}`)
 
-	result, err := svc.ForwardConverted(context.Background(), gatewayhttp.NewGoogleBoundary(c, svc.Options, false), provider, protocolcore.ProtocolAnthropicMessages, body)
+	result, err := svc.ForwardConverted(context.Background(), gatewayexchange.NewGoogleBoundary(c, svc.Options, false), provider, protocolcore.ProtocolAnthropicMessages, body)
 	require.NoError(t, err)
 	require.NotNil(t, result)
 	require.Equal(t, "claude-sonnet-4", result.Model)
@@ -1539,7 +1539,7 @@ func TestGeminiMessagesCompatServiceForward_NormalizesWebSearchToolForAIStudio(t
 	}
 	body := []byte(`{"model":"claude-sonnet-4","max_tokens":16,"messages":[{"role":"user","content":"hello"}],"tools":[{"name":"get_weather","description":"Get weather info","input_schema":{"type":"object"}},{"type":"web_search_20250305","name":"web_search"}]}`)
 
-	result, err := svc.ForwardConverted(context.Background(), gatewayhttp.NewGoogleBoundary(c, svc.Options, false), provider, protocolcore.ProtocolAnthropicMessages, body)
+	result, err := svc.ForwardConverted(context.Background(), gatewayexchange.NewGoogleBoundary(c, svc.Options, false), provider, protocolcore.ProtocolAnthropicMessages, body)
 	require.NoError(t, err)
 	require.NotNil(t, result)
 	require.NotNil(t, httpStub.lastReq)
@@ -1947,7 +1947,7 @@ func TestGeminiMessagesForwardsThinkingBudget(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", bytes.NewReader(body))
-	_, err := svc.ForwardConverted(context.Background(), gatewayhttp.NewGoogleBoundary(c, svc.Options, false), provider, protocolcore.ProtocolAnthropicMessages, body)
+	_, err := svc.ForwardConverted(context.Background(), gatewayexchange.NewGoogleBoundary(c, svc.Options, false), provider, protocolcore.ProtocolAnthropicMessages, body)
 	require.NoError(t, err)
 	wire, err := io.ReadAll(stub.lastReq.Body)
 	require.NoError(t, err)
@@ -1972,7 +1972,7 @@ func TestGeminiForwardNativeSamplingFieldSpellings(t *testing.T) {
 					recorder := httptest.NewRecorder()
 					c, _ := gin.CreateTestContext(recorder)
 					c.Request = httptest.NewRequest(http.MethodPost, "/v1beta/models/private:generateContent", bytes.NewReader(body))
-					_, err := svc.ForwardNative(context.Background(), gatewayhttp.NewGoogleBoundary(c, svc.Options, false), provider, "private", "generateContent", false, body)
+					_, err := svc.ForwardNative(context.Background(), gatewayexchange.NewGoogleBoundary(c, svc.Options, false), provider, "private", "generateContent", false, body)
 					require.NoError(t, err)
 					sent, err := io.ReadAll(stub.lastReq.Body)
 					require.NoError(t, err)
@@ -2106,7 +2106,7 @@ func TestGeminiForwardNative_RecordsReasoningEffort(t *testing.T) {
 				requeststate.ExtractRoutingReasoningEffort(body, protocolcore.ProtocolGeminiGenerateContent),
 			)
 
-			res, err := svc.ForwardNative(ctx, gatewayhttp.NewGoogleBoundary(c, svc.Options, false), provider, "gemini-4-hydrogen", tc.action, tc.stream, body)
+			res, err := svc.ForwardNative(ctx, gatewayexchange.NewGoogleBoundary(c, svc.Options, false), provider, "gemini-4-hydrogen", tc.action, tc.stream, body)
 			require.NoError(t, err)
 			require.NotNil(t, res)
 			require.Equal(t, tc.wantMappedName, res.UpstreamModel)

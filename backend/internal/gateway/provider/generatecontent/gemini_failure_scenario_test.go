@@ -14,6 +14,7 @@ import (
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	gatewayexchange "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/exchange"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/generatecontent"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
@@ -140,7 +141,7 @@ func TestGeminiFinalFailureProtocols(t *testing.T) {
 				}
 				maps.Copy(provider.Record.Credentials, scenario.credentials)
 				c, recorder := newGeminiNativeTestContext(t)
-				output := &geminiFailureOutput{Output: gatewayhttp.NewGoogleBoundary(c, svc.Options, false), trace: trace}
+				output := &geminiFailureOutput{Output: gatewayexchange.NewGoogleBoundary(c, svc.Options, false), trace: trace}
 				result, err := forwardGeminiFailureClient(svc, output, provider, client)
 				require.Nil(t, result)
 				var failure *failover.UpstreamFailoverError
@@ -224,7 +225,7 @@ func TestGeminiNativeCountFallbackPrecedesFinalPolicy(t *testing.T) {
 		Credentials:  map[string]any{"access_token": "test-token", "oauth_type": "ai_studio"},
 	}}
 	c, recorder := newGeminiNativeTestContext(t)
-	output := &geminiFailureOutput{Output: gatewayhttp.NewGoogleBoundary(c, svc.Options, false), trace: trace}
+	output := &geminiFailureOutput{Output: gatewayexchange.NewGoogleBoundary(c, svc.Options, false), trace: trace}
 	result, err := svc.ForwardNative(
 		context.Background(), output, provider, "gemini-2.5-flash", "countTokens", false,
 		[]byte(`{"contents":[{"parts":[{"text":"hello world"}]}]}`),
@@ -282,7 +283,7 @@ func TestGeminiFinalTerminalProtocols(t *testing.T) {
 					provider.Record.Credentials["custom_error_codes"] = []any{float64(429)}
 				}
 				c, recorder := newGeminiNativeTestContext(t)
-				output := &geminiFailureOutput{Output: gatewayhttp.NewGoogleBoundary(c, svc.Options, false), trace: trace}
+				output := &geminiFailureOutput{Output: gatewayexchange.NewGoogleBoundary(c, svc.Options, false), trace: trace}
 				result, err := forwardGeminiFailureClient(svc, output, provider, client)
 				require.Nil(t, result)
 				require.Error(t, err)
@@ -403,7 +404,7 @@ func TestGeminiStreamOriginalEventStatus(t *testing.T) {
 			c.Request = c.Request.WithContext(ctx)
 			gatewayhttp.SetOpsSelectedProvider(c, providercore.ProviderSnapshot{ID: 802, Platform: capability.PlatformGemini})
 			timing.ObserveResponse(timing.BeginHTTPTrace(c.Request.Context()), transport.response)
-			output := &geminiFailureOutput{Output: gatewayhttp.NewGoogleBoundary(c, svc.Options, false), trace: trace}
+			output := &geminiFailureOutput{Output: gatewayexchange.NewGoogleBoundary(c, svc.Options, false), trace: trace}
 			_, err := svc.ForwardNative(c.Request.Context(), output, provider, "gemini-2.5-flash", "streamGenerateContent", true, []byte(`{"contents":[{"parts":[{"text":"hi"}]}]}`))
 			require.Error(t, err)
 			events := gatewayhttp.GetOpsUpstreamErrors(c)

@@ -1,4 +1,4 @@
-package httpapi
+package exchange
 
 import (
 	"net/http"
@@ -11,6 +11,7 @@ import (
 	"github.com/tidwall/gjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
+	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
@@ -99,7 +100,7 @@ func TestGeminiSizeMessageIsolation(t *testing.T) {
 			if tc.rule != nil {
 				rules := gatewaytestkit.ErrorRules([]*errorpolicy.ErrorPassthroughRule{tc.rule})
 				t.Cleanup(rules.Stop)
-				BindErrorPassthroughService(c, rules)
+				gatewayhttp.BindErrorPassthroughService(c, rules)
 			}
 			output := &GeminiOutput{GoogleOutput: GoogleOutput{Context: c}}
 			for _, pool := range []bool{false, true} {

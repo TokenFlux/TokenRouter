@@ -44,8 +44,8 @@ import (
 
 // messagesCountGoogleOutput translates native count output through the shared Google error adapter.
 type messagesCountGoogleOutput struct {
-	gatewayhttp.GoogleBoundary              // shared Google error mapping
-	context                    *gin.Context // client HTTP output context
+	gatewayexchange.GoogleBoundary              // shared Google error mapping
+	context                        *gin.Context // client HTTP output context
 	// patchedBody retains the converted Gemini generation object so Count can
 	// compute a local estimate lazily if the runtime hits an OAuth-scope fallback.
 	patchedBody []byte
@@ -164,7 +164,7 @@ func forwardGeminiMessagesCount(
 		return err
 	}
 	output := &messagesCountGoogleOutput{
-		GoogleBoundary: gatewayhttp.NewGoogleBoundary(c, executor.Runtime.Options, false),
+		GoogleBoundary: gatewayexchange.NewGoogleBoundary(c, executor.Runtime.Options, false),
 		context:        c,
 		patchedBody:    patchedBody,
 	}

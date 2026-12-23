@@ -1,4 +1,4 @@
-package httpapi
+package exchange
 
 import (
 	"context"
@@ -10,6 +10,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	egressprovider "github.com/TokenFlux/TokenRouter/internal/egress/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
+	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/generatecontent"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
@@ -45,7 +46,7 @@ type GoogleBoundary struct {
 func (o GoogleOutput) RequestContext() context.Context { return o.Context.Request.Context() }
 
 // APIKeyID returns the authenticated Key ID for Gemini tool replay scoping.
-func (o GoogleOutput) APIKeyID() int64 { return APIKeyIDFromContext(o.Context) }
+func (o GoogleOutput) APIKeyID() int64 { return gatewayhttp.APIKeyIDFromContext(o.Context) }
 
 // GetHeader reads an inbound HTTP header from the current request. A nil
 // Context returns an empty string, allowing callers that gather optional
@@ -81,12 +82,12 @@ func (o GoogleOutput) Raw(status int, content string, body []byte) {
 
 // Sink exposes the current response writer through the synchronous upstream
 // interface.
-func (o GoogleOutput) Sink() upstream.OutputSink { return NewResponseSink(o.Context) }
+func (o GoogleOutput) Sink() upstream.OutputSink { return gatewayhttp.NewResponseSink(o.Context) }
 
 // Commit records the protocol-response marker used by outer error handling.
 // It changes request state without writing or flushing bytes, so the marker
 // alone does not establish client delivery.
-func (o GoogleOutput) Commit() { MarkResponseCommitted(o.Context) }
+func (o GoogleOutput) Commit() { gatewayhttp.MarkResponseCommitted(o.Context) }
 
 // Count writes the local Gemini token total as a JSON response.
 func (o GoogleOutput) Count(n int) { o.Context.JSON(200, map[string]any{"totalTokens": n}) }
@@ -97,21 +98,21 @@ func (o GoogleOutput) Count(n int) { o.Context.JSON(200, map[string]any{"totalTo
 func (o GoogleOutput) GeminiErrorBody(status int, content string, body []byte) {
 	// The native Antigravity exchange retains a Google envelope while rules
 	// must match the actual upstream platform.
-	if st, _, msg, matched := ApplyErrorPassthroughRule(o.Context, capability.PlatformAntigravity, status, body, status, "upstream_error", "Upstream request failed"); matched {
-		WriteGoogleError(o.Context, st, msg)
+	if st, _, msg, matched := gatewayhttp.ApplyErrorPassthroughRule(o.Context, capability.PlatformAntigravity, status, body, status, "upstream_error", "Upstream request failed"); matched {
+		gatewayhttp.WriteGoogleError(o.Context, st, msg)
 		return
 	}
 	if status == http.StatusRequestEntityTooLarge {
-		WriteGoogleError(o.Context, status, errorpolicy.PayloadLimitMessage(upstream.ExtractErrorMessage(body)))
+		gatewayhttp.WriteGoogleError(o.Context, status, errorpolicy.PayloadLimitMessage(upstream.ExtractErrorMessage(body)))
 		return
 	}
 	if !o.Context.Writer.Written() {
-		if beginGoogleError(o.Context) {
+		if gatewayhttp.BeginGoogleError(o.Context) {
 			o.Context.Data(status, content, body)
 		}
 		return
 	}
-	writeGoogleErrorBody(o.Context, status, body)
+	gatewayhttp.WriteGoogleErrorBody(o.Context, status, body)
 }
 
 // ReadBody performs a bounded upstream read using the inbound client protocol's
@@ -119,32 +120,32 @@ func (o GoogleOutput) GeminiErrorBody(status int, content string, body []byte) {
 // callers. The reader remains caller-owned, and the returned error determines
 // whether preparation or outer orchestration can continue.
 func (o GoogleOutput) ReadBody(body io.Reader, limit int64) ([]byte, error) {
-	tooLarge := GoogleResponseTooLarge
+	tooLarge := gatewayhttp.GoogleResponseTooLarge
 	if o.Context != nil && o.Context.Request != nil {
 		source, _ := requeststate.ClientProtocolFromContext(o.Context.Request.Context())
 		switch source {
 		case protocol.ProtocolAnthropicMessages:
-			tooLarge = AnthropicResponseTooLarge
+			tooLarge = gatewayhttp.AnthropicResponseTooLarge
 		case protocol.ProtocolOpenAIChatCompletions, protocol.ProtocolOpenAIResponses, protocol.ProtocolResponsesCompact:
-			tooLarge = OpenAIResponseTooLarge
+			tooLarge = gatewayhttp.OpenAIResponseTooLarge
 		}
 	}
-	return ReadUpstreamResponseBody(body, limit, o.Context, tooLarge)
+	return gatewayhttp.ReadUpstreamResponseBody(body, limit, o.Context, tooLarge)
 }
 
 // Observe appends one platform error observation to this HTTP request.
 func (o GoogleOutput) Observe(value ops.OpsUpstreamErrorEvent) {
-	AppendOpsUpstreamError(o.Context, value)
+	gatewayhttp.AppendOpsUpstreamError(o.Context, value)
 }
 
 // SetError stores the latest upstream failure details for request diagnostics.
 func (o GoogleOutput) SetError(status int, message, detail string) {
-	SetOpsUpstreamError(o.Context, status, message, detail)
+	gatewayhttp.SetOpsUpstreamError(o.Context, status, message, detail)
 }
 
 // FeatureDenied marks local feature admission as an Ops business limitation.
 func (o GoogleOutput) FeatureDenied() {
-	MarkOpsClientBusinessLimited(o.Context, OpsClientBusinessLimitedReasonLocalFeatureGate)
+	gatewayhttp.MarkOpsClientBusinessLimited(o.Context, gatewayhttp.OpsClientBusinessLimitedReasonLocalFeatureGate)
 }
 
 // NewGoogleBoundary creates Gemini and Antigravity output sharing the supplied

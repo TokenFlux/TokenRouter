@@ -121,6 +121,7 @@ type attempt struct {
 // Nonpositive maxSwitches uses failover.DefaultMaxSwitches; each available release
 // callback runs immediately after forwarding, before feedback and completion.
 // Nil can mean success, client departure or adapter-handled admission failure.
+// @project-doc docs/decisions/gateway_execution.md#attempt_contract
 func Run(ctx context.Context, body []byte, maxSwitches int, ports Ports) *Failure {
 	if maxSwitches <= 0 {
 		maxSwitches = failover.DefaultMaxSwitches

@@ -16,6 +16,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	gatewayexchange "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/exchange"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/generatecontent"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -41,7 +42,7 @@ func TestOpenCodeGeminiRetriesUseOuterBudget(t *testing.T) {
 			stub.response = &http.Response{StatusCode: 429, Header: http.Header{"Retry-After": {"30"}}, Body: io.NopCloser(strings.NewReader(`{"error":{"message":"busy"}}`))}
 			c, _ := gin.CreateTestContext(httptest.NewRecorder())
 			c.Request = httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-2.5-flash:generateContent", nil)
-			_, err := svc.ForwardNative(context.Background(), gatewayhttp.NewGoogleBoundary(c, svc.Options, false), value, "gemini-2.5-flash", "generateContent", false, []byte(`{"contents":[{"parts":[{"text":"hi"}]}]}`))
+			_, err := svc.ForwardNative(context.Background(), gatewayexchange.NewGoogleBoundary(c, svc.Options, false), value, "gemini-2.5-flash", "generateContent", false, []byte(`{"contents":[{"parts":[{"text":"hi"}]}]}`))
 			var failure *failover.UpstreamFailoverError
 			require.ErrorAs(t, err, &failure)
 			require.Equal(t, attempt, stub.calls)
@@ -59,7 +60,7 @@ func TestOpenCodeGeminiRetriesUseOuterBudget(t *testing.T) {
 		cancel()
 		c, _ := gin.CreateTestContext(httptest.NewRecorder())
 		c.Request = httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-2.5-flash:generateContent", nil)
-		_, err := svc.ForwardNative(ctx, gatewayhttp.NewGoogleBoundary(c, svc.Options, false), value, "gemini-2.5-flash", "generateContent", false, []byte(`{"contents":[{"parts":[{"text":"hi"}]}]}`))
+		_, err := svc.ForwardNative(ctx, gatewayexchange.NewGoogleBoundary(c, svc.Options, false), value, "gemini-2.5-flash", "generateContent", false, []byte(`{"contents":[{"parts":[{"text":"hi"}]}]}`))
 		require.True(t, errors.Is(err, context.Canceled))
 		require.Equal(t, 2, stub.calls)
 	}
@@ -82,7 +83,7 @@ func TestOpenCodeGeminiErrorRulesUseExplicitProvider(t *testing.T) {
 		} else {
 			svc := newGeminiFixture(geminiDependencies{})
 			value := &gatewayprovider.ExecutionProvider{Record: providercore.Record{Platform: capability.PlatformOpenCode}}
-			require.Error(t, gatewayhttp.NewGoogleBoundary(c, svc.Options, false).GeminiMappedError(value, 422, "", body))
+			require.Error(t, gatewayexchange.NewGoogleBoundary(c, svc.Options, false).GeminiMappedError(value, 422, "", body))
 		}
 		require.Equal(t, 418, writer.Code)
 		require.Contains(t, writer.Body.String(), "OpenCode rule")
@@ -107,7 +108,7 @@ func TestOpenCodeGeminiCompatibleRetriesUseOuterBudget(t *testing.T) {
 			writer := httptest.NewRecorder()
 			c, _ := gin.CreateTestContext(writer)
 			c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
-			output := gatewayhttp.NewGoogleBoundary(c, svc.Options, false)
+			output := gatewayexchange.NewGoogleBoundary(c, svc.Options, false)
 			var err error
 			switch client {
 			case "messages":
@@ -142,7 +143,7 @@ func TestOpenCodeGeminiTransportFailureUsesProviderPolicy(t *testing.T) {
 		writer := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(writer)
 		c.Request = httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-2.5-flash:generateContent", nil)
-		_, err := svc.ForwardNative(context.Background(), gatewayhttp.NewGoogleBoundary(c, svc.Options, false), value, "gemini-2.5-flash", "generateContent", false, []byte(`{"contents":[{"parts":[{"text":"hi"}]}]}`))
+		_, err := svc.ForwardNative(context.Background(), gatewayexchange.NewGoogleBoundary(c, svc.Options, false), value, "gemini-2.5-flash", "generateContent", false, []byte(`{"contents":[{"parts":[{"text":"hi"}]}]}`))
 		var failure *failover.UpstreamFailoverError
 		require.ErrorAs(t, err, &failure)
 		require.Equal(t, 1, stub.calls)
@@ -186,7 +187,7 @@ func TestThirdPartyGeminiAPIKeyUsesExternalRetry(t *testing.T) {
 
 			_, err := svc.ForwardConverted(
 				context.Background(),
-				gatewayhttp.NewGoogleBoundary(c, svc.Options, false),
+				gatewayexchange.NewGoogleBoundary(c, svc.Options, false),
 				value,
 				protocol.ProtocolOpenAIChatCompletions,
 				[]byte(`{"model":"gemini-2.5-flash","messages":[{"role":"user","content":"hi"}]}`),
@@ -231,7 +232,7 @@ func TestThirdPartyGeminiAPIKeyUsesExternalRetry(t *testing.T) {
 
 			_, err := svc.ForwardNative(
 				context.Background(),
-				gatewayhttp.NewGoogleBoundary(c, svc.Options, false),
+				gatewayexchange.NewGoogleBoundary(c, svc.Options, false),
 				value,
 				"gemini-2.5-flash",
 				"generateContent",
@@ -272,7 +273,7 @@ func TestThirdPartyGeminiAPIKeyUsesExternalRetry(t *testing.T) {
 
 			_, err := svc.ForwardConverted(
 				context.Background(),
-				gatewayhttp.NewGoogleBoundary(c, svc.Options, false),
+				gatewayexchange.NewGoogleBoundary(c, svc.Options, false),
 				value,
 				protocol.ProtocolOpenAIChatCompletions,
 				[]byte(`{"model":"gemini-2.5-flash","messages":[{"role":"user","content":"hi"}]}`),

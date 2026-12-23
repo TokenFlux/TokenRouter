@@ -11,6 +11,11 @@ on:
       - 'backend/internal/gateway/**'
       - 'backend/internal/upstream/**'
       - 'backend/internal/app/*lab*'
+      - 'backend/internal/app/gateway_*.go'
+      - 'backend/internal/app/assembly_gateway_wire.go'
+      - 'backend/internal/app/http_routes.go'
+      - 'backend/internal/app/helpers_test.go'
+      - 'backend/internal/app/testdata/golden/**'
       - 'tools/clientlab/**'
       - '.github/workflows/protocol-lab.yml'
   schedule:

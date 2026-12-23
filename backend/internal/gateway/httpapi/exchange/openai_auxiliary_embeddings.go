@@ -43,7 +43,7 @@ import (
 // HTTP policy distinguishes invalid input from provider failures before
 // applying configured health and retry decisions. Failover returns captured
 // response evidence before output is committed, while terminal responses use
-// filtered headers and bounded body reading. The outer media entry owns
+// filtered headers and bounded body reading. The inference entry owns
 // completion submission after this attempt returns.
 
 // ForwardEmbeddings executes selected-provider embedding input and returns
@@ -55,7 +55,7 @@ import (
 // Provider mapping determines the wire model and billing identity while the
 // returned Model retains the client's trimmed name. Invalid-input errors pass
 // through before health policy. Classified provider failures return to the
-// outer media loop with retry evidence while its client writer remains
+// inference loop with retry evidence while its client writer remains
 // available.
 func (s *InferenceExecutor) ForwardEmbeddings(
 	ctx context.Context,

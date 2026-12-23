@@ -73,6 +73,7 @@ type entrySession struct {
 // captures accounting or risk outcomes, skipping normal submission for local
 // warmup. Later-turn failover requires a self-contained retry payload so
 // replacement cannot repeat the initial request.
+// @project-doc docs/architecture/gateway_request_lifecycle.md#account_selection_and_failover
 func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, firstMessage []byte) {
 	// A lost Key turn lease signals the separate session abort, reaching HTTP
 	// bridge work that detached itself from ordinary client cancellation.

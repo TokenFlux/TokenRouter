@@ -12,7 +12,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 
-	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	gatewayexchange "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/exchange"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/generatecontent"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logevent"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
@@ -85,7 +85,7 @@ func TestGeminiHandleNativeNonStreamingResponse_DebugDisabledDoesNotEmitHeaderLo
 		Body: io.NopCloser(strings.NewReader(`{"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":2}}`)),
 	}
 
-	output := gatewayhttp.NewGoogleBoundary(c, svc.Options, false)
+	output := gatewayexchange.NewGoogleBoundary(c, svc.Options, false)
 	adapter := generatecontent.GeminiResponseForTest(svc, &generatecontent.AttemptForTest{Output: output})
 	usage, err := adapter.HandleNativeNonStreamingResponse(upstream.NewOutputContext(output.Sink()), resp, false)
 	require.NoError(t, err)

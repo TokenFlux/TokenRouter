@@ -1,8 +1,6 @@
-package httpapi
+package exchange
 
 import (
-	"bytes"
-	"encoding/json"
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
@@ -11,10 +9,9 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
+	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/generatecontent"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
@@ -23,7 +20,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
-	"github.com/TokenFlux/TokenRouter/internal/server/httpx"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	gemininative "github.com/TokenFlux/TokenRouter/internal/upstream/gemini"
 )
@@ -35,10 +31,6 @@ import (
 // request identity before final presentation. Native output can deliver an
 // unwrapped upstream body. Both converted protocols preserve an explicit
 // HTTP rejection even when its Google status name also describes throttling.
-
-// googleErrorWrittenKey deduplicates final errors after retries have ended, without
-// treating a successful response terminal as a previously delivered error.
-const googleErrorWrittenKey = "google_final_error_written"
 
 // GeminiOutput holds the current HTTP request and fixed output options.
 type GeminiOutput struct {
@@ -55,8 +47,8 @@ func (s *GeminiOutput) GeminiCustomCodeSkippedError(provider *gatewayprovider.Ex
 
 	upstreamMsg := logredact.SanitizeUpstreamQueries(strings.TrimSpace(upstream.ExtractErrorMessage(body)))
 	upstreamDetail := s.Options.ErrorDetail(body)
-	SetOpsUpstreamError(c, upstreamStatus, upstreamMsg, upstreamDetail)
-	AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
+	gatewayhttp.SetOpsUpstreamError(c, upstreamStatus, upstreamMsg, upstreamDetail)
+	gatewayhttp.AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
 		RuleBody: body,
 		Platform: provider.Record.Platform,
 
@@ -91,8 +83,8 @@ func (s *GeminiOutput) GeminiNativeUpstreamError(provider *gatewayprovider.Execu
 	respBody = gemininative.UnwrapIfNeeded(isOAuth, respBody)
 	upstreamMsg := logredact.SanitizeUpstreamQueries(strings.TrimSpace(upstream.ExtractErrorMessage(respBody)))
 	upstreamDetail := s.Options.ErrorDetail(respBody)
-	SetOpsUpstreamError(c, resp.StatusCode, upstreamMsg, upstreamDetail)
-	AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
+	gatewayhttp.SetOpsUpstreamError(c, resp.StatusCode, upstreamMsg, upstreamDetail)
+	gatewayhttp.AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
 		RuleBody: respBody,
 		Platform: provider.Record.Platform,
 
@@ -110,9 +102,9 @@ func (s *GeminiOutput) GeminiNativeUpstreamError(provider *gatewayprovider.Execu
 
 		Detail: upstreamDetail,
 	})
-	if status, _, msg, ok := ApplyErrorPassthroughRule(c, provider.Record.Platform, resp.StatusCode, respBody, resp.StatusCode, "upstream_error", "Upstream request failed"); ok {
-		MarkResponseCommitted(c)
-		WriteGoogleError(c, status, msg)
+	if status, _, msg, ok := gatewayhttp.ApplyErrorPassthroughRule(c, provider.Record.Platform, resp.StatusCode, respBody, resp.StatusCode, "upstream_error", "Upstream request failed"); ok {
+		gatewayhttp.MarkResponseCommitted(c)
+		gatewayhttp.WriteGoogleError(c, status, msg)
 		return fmt.Errorf("gemini upstream error: %d (passthrough rule matched)", resp.StatusCode)
 	}
 	if len(respBody) == 0 {
@@ -120,20 +112,20 @@ func (s *GeminiOutput) GeminiNativeUpstreamError(provider *gatewayprovider.Execu
 		return s.GoogleError(resp.StatusCode, http.StatusText(resp.StatusCode))
 	}
 	if resp.StatusCode == http.StatusRequestEntityTooLarge {
-		WriteGoogleError(c, resp.StatusCode, errorpolicy.PayloadLimitMessage(upstreamMsg))
+		gatewayhttp.WriteGoogleError(c, resp.StatusCode, errorpolicy.PayloadLimitMessage(upstreamMsg))
 		return fmt.Errorf("gemini upstream error: %d", resp.StatusCode)
 	}
 	contentType := resp.Header.Get("Content-Type")
 	if contentType == "" {
 		contentType = "application/json"
 	}
-	MarkResponseCommitted(c)
+	gatewayhttp.MarkResponseCommitted(c)
 	if !c.Writer.Written() {
-		if beginGoogleError(c) {
+		if gatewayhttp.BeginGoogleError(c) {
 			c.Data(resp.StatusCode, contentType, respBody)
 		}
 	} else {
-		writeGoogleErrorBody(c, resp.StatusCode, respBody)
+		gatewayhttp.WriteGoogleErrorBody(c, resp.StatusCode, respBody)
 	}
 	if upstreamMsg == "" {
 		return fmt.Errorf("gemini upstream error: %d", resp.StatusCode)
@@ -151,9 +143,9 @@ func (s *GeminiOutput) GeminiNativeUpstreamError(provider *gatewayprovider.Execu
 // committed event stream receives a terminal error instead of JSON.
 func (s *GeminiOutput) GeminiMappedError(provider *gatewayprovider.ExecutionProvider, upstreamStatus int, upstreamRequestID string, body []byte) error {
 	c := s.Context
-	MarkResponseCommitted(c)
+	gatewayhttp.MarkResponseCommitted(c)
 	statusCode, errType, errMsg, retErr := s.resolveMessagesMappedError(provider, upstreamStatus, upstreamRequestID, body)
-	WriteAnthropicStreamError(c, statusCode, errType, "", errMsg, CommittedSSE(c), MarkOpsStreamError)
+	gatewayhttp.WriteAnthropicStreamError(c, statusCode, errType, "", errMsg, gatewayhttp.CommittedSSE(c), gatewayhttp.MarkOpsStreamError)
 	return retErr
 }
 
@@ -181,9 +173,9 @@ func (s *GeminiOutput) resolveMessagesMappedError(
 		// supplied body still participates in error-rule matching and category mapping.
 		upstreamDetail = logredact.TruncateUTF8(string(body), maxBytes)
 	}
-	SetOpsUpstreamError(c, upstreamStatus, upstreamMsg, upstreamDetail)
+	gatewayhttp.SetOpsUpstreamError(c, upstreamStatus, upstreamMsg, upstreamDetail)
 	if provider != nil {
-		AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
+		gatewayhttp.AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
 			RuleBody:           body,
 			Platform:           provider.Record.Platform,
 			ProviderID:         provider.Record.ID,
@@ -215,7 +207,7 @@ func (s *GeminiOutput) resolveMessagesMappedError(
 // status. RESOURCE_EXHAUSTED is shared by size and quota failures.
 func (s *GeminiOutput) resolveGeminiRejection(platform string, status int, body []byte, upstreamMsg string, messages, pool bool) errorpolicy.Response {
 	out := errorpolicy.GoogleRejection(status, upstreamMsg, messages, pool)
-	out = ResolveUpstreamResponse(s.Context, platform, status, body, out)
+	out = gatewayhttp.ResolveUpstreamResponse(s.Context, platform, status, body, out)
 	if messages {
 		out.Type = errorpolicy.MessagesType(out.Status, out.Type)
 	}
@@ -227,8 +219,8 @@ func (s *GeminiOutput) resolveGeminiRejection(platform string, status int, body 
 // classifying whether this attempt can still be retried.
 func (s *GeminiOutput) ClaudeError(status int, errType, message string) error {
 	c := s.Context
-	if beginGoogleError(c) {
-		WriteAnthropicStreamError(c, status, errType, "", message, c.Writer.Written(), MarkOpsStreamError)
+	if gatewayhttp.BeginGoogleError(c) {
+		gatewayhttp.WriteAnthropicStreamError(c, status, errType, "", message, c.Writer.Written(), gatewayhttp.MarkOpsStreamError)
 	}
 	return fmt.Errorf("%s", message)
 }
@@ -237,7 +229,7 @@ func (s *GeminiOutput) ClaudeError(status int, errType, message string) error {
 // mapping. It returns the supplied message as an error after writing, allowing
 // execution to report the same failure to its caller.
 func (s *GeminiOutput) GoogleError(status int, message string) error {
-	WriteGoogleError(s.Context, status, message)
+	gatewayhttp.WriteGoogleError(s.Context, status, message)
 	return fmt.Errorf("%s", message)
 }
 
@@ -273,11 +265,11 @@ func (s *GeminiOutput) resolveOpenAICompatMappedError(
 	c := s.Context
 
 	upstreamMsg := logredact.SanitizeUpstreamQueries(strings.TrimSpace(upstream.ExtractErrorMessage(body)))
-	SetOpsUpstreamError(c, upstreamStatus, upstreamMsg, "")
+	gatewayhttp.SetOpsUpstreamError(c, upstreamStatus, upstreamMsg, "")
 	platform := capability.PlatformGemini
 	if provider != nil {
 		platform = provider.Record.Platform
-		AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
+		gatewayhttp.AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
 			RuleBody:           body,
 			Platform:           provider.Record.Platform,
 			ProviderID:         provider.Record.ID,
@@ -295,7 +287,7 @@ func (s *GeminiOutput) resolveOpenAICompatMappedError(
 
 // GeminiOpenAICompatError writes the envelope selected by the compatible
 // client protocol. Responses writes JSON or a streaming error frame once
-// beginGoogleError claims final error output; other values use ChatError, with
+// BeginGoogleError claims final error output; other values use ChatError, with
 // the message returned as an error.
 func (s *GeminiOutput) GeminiOpenAICompatError(
 	protocol gemininative.OpenAICompatProtocol,
@@ -306,9 +298,9 @@ func (s *GeminiOutput) GeminiOpenAICompatError(
 	c := s.Context
 
 	if protocol == gemininative.OpenAICompatResponses {
-		if beginGoogleError(c) {
+		if gatewayhttp.BeginGoogleError(c) {
 			if c.Writer.Written() {
-				DefaultOpenAIErrorOutput().WriteStreamingErrorWithCode(c, status, errType, errType, message, true, true)
+				gatewayhttp.DefaultOpenAIErrorOutput().WriteStreamingErrorWithCode(c, status, errType, errType, message, true, true)
 			} else {
 				c.JSON(status, gin.H{"error": gin.H{"code": errType, "message": message}})
 			}
@@ -323,75 +315,17 @@ func (s *GeminiOutput) GeminiOpenAICompatError(
 // install a response-commit marker.
 func (s *GeminiOutput) ChatError(status int, errType, message string) error {
 	c := s.Context
-	if beginGoogleError(c) {
-		DefaultOpenAIErrorOutput().WriteStreamingErrorWithCode(c, status, errType, "", message, c.Writer.Written(), true)
+	if gatewayhttp.BeginGoogleError(c) {
+		gatewayhttp.DefaultOpenAIErrorOutput().WriteStreamingErrorWithCode(c, status, errType, "", message, c.Writer.Written(), true)
 	}
 	return fmt.Errorf("%s", message)
-}
-
-// beginGoogleError selects one final error for the active Google-backed response.
-// Cancellation suppresses output to a departed client. A previous successful
-// terminal does not prevent a later explicit provider error from being reported.
-func beginGoogleError(c *gin.Context) bool {
-	if c.GetBool(googleErrorWrittenKey) || (c.Request != nil && c.Request.Context().Err() != nil) {
-		return false
-	}
-	c.Set(googleErrorWrittenKey, true)
-	MarkResponseCommitted(c)
-	return true
-}
-
-// writeGoogleErrorBody chooses JSON or native data-only SSE for final Google errors.
-// Existing JSON error fields survive normalization; non-JSON responses become a
-// safe Google envelope. A committed SSE response retains its HTTP status.
-//
-// Local error delivery excludes upstream timing and carries a terminal marker
-// through the complete writer chain. This stops idle heartbeats atomically with
-// accepted bytes, including errors that arrive after heartbeat-only HTTP commitment.
-// Deduplication happens before delivery so a failed client write cannot trigger
-// another attempt to present the same terminal from an outer error handler.
-func writeGoogleErrorBody(c *gin.Context, status int, body []byte) {
-	if !beginGoogleError(c) {
-		return
-	}
-	if !CommittedSSE(c) {
-		c.Data(status, "application/json; charset=utf-8", body)
-		return
-	}
-	message := logredact.SanitizeUpstreamQueries(upstream.ExtractErrorMessage(body))
-	if message == "" {
-		message = http.StatusText(status)
-	}
-	value := gjson.GetBytes(body, "error")
-	if !json.Valid(body) || !value.IsObject() {
-		body, _ = json.Marshal(gin.H{"error": gin.H{"code": status, "message": message, "status": httpx.HTTPStatusToGoogleStatus(status)}})
-	}
-	// Complete the native error envelope without discarding provider details.
-	// Sanitized messages prevent upstream query credentials from entering client errors.
-	body, _ = sjson.SetBytes(body, "error.message", message)
-	code := int(gjson.GetBytes(body, "error.code").Int())
-	if code < 400 || code > 599 {
-		code = status
-	}
-	body, _ = sjson.SetBytes(body, "error.code", code)
-	if name := gjson.GetBytes(body, "error.status"); name.Type != gjson.String || name.String() == "" {
-		body, _ = sjson.SetBytes(body, "error.status", httpx.HTTPStatusToGoogleStatus(code))
-	}
-	var compact bytes.Buffer
-	_ = json.Compact(&compact, body)
-	MarkOpsStreamFailure(c, "upstream_error", "", message, status)
-	sink := NewResponseSink(c)
-	sink.timing = nil
-	if err := sink.Emit(upstream.OutputEvent{Data: []byte("data: " + compact.String() + "\n\n"), Terminal: true, Flush: true}); err != nil {
-		_ = c.Error(err)
-	}
 }
 
 // CommittedSSE reports whether downstream HTTP 200 text/event-stream headers
 // have already been committed on s.Context, including by waiting heartbeats.
 // Nil receivers or absent Gin contexts return false safely.
 func (s *GeminiOutput) CommittedSSE() bool {
-	return s != nil && s.Context != nil && CommittedSSE(s.Context)
+	return s != nil && s.Context != nil && gatewayhttp.CommittedSSE(s.Context)
 }
 
 // ReadConvertedBody reads bounded upstream bytes using source's oversize error
@@ -400,16 +334,16 @@ func (s *GeminiOutput) CommittedSSE() bool {
 func (s *GeminiOutput) ReadConvertedBody(body io.Reader, limit int64, source protocol.ProtocolID) ([]byte, bool, error) {
 	if source == protocol.ProtocolGeminiGenerateContent {
 		// GoogleResponseTooLarge deduplicates through WriteGoogleError, so invoke it
-		// directly without consuming beginGoogleError ahead of writeGoogleErrorBody.
-		raw, err := ReadUpstreamResponseBody(body, limit, s.Context, GoogleResponseTooLarge)
+		// directly without consuming BeginGoogleError ahead of WriteGoogleErrorBody.
+		raw, err := gatewayhttp.ReadUpstreamResponseBody(body, limit, s.Context, gatewayhttp.GoogleResponseTooLarge)
 		return raw, errors.Is(err, httpclient.ErrResponseBodyTooLarge), err
 	}
-	tooLarge := OpenAIResponseTooLarge
+	tooLarge := gatewayhttp.OpenAIResponseTooLarge
 	if source == protocol.ProtocolAnthropicMessages {
-		tooLarge = AnthropicResponseTooLarge
+		tooLarge = gatewayhttp.AnthropicResponseTooLarge
 	}
-	raw, err := ReadUpstreamResponseBody(body, limit, s.Context, func(c *gin.Context) {
-		if beginGoogleError(c) {
+	raw, err := gatewayhttp.ReadUpstreamResponseBody(body, limit, s.Context, func(c *gin.Context) {
+		if gatewayhttp.BeginGoogleError(c) {
 			tooLarge(c)
 		}
 	})
@@ -432,9 +366,9 @@ func (s *GeminiOutput) MapGeminiStreamFailure(
 	if customSkipped {
 		upstreamMsg := logredact.SanitizeUpstreamQueries(strings.TrimSpace(upstream.ExtractErrorMessage(body)))
 		upstreamDetail := s.Options.ErrorDetail(body)
-		SetOpsUpstreamError(c, upstreamStatus, upstreamMsg, upstreamDetail)
+		gatewayhttp.SetOpsUpstreamError(c, upstreamStatus, upstreamMsg, upstreamDetail)
 		if provider != nil {
-			AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
+			gatewayhttp.AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
 				RuleBody:           body,
 				Platform:           provider.Record.Platform,
 				ProviderID:         provider.Record.ID,
@@ -488,7 +422,7 @@ func (s *GeminiOutput) MapAntigravityFailure(
 
 // WriteConvertedError writes an uncommitted client-protocol HTTP JSON error on
 // s.Context or promotes to an untimed terminal SSE error when CommittedSSE is
-// true. Deduplication through beginGoogleError prevents duplicate error writes.
+// true. Deduplication through BeginGoogleError prevents duplicate error writes.
 func (s *GeminiOutput) WriteConvertedError(
 	source protocol.ProtocolID,
 	originalModel string,
@@ -500,20 +434,20 @@ func (s *GeminiOutput) WriteConvertedError(
 	}
 	if source == protocol.ProtocolGeminiGenerateContent {
 		// WriteGoogleError owns both uncommitted JSON and CommittedSSE terminal
-		// framing and performs its own beginGoogleError deduplication guard.
-		WriteGoogleError(s.Context, status, message)
+		// framing and performs its own BeginGoogleError deduplication guard.
+		gatewayhttp.WriteGoogleError(s.Context, status, message)
 		return
 	}
-	if CommittedSSE(s.Context) {
+	if gatewayhttp.CommittedSSE(s.Context) {
 		s.WriteLocalTerminalError(source, originalModel, status, errType, code, message)
 		return
 	}
-	if !beginGoogleError(s.Context) {
+	if !gatewayhttp.BeginGoogleError(s.Context) {
 		return
 	}
 	switch source {
 	case protocol.ProtocolAnthropicMessages:
-		WriteAnthropicStreamError(s.Context, status, errType, "", message, false, MarkOpsStreamError)
+		gatewayhttp.WriteAnthropicStreamError(s.Context, status, errType, "", message, false, gatewayhttp.MarkOpsStreamError)
 	case protocol.ProtocolOpenAIResponses:
 		errCode := code
 		if errCode == "" {
@@ -536,13 +470,13 @@ func (s *GeminiOutput) WriteConvertedError(
 		}
 		s.Context.Data(status, "application/json; charset=utf-8", encoded)
 	default:
-		DefaultOpenAIErrorOutput().WriteStreamingErrorWithCode(s.Context, status, errType, code, message, false, true)
+		gatewayhttp.DefaultOpenAIErrorOutput().WriteStreamingErrorWithCode(s.Context, status, errType, code, message, false, true)
 	}
 }
 
 // WriteLocalTerminalError writes an untimed client-protocol terminal SSE error
 // onto s.Context, emitting synthetic response.failed frames on Responses
-// streams. Deduplication via beginGoogleError ensures at most one final error
+// streams. Deduplication via BeginGoogleError ensures at most one final error
 // reaches the active client connection.
 func (s *GeminiOutput) WriteLocalTerminalError(
 	source protocol.ProtocolID,
@@ -554,26 +488,26 @@ func (s *GeminiOutput) WriteLocalTerminalError(
 		return
 	}
 	if source == protocol.ProtocolGeminiGenerateContent {
-		// Delegate directly to WriteGoogleError before beginGoogleError runs here so
-		// writeGoogleErrorBody can acquire the single-error marker and emit SSE.
-		WriteGoogleError(s.Context, status, message)
+		// Delegate directly to WriteGoogleError before BeginGoogleError runs here so
+		// WriteGoogleErrorBody can acquire the single-error marker and emit SSE.
+		gatewayhttp.WriteGoogleError(s.Context, status, message)
 		return
 	}
-	if !beginGoogleError(s.Context) {
+	if !gatewayhttp.BeginGoogleError(s.Context) {
 		return
 	}
 	c := s.Context
 	switch {
 	case source == protocol.ProtocolAnthropicMessages:
-		DefaultOpenAIErrorOutput().WriteAnthropicStreamingError(c, status, errType, message, true)
-	case source == protocol.ProtocolOpenAIResponses || InboundIsResponses(c):
-		MarkOpsStreamFailure(c, errType, code, message, status)
-		if WriteConvertedResponsesFailure(c, errType, code, message, originalModel) {
+		gatewayhttp.DefaultOpenAIErrorOutput().WriteAnthropicStreamingError(c, status, errType, message, true)
+	case source == protocol.ProtocolOpenAIResponses || gatewayhttp.InboundIsResponses(c):
+		gatewayhttp.MarkOpsStreamFailure(c, errType, code, message, status)
+		if gatewayhttp.WriteConvertedResponsesFailure(c, errType, code, message, originalModel) {
 			return
 		}
-		DefaultOpenAIErrorOutput().WriteStreamingErrorWithCode(c, status, errType, code, message, true, false)
+		gatewayhttp.DefaultOpenAIErrorOutput().WriteStreamingErrorWithCode(c, status, errType, code, message, true, false)
 	default:
-		DefaultOpenAIErrorOutput().WriteStreamingErrorWithCode(c, status, errType, code, message, true, true)
+		gatewayhttp.DefaultOpenAIErrorOutput().WriteStreamingErrorWithCode(c, status, errType, code, message, true, true)
 	}
 }
 
@@ -587,13 +521,13 @@ func (s *GeminiOutput) WriteRawTerminalSSE(
 	errType, code, message string,
 	data []byte,
 ) bool {
-	if s == nil || s.Context == nil || !beginGoogleError(s.Context) {
+	if s == nil || s.Context == nil || !gatewayhttp.BeginGoogleError(s.Context) {
 		return false
 	}
 	if source == protocol.ProtocolAnthropicMessages {
-		MarkOpsStreamError(s.Context, errType, message, status)
+		gatewayhttp.MarkOpsStreamError(s.Context, errType, message, status)
 	} else {
-		MarkOpsStreamFailure(s.Context, errType, code, message, status)
+		gatewayhttp.MarkOpsStreamFailure(s.Context, errType, code, message, status)
 	}
-	return EmitLocalTerminalSSE(s.Context, data)
+	return gatewayhttp.EmitLocalTerminalSSE(s.Context, data)
 }

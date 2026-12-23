@@ -297,7 +297,7 @@ func TestDownstreamSSEKeepaliveHeaderWaitDirectHTTPErrorsEmitSSE(t *testing.T) {
 			wantToken: `data: {"type":"error"`,
 			wantCode:  http.StatusBadRequest,
 			emit: func(c *gin.Context) {
-				out := &gatewayhttp.GeminiOutput{GoogleOutput: gatewayhttp.GoogleOutput{Context: c}}
+				out := &GeminiOutput{GoogleOutput: GoogleOutput{Context: c}}
 				_ = out.GeminiMappedError(geminiProvider, http.StatusBadRequest, "req-1", []byte(`{"error":{"message":"invalid prompt"}}`))
 			},
 		},
@@ -308,7 +308,7 @@ func TestDownstreamSSEKeepaliveHeaderWaitDirectHTTPErrorsEmitSSE(t *testing.T) {
 			wantToken: `data: {"type":"error"`,
 			wantCode:  http.StatusBadRequest,
 			emit: func(c *gin.Context) {
-				out := &gatewayhttp.AntigravityOutput{GoogleOutput: gatewayhttp.GoogleOutput{Context: c}}
+				out := &AntigravityOutput{GoogleOutput: GoogleOutput{Context: c}}
 				_ = out.MappedClaudeError(antigravityProvider, http.StatusBadRequest, "req-2", []byte(`{"error":{"message":"bad ag input"}}`))
 			},
 		},
@@ -319,7 +319,7 @@ func TestDownstreamSSEKeepaliveHeaderWaitDirectHTTPErrorsEmitSSE(t *testing.T) {
 			wantToken: "event: error\n",
 			wantCode:  http.StatusBadRequest,
 			emit: func(c *gin.Context) {
-				out := &gatewayhttp.AntigravityOutput{GoogleOutput: gatewayhttp.GoogleOutput{Context: c}}
+				out := &AntigravityOutput{GoogleOutput: GoogleOutput{Context: c}}
 				_ = out.MappedAntigravityCompatError(antigravityProvider, http.StatusBadRequest, "req-3", []byte(`{"error":{"message":"bad compat input"}}`))
 			},
 		},

@@ -7,7 +7,6 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
-	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/generatecontent"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -41,14 +40,14 @@ func (s *GeminiExecutor) ForwardConverted(
 	source protocol.ProtocolID,
 	body []byte,
 ) (*gatewayexecution.NativeResult, error) {
-	return s.Runtime.ForwardConverted(ctx, gatewayhttp.NewGoogleBoundary(c, s.Runtime.Options, false), a, source, body)
+	return s.Runtime.ForwardConverted(ctx, NewGoogleBoundary(c, s.Runtime.Options, false), a, source, body)
 }
 
 // ForwardNative delegates one Gemini model action with its explicit stream
 // flag and body. The runtime uses Google-format output, and the caller
 // interprets observed usage and any failure for completion.
 func (s *GeminiExecutor) ForwardNative(ctx context.Context, c *gin.Context, a *gatewayadapter.ExecutionProvider, model, action string, stream bool, body []byte) (*gatewayexecution.NativeResult, error) {
-	return s.Runtime.ForwardNative(ctx, gatewayhttp.NewGoogleBoundary(c, s.Runtime.Options, false), a, model, action, stream, body)
+	return s.Runtime.ForwardNative(ctx, NewGoogleBoundary(c, s.Runtime.Options, false), a, model, action, stream, body)
 }
 
 // ForwardConverted delegates protocol-agnostic IR conversion for source onto
@@ -62,7 +61,7 @@ func (s *AntigravityExecutor) ForwardConverted(
 	source protocol.ProtocolID,
 	body []byte,
 ) (*gatewayexecution.NativeResult, error) {
-	return s.Runtime.ForwardConverted(ctx, gatewayhttp.NewGoogleBoundary(c, s.Runtime.Options, true), a, source, body)
+	return s.Runtime.ForwardConverted(ctx, NewGoogleBoundary(c, s.Runtime.Options, true), a, source, body)
 }
 
 // ForwardGemini delegates a Gemini-format attempt to Antigravity. Optional
@@ -73,5 +72,5 @@ func (s *AntigravityExecutor) ForwardGemini(
 	ctx context.Context, c *gin.Context, a *gatewayadapter.ExecutionProvider,
 	model, action string, stream bool, body []byte, options ...conversation.GeminiSessionOption,
 ) (*gatewayexecution.NativeResult, error) {
-	return s.Runtime.ForwardGemini(ctx, gatewayhttp.NewGoogleBoundary(c, s.Runtime.Options, true), a, model, action, stream, body, options...)
+	return s.Runtime.ForwardGemini(ctx, NewGoogleBoundary(c, s.Runtime.Options, true), a, model, action, stream, body, options...)
 }

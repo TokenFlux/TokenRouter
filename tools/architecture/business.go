@@ -22,9 +22,6 @@ const (
 		upstream/usageview`
 
 	gatewayFormats = "protocol protocol/anthropic protocol/convert protocol/ir protocol/openai protocol/wirejson upstream"
-	gatewayWire    = gatewayFormats + ` protocol/codec/generatecontent protocol/codec/images protocol/gemini protocol/google protocol/grok protocol/sse protocol/systemone
-		upstream/anthropic upstream/antigravity upstream/gemini upstream/grok upstream/openai upstream/qoder`
-	gatewayServices = "apikey billing egress egress/provider modelcatalog moderation ops provider provider/provider routing scheduler"
 )
 
 var (
@@ -46,28 +43,26 @@ var (
 		"settings/composite": settingsParticipants,
 
 		// Execution flows own their dependencies independently of the gateway root.
-		"gateway/admission":    "apikey billing routing scheduler",
-		"gateway/audio":        "provider",
-		"gateway/completion":   "billing routing usage",
-		"gateway/conversation": "provider scheduler",
-		"gateway/counting":     "scheduler",
-
-		"gateway/inference":      "provider scheduler",
+		"gateway/admission":      "apikey billing routing scheduler",
+		"gateway/audio":          "provider",
+		"gateway/completion":     "billing routing usage",
+		"gateway/conversation":   "provider scheduler",
+		"gateway/counting":       "scheduler",
 		"gateway/errorpolicy":    "egress",
 		"gateway/failover":       "provider routing scheduler",
 		"gateway/generation":     "provider scheduler",
 		"gateway/image":          "modelcatalog routing",
+		"gateway/inference":      "provider scheduler",
 		"gateway/modeltrace":     "routing",
 		"gateway/moderationflow": "apikey moderation ops usage",
 		"gateway/realtime":       "provider",
 		"gateway/requeststate":   "provider routing",
-
-		"gateway/searchtools": "scheduler search",
-		"gateway/session":     "scheduler",
-		"gateway/systemone":   "provider",
-		"gateway/tierpolicy":  "apikey routing",
-		"gateway/video":       "scheduler",
-		"gateway/ws":          "billing moderation provider routing scheduler",
+		"gateway/searchtools":    "scheduler search",
+		"gateway/session":        "scheduler",
+		"gateway/systemone":      "provider",
+		"gateway/tierpolicy":     "apikey routing",
+		"gateway/video":          "scheduler",
+		"gateway/ws":             "billing moderation provider routing scheduler",
 	}
 
 	// Role capabilities are independent of individual module collaborations.
@@ -168,19 +163,109 @@ var (
 
 		"gateway/modeldisplay/httpapi": {Production: "apikey billing routing modelcatalog protocol protocol/gemini protocol/openai protocol/grok upstream/gemini upstream/openai", Tests: "identity modelcatalog/provider provider/modelrules"},
 		"gateway/admin/httpapi":        {Production: "egress server/adminapi", Tests: "settings settings/testkit"},
+		// HTTP delivery, one selected exchange, and each provider adapter have
+		// independent permissions. A codec needed for one path stays local.
 		"gateway/httpapi": {
-			Production: gatewayWire + " " + gatewayServices + " apikey/httpapi infra/httpclient/... upstream/deepseek upstream/jev upstream/openai/ws/... usage",
-			Tests:      "billing/testkit identity modelcatalog/provider protocol/testkit server/middleware settings settings/testkit team upstream/grok/testkit upstream/ollama",
+			Production: `apikey apikey/httpapi billing egress egress/provider infra/httpclient moderation ops protocol protocol/anthropic
+				protocol/convert protocol/grok protocol/openai protocol/systemone protocol/wirejson provider routing
+				scheduler upstream upstream/anthropic upstream/openai usage`,
+			Tests: "identity protocol/ir server/middleware settings team",
+		},
+		"gateway/httpapi/exchange": {
+			Production: `apikey apikey/httpapi billing egress egress/provider infra/httpclient infra/httpclient/tlsfingerprint modelcatalog ops
+				protocol protocol/anthropic protocol/codec/generatecontent protocol/codec/images protocol/convert protocol/google protocol/grok protocol/ir
+				protocol/openai protocol/sse protocol/wirejson provider provider/provider routing scheduler upstream upstream/anthropic
+				upstream/antigravity upstream/deepseek upstream/gemini upstream/grok upstream/openai upstream/qoder`,
+			Tests: `billing/testkit identity moderation protocol/testkit settings settings/testkit
+				upstream/grok/testkit upstream/ollama upstream/openai/ws usage`,
+		},
+		"gateway/provider": {
+			Production: `apikey egress modelcatalog protocol protocol/openai provider provider/provider routing scheduler upstream/anthropic
+				upstream/antigravity upstream/bedrock upstream/grok upstream/vertex`,
+		},
+		"gateway/provider/capture": {
+			Production: "apikey billing identity protocol protocol/openai provider provider/provider routing scheduler upstream upstream/openai",
+			Tests:      "billing/testkit usage",
+		},
+		"gateway/provider/catalogue": {
+			Production: `apikey modelcatalog protocol protocol/anthropic protocol/openai provider provider/provider routing upstream/anthropic
+				upstream/openai`,
+			Tests: "billing upstream/qoder",
+		},
+		"gateway/provider/chat": {
+			Production: "egress protocol protocol/convert protocol/ir protocol/openai provider upstream upstream/grok upstream/ollama upstream/openai",
+		},
+		"gateway/provider/compat": {
+			Production: `egress modelcatalog protocol protocol/anthropic protocol/convert protocol/ir protocol/openai protocol/wirejson provider
+				upstream upstream/openai`,
+			Tests: "protocol/testkit",
+		},
+		"gateway/provider/credentials": {
+			Production: "provider provider/provider upstream upstream/openai",
+			Tests:      "billing egress ops protocol/grok upstream/grok",
+		},
+		"gateway/provider/generatecontent": {
+			Production: `egress ops protocol protocol/codec/generatecontent protocol/convert protocol/gemini protocol/google protocol/ir provider
+				provider/provider routing upstream upstream/anthropic upstream/antigravity upstream/gemini upstream/vertex`,
+			Tests: "apikey billing modelcatalog protocol/sse protocol/testkit settings",
+		},
+		"gateway/provider/grok": {
+			Production: "protocol protocol/openai provider provider/provider upstream upstream/grok",
+			Tests:      "modelcatalog settings",
+		},
+		"gateway/provider/health": {
+			Production: "egress moderation protocol/openai provider provider/provider upstream upstream/grok upstream/openai",
+			Tests:      "billing config settings settings/testkit",
+		},
+		"gateway/provider/images": {
+			Production: `apikey egress modelcatalog ops protocol protocol/codec/images protocol/convert protocol/ir provider provider/provider
+				routing scheduler upstream upstream/gemini upstream/gemini/codeassist upstream/grok upstream/openai upstream/vertex`,
+		},
+		"gateway/provider/messages": {
+			Production: `billing egress egress/provider protocol protocol/anthropic protocol/convert protocol/ir protocol/openai protocol/sse
+				protocol/wirejson provider provider/provider routing upstream upstream/anthropic upstream/bedrock upstream/vertex`,
+			Tests: "apikey billing/testkit infra/timingwheel modelcatalog/provider settings",
+		},
+		"gateway/provider/modelidentity": {
+			Production: "billing modelcatalog",
+		},
+		"gateway/provider/modelinput": {
+			Production: `apikey billing modelcatalog protocol protocol/anthropic protocol/convert protocol/ir protocol/openai protocol/wirejson
+				provider routing upstream upstream/anthropic upstream/antigravity upstream/ollama upstream/openai`,
+			Tests: "billing/testkit modelcatalog/provider protocol/testkit",
+		},
+		"gateway/provider/qoder": {
+			Production: "egress/provider protocol protocol/ir protocol/openai provider provider/provider routing upstream upstream/qoder",
+		},
+		"gateway/provider/requestdebug": {
+			Production: "upstream/anthropic",
+		},
+		"gateway/provider/responses": {
+			Production: `egress modelcatalog protocol protocol/anthropic protocol/convert protocol/ir protocol/openai protocol/wirejson provider
+				upstream upstream/grok upstream/openai`,
+		},
+		"gateway/provider/search": {
+			Production: "provider provider/provider routing search upstream/grok",
+			Tests:      "billing egress routing/testkit search/provider",
+		},
+		"gateway/provider/selection": {
+			Production: "apikey billing egress protocol provider provider/provider routing scheduler upstream/anthropic",
+			Tests: `config modelcatalog protocol/openai routing/testkit scheduler/rediscache scheduler/rediscache/codec server/httpx settings
+				settings/testkit upstream/grok usage`,
+		},
+		"gateway/provider/transport": {
+			Production: `apikey egress egress/provider identity protocol provider provider/provider upstream upstream/grok upstream/openai
+				upstream/opencode`,
+			Tests: "protocol/openai routing team upstream/anthropic",
 		},
 		"gateway/ws/httpapi": {
-			Production: gatewayWire + " " + gatewayServices + " apikey/httpapi infra/httpclient/... upstream/deepseek upstream/jev upstream/openai/ws/... usage",
-			Tests:      "billing/testkit identity modelcatalog/provider protocol/testkit server/middleware settings settings/testkit team upstream/grok/testkit upstream/ollama",
+			Production: `apikey apikey/httpapi billing egress infra/httpclient moderation ops protocol protocol/convert protocol/ir protocol/openai
+				protocol/wirejson provider provider/provider routing scheduler upstream upstream/grok upstream/openai upstream/openai/ws
+				upstream/openai/ws/relay usage`,
+			Tests: `billing/testkit identity infra/httpclient/tlsfingerprint modelcatalog modelcatalog/provider protocol/anthropic protocol/grok
+				settings upstream/anthropic`,
 		},
 		"gateway/httpapi/testkit": {Production: "scheduler protocol"},
-		"gateway/provider": {
-			Production: gatewayWire + " " + gatewayServices + " identity search settings protocol/qoder upstream/bedrock upstream/gemini/codeassist upstream/ollama upstream/opencode upstream/vertex",
-			Tests:      "billing/testkit config infra/timingwheel modelcatalog/provider protocol/testkit routing/testkit scheduler/rediscache scheduler/rediscache/codec search/provider server/httpx settings/testkit team usage",
-		},
 		"gateway/testkit": {Production: `billing billing/testkit identity infra/timingwheel modelcatalog/testkit moderation ops provider provider/provider provider/qodermodel
 		routing search settings upstream/antigravity upstream/grok upstream/qoder usage`},
 		"gateway/admission":     {Tests: "identity"},
@@ -239,7 +324,7 @@ func (l location) businessImport(target string) bool {
 // Helpers inherit their owning role, never an unrelated role's fallback.
 // Independent use cases have a narrower scope than the module root.
 func (l location) businessScope(owner, dir string) string {
-	if l.role == "fixture" || dir == owner {
+	if l.role == "fixture" || dir == owner || within(dir, "gateway/provider") || within(dir, "gateway/httpapi") {
 		return dir
 	}
 	if op := gatewayHTTPBusiness(l.dir); op != "" {

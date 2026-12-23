@@ -68,6 +68,7 @@ type OpenAIResponsesExecutor struct {
 // response-body cleanup, local recovery and reading; the outer text loop
 // decides provider switching and completion. Deferred model capture uses the
 // returned result even when failure accompanies partial observations.
+// @project-doc docs/architecture/gateway_request_lifecycle.md#protocol_conversion_boundary
 func (s *OpenAIResponsesExecutor) Forward(ctx context.Context, c *gin.Context, provider *gatewayprovider.ExecutionProvider, body []byte) (out *gatewayexecution.Observation, failure error) {
 	defer func() { gatewayhttp.CaptureResponseModel(c, out) }()
 	var routeErr error
