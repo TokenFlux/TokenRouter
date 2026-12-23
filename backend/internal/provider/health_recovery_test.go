@@ -56,6 +56,7 @@ type runtimeBlockRecorder struct {
 }
 
 type managedRecoveryRepoStub struct {
+	apply func(ManagedRecoveryStep, ManagedRecoveryVersion) bool
 	rateLimitClearRepoStub
 	steps       []ManagedRecoveryStep
 	finalRecord *Record
@@ -206,6 +207,54 @@ func TestRecoveryService_ClearRateLimit_ClearModelRateLimitsFailed(t *testing.T)
 	require.Equal(t, 0, repo.clearTempUnschedCalls)
 }
 
+// TestGrokProbeRecoveryRequiresObservedWindow checks the original timestamps
+// reach conditional storage despite a newer version after the quota write.
+func TestGrokProbeRecoveryRequiresObservedWindow(t *testing.T) {
+	now := time.Now()
+	for _, tc := range []struct {
+		name                string
+		conflict, exhausted bool
+	}{
+		{name: "unchanged"},
+		{name: "newer limit", conflict: true},
+		{name: "quota exhausted", exhausted: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			value := &Record{
+				ID: 17, Platform: capability.PlatformGrok, Type: capability.ProviderTypeOAuth, Status: StatusActive,
+				RateLimitedAt: &now, RateLimitResetAt: new(now.Add(time.Hour)), Version: 8,
+			}
+			var observed TestRecovery
+			observed.ObserveGrok(value)
+			if tc.exhausted {
+				observed.KeepGrokLimit()
+			}
+			value.Version++
+			if tc.conflict {
+				*value.RateLimitResetAt = now.Add(2 * time.Hour)
+			}
+			repo := &managedRecoveryRepoStub{finalRecord: value}
+			repo.apply = func(step ManagedRecoveryStep, expected ManagedRecoveryVersion) bool {
+				require.Equal(t, ManagedRecoveryRateLimit, step)
+				require.Equal(t, value.Version, expected.Version)
+				require.Equal(t, now, *expected.RateLimitedAt)
+				require.Equal(t, now.Add(time.Hour), *expected.RateLimitResetAt)
+				return value.RateLimitResetAt.Equal(*expected.RateLimitResetAt)
+			}
+			blocker := &runtimeBlockRecorder{}
+			svc := NewRecoveryService(repo, RecoveryOptions{ClearSchedulingBlock: blocker.ClearProviderSchedulingBlock})
+			result, err := svc.RecoverProviderAfterSuccessfulTest(t.Context(), value.ID, observed)
+			require.NoError(t, err)
+			require.Zero(t, repo.clearRateLimitCalls)
+			require.Equal(t, !tc.exhausted, len(repo.steps) == 1)
+			want := !tc.conflict && !tc.exhausted
+			require.Equal(t, want, result.ClearedRateLimit)
+			require.Equal(t, want, len(blocker.clearedIDs) == 1)
+			require.Equal(t, want, repo.clearTempUnschedCalls == 1)
+		})
+	}
+}
+
 // TestRecoveryService_RecoverProviderAfterSuccessfulTest_ClearsErrorAndRateLimitRelatedState
 // supplies an errored record with window and scoped health data. It checks both
 // result flags, each reached clear, cache deletion and runtime cleanup ID.
@@ -234,7 +283,7 @@ func TestRecoveryService_RecoverProviderAfterSuccessfulTest_ClearsErrorAndRateLi
 	})
 	svc.options.ClearSchedulingBlock = blocker.ClearProviderSchedulingBlock
 
-	result, err := svc.RecoverProviderAfterSuccessfulTest(context.Background(), 42)
+	result, err := svc.RecoverProviderAfterSuccessfulTest(context.Background(), 42, TestRecovery{})
 	require.NoError(t, err)
 	require.NotNil(t, result)
 	require.True(t, result.ClearedError)
@@ -264,7 +313,7 @@ func TestRecoveryService_RecoverProviderAfterSuccessfulTest_NoRecoverableStateIs
 	}
 	svc := NewRecoveryService(repo, RecoveryOptions{})
 
-	result, err := svc.RecoverProviderAfterSuccessfulTest(context.Background(), 7)
+	result, err := svc.RecoverProviderAfterSuccessfulTest(context.Background(), 7, TestRecovery{})
 	require.NoError(t, err)
 	require.NotNil(t, result)
 	require.False(t, result.ClearedError)
@@ -291,7 +340,7 @@ func TestRecoveryService_RecoverProviderAfterSuccessfulTest_ClearErrorFailed(t *
 	}
 	svc := NewRecoveryService(repo, RecoveryOptions{})
 
-	result, err := svc.RecoverProviderAfterSuccessfulTest(context.Background(), 9)
+	result, err := svc.RecoverProviderAfterSuccessfulTest(context.Background(), 9, TestRecovery{})
 	require.Error(t, err)
 	require.Nil(t, result)
 	require.Equal(t, 1, repo.getByIDCalls)
@@ -366,8 +415,11 @@ func (r *managedRecoveryRepoStub) GetByID(context.Context, int64) (*Record, erro
 	return r.finalRecord, r.getByIDErr
 }
 
-func (r *managedRecoveryRepoStub) ApplyManagedRecoveryStep(_ context.Context, step ManagedRecoveryStep, _ ManagedRecoveryVersion) (bool, error) {
+func (r *managedRecoveryRepoStub) ApplyManagedRecoveryStep(_ context.Context, step ManagedRecoveryStep, v ManagedRecoveryVersion) (bool, error) {
 	r.steps = append(r.steps, step)
+	if r.apply != nil {
+		return r.apply(step, v), nil
+	}
 	return true, nil
 }
 

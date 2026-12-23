@@ -74,7 +74,7 @@ type ScheduledRunnerOptions struct {
 	Observe func(string, ...any)
 	// Recover is optional and runs for exact success results with AutoRecover. Its
 	// errors are logged while the runner continues to calculate the next run.
-	Recover func(context.Context, int64) (*SuccessfulTestRecovery, error)
+	Recover func(context.Context, int64, TestRecovery) (*SuccessfulTestRecovery, error)
 }
 
 // ScheduledTestRunnerService owns admitted test rounds and closes their shared
@@ -406,7 +406,7 @@ func (s *ScheduledTestRunnerService) runOnePlan(ctx context.Context, plan *Sched
 	// Use the test status to decide recovery even after a result-storage failure.
 	// Recovery does not depend on the history entry having been retained.
 	if result.Status == "success" && plan.AutoRecover && ctx.Err() == nil {
-		s.tryRecoverProvider(ctx, plan.ProviderID, plan.ID)
+		s.tryRecoverProvider(ctx, plan.ProviderID, plan.ID, result.recovery)
 	}
 
 	// Advance the schedule after saving and the recovery attempt. Failed
@@ -429,12 +429,12 @@ func (s *ScheduledTestRunnerService) runOnePlan(ctx context.Context, plan *Sched
 // flags. A missing callback or nil description produces no diagnostic; callback
 // failure is logged and completes the attempt here, allowing runOnePlan to
 // continue schedule calculation.
-func (s *ScheduledTestRunnerService) tryRecoverProvider(ctx context.Context, providerID int64, planID int64) {
+func (s *ScheduledTestRunnerService) tryRecoverProvider(ctx context.Context, providerID int64, planID int64, observed TestRecovery) {
 	if s.options.Recover == nil {
 		return
 	}
 
-	recovery, err := s.options.Recover(ctx, providerID)
+	recovery, err := s.options.Recover(ctx, providerID, observed)
 	if err != nil {
 		// Treat recovery failure as a logged attempt here, so runOnePlan can still
 		// calculate and persist its next schedule time after this helper returns.

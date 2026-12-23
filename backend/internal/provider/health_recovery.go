@@ -85,13 +85,23 @@ type RecoveryService struct {
 	options      RecoveryOptions // normalized recovery callbacks
 }
 
-// ProviderRecoveryOptions selects auxiliary work after a primary provider error
-// clear.
+// TestRecovery holds the observed Grok OAuth window across a synchronous test.
+// The owner decides whether a successful test is authorized to clear it.
+// No credentials or response data cross the test boundary.
+type TestRecovery struct {
+	grokID                            int64
+	limitedAt, resetAt, overloadUntil *time.Time
+	exhausted                         bool
+}
+
+// ProviderRecoveryOptions selects auxiliary work after a provider error
+// clear. Administrative resets have no test observation.
 type ProviderRecoveryOptions struct {
 	// InvalidateToken requests the configured invalidator only when error cleanup
 	// succeeds; RecoverProviderState imposes no provider-type filter on this
 	// requested operation.
 	InvalidateToken bool
+	test            *TestRecovery
 }
 
 // NewRecoveryService retains the store and replaces missing clock and logger
@@ -104,6 +114,25 @@ func NewRecoveryService(store RecoveryStore, options RecoveryOptions) *RecoveryS
 		options.Warn = func(string, ...any) {}
 	}
 	return &RecoveryService{providerRepo: store, options: options}
+}
+
+// ObserveGrok freezes the window before credentials or quota observations can
+// change it. A nil receiver means the caller did not request recovery evidence.
+func (r *TestRecovery) ObserveGrok(value *Record) {
+	if r != nil && value.IsGrokOAuth() {
+		*r = TestRecovery{
+			grokID: value.ID, limitedAt: clonePointer(value.RateLimitedAt),
+			resetAt: clonePointer(value.RateLimitResetAt), overloadUntil: clonePointer(value.OverloadUntil),
+		}
+	}
+}
+
+// KeepGrokLimit prevents a 2xx reply reporting exhausted quota from clearing
+// even an unchanged window when the deadline extension was a no-op.
+func (r *TestRecovery) KeepGrokLimit() {
+	if r != nil {
+		r.exhausted = true
+	}
 }
 
 // resetCounter invokes optional counter cleanup for the selected provider.
@@ -140,6 +169,12 @@ func (s *RecoveryService) ClearRateLimit(ctx context.Context, providerID int64) 
 	if err := s.providerRepo.ClearRateLimit(ctx, providerID); err != nil {
 		return err
 	}
+	return s.clearScopedLimits(ctx, providerID)
+}
+
+// clearScopedLimits runs only after the global window was cleared. A failed
+// comparison must leave newer scheduling blocks and counters in place.
+func (s *RecoveryService) clearScopedLimits(ctx context.Context, providerID int64) error {
 	if err := s.providerRepo.ClearAntigravityQuotaScopes(ctx, providerID); err != nil {
 		return err
 	}
@@ -164,8 +199,8 @@ func (s *RecoveryService) ClearRateLimit(ctx context.Context, providerID int64) 
 // can leave auxiliary cleanup incomplete despite primary success flags.
 // Counter and runtime cleanup run once when either error or limit state is
 // cleared. The manual scheduling switch remains stored unchanged, non-error
-// statuses (including disabled) never call ClearError, and these calls impose
-// no observed-identity condition.
+// statuses (including disabled) never call ClearError. Grok OAuth tests
+// additionally require a matching pre-test window before clearing limits.
 func (s *RecoveryService) RecoverProviderState(ctx context.Context, providerID int64, options ProviderRecoveryOptions) (*SuccessfulTestRecovery, error) {
 	provider, err := s.providerRepo.GetByID(ctx, providerID)
 	if err != nil {
@@ -173,6 +208,10 @@ func (s *RecoveryService) RecoverProviderState(ctx context.Context, providerID i
 	}
 
 	result := &SuccessfulTestRecovery{}
+	test := options.test
+	if test != nil && !test.matches(provider) {
+		return result, nil
+	}
 	// Clear the observed error before optional invalidation and later windows. A
 	// later nil recovery result with an error does not roll this earlier
 	// successful production call back.
@@ -191,7 +230,15 @@ func (s *RecoveryService) RecoverProviderState(ctx context.Context, providerID i
 	}
 
 	if hasRecoverableRuntimeState(provider) {
-		if err := s.ClearRateLimit(ctx, providerID); err != nil {
+		if test != nil && provider.IsGrokOAuth() {
+			applied, err := s.clearGrokTestLimits(ctx, provider, *test, result.ClearedError)
+			if err != nil {
+				return nil, err
+			}
+			if !applied {
+				return result, nil
+			}
+		} else if err := s.ClearRateLimit(ctx, providerID); err != nil {
 			return nil, err
 		}
 		result.ClearedRateLimit = true
@@ -206,11 +253,50 @@ func (s *RecoveryService) RecoverProviderState(ctx context.Context, providerID i
 	return result, nil
 }
 
-// RecoverProviderAfterSuccessfulTest delegates recovery with token invalidation
-// unrequested. Call after accepting a successful probe; this wrapper does not
-// inspect that probe and returns the core's primary cleanup flags or failure.
-func (s *RecoveryService) RecoverProviderAfterSuccessfulTest(ctx context.Context, providerID int64) (*SuccessfulTestRecovery, error) {
-	return s.RecoverProviderState(ctx, providerID, ProviderRecoveryOptions{})
+// matches blocks recovery after the target changed to or from Grok OAuth,
+// or if the response itself reported an exhausted window.
+func (r TestRecovery) matches(value *Record) bool {
+	if !value.IsGrokOAuth() {
+		return r.grokID == 0
+	}
+	return r.grokID > 0 && r.grokID == value.ID && !r.exhausted
+}
+
+// clearGrokTestLimits combines the fresh row version (quota writes advance it)
+// with the pre-test windows. A newer limit or overload blocks all further
+// cleanup, including runtime scheduling changes. Never fall back to an ID clear.
+func (s *RecoveryService) clearGrokTestLimits(ctx context.Context, value *Record, observed TestRecovery, clearedError bool) (bool, error) {
+	writer, ok := s.providerRepo.(ManagedRecoveryWriter)
+	if !ok {
+		return false, ErrManagedRecoveryUnavailable
+	}
+	expected := ManagedRecoveryVersion{
+		UsageObservationVersion: UsageObservationVersion{
+			CredentialVersion: ObserveCredentialVersion(value),
+			RateLimitedAt:     observed.limitedAt,
+			RateLimitResetAt:  observed.resetAt,
+			OverloadUntil:     observed.overloadUntil,
+		},
+		ErrorMessage: value.ErrorMessage,
+	}
+	if clearedError {
+		expected.Advance(ManagedRecoveryError)
+	}
+	applied, err := writer.ApplyManagedRecoveryStep(ctx, ManagedRecoveryRateLimit, expected)
+	if err != nil || !applied {
+		return false, err
+	}
+	return true, s.clearScopedLimits(ctx, value.ID)
+}
+
+// RecoverProviderAfterSuccessfulTest uses the observation from an authorized,
+// successfully delivered probe. Cancellation stops a delayed recovery.
+// @project-doc docs/operations/provider_maintenance.md#provider_test_recovery
+func (s *RecoveryService) RecoverProviderAfterSuccessfulTest(ctx context.Context, providerID int64, observed TestRecovery) (*SuccessfulTestRecovery, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return s.RecoverProviderState(ctx, providerID, ProviderRecoveryOptions{test: &observed})
 }
 
 // ClearTempUnschedulable clears the primary pause before model cleanup and

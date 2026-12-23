@@ -85,6 +85,8 @@ type textAPIKeyTestHTTP struct {
 // no-op Grok store.
 type grokProviderTestRateLimitRepo struct {
 	*grokTestStoreFixture           // borrowed no-op Grok store operations
+	clearCalls            int       // attempts to clear an existing window during execution
+	snapshots             int       // quota observations delivered to storage
 	rateLimitedCalls      int       // serial logical limit-write count
 	resetAt               time.Time // selected fixture recovery timestamp
 }
@@ -651,6 +653,55 @@ func TestProviderTestServiceKimiZhipuDeepSeekUsesConfiguredProtocol(t *testing.T
 			require.Equal(t, test.wantPath, upstream.request.URL.Path)
 			require.NotEmpty(t, anthropic.GetHeaderRaw(upstream.request.Header, test.wantHeader))
 			require.Equal(t, test.wantModel, gjson.Get(upstream.body, "model").String())
+		})
+	}
+}
+
+// TestGrokBackgroundProbePreservesLimit exercises the same successful OAuth
+// response through scheduled and group probes. Neither executor owns recovery.
+func TestGrokBackgroundProbePreservesLimit(t *testing.T) {
+	for _, source := range []string{"scheduled_test", "group_probe"} {
+		t.Run(source, func(t *testing.T) {
+			value := healthyGrokOAuthGatewayTestProvider(17, "mock-token")
+			now := time.Now()
+			value.RateLimitedAt = new(now.Add(-time.Minute))
+			value.RateLimitResetAt = new(now.Add(time.Hour))
+			repo := &grokProviderTestRateLimitRepo{grokTestStoreFixture: &grokTestStoreFixture{
+				providersByID: map[int64]*providercore.Record{value.ID: value},
+			}}
+			executor := &provideradapter.GrokProviderTest{
+				Store:      repo,
+				Attributes: probeModelAttributes,
+				Tokens:     &providercore.GrokTokenSource{Repository: repo, Policy: providercore.GrokProviderRefreshPolicy()},
+				Transport: &grokTestTransportFixture{resp: &http.Response{
+					StatusCode: http.StatusOK,
+					Header: http.Header{
+						"Content-Type":                   {"text/event-stream"},
+						"X-Ratelimit-Limit-Requests":     {"10"},
+						"X-Ratelimit-Remaining-Requests": {"7"},
+					},
+					Body: io.NopCloser(strings.NewReader("data: {\"type\":\"response.completed\"}\n\n")),
+				}},
+			}
+			svc := providercore.NewTestService(grokTestTargetLoader{target: executor.Target(value)}, providercore.TestOptions{Now: time.Now})
+			var result *providercore.ScheduledTestResult
+			var err error
+			if source == "scheduled_test" {
+				result, err = svc.RunTestBackground(t.Context(), value.ID, "grok-4.5")
+			} else {
+				result, err = svc.RunTestBackgroundRequest(t.Context(), providercore.TestRequest{
+					ProviderID: value.ID, Model: "grok-4.5", GroupID: 3, RequestSource: source,
+					ProtocolRoute: providercore.TestProtocolRoute{
+						ClientProtocol:   protocol.ProtocolOpenAIResponses,
+						UpstreamProtocol: protocol.ProtocolOpenAIResponses,
+					},
+				})
+			}
+			require.NoError(t, err)
+			require.Equal(t, "success", result.Status, result.ErrorMessage)
+			require.Equal(t, 1, repo.snapshots)
+			require.Zero(t, repo.rateLimitedCalls)
+			require.Zero(t, repo.clearCalls)
 		})
 	}
 }
@@ -3194,6 +3245,20 @@ func (h *textAPIKeyTestHTTP) DoWithTLS(
 	}, nil
 }
 
+// ClearRateLimitIfObserved detects an unauthorized clear from the executor.
+func (r *grokProviderTestRateLimitRepo) ClearRateLimitIfObserved(context.Context, int64, time.Time, time.Time) (bool, error) {
+	r.clearCalls++
+	return true, nil
+}
+
+// UpdateExtra counts only Grok quota snapshots.
+func (r *grokProviderTestRateLimitRepo) UpdateExtra(_ context.Context, _ int64, updates map[string]any) error {
+	if updates["grok_usage_snapshot"] != nil {
+		r.snapshots++
+	}
+	return nil
+}
+
 // SetRateLimited records one serial logical write and its selected reset
 // timestamp. It ignores provider ID and context, allowing Grok error tests to
 // inspect recovery timing without actual rate-limit storage.
@@ -3318,7 +3383,10 @@ func executeGrokProbe(t *testing.T, executor *provideradapter.GrokProviderTest, 
 	// Each helper owns the derived TestRun context. Release that cancellation
 	// ownership after execution so the fixture request and output writer stay bounded to the call.
 	defer run.Cancel()
-	return run.Result(executor.Execute(run, value, model, "", providercore.ProviderTestTypeText))
+	return run.Result(executor.Execute(run, value, providercore.PreparedTestRequest{
+		TestRequest: providercore.TestRequest{Model: model},
+		TestType:    providercore.ProviderTestTypeText,
+	}))
 }
 
 // newProbeAgentKey generates local Ed25519 signing material with fixed runtime

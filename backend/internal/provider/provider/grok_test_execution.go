@@ -15,7 +15,6 @@ import (
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	xai "github.com/TokenFlux/TokenRouter/internal/upstream/grok"
-	"github.com/TokenFlux/TokenRouter/internal/upstream/usageview"
 )
 
 // grok_test_execution.go executes Grok text and image probes and publishes
@@ -27,8 +26,8 @@ import (
 // policy still applies to either credential kind before the shared transport
 // is called.
 //
-// Text responses persist quota evidence immediately. Clearing a previous
-// window requires a successful Responses terminal and successful output. Further failure classification
+// Text responses persist quota evidence immediately. Only the caller may
+// authorize recovery after a successfully delivered probe. Failure classification
 // distinguishes free usage, recoverable billing and a payment-required
 // temporary window. Image responses instead emit previews from base64 or URL
 // entries and require at least one usable image value for success. Both
@@ -93,23 +92,17 @@ type GrokProviderTest struct {
 // the additional body-based cooldown classification, while observed quota writes
 // may already have occurred. Successful text bodies use the shared Responses
 // event reader; every transport response on this path is closed on return.
-func (s *GrokProviderTest) Execute(c *TestRun, value *providercore.Record, modelID string, testArgs ...string) error {
+func (s *GrokProviderTest) Execute(c *TestRun, value *providercore.Record, request providercore.PreparedTestRequest) error {
 	ctx := c.Context
-	prompt := ""
-	var testTypes []string
-	if len(testArgs) > 0 {
-		prompt = testArgs[0]
-	}
-	if len(testArgs) > 1 {
-		testTypes = testArgs[1:2]
-	}
+	prompt := request.Prompt
+	request.Recovery.ObserveGrok(value)
 
 	if s.Transport == nil {
 		return (TestStreamOutput{}).Error(c, "HTTP upstream not configured")
 	}
 
-	testModelID := mappedTestModel(value, strings.TrimSpace(modelID))
-	testType, capabilityErr := resolveProbeType(ctx, s.Attributes, value, c.GroupID, testModelID, "openai_responses", testTypes...)
+	testModelID := mappedTestModel(value, strings.TrimSpace(request.Model))
+	testType, capabilityErr := resolveProbeType(ctx, s.Attributes, value, c.GroupID, testModelID, "openai_responses", request.TestType)
 	if capabilityErr != nil {
 		return (TestStreamOutput{}).Error(c, capabilityErr.Error())
 	}
@@ -197,10 +190,10 @@ func (s *GrokProviderTest) Execute(c *TestRun, value *providercore.Record, model
 	// Header observations are useful on failed statuses too. Save and apply their
 	// timing before body classification, retaining the upstream test outcome
 	// if storage fails.
-	recoverLimit := false
 	if snapshot != nil && s.Store != nil {
 		resetAt, limited := providercore.GrokRateLimitResetAtForProvider(value, snapshot, now)
 		if limited {
+			request.Recovery.KeepGrokLimit()
 			providercore.NormalizeGrokExhaustedWindowResets(snapshot, resetAt, now)
 		}
 		_ = s.Store.UpdateExtra(ctx, value.ID, map[string]any{
@@ -208,11 +201,7 @@ func (s *GrokProviderTest) Execute(c *TestRun, value *providercore.Record, model
 		})
 		if limited {
 			providercore.PersistGrokRateLimit(ctx, s.Store, value, resetAt, slog.Warn)
-		} else if providercore.IsSuccessfulGrokRateLimitRecovery(value, snapshot) {
-			recoverLimit = true
 		}
-	} else if s.Store != nil && providercore.IsSuccessfulGrokRateLimitRecovery(value, &usageview.QuotaSnapshot{StatusCode: resp.StatusCode}) {
-		recoverLimit = true
 	}
 
 	if resp.StatusCode != http.StatusOK {
@@ -250,13 +239,7 @@ func (s *GrokProviderTest) Execute(c *TestRun, value *providercore.Record, model
 		return (TestStreamOutput{}).Error(c, fmt.Sprintf("Grok Responses API returned %d: %s", resp.StatusCode, string(body)))
 	}
 
-	if err := c.Result((TestStreamOutput{}).Responses(c, resp.Body)); err != nil {
-		return err
-	}
-	if recoverLimit {
-		providercore.ClearGrokRateLimitAfterRecovery(ctx, s.Store, value, slog.Warn)
-	}
-	return nil
+	return (TestStreamOutput{}).Responses(c, resp.Body)
 }
 
 // executeImage calls the selected image endpoint and emits returned preview values.

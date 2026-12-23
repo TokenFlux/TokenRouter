@@ -124,6 +124,10 @@ type TestRequest struct {
 	// Originator: caller origin label
 	UserAgent, Originator string
 	Automatic             bool // automatic background probe indicator
+
+	// Recovery optionally collects the pre-test health window for a later
+	// authorized recovery. A caller owns this value for exactly one test.
+	Recovery *TestRecovery
 }
 
 // TestRoute identifies the platform execution family chosen for a prepared test.
@@ -644,6 +648,8 @@ func (s *TestService) RunTestBackgroundRequest(ctx context.Context, request Test
 	sink := &testResultSink{}
 	request.Mode = ProviderTestModeDefault
 	request.Automatic = true
+	var recovery TestRecovery
+	request.Recovery = &recovery
 	testErr := s.Test(ctx, request, sink)
 	finished := s.options.Now()
 	status, message := "success", ""
@@ -651,7 +657,7 @@ func (s *TestService) RunTestBackgroundRequest(ctx context.Context, request Test
 		status = "failed"
 		message = testErr.Error()
 	}
-	return &ScheduledTestResult{Status: status, ResponseText: sink.text.String(), ErrorMessage: message, LatencyMs: finished.Sub(started).Milliseconds(), StartedAt: started, FinishedAt: finished}, nil
+	return &ScheduledTestResult{recovery: recovery, Status: status, ResponseText: sink.text.String(), ErrorMessage: message, LatencyMs: finished.Sub(started).Milliseconds(), StartedAt: started, FinishedAt: finished}, nil
 }
 
 // Begin accepts stream preparation because background results require no HTTP

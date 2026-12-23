@@ -159,11 +159,7 @@ func provideProviderTests(store *providerpostgres.ProviderStore, geminiToken *pr
 }
 
 // provideProviderTestHTTP exposes the shared test service with successful-test
-// recovery. The recovery callback discards the returned recovery description
-// and returns its error for the HTTP handler to interpret.
+// recovery bound to the health window observed by that test.
 func provideProviderTestHTTP(core *provider.TestService, recovery *provider.RecoveryService) *providerhttp.TestHandler {
-	return providerhttp.NewTestHandler(core, func(ctx context.Context, id int64) error {
-		_, err := recovery.RecoverProviderAfterSuccessfulTest(ctx, id)
-		return err
-	})
+	return providerhttp.NewTestHandler(core, recovery.RecoverProviderAfterSuccessfulTest)
 }

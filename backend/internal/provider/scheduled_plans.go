@@ -40,8 +40,11 @@ type ScheduledTestPlan struct {
 // ScheduledTestResult records one test execution and its latency in
 // milliseconds.
 type ScheduledTestResult struct {
-	ID     int64 `json:"id"`      // stored test result identifier
-	PlanID int64 `json:"plan_id"` // owning test plan identifier
+	// recovery is consumed only by the runner after saving a successful test.
+	// It never enters persisted history or the administrative response.
+	recovery TestRecovery
+	ID       int64 `json:"id"`      // stored test result identifier
+	PlanID   int64 `json:"plan_id"` // owning test plan identifier
 	// Status is success or failed for TestService results. runOnePlan attempts
 	// automatic recovery only for the exact success string when the plan enables
 	// it.

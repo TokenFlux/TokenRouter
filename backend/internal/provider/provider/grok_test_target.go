@@ -48,5 +48,5 @@ func (t grokTestTarget) Execute(ctx context.Context, request provider.PreparedTe
 	run := NewTestRun(ctx, headers, sink)
 	run.GroupID = request.GroupID
 	defer run.Cancel()
-	return run.Result(t.executor.Execute(run, t.record, request.Model, request.Prompt, request.TestType))
+	return run.Result(t.executor.Execute(run, t.record, request))
 }
