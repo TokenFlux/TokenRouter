@@ -46,3 +46,17 @@ func TestWebSocketFailureProjection(t *testing.T) {
 		})
 	}
 }
+
+// Symbolic errors can contain request echoes even when the public message is clean.
+func TestWebSocketSymbolicFailureDiagnostics(t *testing.T) {
+	for _, raw := range []string{
+		`{"type":"response.failed","response":{"id":"resp_1","instructions":"private","error":{"code":"server_error","message":"busy"}}}`,
+		`{"type":"error","error":{"code":"server_error","message":"busy","details":"private"}}`,
+		`{"type":"error","error":{"code":"server_error","message":"busy","param":"projects/private"}}`,
+	} {
+		frame, f := ProjectWebSocketFailure(nil, "openai", []byte(raw))
+		require.Zero(t, f.EventStatus)
+		require.NotContains(t, string(frame), "private")
+		require.Contains(t, string(frame), "busy")
+	}
+}

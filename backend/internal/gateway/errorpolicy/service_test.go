@@ -1367,7 +1367,10 @@ func TestErrorRuleStatusBounds(t *testing.T) {
 // paths, embedded credentials and echoed private data.
 func TestSafeMessage(t *testing.T) {
 	require.Equal(t, "Unsupported model gpt-test. See [URL]", SafeMessage("Unsupported model gpt-test. See https://relay.example.test/v1/projects/example?access_token=PRIVATE"))
-	for _, value := range []string{"request to projects/private-id failed", "Authorization: Bearer PRIVATE", "Prompt: PRIVATE", "cookie: SESSION"} {
+	for _, value := range []string{
+		"request to projects/private-id failed", "Authorization: Bearer PRIVATE", "Prompt: PRIVATE", "cookie: SESSION",
+		"Bearer private", "key sk-private", "api_key=private", "prompt = private", `{"authorization":"secret"}`,
+	} {
 		require.Empty(t, SafeMessage(value))
 	}
 }

@@ -19,6 +19,9 @@ var (
 
 	// diagnosticURL strips the whole URL, including paths and credentials.
 	diagnosticURL = regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^\s]+`)
+	// Diagnostic credentials and echoed input may span multiple words.
+	// Redacting a single assignment token would still disclose the suffix.
+	privateDiagnostic = regexp.MustCompile(`(?i)\b(?:bearer\s+|sk-[a-z0-9]|(?:authorization|cookie|prompt|x-api-key|api_key|token)["']?\s*[:=])`)
 )
 
 // Response contains no provider identifiers, credentials or raw response body.
@@ -52,10 +55,8 @@ func SafeMessage(raw string) string {
 		raw = diagnosticURL.ReplaceAllString(raw, "[URL]")
 	}
 	lower := strings.ToLower(raw)
-	for _, marker := range []string{"://", "projects/", "authorization:", "cookie:", "prompt:", "prompt=", "private_key"} {
-		if strings.Contains(lower, marker) {
-			return ""
-		}
+	if strings.Contains(lower, "://") || strings.Contains(lower, "projects/") || strings.Contains(lower, "private_key") || privateDiagnostic.MatchString(raw) {
+		return ""
 	}
 	return strings.TrimSpace(logredact.RedactText(logredact.SanitizeUpstreamQueries(raw)))
 }

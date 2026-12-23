@@ -94,9 +94,11 @@ func projectFailureFields(body []byte, upstreamStatus int, selection errorpolicy
 		original = root.Get("response.error")
 	}
 	status := selection.Status
-	// Preserve native provider errors with no mapping or diagnostic changes.
-	aliases := root.Get("message").Exists() || root.Get("code").Exists() || (root.Get("error").Exists() && root.Get("response.error").Exists())
-	if !numeric && !errorpolicy.RequestRejection(status) && !aliases && original.Get("message").String() == selection.Message {
+	// Some native clients require the exact terminal shape, including the
+	// top-level usage summary. Only pass through known public fields.
+	duplicate := root.Get("error").Exists() && root.Get("response.error").Exists()
+	if !numeric && !duplicate && !errorpolicy.RequestRejection(status) &&
+		original.Get("message").String() == selection.Message && publicFailureObject(root, "event") {
 		return body
 	}
 	fields := map[string]any{"type": selection.Type, "code": selection.Type, "message": selection.Message}
@@ -133,6 +135,35 @@ func projectFailureFields(body []byte, upstreamStatus int, selection errorpolicy
 	}
 	out, _ := json.Marshal(event)
 	return out
+}
+
+// publicFailureObject accepts only the native error, its correlation fields
+// and numeric usage counters. Unknown fields require the projected envelope.
+func publicFailureObject(object gjson.Result, section string) bool {
+	if !object.IsObject() {
+		return false
+	}
+	safe := true
+	object.ForEach(func(key, value gjson.Result) bool {
+		switch key.Str {
+		case "response":
+			safe = section == "event" && publicFailureObject(value, "response")
+		case "error", "usage":
+			safe = (section == "event" || section == "response") && publicFailureObject(value, key.Str)
+		case "input_tokens", "output_tokens", "total_tokens":
+			safe = section == "usage" && value.Type == gjson.Number
+		case "code", "param", "message":
+			safe = section == "error" && value.Type == gjson.String && errorpolicy.SafeMessage(value.Str) == value.Str
+		case "status":
+			safe = section == "response" && value.Str == "failed"
+		case "type", "id", "event_id", "response_id", "object", "model", "created_at", "sequence_number":
+			safe = section != "usage" && (value.Type == gjson.Number || value.Type == gjson.String && errorpolicy.SafeMessage(value.Str) == value.Str)
+		default:
+			safe = false
+		}
+		return safe
+	})
+	return safe
 }
 
 // failureIdentity retains only scalar lifecycle and correlation fields.
