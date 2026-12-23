@@ -82,8 +82,6 @@ type TextAttempt struct {
 	ImageOutputSizes []string
 	Timings          *timing.Performance
 	UpstreamHeaders  map[string][]string
-	HTTPCommitted    bool
-	RetryCommitted   bool
 	Cancelled        bool
 	Served           bool
 }

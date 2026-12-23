@@ -59,9 +59,6 @@ func (b *textSession) Forward() conversation.Outcome {
 		elapsed -= upstreamMS
 	}
 	gatewayhttp.SetOpsLatencyMs(b.c, gatewayhttp.OpsResponseLatencyMsKey, elapsed)
-	outputChanged := gatewayhttp.HeartbeatAdjustedWrittenSize(b.c) != b.writerSizeBeforeForward
-	out.Attempt.HTTPCommitted = b.c.Writer.Written()
-	out.Attempt.RetryCommitted = outputChanged || gatewayhttp.IsResponseCommitted(b.c)
 	if retry, ok := errors.AsType[*failover.UpstreamFailoverError](out.Err); ok {
 		snapshot := *retry
 		snapshot.Platform = b.provider.Record.Platform
