@@ -219,3 +219,34 @@ func (h OpenAIErrorOutput) EnsureFallback(c *gin.Context, started bool) bool {
 func (h OpenAIErrorOutput) WriteFailoverExhausted(c *gin.Context, failure *OpenAIFailoverError, started bool, rules ErrorRuleMatcher, hooks FailoverErrorHooks) {
 	WriteOpenAIFailoverExhausted(c, failure, started, rules, hooks, h.StreamError)
 }
+
+// writeOpenAIRequestError stops Compact heartbeat output before writing a
+// chosen OpenAI rejection. Callers supply stop, observation and metadata
+// callbacks. Either a committed Compact heartbeat or an already committed
+// downstream event stream records the intended error and emits response.failed
+// on Compact/Responses routes or generic event: error on other streams; an
+// unsuccessful terminal write falls through to JSON on the current writer.
+func writeOpenAIRequestError(c *gin.Context, status int, kind, message string, stop func(*gin.Context) bool, mark func(*gin.Context, string, string, int), metadata func(*gin.Context) (string, string)) {
+	// Stop waits for an active Compact heartbeat write before checking committed
+	// SSE state so no background beat can race terminal framing.
+	compactCommitted := stop != nil && stop(c)
+	sseCommitted := CommittedSSE(c)
+	if compactCommitted || sseCommitted {
+		if mark != nil {
+			mark(c, kind, message, status)
+		}
+		if compactCommitted || InboundIsResponses(c) {
+			id, model := "", ""
+			if metadata != nil {
+				id, model = metadata(c)
+			}
+			if WriteResponsesFailedSSE(c, kind, "", message, id, model) {
+				return
+			}
+		}
+		if sseCommitted && writeOpenAIGenericErrorSSE(c, kind, "", message) {
+			return
+		}
+	}
+	c.JSON(status, gin.H{"error": gin.H{"type": kind, "message": message}})
+}

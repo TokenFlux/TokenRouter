@@ -53,8 +53,9 @@ backend/
 │   │   ├── compact/                                     压缩请求恢复、流观察与回退规则
 │   │   ├── completion/                                  完成快照、结算、记录和有界任务池
 │   │   ├── conversation/                                对话与多模态推理的提供商循环、恢复和完成资格
+│   │   │   └── httpapi/                                 文本准入、派发适配和用量交接
 │   │   ├── counting/                                    无计费的 Messages 与 Responses 计数循环
-│   │   ├── document/                                    OCR 与转写文件的上传限制、诊断边界
+│   │   │   └── httpapi/                                 计数入口与 HTTP 响应
 │   │   ├── embedding/                                   向量请求资源获取与用量交接
 │   │   ├── errorpolicy/                                 最终错误规则匹配、改写与配置快照
 │   │   ├── execution/                                   请求、执行契约、原生用量与结果观测
@@ -63,7 +64,6 @@ backend/
 │   │   ├── httpapi/                                     网关协议入口路由与响应写出
 │   │   │   ├── attemptsupport/                          文本、媒体和 WS 共用的 HTTP 调度与响应支持
 │   │   │   ├── mediaentry/                              图片、视频、音频、嵌入及搜索入口的请求适配
-│   │   │   └── textattempt/                             统一 HTTP 文本选号、资源管理、单次转发与完成快照
 │   │   ├── image/                                       生图意图、权限与成图判断
 │   │   ├── modeldisplay/                                公开模型目录的展示数据和能力信息
 │   │   ├── modeltrace/                                  Key、分组、工具模型的变换追踪与响应恢复
@@ -281,7 +281,7 @@ flowchart TB
 <a id="gateway_collaboration"></a>
 ## 网关协作
 
-[全协议执行边界](../decisions/gateway_execution.md)区分业务操作、客户端协议和实际目标。HTTP 文本由 `gateway/conversation` 编排。恢复策略位于 `gateway/failover`，提供商选择与准入、结果快照及协议输出由 `gateway/httpapi/textattempt` 绑定。模型列表和 Gemini 模型详情只查本地目录，不派发上游请求，生成请求共用文本选号。媒体与 WS 自主管理生命周期。
+[全协议执行边界](../decisions/gateway_execution.md)区分业务操作、客户端协议和实际目标。HTTP 文本由 `gateway/conversation` 编排。恢复策略位于 `gateway/failover`，提供商选择与准入、结果快照及协议输出由 `gateway/conversation/httpapi` 绑定。模型列表和 Gemini 模型详情只查本地目录，不派发上游请求，生成请求共用文本选号。媒体与 WS 自主管理生命周期。
 
 以下三张图使用虚线箭头表示运行时调用或能力委托。跨模块能力由 `app` 注入或通过适配器桥接，业务根包之间未必存在直接 Go import。
 

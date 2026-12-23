@@ -48,14 +48,14 @@ import (
 	gatewayadmin "github.com/TokenFlux/TokenRouter/internal/gateway/admin/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
+	conversationhttp "github.com/TokenFlux/TokenRouter/internal/gateway/conversation/httpapi"
+	countinghttp "github.com/TokenFlux/TokenRouter/internal/gateway/counting/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/mediaentry"
 	httptestkit "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/testkit"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/textattempt"
 	modelhttp "github.com/TokenFlux/TokenRouter/internal/gateway/modeldisplay/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/moderationflow"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/promptpolicy"
@@ -260,7 +260,7 @@ type gatewayHTTPFixtureInput struct {
 type gatewayHTTPEndpointsFixture struct {
 	// textHandler rebuilds the production receiver from retained fixture inputs.
 	// Route tests register this receiver directly to exercise the full middleware chain.
-	textHandler func() *gatewayhttp.TextHandler
+	textHandler func() *conversationhttp.TextHandler
 	// Input points to the constructor's retained input copy; serial tests
 	// change its options before invoking callbacks that rebuild handler
 	// bindings.
@@ -726,7 +726,7 @@ type routeTestHandlers struct {
 	// CountTokensHTTP overrides token counting; when it is nil and
 	// TextEnabled is true, registration reads body limits from nonnil cfg
 	// and constructs the unavailable-funding fixture.
-	CountTokensHTTP *gatewayhttp.CountTokensHandler
+	CountTokensHTTP *countinghttp.CountTokensHandler
 	// Creative task route receiver.
 	Creative *routecreative.CreativeHandler
 	// TextEnabled constructs shared message activity and missing
@@ -754,11 +754,11 @@ type routeTestHandlers struct {
 	// OpenAITextHTTP overrides OpenAI text entry points; a nil receiver is
 	// constructed with shared OpenAI attempt bindings when OpenAIEnabled is
 	// true.
-	OpenAITextHTTP *gatewayhttp.TextHandler
+	OpenAITextHTTP *conversationhttp.TextHandler
 	// OpenAITokensHTTP overrides OpenAI token counting; a nil receiver is
 	// constructed unconditionally through the application provider before
 	// gateway routes are registered.
-	OpenAITokensHTTP *gatewayhttp.OpenAITokensHandler
+	OpenAITokensHTTP *countinghttp.OpenAITokensHandler
 	// Passkey authentication route receiver.
 	Passkey *routeidentity.PasskeyHandler
 	// User payment route receiver.
@@ -983,7 +983,7 @@ type protocolLabRouter struct {
 	qoderTokens       *provideradapter.QoderTokenProvider  // in-memory Qoder session cache
 	unified           *gatewayhttp.UnifiedTextExecutor     // assembled unified text executor
 	wsExecutor        *wshttp.OpenAIWebSocketExecutor      // assembled Responses WebSocket executor
-	countTokens       *gatewayhttp.CountTokensHandler      // assembled Messages count_tokens handler
+	countTokens       *countinghttp.CountTokensHandler     // assembled Messages count_tokens handler
 }
 
 // protocolLabTransport executes outbound upstream HTTP requests through a real
@@ -1428,14 +1428,14 @@ func newGatewayHTTPEndpoints(input gatewayHTTPFixtureInput) *gatewayHTTPEndpoint
 		bindings := provideTransportBindings(responses, input.Keys, resources(), cyber, input.Rules, input.Moderator, GatewayCompletionRecorders{OpenAI: recorder}, input.Worker, input.Availability, input.Choices, unified)
 		return bindings, cyber, blocks
 	}
-	text := func() *gatewayhttp.TextHandler {
+	text := func() *conversationhttp.TextHandler {
 		common, cyber, _ := base()
 		options := textOptions(input.Config)
 		options.MaxSwitches = input.MaxSwitches
 		bindings := textBindings(responses, input.Funding, input.Keys, resources(), cyber, input.Rules, input.Moderator, planner, cache, nil)
-		attempts := provideTextAttemptBindings(common, input.Choices, input.Generic, unified, input.Availability)
-		executor := conversation.NewExecutor(provideTextAttemptRuntime(attempts, input.Cooldown, unified, input.Auxiliary), conversation.Options{MaxSwitches: input.MaxSwitches, Observe: telemetry.Failover})
-		return gatewayhttp.NewBoundTextHandler(options, bindings, input.Prompts, executor)
+		attempts := provideTextAttemptBindings(common, input.Choices, input.Generic, unified, input.Availability, input.Cooldown, input.Auxiliary)
+		options.MaxSwitches, options.Observe = input.MaxSwitches, telemetry.Failover
+		return conversationhttp.NewTextHandler(options, bindings, input.Prompts, attempts)
 	}
 	ws := func() *wshttp.ResponsesWSHandler {
 		common, _, blocks := base()
@@ -1544,7 +1544,7 @@ func (s *gatewayExecutionPricingConfigRows) GetGroupPlatforms(ctx context.Contex
 // diagnostics from the same inputs.
 func newGatewayExecutionHandlerWithPricingConfigForTest(repo gatewayprovider.ExecutionProviderStore, pricingConfigService *routing.PricingConfigService) *messageEndpointsFixture {
 	source, choices, messages := newGenericExecutionAndSelectionFixture(repo, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, pricingConfigService, nil, responseHeaderFilterForTest(nil))
-	return newMessageEndpointsFixture(source, messages, nil, nil, gatewayhttp.TextOptions{MaxBodyBytes: textOptions(nil).MaxBodyBytes, MaxSwitches: 0}, newExecutionAvailabilityForTest(repo, pricingConfigService, nil), choices)
+	return newMessageEndpointsFixture(source, messages, nil, nil, conversationhttp.TextOptions{MaxBodyBytes: textOptions(nil).MaxBodyBytes, MaxSwitches: 0}, newExecutionAvailabilityForTest(repo, pricingConfigService, nil), choices)
 }
 
 // newGatewayExecutionPricingConfigServiceForTest replaces the configuration's
@@ -1576,7 +1576,7 @@ func newGatewayExecutionPricingConfigServiceForTest(groupID int64, platform stri
 // keeping mapped model and request data associated with their attempt. Optional
 // availability diagnostics are bound only when supplied. Completion submission
 // runs inline because the worker pool is absent.
-func newMessageEndpointsFixture(source *messageExecutionFixture, messages *gatewayhttp.MessagesExecutor, funding *admission.FundingAdmission, concurrency *gatewayhttp.ConcurrencyHelper, options gatewayhttp.TextOptions, availability *gatewayModelAvailability, choices *selection.Generic) *messageEndpointsFixture {
+func newMessageEndpointsFixture(source *messageExecutionFixture, messages *gatewayhttp.MessagesExecutor, funding *admission.FundingAdmission, concurrency *gatewayhttp.ConcurrencyHelper, options conversationhttp.TextOptions, availability *gatewayModelAvailability, choices *selection.Generic) *messageEndpointsFixture {
 	plan := func(ctx context.Context, key *apikey.APIKey, model string) routing.RoutePlan {
 		var group *routing.Group
 		var id *int64
@@ -1587,10 +1587,10 @@ func newMessageEndpointsFixture(source *messageExecutionFixture, messages *gatew
 	}
 	var settings *gateway.RuntimeSettings
 	resources := &gatewayhttp.OpenAIHTTPResources{Concurrency: concurrency}
-	bindings := gatewayhttp.TextBindings{Resources: resources, Dependencies: gatewayhttp.OpenAIDependencies{Handler: true, Gateway: true, Keys: true, Funding: true, Concurrency: true}, PlanRoute: plan, ClientVersions: settings.GetClaudeCodeVersionBounds, Funding: funding, IsolateSession: messageSessionIsolation(source.Cache)}
+	bindings := conversationhttp.TextBindings{Resources: resources, Dependencies: gatewayhttp.OpenAIDependencies{Handler: true, Gateway: true, Keys: true, Funding: true, Concurrency: true}, PlanRoute: plan, ClientVersions: settings.GetClaudeCodeVersionBounds, Funding: funding, IsolateSession: messageSessionIsolation(source.Cache)}
 	unified := &gatewayhttp.UnifiedTextExecutor{Anthropic: messages}
 	transport := provideTransportBindings(nil, nil, resources, nil, nil, nil, GatewayCompletionRecorders{OpenAI: source.Recorder}, nil, availability, nil, unified)
-	b := provideTextAttemptBindings(transport, nil, choices, unified, availability)
+	b := provideTextAttemptBindings(transport, nil, choices, unified, availability, source.Cooldown, nil)
 	b.Selection.SelectText = func(ctx context.Context, in selection.TextRequest) (*gatewayprovider.SelectionResult, scheduler.PlatformDecision, error) {
 		target, err := choices.SelectProviderWithLoadAwareness(ctx, in.GroupID, in.SessionHash, in.RequestedModel, in.Excluded)
 		return target, scheduler.PlatformDecision{}, err
@@ -1601,12 +1601,12 @@ func newMessageEndpointsFixture(source *messageExecutionFixture, messages *gatew
 		return id
 	}
 	b.Forward.ReplaceModelInBody = openaiwire.ReplaceModelInBody
-	runtime := provideTextAttemptRuntime(b, source.Cooldown, unified, nil)
-	messageHandler := gatewayhttp.NewBoundTextHandler(gatewayhttp.TextOptions{MaxBodyBytes: options.MaxBodyBytes}, bindings, (*promptpolicy.Service)(nil), conversation.NewExecutor(runtime, conversation.Options{MaxSwitches: options.MaxSwitches, Observe: telemetry.Failover}))
+	options.Observe = telemetry.Failover
+	messageHandler := conversationhttp.NewTextHandler(options, bindings, (*promptpolicy.Service)(nil), b)
 	return &messageEndpointsFixture{
 		Messages: messageHandler.Messages,
 		prepareGatewayAttemptRequest: func(ctx context.Context, parsed *requeststate.ParsedRequest, body []byte, key *apikey.APIKey, model string) (*requeststate.ParsedRequest, routing.GroupMappingResult, error) {
-			return gatewayhttp.PrepareGroupAttempt(ctx, parsed, body, key, model, plan)
+			return countinghttp.PrepareGroupAttempt(ctx, parsed, body, key, model, plan)
 		},
 	}
 }
@@ -3969,14 +3969,14 @@ func RegisterGatewayRoutes(
 	}
 	countTokensHTTP := h.CountTokensHTTP
 	if countTokensHTTP == nil && h.TextEnabled {
-		countTokensHTTP = gatewayhttp.NewCountTokensHandler(cfg.Gateway.MaxRequestBodyBytes, 0, gatewayhttp.CountHTTPPorts{ReadAccess: keyhttp.GetAPIKeyFromContext, Funding: routeCountUnavailable{}}, (*promptpolicy.Service)(nil))
+		countTokensHTTP = countinghttp.NewCountTokensHandler(cfg.Gateway.MaxRequestBodyBytes, 0, countinghttp.CountHTTPPorts{ReadAccess: keyhttp.GetAPIKeyFromContext, Funding: routeCountUnavailable{}}, (*promptpolicy.Service)(nil))
 	}
 	commonOpenAI := provideTransportBindings(nil, nil, nil, nil, nil, nil, GatewayCompletionRecorders{}, nil, nil, nil, nil)
-	openAIRuntime := textattempt.New(textattempt.Bindings{Support: commonOpenAI.Support})
+	openAIRuntime := conversationhttp.AttemptBindings{Support: commonOpenAI.Support}
 	mediaRuntime := provideMediaRuntime(nil, nil, nil, nil, nil, nil, nil, nil, commonOpenAI, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	textHTTP := h.OpenAITextHTTP
 	if textHTTP == nil && (h.OpenAIEnabled || h.TextEnabled) {
-		textHTTP = provideTextHTTP(nil, nil, nil, nil, nil, nil, nil, nil, nil, openAIRuntime, activity, nil, nil, nil, nil, gatewayhttp.GeminiServices{})
+		textHTTP = provideTextHTTP(nil, nil, nil, nil, nil, nil, nil, nil, nil, openAIRuntime, activity, nil, nil, nil, nil, conversationhttp.GeminiServices{})
 	}
 	if h.TextEnabled {
 		textHTTP.Gemini = provideGeminiServices(nil, nil)

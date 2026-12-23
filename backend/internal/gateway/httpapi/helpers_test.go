@@ -38,8 +38,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/clientmeta"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/execution"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/moderationflow"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
@@ -64,7 +62,6 @@ import (
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
-	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 	"github.com/TokenFlux/TokenRouter/internal/search/contract"
 	"github.com/TokenFlux/TokenRouter/internal/settings"
 	upstreamcore "github.com/TokenFlux/TokenRouter/internal/upstream"
@@ -134,28 +131,6 @@ type handlerInMemoryLogSink struct {
 	// within those maps remain shared, requiring stable caller input during
 	// later log assertions.
 	events []*logevent.LogEvent
-}
-
-// countHTTPContract records count route, funding and failover behavior around
-// the real HTTP loop.
-type countHTTPContract struct {
-	CountExecutor            // unconfigured fixture executor methods
-	t             *testing.T // owning fixture assertion context
-	events        []string   // ordered count execution phases
-	attempts      int        // selected count target number
-	// bodies contains independently copied attempted body bytes. Tests
-	// inspect this serially collected history after the real count-attempt
-	// loop finishes.
-	bodies   [][]byte
-	group    int64  // expected selected group identity
-	platform string // observed funding platform label
-}
-
-// countHTTPContractTarget identifies one numbered attempt in the serial count
-// fixture.
-type countHTTPContractTarget struct {
-	fixture *countHTTPContract // shared count scenario recorder
-	id      int64              // selected count attempt number
 }
 
 // fakeCyberBlockStore retains blocked fixture keys and scopes without expiry
@@ -506,34 +481,6 @@ type responsesFixtureInputs struct {
 	options *responsesFixtureOptions
 }
 
-// openAITextEntryProbe records preparation phases while production HTTP parsing
-// and error output run.
-type openAITextEntryProbe struct {
-	textHTTPBackend                // embedded production HTTP adapter
-	events          []string       // ordered text entry phases
-	key             *apikey.APIKey // configured authenticated fixture Key
-	// allowed, owned, image and canceled choose independent entry-check
-	// outcomes before no-attempt execution. Tests set these flags before
-	// invoking the handler and keep them stable through that request.
-	// allowed permits Messages input; owned accepts session ownership;
-	// image selects image-model classification; canceled rejects user-slot
-	// admission.
-	allowed, owned, image, canceled bool
-	eligibility                     error                // configured funding admission error
-	decision                        *moderation.Decision // configured shared moderation decision
-	// call captures prepared execution by value while retaining body,
-	// funding and other nested references. Tests inspect it before
-	// modifying the shared fixture input.
-	call *execution.Request
-}
-
-// openAITextReadProbe counts attempted reads through its configured request
-// body reader.
-type openAITextReadProbe struct {
-	io.Reader     // configured fixture body reader
-	reads     int // counted attempted body reads
-}
-
 // opsErrorLogJob retains one prepared fixture observation with its target Ops
 // service.
 type opsErrorLogJob struct {
@@ -577,25 +524,6 @@ type searchHTTPStub struct {
 type openAIWSPolicyRepo struct {
 	transientCooldownProviderRepo     // embedded fixture cooldown operations
 	setErrorCalls                 int // counted persistent error markings
-}
-
-// prefaceBackend supplies entry rejection evidence while unexpected
-// scheduling/storage calls fail.
-type prefaceBackend struct {
-	key    *apikey.APIKey // configured authenticated fixture Key
-	events []string       // ordered preface preparation phases
-	block  bool           // configured moderation blocking result
-}
-
-// geminiPrefaceBackend shares preface observations while capturing prepared
-// Gemini execution input.
-type geminiPrefaceBackend struct {
-	TextBackend                                          // unconfigured scheduling/storage fixture methods
-	base        *prefaceBackend                          // shared preface phase recorder
-	request     execution.Request                        // captured unified execution request
-	output      *TextOutput                              // captured Messages output pointer
-	bound       int64                                    // configured cached provider identity
-	onExecute   func(context.Context, execution.Request) // optional assertion hook run inside Execute
 }
 
 // unifiedRecordFunds reports successful settlement for usage tests through the
@@ -852,89 +780,6 @@ func (s *handlerInMemoryLogSink) ContainsMessage(substr string) bool {
 		}
 	}
 	return false
-}
-
-// CheckKey records fixture funding order and its selected platform. It requires
-// the final boolean to be false, matching FundingAdmission.CheckKey's initial
-// funding/RPM path before waiting. Successful fixture admission lets the real
-// count loop continue through its configured two-attempt exchange.
-func (f *countHTTPContract) CheckKey(_ context.Context, _ *apikey.APIKey, _ *billing.UserSubscription, platform string, simple bool) error {
-	f.events = append(f.events, "funding")
-	f.platform = platform
-	require.False(f.t, simple)
-	return nil
-}
-
-// ApplyUserPromptReplacementToBody returns the fixture input bytes with no
-// prompt replacement.
-func (f *countHTTPContract) ApplyUserPromptReplacementToBody(_ context.Context, body []byte, _ string) []byte {
-	return body
-}
-
-// SelectCountTarget records selection and allocates the next numbered fixture
-// target. It requires the supplied group and client model, and on the second
-// selection checks that provider one appears in the exclusion set.
-func (f *countHTTPContract) SelectCountTarget(_ context.Context, group *int64, _ string, model string, excluded map[int64]struct{}) (CountTarget, error) {
-	f.attempts++
-	f.events = append(f.events, "select")
-	require.Equal(f.t, f.group, *group)
-	require.Equal(f.t, "client-model", model)
-	if f.attempts == 2 {
-		require.Contains(f.t, excluded, int64(1))
-	}
-	return countHTTPContractTarget{fixture: f, id: int64(f.attempts)}, nil
-}
-
-// PlanCountRoute records planning and builds a route using the current attempt
-// counter. Its mapped model lets the test observe route regeneration across
-// selections; Key group storage is supplied to the shared planner.
-func (f *countHTTPContract) PlanCountRoute(_ context.Context, key *apikey.APIKey, model string) routing.RoutePlan {
-	f.events = append(f.events, "plan")
-	return routing.Plan(routing.PlanInput{GroupID: key.GroupID, RequestedModel: model, GroupMapping: routing.GroupMappingResult{Mapped: true, MappedModel: fmt.Sprintf("attempt-%d", f.attempts)}})
-}
-
-// TempUnscheduleRetryableError accepts fixture failover observations without
-// scheduling a cooldown.
-func (*countHTTPContract) TempUnscheduleRetryableError(context.Context, int64, *failover.UpstreamFailoverError) {
-}
-
-// Snapshot returns this fixture target identity on the Anthropic platform.
-func (t countHTTPContractTarget) Snapshot() providercore.ProviderSnapshot {
-	return providercore.ProviderSnapshot{ID: t.id, Platform: "anthropic"}
-}
-
-// RetryLimit disables retry on the same fixture count target.
-func (t countHTTPContractTarget) RetryLimit() int { return 0 }
-
-// ReleaseSession records session release in the fixture call-order evidence.
-func (t countHTTPContractTarget) ReleaseSession(context.Context, string) {
-	t.fixture.events = append(t.fixture.events, "release")
-}
-
-// ForwardCountTokens records forwarding and copies each attempted body for
-// later assertions. Provider one returns a 503 failover signal; another target
-// writes input_tokens 17 after validating the parsed group identity.
-func (t countHTTPContractTarget) ForwardCountTokens(_ context.Context, c *gin.Context, parsed *requeststate.ParsedRequest) error {
-	f := t.fixture
-	f.events = append(f.events, "forward")
-	f.bodies = append(f.bodies, append([]byte(nil), parsed.Body.Bytes()...))
-	require.Equal(f.t, f.group, *parsed.GroupID)
-	// Fail the first selected target with a retryable 503 so the real count
-	// loop must exclude it, release its session and select another
-	// provider.
-	if t.id == 1 {
-		return &failover.UpstreamFailoverError{StatusCode: http.StatusServiceUnavailable}
-	}
-	c.JSON(http.StatusOK, gin.H{"input_tokens": 17})
-	return nil
-}
-
-// unexpectedCountModelDiagnosis panics when count execution enters an
-// unconfigured diagnosis branch. Fixtures supply it where provider failover
-// should resolve the scenario, so unexpected diagnosis fails visibly instead of
-// returning empty availability evidence.
-func unexpectedCountModelDiagnosis(context.Context, *int64, string, string) routing.ModelAvailabilityDiagnosis {
-	panic("计数合同不应进入模型诊断")
 }
 
 // SetCyberSessionBlocked marks supplied fixture keys and a nonempty scope as
@@ -2486,210 +2331,6 @@ func openAIConcatenatedJSONTestEvents(t *testing.T) (string, string, string) {
 	return largeInProgress, outputItemAdded, completed
 }
 
-// mark appends one observed phase to serial fixture call-order evidence.
-func (p *openAITextEntryProbe) mark(s string) { p.events = append(p.events, s) }
-
-// Access records fixture Key lookup and returns its retained pointer with
-// presence determined by nonnil key. Tests keep the shared Key data stable
-// while the handler prepares its request and captures execution input.
-func (p *openAITextEntryProbe) Access(*gin.Context) (*apikey.APIKey, bool) {
-	p.mark("access")
-	return p.key, p.key != nil
-}
-
-// Dependencies records readiness checking and reports fixture dependencies
-// available.
-func (p *openAITextEntryProbe) Dependencies(*gin.Context, *zap.Logger) bool {
-	p.mark("dependencies")
-	return true
-}
-
-// AllowsMessages records policy checking and returns configured fixture
-// Messages admission.
-func (p *openAITextEntryProbe) AllowsMessages(*apikey.APIKey) bool {
-	p.mark("messages-policy")
-	return p.allowed
-}
-
-// StartCompact records keepalive startup and returns a callback recording its
-// stop. The callback performs no heartbeat work and has no idempotency guard,
-// so tests use its ordered events to inspect caller cleanup.
-func (p *openAITextEntryProbe) StartCompact(*gin.Context, time.Duration) func() {
-	p.mark("keepalive-start")
-	return func() { p.mark("keepalive-stop") }
-}
-
-// ApplyUserPromptReplacementToBody records the requested format and returns
-// supplied fixture body bytes.
-func (p *openAITextEntryProbe) ApplyUserPromptReplacementToBody(_ context.Context, body []byte, format string) []byte {
-	p.mark("prompt:" + format)
-	return body
-}
-
-// ValidateOwner records session ownership checking and returns configured
-// fixture eligibility.
-func (p *openAITextEntryProbe) ValidateOwner(context.Context, int64, string, int64, int64) (bool, error) {
-	p.mark("owner-check")
-	return p.owned, nil
-}
-
-// SetOwner records ownership publication before delegating to the embedded HTTP
-// adapter.
-func (p *openAITextEntryProbe) SetOwner(c *gin.Context, u, k int64) {
-	p.mark("owner-set")
-	p.textHTTPBackend.SetOwner(c, u, k)
-}
-
-// Moderate records fixture moderation order and returns the retained decision
-// pointer, including nil when unconfigured. Tests keep that shared decision
-// stable while the handler interprets its flags and writes any local rejection.
-func (p *openAITextEntryProbe) Moderate(*gin.Context, *zap.Logger, *apikey.APIKey, authctx.AuthSubject, protocol.ProtocolID, string, []byte) *moderation.Decision {
-	p.mark("moderate")
-	return p.decision
-}
-
-// Plan records fixture planning and returns an empty route result.
-func (p *openAITextEntryProbe) Plan(context.Context, *apikey.APIKey, string) routing.RoutePlan {
-	p.mark("plan")
-	return routing.RoutePlan{}
-}
-
-// ChatImageModel records image-model checking and returns configured fixture
-// eligibility.
-func (p *openAITextEntryProbe) ChatImageModel(string, routing.GroupMappingResult) bool {
-	p.mark("chat-model")
-	return p.image
-}
-
-// ImageIntent records intent checking and retains supplied fixture body/model
-// values. It reports no image conversion, keeping the text scenario on its
-// ordinary execution path while recording that the check occurred.
-func (p *openAITextEntryProbe) ImageIntent(model string, body []byte, _ routing.GroupMappingResult, _ string) ([]byte, string, bool) {
-	p.mark("image-intent")
-	return body, model, false
-}
-
-// UserSlot records user admission and can simulate a canceled fixture request.
-// Canceled input writes status 499 and returns no release/false; accepted input
-// returns a callback recording release, which the test invokes through owning
-// entry cleanup.
-func (p *openAITextEntryProbe) UserSlot(c *gin.Context, _ int64, _ int, _ bool, _ *bool, _ *zap.Logger) (func(), bool) {
-	p.mark("user-slot")
-	// Model canceled admission before any fixture release callback exists,
-	// allowing the entry test to verify that prepared forwarding never
-	// begins for this request.
-	if p.canceled {
-		c.Status(499)
-		return nil, false
-	}
-	return func() { p.mark("user-release") }, true
-}
-
-// Eligibility records funding eligibility order and returns the configured
-// fixture error.
-func (p *openAITextEntryProbe) Eligibility(context.Context, *apikey.APIKey, *billing.UserSubscription) error {
-	p.mark("eligibility")
-	return p.eligibility
-}
-
-// SessionHash returns fixed explicit or ordinary fixture session identity by
-// input kind.
-func (p *openAITextEntryProbe) SessionHash(_ *gin.Context, kind OpenAISessionInput, _ []byte) string {
-	if kind == OpenAIExplicitSession {
-		return "explicit"
-	}
-	return "session"
-}
-
-// RejectCyber records the Cyber precheck and permits this fixture request.
-func (p *openAITextEntryProbe) RejectCyber(*gin.Context, *apikey.APIKey, []byte, string, protocol.ProtocolID) bool {
-	p.mark("cyber-check")
-	return false
-}
-
-// Isolate records fixture session isolation and returns successful acceptance.
-func (p *openAITextEntryProbe) Isolate(context.Context, *apikey.APIKey, int64, string, string) error {
-	p.mark("isolation")
-	return nil
-}
-
-// GuardianContext records guardian setup and returns the supplied fixture
-// request context.
-func (p *openAITextEntryProbe) GuardianContext(ctx context.Context, _ *gin.Context, _ []byte, _ string) context.Context {
-	p.mark("guardian")
-	return ctx
-}
-
-// MappedBodyCache records cache construction and returns a callback retaining
-// the supplied body. Flag and model inputs are ignored, so fixture callers keep
-// those shared bytes stable while inspecting entry execution.
-func (p *openAITextEntryProbe) MappedBodyCache(body []byte) func(bool, string) []byte {
-	p.mark("mapped-cache")
-	return func(bool, string) []byte { return body }
-}
-
-// MessageProviderModel returns the supplied fixture model without
-// provider-layer rewriting.
-func (p *openAITextEntryProbe) MessageProviderModel(_ context.Context, _ *apikey.APIKey, model string) string {
-	return model
-}
-
-// Read counts attempted fixture reads and delegates to its configured reader.
-func (b *openAITextReadProbe) Read(p []byte) (int, error) { b.reads++; return b.Reader.Read(p) }
-
-// Close accepts fixture body cleanup without closing its embedded reader.
-func (*openAITextReadProbe) Close() error { return nil }
-
-// newOpenAITextEntryProbe constructs a handler, authenticated request and
-// counting body reader. Its Key and default admission/ownership flags permit
-// preparation. The handler binds this probe's Execute callback, which captures
-// the prepared call and returns an empty execution result; tests can inspect
-// read/order behavior without a platform exchange.
-func newOpenAITextEntryProbe(t *testing.T, body string) (*openAITextEntryProbe, *TextHandler, *gin.Context, *httptest.ResponseRecorder, *openAITextReadProbe) {
-	t.Helper()
-	c, w := func() (*gin.Context, *httptest.ResponseRecorder) {
-		w := httptest.NewRecorder()
-		c, _ := gin.CreateTestContext(w)
-		return c, w
-	}()
-	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
-	reader := &openAITextReadProbe{Reader: strings.NewReader(body)}
-	c.Request.Body = reader
-	c.Set(authctx.ContextKeyUser, authctx.AuthSubject{UserID: 7, Concurrency: 2})
-	p := &openAITextEntryProbe{textHTTPBackend: textHTTPBackend{}, key: &apikey.APIKey{ID: 9, UserID: 7}, allowed: true, owned: true}
-	h := NewTextHandler(TextOptions{MaxBodyBytes: 1024 * 1024, MaxSwitches: 2}, p, p, p)
-	return p, h, c, w, reader
-}
-
-// Execute records unified execution and translates a valid text request into
-// HTTP call attribution. Text and Funding input are required; body, mapping and
-// session references remain shared in the captured call, which tests inspect
-// before later fixture mutation.
-func (p *openAITextEntryProbe) Execute(_ context.Context, in execution.Request, _ upstreamcore.OutputSink) (execution.ExecutionResult, error) {
-	p.mark("execution")
-	p.call = &in
-	return execution.ExecutionResult{}, nil
-}
-
-// assertOpenAITextEventBefore requires both phases and compares their last
-// recorded occurrences. Repeated phase names replace earlier indices, so
-// callers use this helper for final occurrence ordering rather than assuming it
-// checks first entry.
-func assertOpenAITextEventBefore(t *testing.T, events []string, a, b string) {
-	t.Helper()
-	ai, bi := -1, -1
-	for i, event := range events {
-		if event == a {
-			ai = i
-		}
-		if event == b {
-			bi = i
-		}
-	}
-	require.GreaterOrEqual(t, ai, 0, events)
-	require.Greater(t, bi, ai, events)
-}
-
 // Enqueue prepares mutable fixture input synchronously before a nonblocking
 // submission. Missing service or entry is ignored. Preparation records
 // sanitation even when an error later drops the input, and a full channel
@@ -2961,84 +2602,6 @@ func parseResponsesFailedSSE(t *testing.T, body string) (map[string]any, map[str
 	return resp, errObj
 }
 
-// Access returns the retained preface fixture Key with nonnil presence. The
-// handler reads that shared record during preparation, so tests serialize Key
-// changes with handling and inspect captured references before replacing data.
-func (p *prefaceBackend) Access(*gin.Context) (*apikey.APIKey, bool) { return p.key, p.key != nil }
-
-// ObserveRequest records the client model in preface fixture call-order
-// evidence.
-func (p *prefaceBackend) ObserveRequest(_ *gin.Context, m string, _ bool) {
-	p.events = append(p.events, "request:"+m)
-}
-
-// ObserveEndpoint records endpoint observation order in the preface fixture.
-func (p *prefaceBackend) ObserveEndpoint(*gin.Context, bool) { p.events = append(p.events, "endpoint") }
-
-// ApplyUserPromptReplacementToBody records preface format and returns the
-// supplied fixture bytes.
-func (p *prefaceBackend) ApplyUserPromptReplacementToBody(_ context.Context, b []byte, protocol string) []byte {
-	p.events = append(p.events, "prompt:"+protocol)
-	return b
-}
-
-// PolicyDenied records local policy rejection order in the preface fixture.
-func (p *prefaceBackend) PolicyDenied(*gin.Context) { p.events = append(p.events, "denied") }
-
-// Plan records preface planning and builds the fixed mapped-model fixture
-// route.
-func (p *prefaceBackend) Plan(_ context.Context, k *apikey.APIKey, m string) routing.RoutePlan {
-	p.events = append(p.events, "plan")
-	return routing.Plan(routing.PlanInput{RequestedModel: m, GroupID: k.GroupID, GroupMapping: routing.GroupMappingResult{Mapped: true, MappedModel: "mapped-model"}})
-}
-
-// ImageIntent records fixture image checking and reports no body conversion.
-func (p *prefaceBackend) ImageIntent(_ *apikey.APIKey, _ string, b []byte, _ routing.GroupMappingResult) ([]byte, bool) {
-	p.events = append(p.events, "image")
-	return b, false
-}
-
-// ChatImageModel records model classification and reports no fixture image
-// model.
-func (p *prefaceBackend) ChatImageModel(string, routing.GroupMappingResult) bool {
-	p.events = append(p.events, "image")
-	return false
-}
-
-// Moderate records the supplied protocol and returns configured fixture
-// blocking with fixed text.
-func (p *prefaceBackend) Moderate(_ *gin.Context, _ *zap.Logger, _ *apikey.APIKey, _ authctx.AuthSubject, protocol, _ string, _ []byte) *moderation.Decision {
-	p.events = append(p.events, "moderate:"+protocol)
-	return &moderation.Decision{Blocked: p.block, Message: "blocked"}
-}
-
-// BindErrors records error-policy binding order in the preface fixture.
-func (p *prefaceBackend) BindErrors(*gin.Context) { p.events = append(p.events, "errors") }
-
-// AuthLatency accepts preface timing observation without retaining fixture
-// latency metadata.
-func (p *prefaceBackend) AuthLatency(*gin.Context, int64) {}
-
-// Eligibility requires an attached request lease before recording funding
-// order. Missing leases return an error, making admission setup visible to the
-// test; accepted input proceeds successfully without invoking a funding
-// repository.
-func (p *prefaceBackend) Eligibility(ctx context.Context, _ *apikey.APIKey, _ *billing.UserSubscription) error {
-	if scheduler.RequestLease(ctx) == nil {
-		return errors.New("missing request lease")
-	}
-	p.events = append(p.events, "eligibility")
-	return nil
-}
-
-// Isolate accepts preface session isolation and returns successful fixture
-// acceptance.
-func (p *prefaceBackend) Isolate(context.Context, *apikey.APIKey, int64, string) error { return nil }
-
-// FailoverObservation accepts preface diagnostics without retaining fixture
-// failover observations.
-func (p *prefaceBackend) FailoverObservation(context.Context, string, map[string]any) {}
-
 // prefaceContext constructs a request and zero-concurrency authenticated
 // subject for preface assertions.
 func prefaceContext(body string) (*gin.Context, *httptest.ResponseRecorder) {
@@ -3054,98 +2617,6 @@ func prefaceContext(body string) (*gin.Context, *httptest.ResponseRecorder) {
 func prefaceKey() *apikey.APIKey {
 	id := int64(7)
 	return &apikey.APIKey{ID: 9, GroupID: &id, Group: &routing.Group{ID: id, AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolAnthropicMessages, protocol.ProtocolOpenAIResponses, protocol.ProtocolOpenAIChatCompletions, protocol.ProtocolGeminiGenerateContent}}}
-}
-
-// prefaceConcurrency constructs fixture concurrency handling with heartbeat
-// output disabled.
-func prefaceConcurrency() *ConcurrencyHelper {
-	return NewConcurrencyHelper(scheduler.NewConcurrencyService(nil), SSEPingFormatNone, 0)
-}
-
-// Access delegates Key lookup and presence to the retained preface fixture.
-// The returned pointer stays shared with its base Key, so tests serialize
-// configuration changes with Gemini preparation and captured-input inspection.
-func (p *geminiPrefaceBackend) Access(c *gin.Context) (*apikey.APIKey, bool) { return p.base.Access(c) }
-
-// HasForcedPlatform reports no forced platform for every Gemini preface fixture
-// request.
-func (p *geminiPrefaceBackend) HasForcedPlatform(*gin.Context) bool { return false }
-
-// SafeModelSegment accepts all supplied model segments in the Gemini preface
-// fixture.
-func (p *geminiPrefaceBackend) SafeModelSegment(string) bool { return true }
-
-// ObserveRequest delegates client model and stream observation to the preface
-// fixture.
-func (p *geminiPrefaceBackend) ObserveRequest(c *gin.Context, m string, s bool) {
-	p.base.ObserveRequest(c, m, s)
-}
-
-// ObserveEndpoint delegates endpoint observation order to the shared preface
-// fixture.
-func (p *geminiPrefaceBackend) ObserveEndpoint(c *gin.Context, s bool) { p.base.ObserveEndpoint(c, s) }
-
-// Moderate delegates preface input checking with the fixed Gemini protocol
-// spelling.
-func (p *geminiPrefaceBackend) Moderate(c *gin.Context, l *zap.Logger, k *apikey.APIKey, a authctx.AuthSubject, _ protocol.ProtocolID, m string, b []byte) *moderation.Decision {
-	return p.base.Moderate(c, l, k, a, "gemini", m, b)
-}
-
-// Plan delegates grouped route planning to the shared preface fixture.
-func (p *geminiPrefaceBackend) Plan(c context.Context, k *apikey.APIKey, m string) routing.RoutePlan {
-	return p.base.Plan(c, k, m)
-}
-
-// BindErrors delegates error-policy binding order to the shared preface
-// fixture.
-func (p *geminiPrefaceBackend) BindErrors(c *gin.Context) { p.base.BindErrors(c) }
-
-// Eligibility delegates fixture funding admission and its request-lease
-// requirement to preface checks.
-func (p *geminiPrefaceBackend) Eligibility(c context.Context, k *apikey.APIKey, s *billing.UserSubscription) error {
-	return p.base.Eligibility(c, k, s)
-}
-
-// Isolate accepts Gemini preface session isolation and returns successful
-// fixture acceptance.
-func (p *geminiPrefaceBackend) Isolate(context.Context, *apikey.APIKey, int64, string, string) error {
-	return nil
-}
-
-// CachedSession returns configured fixture provider identity with a successful
-// lookup result.
-func (p *geminiPrefaceBackend) CachedSession(context.Context, *int64, string) (int64, error) {
-	return p.bound, nil
-}
-
-// Prefetch records fixture prefetch order and publishes provider/group identity
-// in request context. A valid request is required; the shared request-state
-// helper owns the retained sticky snapshot used by later preparation.
-func (p *geminiPrefaceBackend) Prefetch(c *gin.Context, providerID, groupID int64) {
-	p.base.events = append(p.base.events, "prefetch")
-	c.Request = c.Request.WithContext(requeststate.WithPrefetchedStickySession(c.Request.Context(), providerID, groupID))
-}
-
-// FailoverObservation accepts Gemini diagnostics without retaining fixture
-// failover observations.
-func (p *geminiPrefaceBackend) FailoverObservation(context.Context, string, map[string]any) {}
-
-// Execute retains the unified request, runs any configured onExecute assertion
-// hook against the incoming execution context, and requires a TextOutput
-// fixture sink. Another sink returns an error naming its type before output
-// capture; accepted execution records entry in the base fixture.
-func (p *geminiPrefaceBackend) Execute(ctx context.Context, in execution.Request, out upstreamcore.OutputSink) (execution.ExecutionResult, error) {
-	p.request = in
-	if p.onExecute != nil {
-		p.onExecute(ctx, in)
-	}
-	output, ok := out.(*TextOutput)
-	if !ok {
-		return execution.ExecutionResult{}, fmt.Errorf("unexpected Gemini output %T", out)
-	}
-	p.output = output
-	p.base.events = append(p.base.events, "execution")
-	return execution.ExecutionResult{}, nil
 }
 
 // textPricingFixture constructs offline pricing for one model with optional

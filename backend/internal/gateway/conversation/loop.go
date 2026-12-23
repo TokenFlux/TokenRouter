@@ -13,6 +13,14 @@ import (
 // loop.go owns the single serial selection loop. The admitted route
 // and request-wide recovery allowances survive every provider change.
 
+var ErrExecutionRejected = errors.New("text execution rejected by request operation")
+
+// Options separates configured ceilings from per-provider retry policy.
+type Options struct {
+	MaxSwitches int
+	Observe     failover.Observe
+}
+
 // Ports binds resource ownership and protocol-specific output to the loop.
 type Ports interface {
 	Context() context.Context

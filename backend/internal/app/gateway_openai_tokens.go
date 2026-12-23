@@ -9,6 +9,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
+	countinghttp "github.com/TokenFlux/TokenRouter/internal/gateway/counting/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/promptpolicy"
@@ -58,7 +59,7 @@ func (p openAITokenExecution) TokenSessionHash(c *gin.Context, body []byte) stri
 // context, enforcing Responses continuation affinity when previousResponseID is
 // supplied. Absent or failed selection returns an empty result; when selection
 // reports an acquired resource, its release callback is returned for cleanup.
-func (p openAITokenExecution) SelectInputTokens(ctx context.Context, group *int64, previousResponseID, hash, model, routingModel string, excluded map[int64]struct{}, platform string) (gatewayhttp.InputTokensSelection, error) {
+func (p openAITokenExecution) SelectInputTokens(ctx context.Context, group *int64, previousResponseID, hash, model, routingModel string, excluded map[int64]struct{}, platform string) (countinghttp.InputTokensSelection, error) {
 	capability := provider.OpenAIEndpointCapabilityTextGeneration
 	transport := egress.OpenAIUpstreamTransportAny
 	if previousResponseID != "" {
@@ -69,9 +70,9 @@ func (p openAITokenExecution) SelectInputTokens(ctx context.Context, group *int6
 	// acquisition callback so the caller can release resources returned by selection.
 	selected, _, err := p.choices.SelectProviderWithSchedulerForCapabilityAndRoutingModel(scheduler.WithSelectOnly(ctx), group, previousResponseID, hash, model, routingModel, excluded, transport, capability, false, false, platform)
 	if err != nil || selected == nil || selected.Provider == nil {
-		return gatewayhttp.InputTokensSelection{}, err
+		return countinghttp.InputTokensSelection{}, err
 	}
-	result := gatewayhttp.InputTokensSelection{Target: openAITokenTarget{source: p.OpenAIAuxiliary, value: selected.Provider}}
+	result := countinghttp.InputTokensSelection{Target: openAITokenTarget{source: p.OpenAIAuxiliary, value: selected.Provider}}
 	if selected.Acquired {
 		result.Release = selected.ReleaseFunc
 	}
@@ -98,15 +99,15 @@ func (t openAITokenTarget) ForwardInputTokens(ctx context.Context, c *gin.Contex
 // dependencies for HTTP rejection, binds optional diagnostics, error rules, and
 // response ownership (returning untyped nil when source.Output.Responses is
 // absent), and attaches request activity when supplied.
-func provideOpenAITokensHTTP(source *gatewayhttp.OpenAIAuxiliary, funding *admission.FundingAdmission, keys *apikey.APIKeyService, concurrency *scheduler.ConcurrencyService, rules *errorpolicy.ErrorPassthroughService, cfg *config.Config, activity *gatewayRequestActivity, prompts *promptpolicy.Service, availability *gatewayModelAvailability, choices *selection.Compatible, planner *gatewayprovider.RoutePlanner) *gatewayhttp.OpenAITokensHandler {
-	options := gatewayhttp.OpenAITokenOptions{MaxSwitches: 3}
+func provideOpenAITokensHTTP(source *gatewayhttp.OpenAIAuxiliary, funding *admission.FundingAdmission, keys *apikey.APIKeyService, concurrency *scheduler.ConcurrencyService, rules *errorpolicy.ErrorPassthroughService, cfg *config.Config, activity *gatewayRequestActivity, prompts *promptpolicy.Service, availability *gatewayModelAvailability, choices *selection.Compatible, planner *gatewayprovider.RoutePlanner) *countinghttp.OpenAITokensHandler {
+	options := countinghttp.OpenAITokenOptions{MaxSwitches: 3}
 	if cfg != nil {
 		options.MaxBodyBytes = cfg.Gateway.MaxRequestBodyBytes
 		if cfg.Gateway.Failover.MaxProviderSwitches > 0 {
 			options.MaxSwitches = cfg.Gateway.Failover.MaxProviderSwitches
 		}
 	}
-	ports := gatewayhttp.OpenAITokenPorts{Execution: openAITokenExecution{OpenAIAuxiliary: source, choices: choices, planner: planner}, Funding: funding}
+	ports := countinghttp.OpenAITokenPorts{Execution: openAITokenExecution{OpenAIAuxiliary: source, choices: choices, planner: planner}, Funding: funding}
 	if source != nil && source.Output != nil {
 		ports.ResponseOwner = func() session.HTTPResponseOwnerReader {
 			if source.Output.Responses == nil {
@@ -134,7 +135,7 @@ func provideOpenAITokensHTTP(source *gatewayhttp.OpenAIAuxiliary, funding *admis
 	if concurrency == nil {
 		ports.MissingDependencies = append(ports.MissingDependencies, "concurrencyHelper")
 	}
-	result := gatewayhttp.NewOpenAITokensHandler(options, ports, prompts)
+	result := countinghttp.NewOpenAITokensHandler(options, ports, prompts)
 	if activity != nil {
 		result.BindRequestActivity(activity.Enter)
 	}

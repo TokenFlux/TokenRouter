@@ -38,19 +38,11 @@ import (
 // its request access snapshot while retaining the actor identity.
 type ClientGroupFallbackResolver = func(context.Context, *apikey.APIKey, protocol.ProtocolID) (*apikey.APIKey, *billing.UserSubscription, error)
 
-// clientGroupFallbackBackend supplies authorized client-group resolution to HTTP request preparation.
-type clientGroupFallbackBackend interface {
-	// ResolveClientGroup returns an authorized target key and its funding subscription.
-	// The source identifies the inbound protocol. Callers reject errors or unusable
-	// group data before replacing their effective request snapshots.
-	ResolveClientGroup(context.Context, *apikey.APIKey, protocol.ProtocolID) (*apikey.APIKey, *billing.UserSubscription, error)
-}
-
-// resolveClientGroupForRequest runs after client detection and before group policies and route planning.
+// ResolveClientGroupForRequest runs after client detection and before group policies and route planning.
 // After validation, it publishes the final group, key, and funding state.
 // Missing keys or groups and unrestricted groups pass through; recognized Claude
 // Code clients on Messages also retain their group. Other restricted requests
-// require a backend implementing clientGroupFallbackBackend.
+// require a configured group resolver.
 //
 // The returned group is checked before request and Gin context values change.
 // Success installs its protocol, key, subscription, and funding source, clears
@@ -61,17 +53,16 @@ type clientGroupFallbackBackend interface {
 // requires before it updates the access snapshot. The adapter itself checks
 // group consistency and protocol eligibility; retaining key identity is the
 // resolver's calling rule.
-func resolveClientGroupForRequest(c *gin.Context, backend any, key *apikey.APIKey, source protocol.ProtocolID) (*apikey.APIKey, error) {
+func ResolveClientGroupForRequest(c *gin.Context, resolve ClientGroupFallbackResolver, key *apikey.APIKey, source protocol.ProtocolID) (*apikey.APIKey, error) {
 	if key == nil || key.Group == nil || groupAllowsRequestClaudeCodeClient(c.Request.Context(), key.Group, source) {
 		return key, nil
 	}
-	resolver, ok := backend.(clientGroupFallbackBackend)
-	if !ok {
+	if resolve == nil {
 		// A restricted group requires a configured resolution backend for this
 		// incompatible client; returning the policy error prevents implicit selection of another group.
 		return nil, routing.ErrClaudeCodeOnly
 	}
-	resolved, subscription, err := resolver.ResolveClientGroup(c.Request.Context(), key, source)
+	resolved, subscription, err := resolve(c.Request.Context(), key, source)
 	if err != nil {
 		return nil, err
 	}
@@ -114,11 +105,11 @@ func groupAllowsRequestClaudeCodeClient(ctx context.Context, group *routing.Grou
 		group.AllowsClaudeCodeClient(requeststate.GetClaudeCodeClientType(ctx))
 }
 
-// writeClientGroupFallbackError writes an initial group resolution failure in the entry protocol.
+// WriteClientGroupFallbackError writes an initial group resolution failure in the entry protocol.
 // The exact Claude Code-only error uses forbidden permission_error; other failures
 // use BillingErrorDetails and its optional retry header. The supplied writer
 // performs protocol output after the local policy rejection is marked for Ops.
-func writeClientGroupFallbackError(c *gin.Context, err error, write func(*gin.Context, int, string, string)) {
+func WriteClientGroupFallbackError(c *gin.Context, err error, write func(*gin.Context, int, string, string)) {
 	MarkOpsClientBusinessLimited(c, OpsClientBusinessLimitedReasonLocalPolicyDenied)
 	status, code, message, retryAfter := BillingErrorDetails(err)
 	if errors.Is(err, routing.ErrClaudeCodeOnly) {
@@ -128,14 +119,4 @@ func writeClientGroupFallbackError(c *gin.Context, err error, write func(*gin.Co
 		c.Header("Retry-After", strconv.Itoa(retryAfter))
 	}
 	write(c, status, code, message)
-}
-
-// ResolveClientGroup invokes the resolver used by the unified OpenAI text entry.
-// Its result supplies the next key and funding subscription before route
-// planning; an absent binding returns the Claude Code-only policy error to preparation.
-func (p textHTTPBackend) ResolveClientGroup(ctx context.Context, key *apikey.APIKey, source protocol.ProtocolID) (*apikey.APIKey, *billing.UserSubscription, error) {
-	if p.bindings.ClientGroupFallback == nil {
-		return nil, nil, routing.ErrClaudeCodeOnly
-	}
-	return p.bindings.ClientGroupFallback(ctx, key, source)
 }

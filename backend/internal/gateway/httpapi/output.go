@@ -5,7 +5,6 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
-	"go.uber.org/zap"
 
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
@@ -28,20 +27,6 @@ import (
 // that metadata is still applicable. Upstream sinks bind the request's timing
 // writer before emission. Local HTTP errors use the ordinary writer directly
 // and cannot establish upstream delivery.
-
-// TextOutput supplies synchronous HTTP output and request observations.
-// Executors read identity, routing, body, and funding state through execution.Request.
-type TextOutput struct {
-	AcquireImage func() bool        // nonblocking late image admission for this request
-	Concurrency  *ConcurrencyHelper // shared HTTP capacity helper
-	ResponseSink                    // embedded synchronous output sink
-	HTTP         *gin.Context       // current Gin request context
-	Log          *zap.Logger        // request-scoped diagnostic logger
-	// StreamStarted is shared with queue and concurrency observers. Those
-	// callbacks set it when wait output starts, and callers read it when choosing
-	// later stream error presentation.
-	StreamStarted *bool
-}
 
 // ResponseSink writes synchronous upstream events to the client and flushes when requested.
 type ResponseSink struct {

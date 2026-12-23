@@ -33,7 +33,6 @@ var (
 		provideModelsHTTP,
 		provideResponsesWSHTTP,
 		provideTextHTTP,
-		provideTextAttemptRuntime,
 		provideTextAttemptBindings,
 		provideTransportBindings,
 		provideImageConversion,

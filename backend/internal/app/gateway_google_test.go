@@ -184,9 +184,9 @@ func TestGeminiNativeHTTP_PersistsReasoningEffort(t *testing.T) {
 			unified := &gatewayhttp.UnifiedTextExecutor{Gemini: gemini, Pricing: &admission.ModelPricing{Resolver: prices}}
 			compat := selection.NewCompatible(selection.CompatibleDependencies{Generic: choices, Reads: selection.Reads{Providers: providers}, Shared: selection.Shared{Concurrency: concurrency}}, selection.DefaultOptions())
 			services := provideTransportBindings(nil, keys, textResources, nil, nil, nil, recorders, nil, nil, compat, unified)
-			b := provideTextAttemptBindings(services, compat, choices, unified, nil)
-			runtime := provideTextAttemptRuntime(b, nil, unified, nil)
-			handler := provideTextHTTP(nil, funding, keys, textResources, nil, nil, nil, (*promptpolicy.Service)(nil), cfg, runtime, activity, planner, nil, nil, nil, provideGeminiServices(choices, textResources))
+			b := provideTextAttemptBindings(services, compat, choices, unified, nil, nil, nil)
+
+			handler := provideTextHTTP(nil, funding, keys, textResources, nil, nil, nil, (*promptpolicy.Service)(nil), cfg, b, activity, planner, nil, nil, nil, provideGeminiServices(choices, textResources))
 
 			router := gin.New()
 			router.POST("/v1beta/models/*modelAction",

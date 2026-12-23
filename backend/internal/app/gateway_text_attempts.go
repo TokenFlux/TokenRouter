@@ -5,9 +5,9 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	conversationhttp "github.com/TokenFlux/TokenRouter/internal/gateway/conversation/httpapi"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/textattempt"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
 	openaiwire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
@@ -24,15 +24,17 @@ func provideTextAttemptBindings(
 	generic *selection.Generic,
 	unified *gatewayhttp.UnifiedTextExecutor,
 	availability *gatewayModelAvailability,
-) textattempt.Bindings {
-	b := textattempt.Bindings{
+	cooldown *provider.RetryCooldown,
+	auxiliary *gatewayhttp.OpenAIAuxiliary,
+) conversationhttp.AttemptBindings {
+	b := conversationhttp.AttemptBindings{
 		Support: common.Support, Recorder: common.Recorder, Diagnoser: common.Diagnoser,
-		Forward: textattempt.ForwardPorts{
+		Forward: conversationhttp.ForwardPorts{
 			MatchOpenAITLSFingerprintRouterForRequest: common.Forward.MatchOpenAITLSFingerprintRouterForRequest,
 			EnforceOpenAIClientPolicyForRequest:       common.Forward.EnforceOpenAIClientPolicyForRequest,
 			ReplaceModelInBody:                        openaiwire.ReplaceModelInBody,
 		},
-		Selection: textattempt.SelectionPorts{
+		Selection: conversationhttp.SelectionPorts{
 			ReportSelection:                        common.Selection.ReportSelection,
 			RecordOpenAIProviderSwitchForSelection: common.Selection.RecordOpenAIProviderSwitchForSelection,
 			UpdateCodexUsageSnapshotFromHeaders:    common.Selection.UpdateCodexUsageSnapshotFromHeaders,
@@ -64,12 +66,6 @@ func provideTextAttemptBindings(
 
 		b.Forward.Exchange = unified.Exchange
 	}
-	return b
-}
-
-// provideTextAttemptRuntime creates text attempt state from the assembled
-// bindings.
-func provideTextAttemptRuntime(b textattempt.Bindings, cooldown *provider.RetryCooldown, unified *gatewayhttp.UnifiedTextExecutor, auxiliary *gatewayhttp.OpenAIAuxiliary) *textattempt.Runtime {
 	if cooldown != nil {
 		b.Selection.TempUnschedule = messageRetryCooldown(cooldown)
 	}
@@ -79,5 +75,5 @@ func provideTextAttemptRuntime(b textattempt.Bindings, cooldown *provider.RetryC
 		}
 	}
 
-	return textattempt.New(b)
+	return b
 }

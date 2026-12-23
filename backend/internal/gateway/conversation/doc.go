@@ -3,7 +3,7 @@
 // request on the same target only for their specific recovery conditions.
 //
 // Start here:
-//   - executor.go: request-local state and application bindings.
+//   - outcome.go: receipt and completion decisions.
 //   - loop.go: selection, attempts, resource release and completion.
 //   - conversion.go: the shared converted Messages exchange.
 //

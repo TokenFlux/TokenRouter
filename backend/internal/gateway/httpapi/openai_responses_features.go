@@ -6,6 +6,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
@@ -16,36 +17,25 @@ import (
 // The effective group controls persistent reasoning before effort rewriting,
 // provider selection and any opportunity for a fallback to lose input.
 
-// responsesAdmissionOutcome reports an optional HTTP rejection from
-// bindResponsesFeatures while distinguishing payload validation errors from
-// administrator group-policy denials.
-type responsesAdmissionOutcome struct {
-	status       int    // nonzero HTTP rejection status
-	kind         string // OpenAI error type label
-	message      string // client-safe rejection description
-	policyDenied bool   // true only when group policy rejected a valid request
-}
-
-// bindResponsesFeatures validates a parsed request and records immutable
+// BindResponsesFeatures validates a parsed request and records immutable
 // selection facts and pre-policy client effort on the request context. A
-// nonzero outcome status instructs the caller to reject locally, marking
-// PolicyDenied only when policyDenied is true.
-func bindResponsesFeatures(c *gin.Context, key *apikey.APIKey, body []byte, codex bool) responsesAdmissionOutcome {
+// non-nil response rejects locally. Only group policy denials are marked.
+func BindResponsesFeatures(c *gin.Context, key *apikey.APIKey, body []byte, codex bool) *errorpolicy.Response {
 	features, err := openai.InspectResponses(body, codex)
 	if err != nil {
-		return responsesAdmissionOutcome{
-			status:  http.StatusBadRequest,
-			kind:    "invalid_request_error",
-			message: err.Error(),
+		return &errorpolicy.Response{
+			Status:  http.StatusBadRequest,
+			Type:    "invalid_request_error",
+			Message: err.Error(),
 		}
 	}
 	ctx := c.Request.Context()
 	if features.Persistent && key != nil && !key.Group.AllowsOpenAIPersistent() {
-		return responsesAdmissionOutcome{
-			status:       http.StatusForbidden,
-			kind:         "permission_error",
-			message:      "Persistent reasoning is disabled for this group",
-			policyDenied: true,
+		MarkOpsClientBusinessLimited(c, OpsClientBusinessLimitedReasonLocalPolicyDenied)
+		return &errorpolicy.Response{
+			Status:  http.StatusForbidden,
+			Type:    "permission_error",
+			Message: "Persistent reasoning is disabled for this group",
 		}
 	}
 	if requested := requeststate.RequestedResponsesEffortFromSelection(body, features.Reasoning); requested != nil {
@@ -53,5 +43,5 @@ func bindResponsesFeatures(c *gin.Context, key *apikey.APIKey, body []byte, code
 	}
 	features.Lite = (gatewayimage.ImageIntentPolicy{}).IsOpenAIResponsesLiteHeader(c.GetHeader(gatewayimage.ResponsesLiteHeader))
 	c.Request = c.Request.WithContext(requeststate.WithResponsesFeatures(ctx, features))
-	return responsesAdmissionOutcome{}
+	return nil
 }

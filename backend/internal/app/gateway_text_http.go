@@ -10,10 +10,9 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	"github.com/TokenFlux/TokenRouter/internal/gateway"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
+	conversationhttp "github.com/TokenFlux/TokenRouter/internal/gateway/conversation/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/textattempt"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/promptpolicy"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
@@ -72,19 +71,20 @@ func provideTextHTTP(
 	moderator *moderation.ContentModerationService,
 	prompts *promptpolicy.Service,
 	cfg *config.Config,
-	runtime *textattempt.Runtime,
+	attempts conversationhttp.AttemptBindings,
 	activity *gatewayRequestActivity,
 	planner *gatewayadapter.RoutePlanner, cache session.GatewayCache,
 	settings *gateway.RuntimeSettings,
 	subscriptions *billing.SubscriptionService,
-	geminiServices gatewayhttp.GeminiServices,
-) *gatewayhttp.TextHandler {
+	geminiServices conversationhttp.GeminiServices,
+) *conversationhttp.TextHandler {
 	options := textOptions(cfg)
+	options.Observe = telemetry.Failover
 	bindings := textBindings(source, funding, keys, resources, cyber, rules, moderator, planner, cache, subscriptions)
 	if settings != nil {
 		bindings.ClientVersions = settings.GetClaudeCodeVersionBounds
 	}
-	result := gatewayhttp.NewBoundTextHandler(options, bindings, prompts, conversation.NewExecutor(runtime, conversation.Options{MaxSwitches: options.MaxSwitches, Observe: telemetry.Failover}))
+	result := conversationhttp.NewTextHandler(options, bindings, prompts, attempts)
 	result.Gemini = geminiServices
 	result.BindRequestActivity(activity.Enter)
 	return result
@@ -94,8 +94,8 @@ func provideTextHTTP(
 // Positive configured switches replace the default, positive keepalive seconds
 // become a Compact duration, and ForceCodexCLI is copied from startup
 // configuration.
-func textOptions(cfg *config.Config) gatewayhttp.TextOptions {
-	options := gatewayhttp.TextOptions{MaxSwitches: 10}
+func textOptions(cfg *config.Config) conversationhttp.TextOptions {
+	options := conversationhttp.TextOptions{MaxSwitches: 10}
 	if cfg != nil {
 		options.ForceCodexCLI = cfg.Gateway.OpenAI.Codex.ForceCLI
 		options.MaxBodyBytes = cfg.Gateway.MaxRequestBodyBytes
@@ -115,12 +115,12 @@ func textOptions(cfg *config.Config) gatewayhttp.TextOptions {
 // services; owner lookup returns untyped nil when source, Lineage, or Store is
 // absent, and the route-planning callback requires planner when invoked after
 // those dependency checks.
-func textBindings(source *gatewayhttp.OpenAIResponsesExecutor, funding *admission.FundingAdmission, keys *apikey.APIKeyService, resources *gatewayhttp.OpenAIHTTPResources, cyber *gatewayhttp.CyberHandler, rules *errorpolicy.ErrorPassthroughService, moderator *moderation.ContentModerationService, planner *gatewayadapter.RoutePlanner, cache session.GatewayCache, subscriptions *billing.SubscriptionService) gatewayhttp.TextBindings {
+func textBindings(source *gatewayhttp.OpenAIResponsesExecutor, funding *admission.FundingAdmission, keys *apikey.APIKeyService, resources *gatewayhttp.OpenAIHTTPResources, cyber *gatewayhttp.CyberHandler, rules *errorpolicy.ErrorPassthroughService, moderator *moderation.ContentModerationService, planner *gatewayadapter.RoutePlanner, cache session.GatewayCache, subscriptions *billing.SubscriptionService) conversationhttp.TextBindings {
 	var moderationPort gatewayhttp.ModerationPort
 	if moderator != nil {
 		moderationPort = moderator
 	}
-	bindings := gatewayhttp.TextBindings{
+	bindings := conversationhttp.TextBindings{
 		Dependencies: gatewayhttp.OpenAIDependencies{
 			Handler:     true,
 			Gateway:     source != nil,
@@ -150,15 +150,14 @@ func textBindings(source *gatewayhttp.OpenAIResponsesExecutor, funding *admissio
 }
 
 // provideGeminiServices binds the sticky-session store.
-func provideGeminiServices(choices *selection.Generic, resources *gatewayhttp.OpenAIHTTPResources) gatewayhttp.GeminiServices {
+func provideGeminiServices(choices *selection.Generic, resources *gatewayhttp.OpenAIHTTPResources) conversationhttp.GeminiServices {
 	var concurrency *gatewayhttp.ConcurrencyHelper
 	if resources != nil {
 		concurrency = resources.Concurrency
 	}
-	return gatewayhttp.GeminiServices{
+	return conversationhttp.GeminiServices{
 		Images: resources, Concurrency: concurrency,
-		Sessions: gatewayhttp.GeminiHTTPBindings{
-			ValidateModel: gemini.IsSafeGeminiModelPathSegment, Lookup: choices.GetCachedSessionProviderID,
-		},
+
+		ValidateModel: gemini.IsSafeGeminiModelPathSegment, Lookup: choices.GetCachedSessionProviderID,
 	}
 }

@@ -12,9 +12,9 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
+	countinghttp "github.com/TokenFlux/TokenRouter/internal/gateway/counting/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
-	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
@@ -38,7 +38,7 @@ type countTokensNoopFunding struct{}
 
 type countTokensNoopPrompt struct{}
 
-func (e countTokensFailureExecutor) SelectCountTarget(context.Context, *int64, string, string, map[int64]struct{}) (gatewayhttp.CountTarget, error) {
+func (e countTokensFailureExecutor) SelectCountTarget(context.Context, *int64, string, string, map[int64]struct{}) (countinghttp.CountTarget, error) {
 	return countTokensFailureTarget(e), nil
 }
 
@@ -87,7 +87,7 @@ func TestProvideCountTokensHTTPUsesWriteTextFailure(t *testing.T) {
 	}
 	rules := gatewaytestkit.ErrorRules([]*errorpolicy.ErrorPassthroughRule{rule})
 
-	ports := gatewayhttp.CountHTTPPorts{
+	ports := countinghttp.CountHTTPPorts{
 		Executor: countTokensFailureExecutor{err: &failover.UpstreamFailoverError{
 			StatusCode:      http.StatusTooManyRequests,
 			ResponseHeaders: http.Header{"Retry-After": {"12"}},
@@ -98,7 +98,7 @@ func TestProvideCountTokensHTTPUsesWriteTextFailure(t *testing.T) {
 			writeCountTokensFailure(c, rules, failure, platform, started)
 		},
 	}
-	handler := gatewayhttp.NewCountTokensHandler(1<<20, 0, ports, countTokensNoopPrompt{})
+	handler := countinghttp.NewCountTokensHandler(1<<20, 0, ports, countTokensNoopPrompt{})
 	groupID := int64(7)
 	key := &apikey.APIKey{ID: 3, GroupID: &groupID, Group: &routing.Group{ID: groupID, Status: routing.StatusActive}}
 

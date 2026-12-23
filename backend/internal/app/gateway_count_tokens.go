@@ -9,6 +9,7 @@ import (
 	keyhttp "github.com/TokenFlux/TokenRouter/internal/apikey/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
+	countinghttp "github.com/TokenFlux/TokenRouter/internal/gateway/counting/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
@@ -53,7 +54,7 @@ type countTarget struct {
 // mode and returns its counting adapter. Selection errors end preparation; the
 // adapter does not retain session-release access because SelectOnly never
 // registers a provider session.
-func (p countExecution) SelectCountTarget(ctx context.Context, id *int64, hash, model string, excluded map[int64]struct{}) (gatewayhttp.CountTarget, error) {
+func (p countExecution) SelectCountTarget(ctx context.Context, id *int64, hash, model string, excluded map[int64]struct{}) (countinghttp.CountTarget, error) {
 	value, err := p.choices.SelectProviderForModelWithExclusions(ctx, id, hash, model, excluded)
 	if err != nil {
 		return nil, err
@@ -80,14 +81,14 @@ func (t countTarget) RetryLimit() int { return t.provider.View().GetPoolModeRetr
 // dispatch chooses the supported counting path and returns its forwarding
 // error.
 func (t countTarget) ForwardCountTokens(ctx context.Context, c *gin.Context, parsed *requeststate.ParsedRequest) error {
-	return gatewayhttp.ForwardSelectedCountTokens(ctx, c, t.provider, parsed, t.gateway, t.auxiliary, t.gemini)
+	return countinghttp.ForwardSelectedCountTokens(ctx, c, t.provider, parsed, t.gateway, t.auxiliary, t.gemini)
 }
 
 // provideCountTokensHTTP binds counting preparation to shared admission and
 // execution services. With nil cfg it supplies a zero body-limit input and ten
 // provider switches; optional availability, client fallback, error rules, and
 // activity tracking are bound when present.
-func provideCountTokensHTTP(planner *gatewayprovider.RoutePlanner, messages *gatewayhttp.MessagesExecutor, funding *admission.FundingAdmission, rules *errorpolicy.ErrorPassthroughService, cfg *config.Config, activity *gatewayRequestActivity, prompts *promptpolicy.Service, availability *gatewayModelAvailability, choices *selection.Generic, cooldown *provider.RetryCooldown, auxiliary *gatewayhttp.OpenAIAuxiliary, gemini *gatewayhttp.GeminiExecutor, clientFallback gatewayhttp.ClientGroupFallbackResolver) *gatewayhttp.CountTokensHandler {
+func provideCountTokensHTTP(planner *gatewayprovider.RoutePlanner, messages *gatewayhttp.MessagesExecutor, funding *admission.FundingAdmission, rules *errorpolicy.ErrorPassthroughService, cfg *config.Config, activity *gatewayRequestActivity, prompts *promptpolicy.Service, availability *gatewayModelAvailability, choices *selection.Generic, cooldown *provider.RetryCooldown, auxiliary *gatewayhttp.OpenAIAuxiliary, gemini *gatewayhttp.GeminiExecutor, clientFallback gatewayhttp.ClientGroupFallbackResolver) *countinghttp.CountTokensHandler {
 	limit := int64(0)
 	switches := 10
 	if cfg != nil {
@@ -96,7 +97,7 @@ func provideCountTokensHTTP(planner *gatewayprovider.RoutePlanner, messages *gat
 			switches = cfg.Gateway.Failover.MaxProviderSwitches
 		}
 	}
-	ports := gatewayhttp.CountHTTPPorts{
+	ports := countinghttp.CountHTTPPorts{
 		Executor: countExecution{planner: planner, choices: choices, messages: messages, auxiliary: auxiliary, gemini: gemini, cooldown: messageRetryCooldown(cooldown)}, Funding: funding, ReadAccess: keyhttp.GetAPIKeyFromContext,
 		BusinessError: func(c *gin.Context, err error, started bool, write func(int, string, string, bool)) bool {
 			return gatewayhttp.WriteGroupSelectionBusinessError(c, err, started, keyhttp.GetAPIKeyFromContext, gatewayprovider.ModelDisplayCatalogue{}, write)
@@ -109,7 +110,7 @@ func provideCountTokensHTTP(planner *gatewayprovider.RoutePlanner, messages *gat
 	if availability != nil {
 		ports.Diagnoser = availability.Messages
 	}
-	result := gatewayhttp.NewCountTokensHandler(limit, switches, ports, prompts)
+	result := countinghttp.NewCountTokensHandler(limit, switches, ports, prompts)
 	if activity != nil {
 		result.BindRequestActivity(activity.Enter)
 	}

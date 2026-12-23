@@ -193,7 +193,7 @@ func newAPIKeyAuthorization(apiKeyService *apikey.APIKeyService, subscriptionSer
 		apiKey := access.KeyView()
 		var err error
 
-		ensureRequestValidationMemo(c)
+		EnsureRequestValidationMemo(c)
 		apiKey, err = ResolveCompositeAPIKeyRequest(c, apiKeyService, apiKey)
 		if err != nil {
 			renderer.composite(c, err)

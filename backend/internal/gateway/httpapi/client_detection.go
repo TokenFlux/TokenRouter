@@ -47,9 +47,9 @@ type ClientDetection struct {
 	Version    string                        // extracted CLI version
 }
 
-// applyClaudeCodeDetection writes the boolean classification and specific
+// ApplyClaudeCodeDetection writes the boolean classification and specific
 // launch surface together into execution hints.
-func applyClaudeCodeDetection(ctx context.Context, result ClientDetection) context.Context {
+func ApplyClaudeCodeDetection(ctx context.Context, result ClientDetection) context.Context {
 	if !result.ClaudeCode {
 		return requeststate.SetClaudeCodeClient(ctx, false)
 	}
@@ -164,7 +164,7 @@ func PrepareMessageClientContext(c *gin.Context, body []byte, bounds func(contex
 	ctx := c.Request.Context()
 	detected := DetectClaudeCodeRequest(c, body, parsed, probe)
 	if detected.ClaudeCode {
-		ctx = applyClaudeCodeDetection(ctx, detected)
+		ctx = ApplyClaudeCodeDetection(ctx, detected)
 	} else {
 		ctx = requeststate.SetClaudeCodeClient(ctx, false)
 	}

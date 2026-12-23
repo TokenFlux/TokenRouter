@@ -68,7 +68,7 @@ func ApplyAPIKeyModelRedirect(c *gin.Context, apiKey *apikey.APIKey) {
 		}
 		return
 	}
-	ensureRequestValidationMemo(c)
+	EnsureRequestValidationMemo(c)
 
 	sourceModel, geminiModel, ok := ApiKeyRequestModel(c)
 	if !ok {

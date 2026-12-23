@@ -10,6 +10,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
@@ -19,6 +21,18 @@ import (
 // response. Results retain those observations separately with usage and timing
 // so later protocol conversion can restore client metadata while completion
 // resolves the configured billing model.
+
+// ExecutionResult carries the final observed attempt and its selected provider
+// evidence.
+type ExecutionResult struct {
+	// PlanProvided reports whether Plan carries adapter-obtained candidate evidence.
+	PlanProvided bool
+
+	Attempt  TextAttempt               // final executed attempt observations
+	Provider provider.ProviderSnapshot // final selected provider snapshot
+	Plan     routing.CandidatePlan     // final selected candidate route plan
+	Attempts int                       // number of executed upstream attempts
+}
 
 // NativeResult holds forwarding observations passed between protocol adapters and completion.
 type NativeResult struct {

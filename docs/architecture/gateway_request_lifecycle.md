@@ -183,7 +183,7 @@ client_model
 <a id="account_selection_and_failover"></a>
 ## 提供商选择与故障转移
 
-HTTP 文本生成统一由 `gateway/conversation` 逐次驱动 `httpapi/textattempt`。请求保留客户端协议、原始正文与已准入的分组路由。每轮按当前候选决定原生或转换路线，使用同一解析目标完成能力复核、查价、费用保护与转发。计数操作不提交生成用量。
+HTTP 文本生成统一由 `gateway/conversation` 逐次驱动 `conversation/httpapi`。请求保留客户端协议、原始正文与已准入的分组路由。每轮按当前候选决定原生或转换路线，使用同一解析目标完成能力复核、查价、费用保护与转发。计数操作不提交生成用量。
 
 选择输入包括分组、请求模型、分组映射结果、会话 hash、已失败提供商集合、端点能力和可选强制平台。先处理客户端限制等分组回退，再按最终分组的 `scheduler_type` 选择 `basic` 或 `advanced`；候选覆盖组内所有平台，组外不参与。
 

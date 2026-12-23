@@ -223,7 +223,7 @@ func BenchmarkCompositeAndRedirectMultiVersionBody1MB(b *testing.B) {
 		rec := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(rec)
 		c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
-		ensureRequestValidationMemo(c)
+		EnsureRequestValidationMemo(c)
 		SetRequestBody(c.Request, initial)
 
 		origModel, err := CompositeModelFromRequest(c.Request)

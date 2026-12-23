@@ -45,9 +45,9 @@ func PrepareTextRoute(ctx context.Context, group *routing.Group, plan routing.Ro
 	return requeststate.WithRoutePlan(ctx, plan), plan, updated, nil
 }
 
-// bindTextRoute publishes admission on the live HTTP context. Denials keep
+// BindTextRoute publishes admission on the live HTTP context. Denials keep
 // requested effort for diagnostics and never reach a provider.
-func bindTextRoute(c *gin.Context, group *routing.Group, plan routing.RoutePlan, source protocol.ProtocolID, body []byte) (routing.RoutePlan, []byte, error) {
+func BindTextRoute(c *gin.Context, group *routing.Group, plan routing.RoutePlan, source protocol.ProtocolID, body []byte) (routing.RoutePlan, []byte, error) {
 	ctx, plan, updated, err := PrepareTextRoute(c.Request.Context(), group, plan, source, body)
 	c.Request = c.Request.WithContext(ctx)
 	if err != nil {

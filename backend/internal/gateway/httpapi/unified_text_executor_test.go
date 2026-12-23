@@ -370,7 +370,7 @@ func TestUnifiedTextExecutorPrepareRefreshesEffortMappingAfterGroupDowngrade(t *
 	})
 
 	exec := &UnifiedTextExecutor{}
-	_, updatedBody, err := bindTextRoute(c, group, plan, protocol.ProtocolAnthropicMessages, body)
+	_, updatedBody, err := BindTextRoute(c, group, plan, protocol.ProtocolAnthropicMessages, body)
 	require.NoError(t, err)
 	routed, err := exec.prepare(c, target, updatedBody, protocol.ProtocolAnthropicMessages)
 	require.NoError(t, err)
@@ -416,7 +416,7 @@ func TestUnifiedTextExecutorRestoresContextEffortAfterFailedAttempt(t *testing.T
 	c.Request = req.WithContext(baseCtx)
 	c.Set("gateway_effective_key", &apikey.APIKey{ID: 6, GroupID: &group.ID, Group: group})
 
-	_, admitted, err := bindTextRoute(c, group, plan, protocol.ProtocolAnthropicMessages, body)
+	_, admitted, err := BindTextRoute(c, group, plan, protocol.ProtocolAnthropicMessages, body)
 	require.NoError(t, err)
 	failingAnthropic := gatewayadapter.NewExecutionProvider(&provider.Record{
 		ID:       101,

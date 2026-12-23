@@ -43,7 +43,7 @@ func TestClaudeCodeDetection_FastPathAndStrictPath(t *testing.T) {
 		c, _ := newClientContextFixture(http.MethodPost, "/v1/messages")
 		c.Request.Header.Set("User-Agent", "curl/8.6.0")
 		detected := DetectClaudeCodeRequest(c, validClaudeCodeBodyJSON(), nil, false)
-		c.Request = c.Request.WithContext(applyClaudeCodeDetection(c.Request.Context(), detected))
+		c.Request = c.Request.WithContext(ApplyClaudeCodeDetection(c.Request.Context(), detected))
 		require.False(t, requeststate.IsClaudeCodeClient(c.Request.Context()))
 	})
 
@@ -51,7 +51,7 @@ func TestClaudeCodeDetection_FastPathAndStrictPath(t *testing.T) {
 		c, _ := newClientContextFixture(http.MethodGet, "/v1/models")
 		c.Request.Header.Set("User-Agent", "claude-cli/1.0.1")
 		detected := DetectClaudeCodeRequest(c, nil, nil, false)
-		c.Request = c.Request.WithContext(applyClaudeCodeDetection(c.Request.Context(), detected))
+		c.Request = c.Request.WithContext(ApplyClaudeCodeDetection(c.Request.Context(), detected))
 		require.True(t, requeststate.IsClaudeCodeClient(c.Request.Context()))
 	})
 
@@ -62,7 +62,7 @@ func TestClaudeCodeDetection_FastPathAndStrictPath(t *testing.T) {
 		c.Request.Header.Set("anthropic-beta", "message-batches-2024-09-24")
 		c.Request.Header.Set("anthropic-version", "2023-06-01")
 		detected := DetectClaudeCodeRequest(c, validClaudeCodeBodyJSON(), nil, false)
-		c.Request = c.Request.WithContext(applyClaudeCodeDetection(c.Request.Context(), detected))
+		c.Request = c.Request.WithContext(ApplyClaudeCodeDetection(c.Request.Context(), detected))
 		require.True(t, requeststate.IsClaudeCodeClient(c.Request.Context()))
 	})
 
@@ -71,7 +71,7 @@ func TestClaudeCodeDetection_FastPathAndStrictPath(t *testing.T) {
 		c.Request.Header.Set("User-Agent", "claude-cli/1.0.1")
 		// Required headers and body fields are missing for strict client validation.
 		detected := DetectClaudeCodeRequest(c, []byte(`{"model":"x"}`), nil, false)
-		c.Request = c.Request.WithContext(applyClaudeCodeDetection(c.Request.Context(), detected))
+		c.Request = c.Request.WithContext(ApplyClaudeCodeDetection(c.Request.Context(), detected))
 		require.False(t, requeststate.IsClaudeCodeClient(c.Request.Context()))
 	})
 }
@@ -92,7 +92,7 @@ func TestClaudeCodeDetection_ReuseParsedRequest(t *testing.T) {
 		// Supply invalid raw JSON after a valid parse. Successful recognition then
 		// demonstrates that the supplied parsed fields take precedence over body decoding.
 		detected := DetectClaudeCodeRequest(c, []byte(`{invalid`), parsedReq, false)
-		c.Request = c.Request.WithContext(applyClaudeCodeDetection(c.Request.Context(), detected))
+		c.Request = c.Request.WithContext(ApplyClaudeCodeDetection(c.Request.Context(), detected))
 		require.True(t, requeststate.IsClaudeCodeClient(c.Request.Context()))
 	})
 }
@@ -115,7 +115,7 @@ func TestClaudeCodeDetection_PropagatesSurfaceType(t *testing.T) {
 	}`)
 
 	detected := DetectClaudeCodeRequest(c, body, nil, false)
-	c.Request = c.Request.WithContext(applyClaudeCodeDetection(c.Request.Context(), detected))
+	c.Request = c.Request.WithContext(ApplyClaudeCodeDetection(c.Request.Context(), detected))
 	require.True(t, requeststate.IsClaudeCodeClient(c.Request.Context()))
 	require.Equal(t, protocol.ClaudeCodeClientDesktop, requeststate.GetClaudeCodeClientType(c.Request.Context()))
 }

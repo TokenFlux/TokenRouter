@@ -7,9 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	keyhttp "github.com/TokenFlux/TokenRouter/internal/apikey/httpapi"
-	"github.com/TokenFlux/TokenRouter/internal/billing"
 	wireprotocol "github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/server/httpx"
@@ -173,8 +171,8 @@ func (g *RouteGuards) EnforceGroupClientProtocol(c *gin.Context, protocol wirepr
 			if !ok {
 				key, _ = keyhttp.GetAPIKeyFromContext(c)
 			}
-			if _, err := resolveClientGroupForRequest(c, g, key, protocol); err != nil {
-				writeClientGroupFallbackError(c, err, func(c *gin.Context, status int, code, message string) {
+			if _, err := ResolveClientGroupForRequest(c, g.options.ClientGroupFallback, key, protocol); err != nil {
+				WriteClientGroupFallbackError(c, err, func(c *gin.Context, status int, code, message string) {
 					switch format {
 					case GroupClientProtocolErrorGoogle:
 						WriteGoogleError(c, status, message)
@@ -293,15 +291,4 @@ func (g *RouteGuards) RequireExtendedProtocol(c *gin.Context) {
 	if protocol == "" || g.EnforceGroupClientProtocol(c, protocol, GroupClientProtocolErrorOpenAI) {
 		c.Next()
 	}
-}
-
-// ResolveClientGroup delegates fallback authorization using the bound resolver
-// and supplied context. An absent resolver returns ErrClaudeCodeOnly with no
-// replacement key or subscription, so callers handle unresolved client
-// restriction through their protocol error path.
-func (g *RouteGuards) ResolveClientGroup(ctx context.Context, key *apikey.APIKey, source wireprotocol.ProtocolID) (*apikey.APIKey, *billing.UserSubscription, error) {
-	if g.options.ClientGroupFallback == nil {
-		return nil, nil, routing.ErrClaudeCodeOnly
-	}
-	return g.options.ClientGroupFallback(ctx, key, source)
 }

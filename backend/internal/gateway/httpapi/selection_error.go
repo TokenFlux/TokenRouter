@@ -2,7 +2,9 @@ package httpapi
 
 import (
 	"context"
+	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -66,4 +68,22 @@ func RefineSelectionError(err error, fallback SelectionErrorResponse) SelectionE
 		return fallback
 	}
 	return selectionErrorResponse(problem)
+}
+
+// OpenAICompatibleSelectionErrorForLog rewrites provider labels for Grok
+// diagnostic messages. Nil errors and other platforms pass through. A rewritten
+// message becomes a new plain error, so callers use the result for logging
+// rather than error-chain inspection.
+func OpenAICompatibleSelectionErrorForLog(err error, platform string) error {
+	if err == nil || platform != "grok" {
+		return err
+	}
+	message := strings.ReplaceAll(err.Error(), "OpenAI providers", "Grok providers")
+	if message == err.Error() {
+		return err
+	}
+	// This replacement is diagnostic text for Grok callers. A fresh error
+	// intentionally carries that message alone, so upstream chain
+	// classification uses err instead.
+	return fmt.Errorf("%s", message)
 }

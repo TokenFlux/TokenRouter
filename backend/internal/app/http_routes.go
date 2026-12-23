@@ -8,6 +8,8 @@ import (
 	apikeyhttp "github.com/TokenFlux/TokenRouter/internal/apikey/httpapi"
 	billinghttp "github.com/TokenFlux/TokenRouter/internal/billing/httpapi"
 	creativehttp "github.com/TokenFlux/TokenRouter/internal/creative/httpapi"
+	conversationhttp "github.com/TokenFlux/TokenRouter/internal/gateway/conversation/httpapi"
+	countinghttp "github.com/TokenFlux/TokenRouter/internal/gateway/counting/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	modelhttp "github.com/TokenFlux/TokenRouter/internal/gateway/modeldisplay/httpapi"
@@ -110,9 +112,9 @@ func provideAuthRouteMount(eModelMarketplace *routinghttp.MarketplaceHandler,
 // provideGatewayRouteMount returns gateway registration with the assembled
 // protocol handlers and middleware. Responses WS and public usage method
 // callbacks are captured for direct dispatch on the Gin engine.
-func provideGatewayRouteMount(eCountTokensHTTP *gatewayhttp.CountTokensHandler,
-	textHTTP *gatewayhttp.TextHandler,
-	eOpenAITokensHTTP *gatewayhttp.OpenAITokensHandler,
+func provideGatewayRouteMount(eCountTokensHTTP *countinghttp.CountTokensHandler,
+	textHTTP *conversationhttp.TextHandler,
+	eOpenAITokensHTTP *countinghttp.OpenAITokensHandler,
 	eResponsesWSHTTP *wshttp.ResponsesWSHandler,
 	eModelsHTTP *modelhttp.Handler,
 	eMediaHTTP *gatewayhttp.MediaHandler,
@@ -132,7 +134,7 @@ func provideGatewayRouteMount(eCountTokensHTTP *gatewayhttp.CountTokensHandler,
 // types. Integration fixtures use these same method values and aliases.
 func bindGatewayEndpoints(
 	rules *errorpolicy.ErrorPassthroughService,
-	counts *gatewayhttp.CountTokensHandler, textHTTP *gatewayhttp.TextHandler, tokens *gatewayhttp.OpenAITokensHandler,
+	counts *countinghttp.CountTokensHandler, textHTTP *conversationhttp.TextHandler, tokens *countinghttp.OpenAITokensHandler,
 	responsesWS gin.HandlerFunc, models *modelhttp.Handler, media *gatewayhttp.MediaHandler,
 	auxiliary *gatewayhttp.AuxiliaryHandler, search *gatewayhttp.SearchHandler, usage gin.HandlerFunc,
 ) gatewayhttp.RouteEndpoints {

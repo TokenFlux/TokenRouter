@@ -65,10 +65,10 @@ func (*restoredRequestBody) Close() error {
 	return nil
 }
 
-// ensureRequestValidationMemo attaches a per-request BodyValidationMemo to
+// EnsureRequestValidationMemo attaches a per-request BodyValidationMemo to
 // c.Request's context when absent so shared readers, handlers, and gateway
 // parsers reuse strict object validation on identical immutable slices.
-func ensureRequestValidationMemo(c *gin.Context) {
+func EnsureRequestValidationMemo(c *gin.Context) {
 	if c == nil || c.Request == nil {
 		return
 	}
@@ -206,4 +206,14 @@ func rejectAmbiguousJSONObject(ctx context.Context, body []byte) error {
 		return fieldErr
 	}
 	return nil
+}
+
+// RequestBodyLimitError extracts a body-limit error through the supplied
+// error chain. Callers use the boolean to select HTTP 413 and retain the
+// reported limit; nonmatching errors continue through ordinary request-read
+// failure handling.
+func RequestBodyLimitError(err error) (*http.MaxBytesError, bool) {
+	var limit *http.MaxBytesError
+	ok := errors.As(err, &limit)
+	return limit, ok
 }
