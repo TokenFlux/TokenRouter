@@ -23,6 +23,7 @@ var httpAssemblyProviders = wire.NewSet(
 	server.ProviderSet,
 	provideHTTPOptions,
 	provideHTTPRouteMount,
+	providePublicRouteMount,
 	provideAuthRouteMount,
 	provideUserRouteMount,
 	provideAdminRouteMount,

@@ -277,6 +277,8 @@ func assertSettingsResponseFields(t *testing.T, data map[string]json.RawMessage,
 		}
 		var expected any
 		switch field.Name {
+		case "SiteFaviconReady":
+			expected = site.FaviconReady(snapshot.StoredValues)
 		case "TotpEncryptionKeyConfigured":
 			expected = true
 		case "OpsMonitoringEnabled":
@@ -434,7 +436,7 @@ func newCompositeSettingsHTTPFixture(repo settingscore.Repository, cfg *config.C
 }
 
 // TestSettingsFieldOwnership enumerates static participants and the flattened
-// update request type. It checks unique ownership, all 291 request fields are
+// update request type. It checks unique ownership, all request fields are
 // represented, and no participant declares an extra field outside that request.
 func TestSettingsFieldOwnership(t *testing.T) {
 	defaults := scheduler.DefaultAdminSettingsDefaults()
@@ -467,7 +469,7 @@ func TestSettingsFieldOwnership(t *testing.T) {
 		delete(owners, name)
 		count++
 	}
-	require.Equal(t, 289, count, "HTTP 字段变化需要同步字段登记")
+	require.Equal(t, 290, count, "HTTP 字段变化需要同步字段登记")
 	require.Empty(t, owners, "参与者不应声明不存在的输入字段")
 }
 
@@ -2290,4 +2292,43 @@ func TestUpdateSettingsMarketplaceThresholds(t *testing.T) {
 func TestProvideCompositeReadOptionsHasNoPublishModelSideEffect(t *testing.T) {
 	opts := provideCompositeReadOptions(&config.Config{}, nil, &gateway.AdminSettingsRules{}, &scheduler.AdminDefaults{}, nil)
 	require.Nil(t, opts.PublishModel)
+}
+
+// TestSettingsFaviconAtomicSave exercises the full setting write and readback.
+// Older clients can resend a logo without knowing the derivative field.
+func TestSettingsFaviconAtomicSave(t *testing.T) {
+	var buf bytes.Buffer
+	require.NoError(t, png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 192, 192))))
+	upload := "data:image/png;base64," + base64.StdEncoding.EncodeToString(buf.Bytes())
+	repo := &settingAtomicRepo{settingHandlerRepoStub: &settingHandlerRepoStub{values: map[string]string{"site_logo": "/old.svg"}}}
+	options, _ := newCompositeSettingsHTTPFixture(repo, &config.Config{UserDefaults: config.UserDefaultsConfig{Concurrency: 5}})
+	handler := settingshttp.NewHandler(options)
+	save := func(body map[string]any, status int) string {
+		t.Helper()
+		response := doUpdateSettings(t, handler, body, nil)
+		require.Equal(t, status, response.Code, response.Body.String())
+		require.NotContains(t, response.Body.String(), upload)
+		return response.Body.String()
+	}
+	save(map[string]any{"site_favicon": upload}, http.StatusBadRequest)
+	save(map[string]any{"site_logo": "/new.svg", "site_favicon": "bad"}, http.StatusBadRequest)
+	require.Equal(t, "/old.svg", repo.values["site_logo"])
+	body := save(map[string]any{"site_logo": "/old.svg", "site_favicon": upload}, http.StatusOK)
+	require.Contains(t, body, `"site_favicon_ready":true`)
+	require.True(t, site.FaviconReady(repo.values))
+	save(map[string]any{"site_name": "Edited"}, http.StatusOK)
+	save(map[string]any{"site_logo": "/old.svg"}, http.StatusOK)
+	require.Equal(t, upload, repo.values[site.SettingKeySiteFavicon])
+	repo.failWrite = true
+	save(map[string]any{"site_logo": "/new.svg"}, http.StatusInternalServerError)
+	require.True(t, site.FaviconReady(repo.values))
+	require.Equal(t, upload, repo.values[site.SettingKeySiteFavicon])
+	repo.failWrite = false
+	body = save(map[string]any{"site_logo": "/new.svg"}, http.StatusOK)
+	require.Contains(t, body, `"site_favicon_ready":false`)
+	require.Empty(t, repo.values[site.SettingKeySiteFavicon])
+	save(map[string]any{"site_logo": "/new.svg", "site_favicon": upload}, http.StatusOK)
+	save(map[string]any{"site_logo": ""}, http.StatusOK)
+	require.False(t, site.FaviconReady(repo.values))
+	require.Empty(t, repo.values[site.SettingKeySiteFavicon])
 }

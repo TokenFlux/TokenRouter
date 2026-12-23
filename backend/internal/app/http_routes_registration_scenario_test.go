@@ -32,17 +32,12 @@ func TestNativeRouteInventory(t *testing.T) {
 	r := gin.New()
 	var chain []string
 	r.Use(func(c *gin.Context) { chain = c.HandlerNames(); c.Abort() })
-	v1 := r.Group("/api/v1")
 	noop := func(c *gin.Context) { c.Next() }
 	limiter := middleware.NewRateLimiter(nil)
 	security := httpRouteSecurity{JWT: inventoryJWT, Admin: inventoryAdmin, Audit: inventoryAudit, StepUp: inventoryStepUp, BackendAuth: inventoryBackendAuth, BackendUser: inventoryBackendUser, Panel: middleware.NewPanelRateLimiter(limiter, nil), AuthLimiter: limiter}
 	server.RegisterCommonRoutes(r)
-	routeInventoryMount[authRouteMount](t, provideAuthRouteMount)(v1, security)
-	routeInventoryMount[userRouteMount](t, provideUserRouteMount)(v1, security)
-	routeInventoryMount[adminRouteMount](t, provideAdminRouteMount)(v1, security, noop)
-	routeInventoryMount[gatewayRouteMount](t, provideGatewayRouteMount)(r)
-	routeInventoryMount[paymentRouteMount](t, providePaymentRouteMount)(v1, security)
-	routeInventoryMount[pluginRouteMount](t, providePluginRouteMount)(v1, security)
+	mount := inventoryHTTPRouteMount(t)
+	mount(r, security, noop, func(*gin.RouterGroup) {})
 	raw, err := os.ReadFile("testdata/routes.json")
 	require.NoError(t, err)
 	var expected []string

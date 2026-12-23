@@ -24,6 +24,21 @@ describe('updateFavicon', () => {
     expect(link?.href).toBe('https://example.com/custom-logo.png')
   })
 
+  // A ready flag can change without the logo text changing during migration.
+  it('switches the existing link to PNG and back without stale MIME hints', () => {
+    const logo = 'data:image/svg+xml;base64,PHN2Zy8+'
+    const link = document.querySelector<HTMLLinkElement>('link[rel="icon"]')!
+    updateFavicon(logo, true)
+    expect(link.getAttribute('href')).toBe('/api/v1/settings/favicon')
+    expect(link.type).toBe('image/png')
+    updateFavicon(logo)
+    expect(link.getAttribute('href')).toBe(logo)
+    expect(link.hasAttribute('type')).toBe(false)
+    updateFavicon('')
+    expect(link.getAttribute('href')).toBe('/api/v1/settings/favicon')
+    expect(document.querySelectorAll('link[rel="icon"]')).toHaveLength(1)
+  })
+
   /**
    * A configured logo uses the javascript scheme instead of an accepted image
    * URL. The original favicon must remain unchanged after the rejected update.

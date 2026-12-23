@@ -90,6 +90,7 @@ func (h *PublicHandler) GetPublicSettings(c *gin.Context) {
 		SiteTitle:                           settings.SiteTitle,
 		SiteName:                            settings.SiteName,
 		SiteLogo:                            settings.SiteLogo,
+		SiteFaviconReady:                    settings.SiteFaviconReady,
 		SiteShareTitle:                      settings.SiteShareTitle,
 		SiteShareDescription:                settings.SiteShareDescription,
 		SiteShareImageURL:                   settings.SiteShareImageURL,

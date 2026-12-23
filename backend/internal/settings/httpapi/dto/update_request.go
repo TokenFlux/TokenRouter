@@ -184,6 +184,7 @@ type UpdateSettingsRequest struct {
 	DefaultLocale     string             `json:"default_locale"`     // default user-facing language code
 	SiteName          string             `json:"site_name"`          // source site display name
 	SiteLogo          string             `json:"site_logo"`          // site logo reference text
+	SiteFavicon       string             `json:"site_favicon"`       // PNG submitted with the source logo when generated
 	// SiteShareImage carries a cover data URL. Omission preserves the stored
 	// image; an explicitly empty value removes it through the site participant.
 	SiteShareImage      string `json:"site_share_image"`       // Saved cover image data URL.

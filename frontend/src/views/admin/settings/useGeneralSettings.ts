@@ -8,6 +8,7 @@ import type { MarketplaceGroup } from '@/api/marketplace.types'
 import { useBalanceDisplay } from '@/composables/useBalanceDisplay'
 import { getMarketplaceModels } from '@/api/marketplace'
 import type { SettingsForm } from './settingsState'
+import { useSiteFavicon } from './siteFavicon'
 import { tablePageSizeMin, tablePageSizeMax } from './settingsDefaults'
 
 /**
@@ -75,6 +76,7 @@ export function useGeneralSettings(form: GeneralSettingsForm) {
   // Translations follow the interface locale, which also selects balance-preview
   // content and the language of generated default footer labels.
   const { t, locale } = useI18n()
+  const favicon = useSiteFavicon(form)
 
   // The page hydrates this text separately and validates it before updating
   // numeric page-size options in the shared settings draft.
@@ -455,6 +457,7 @@ export function useGeneralSettings(form: GeneralSettingsForm) {
     return deduped
   }
   return {
+    favicon,
     tablePageSizeOptionsInput,
     usageRankingSortOptions,
     ensureUsageRankingSortMetricVisible,

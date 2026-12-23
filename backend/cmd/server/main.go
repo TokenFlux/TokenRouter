@@ -28,6 +28,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/server/httpconfig"
 	"github.com/TokenFlux/TokenRouter/internal/server/middleware"
 	"github.com/TokenFlux/TokenRouter/internal/setup"
+	sitehttp "github.com/TokenFlux/TokenRouter/internal/site/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/web"
 )
 
@@ -174,6 +175,7 @@ func runSetupServer(ctx context.Context, restarter *lifecycle.Restarter) (err er
 	setup.RegisterRoutes(r, restarter)
 
 	if web.HasEmbeddedFrontend() {
+		sitehttp.RegisterSetupFavicons(r)
 		r.Use(web.ServeEmbeddedFrontendWithOverrideDir(filepath.Join(config.ResolveDataDir(""), "public")))
 	}
 

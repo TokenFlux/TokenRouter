@@ -1,13 +1,9 @@
 package site
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"image"
-	"image/color"
-	"image/png"
 	"strings"
 	"testing"
 	"time"
@@ -24,20 +20,10 @@ import (
 // invalid data and localized text fixtures verify the published descriptor and
 // copy without permitting image payloads to enter browser initialization JSON.
 
-// coverDataURL encodes a solid PNG fixture with the requested pixel dimensions.
-func coverDataURL(t *testing.T, width, height int) string {
-	t.Helper()
-	img := image.NewRGBA(image.Rect(0, 0, width, height))
-	img.Set(0, 0, color.RGBA{R: 255, A: 255})
-	var encoded bytes.Buffer
-	require.NoError(t, png.Encode(&encoded, img))
-	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(encoded.Bytes())
-}
-
 // TestParseShareImage validates headers and the complete image stream before publication.
 // Invalid MIME claims, oversized images, and truncated data must never produce descriptors.
 func TestParseShareImage(t *testing.T) {
-	valid := coverDataURL(t, 2, 3)
+	valid := pngDataURL(t, 2, 3)
 	cover, err := ParseShareImage(valid)
 	require.NoError(t, err)
 	require.Len(t, cover.Metadata.Hash, 64)
@@ -46,7 +32,7 @@ func TestParseShareImage(t *testing.T) {
 	for _, raw := range []string{
 		strings.Replace(valid, "image/png", "image/jpeg", 1),
 		"data:image/svg+xml;base64,PHN2Zy8+", "https://example.com/image.png",
-		"data:image/png;base64,!!!", coverDataURL(t, 4097, 1),
+		"data:image/png;base64,!!!", pngDataURL(t, 4097, 1),
 		"data:image/png;base64," + base64.StdEncoding.EncodeToString(cover.Data[:len(cover.Data)-12]),
 		"data:image/png;base64," + strings.Repeat("A", base64.StdEncoding.EncodedLen(ShareImageMaxBytes)+4),
 	} {
@@ -62,7 +48,7 @@ func TestParseShareImage(t *testing.T) {
 // Cover bytes and metadata travel together, omitted input preserves both, and explicit clearing removes the public descriptor.
 func TestShareImageSettingsParticipant(t *testing.T) {
 	p := SettingsParticipant()
-	raw := coverDataURL(t, 2, 3)
+	raw := pngDataURL(t, 2, 3)
 	encoded, err := json.Marshal(raw)
 	require.NoError(t, err)
 	prepared, err := p.Prepare(context.Background(), settings.Fields{SettingKeySiteShareImage: encoded}, nil)
@@ -89,7 +75,7 @@ func TestShareMetadataLocalization(t *testing.T) {
 	content.Translations = map[string]locale.Translation[string]{"zh-Hans": {Value: "分享标题", SourceRevision: 1}}
 	localized, err := json.Marshal(map[string]locale.Content[string]{"site_share_title": content})
 	require.NoError(t, err)
-	cover, err := ParseShareImage(coverDataURL(t, 2, 3))
+	cover, err := ParseShareImage(pngDataURL(t, 2, 3))
 	require.NoError(t, err)
 	metadata, err := json.Marshal(cover.Metadata)
 	require.NoError(t, err)

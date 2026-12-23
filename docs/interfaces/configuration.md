@@ -12,7 +12,7 @@
   - [已退役和改名的键](#retired_and_renamed_keys)：v2 移除或改名的配置项速查。
 - [首次初始化](#首次初始化)：setup 锁定规则、自动/交互安装和 JWT secret 引导。
 - [数据库运行时设置](#runtime_settings)：热更新策略、保存事务和各功能域运行时参数。
-  - [bStats 安装统计](#bstats_reporting)、[社交分享](#社交分享)、[通知与 SMTP](#notification_delivery)、[搜索配置发布](#search_configuration)、[高级调度参数](#高级调度参数)。
+  - [bStats 安装统计](#bstats_reporting)、[站点图标](#site_favicon)、[社交分享](#社交分享)、[通知与 SMTP](#notification_delivery)、[搜索配置发布](#search_configuration)、[高级调度参数](#高级调度参数)。
 - [领域配置](#领域配置)：业务实体专用表与进程/运行时设置的边界。
 - [前端变量](#前端变量)：`VITE_*` 构建变量与后端公开配置的区分。
 - [新增配置检查清单](#新增配置检查清单)：新增或迁移配置时的核对项。
@@ -294,6 +294,14 @@ setup 与主服务共用配置文件查找规则（含 `CONFIG_FILE` 与 `/etc/t
 ### 用户可见文案
 
 站点文案用 `site_texts`，独立运营文案用 `localized_settings`，见[用户侧国际化](user_localization.md#content_owners)。`default_locale` 初始 `en`；站点名、标题和副标题拒绝 `_zh`、`_en` 写入，返回 `REMOVED_SETTING_FIELD`。
+
+<a id="site_favicon"></a>
+### 站点图标
+
+- 管理员保存综合设置时，若 `site_logo` 已更换或尚无配套图标，浏览器会将 Logo 等比缩放、居中绘制为 192 × 192 的透明 PNG。旧站可在 Logo 旁点「生成站点图标」预览，保存后发布。丢弃草稿不会更新线上图标。
+- 写入时 `site_favicon` 必须与非空 `site_logo` 同时提交。后端校验 PNG data URL、192 KiB 上限、像素尺寸与完整解码，将图标及 Logo 摘要 `site_favicon_source` 与 Logo 同事务保存。摘要只由后端生成。
+- 省略图标且 Logo 未变时保留原图标。更换或移除 Logo 时清除失配的图标。浏览器无法读取图片（例如远程站点不允许跨域导出）时提示管理员并继续保存其他设置，服务端不下载外部图片。
+- 管理端、公开设置和 HTML 注入通过 `site_favicon_ready` 表示自定义 PNG 是否与当前 Logo 匹配，省略代表未就绪。图标字节只通过[图标接口](http_api.md#site_favicon)读取。内嵌首页、Vite 与浏览器在就绪前沿用自定义 Logo，没有 Logo 时使用内置 PNG。
 
 ### 社交分享
 

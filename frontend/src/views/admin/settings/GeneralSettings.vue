@@ -361,6 +361,20 @@
           :hint="t('admin.settings.site.logoHint')"
           :max-size="300 * 1024"
         />
+        <button
+          v-if="canGenerate"
+          type="button"
+          class="btn btn-secondary btn-sm mt-2"
+          :disabled="imagesDisabled || rendering"
+          data-testid="generate-favicon"
+          @click="generate"
+        >
+          {{ t('admin.settings.site.generateFavicon') }}
+        </button>
+        <div v-else-if="draft" class="mt-2 flex items-center gap-2" role="status">
+          <img :src="draft" alt="" class="h-6 w-6 object-contain" />
+          <span class="input-hint">{{ t('admin.settings.site.faviconPending') }}</span>
+        </div>
       </div>
     </SettingsSection>
 
@@ -910,6 +924,8 @@ const {
 // The draft alias keeps nested v-model writes on the parent-owned reactive
 // object; the parent maintains its identity throughout this page lifetime.
 const { form } = props
+// A generated preview belongs to this settings draft until the next successful save.
+const { canGenerate, rendering, generate, draft } = props.controller.favicon
 // Translation lookups are evaluated by the template so labels follow the
 // active interface language while stored setting values retain their API meaning.
 const { t } = useI18n()

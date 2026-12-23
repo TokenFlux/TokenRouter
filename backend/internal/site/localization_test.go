@@ -142,3 +142,6 @@ func (homeTextSource) PublicVersion() string { return "home-copy-test" }
 
 // LoadSiteShareImage leaves this text-only fixture without an uploaded cover.
 func (homeTextSource) LoadSiteShareImage(context.Context) (string, error) { return "", nil }
+
+// LoadSiteFavicon exposes the same saved values as this fixture's public settings.
+func (s homeTextSource) LoadSiteFavicon(context.Context) (map[string]string, error) { return s, nil }

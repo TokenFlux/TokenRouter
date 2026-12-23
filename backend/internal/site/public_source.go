@@ -83,6 +83,7 @@ func (s *InputSource) PublicVersion() string { return s.options.Version() }
 func PublicInputKeys() []string {
 	return []string{
 		SettingKeySiteShareImageMeta,
+		settingKeyFaviconSource,
 		settings.SettingKeyFrontendURL,
 		"balance_unit_name_localized", "oidc_connect_provider_name_localized", "balance_low_notify_recharge_url_localized",
 		settings.SettingKeySiteTexts,
@@ -189,4 +190,9 @@ func PublicInputKeys() []string {
 func (s *InputSource) LoadSiteShareImage(ctx context.Context) (string, error) {
 	values, err := s.store.GetMultiple(ctx, []string{SettingKeySiteShareImage})
 	return values[SettingKeySiteShareImage], err
+}
+
+// LoadSiteFavicon reads one committed branding snapshot for the public PNG endpoint.
+func (s *InputSource) LoadSiteFavicon(ctx context.Context) (map[string]string, error) {
+	return s.store.GetMultiple(ctx, []string{SettingKeySiteLogo, settingKeyFaviconSource, SettingKeySiteFavicon})
 }

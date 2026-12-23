@@ -105,6 +105,7 @@ export interface PublicSettings {
   aliyun_captcha_region?: string // Aliyun verification service region.
   site_name: string // Site display name.
   site_logo: string // Site logo resource.
+  site_favicon_ready?: boolean // A PNG is published for the custom logo.
   site_share_title?: string // Resolved sharing title.
   site_share_description?: string // Resolved sharing description.
   site_share_image_url?: string // Public cover resource path.

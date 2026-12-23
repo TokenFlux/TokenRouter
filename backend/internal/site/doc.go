@@ -10,5 +10,5 @@
 //   - public*.go and localization.go: public input allowlists, language resolution, and response assembly.
 //   - announcement.go, service.go, ports.go, and expiry.go: announcement contracts, publication, and expiration.
 //   - pages.go and navigation.go: page visibility and localized navigation configuration.
-//   - share_image.go: bounded cover uploads, descriptors, and digest-addressed reads.
+//   - share_image.go and favicon.go: validated uploads, derived metadata, and public image reads.
 package site

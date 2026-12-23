@@ -60,6 +60,7 @@ type (
 		AliyunCaptchaRegion     string                           // Aliyun SDK region
 		SiteName                string                           // resolved branding name
 		SiteLogo                string                           // branding image location
+		SiteFaviconReady        bool                             // current logo has a saved PNG
 		SiteShareTitle          string                           `json:"site_share_title"`        // resolved sharing title
 		SiteShareDescription    string                           `json:"site_share_description"`  // resolved sharing description
 		SiteShareImageURL       string                           `json:"site_share_image_url"`    // public cover resource path

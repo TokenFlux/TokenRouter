@@ -263,7 +263,6 @@ func mountedFullMCPCatalog(t *testing.T) *adminapi.Catalog {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
-	v1 := r.Group("/api/v1")
 	noop := func(c *gin.Context) { c.Next() }
 	limiter := middleware.NewRateLimiter(nil)
 	security := httpRouteSecurity{
@@ -277,24 +276,21 @@ func mountedFullMCPCatalog(t *testing.T) *adminapi.Catalog {
 		AuthLimiter: limiter,
 	}
 	server.RegisterCommonRoutes(r)
-	routeInventoryMount[authRouteMount](t, provideAuthRouteMount)(v1, security)
-	routeInventoryMount[userRouteMount](t, provideUserRouteMount)(v1, security)
-	routeInventoryMount[adminRouteMount](t, provideAdminRouteMount)(v1, security, noop)
-	routeInventoryMount[gatewayRouteMount](t, provideGatewayRouteMount)(r)
-	routeInventoryMount[paymentRouteMount](t, providePaymentRouteMount)(v1, security)
-	routeInventoryMount[pluginRouteMount](t, providePluginRouteMount)(v1, security)
-	sitehttp.NewPageHandler(nil).Register(v1, sitehttp.PageRouteMiddleware{
-		JWT:           security.JWT,
-		BackendUser:   security.BackendUser,
-		Admin:         security.Admin,
-		PanelGlobal:   security.Panel.Global(),
-		PanelPublicIP: security.Panel.PublicIP(),
-		Audit:         security.Audit,
+	mount := inventoryHTTPRouteMount(t)
+	mount(r, security, noop, func(v1 *gin.RouterGroup) {
+		sitehttp.NewPageHandler(nil).Register(v1, sitehttp.PageRouteMiddleware{
+			JWT:           security.JWT,
+			BackendUser:   security.BackendUser,
+			Admin:         security.Admin,
+			PanelGlobal:   security.Panel.Global(),
+			PanelPublicIP: security.Panel.PublicIP(),
+			Audit:         security.Audit,
+		})
+		requests := v1.Group("/admin/requests", security.Admin, security.Audit)
+		adminapi.Register(requests, ManagementOperations["requests.list"], noop)
+		adminapi.Register(requests, ManagementOperations["requests.health"], noop)
+		adminapi.Register(requests, ManagementOperations["requests.get"], noop)
 	})
-	requests := v1.Group("/admin/requests", security.Admin, security.Audit)
-	adminapi.Register(requests, ManagementOperations["requests.list"], noop)
-	adminapi.Register(requests, ManagementOperations["requests.health"], noop)
-	adminapi.Register(requests, ManagementOperations["requests.get"], noop)
 	mcpHandler := mcphttp.NewHandler(nil, nil, nil, nil, nil, mcphttp.Options{})
 	require.NoError(t, mcpHandler.Mount(r, security.Admin, security.Audit))
 

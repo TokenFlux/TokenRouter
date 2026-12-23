@@ -306,7 +306,8 @@ func (s *FrontendServer) injectSettings(settingsJSON []byte) []byte {
 	return result
 }
 
-// injectSiteFavicon replaces the first literal icon link with a configured logo
+// injectSiteFavicon keeps the template PNG link for ready or unbranded sites.
+// While a custom PNG is pending, it replaces the link with a configured logo
 // accepted by safeImageURL. Invalid JSON, empty or rejected logo text, or
 // missing link delimiters return the supplied HTML unchanged.
 //
@@ -317,11 +318,12 @@ func (s *FrontendServer) injectSettings(settingsJSON []byte) []byte {
 // this is a byte-pattern transformation rather than general HTML parsing.
 func injectSiteFavicon(html, settingsJSON []byte) []byte {
 	var cfg struct {
-		SiteLogo string `json:"site_logo"` // configured favicon URL text
+		SiteLogo         string `json:"site_logo"`          // configured favicon URL text
+		SiteFaviconReady bool   `json:"site_favicon_ready"` // use the stable template URL
 	}
 	// Malformed branding data leaves the existing icon available. The helper
 	// returns supplied HTML so a settings decode failure cannot remove its bundle icon.
-	if err := json.Unmarshal(settingsJSON, &cfg); err != nil {
+	if err := json.Unmarshal(settingsJSON, &cfg); err != nil || cfg.SiteFaviconReady {
 		return html
 	}
 

@@ -27,12 +27,9 @@ import (
 	usagehttp "github.com/TokenFlux/TokenRouter/internal/usage/httpapi"
 )
 
-// http_routes.go mounts panel and gateway route families with their shared
-// security middleware. Panel routes share authentication, backend-mode policy,
-// limits, and audit instances assembled once by the application. Gateway
-// registration uses the engine directly for protocol paths, while
-// authentication, user, administrator, plugin, payment, and page registrars receive the
-// /api/v1 group.
+// http_routes.go mounts each route family with its shared security middleware.
+// Public site resources and gateway protocols can use the root router. Panel
+// endpoints share the versioned group and select guards within each family.
 
 // httpRouteSecurity carries the assembled guards and limiters used by route
 // families.
@@ -51,7 +48,9 @@ type httpRouteSecurity struct {
 }
 
 type (
-	// authRouteMount registers authentication and public panel routes with shared guards.
+	// publicRouteMount binds public site resources and versioned panel reads.
+	publicRouteMount func(gin.IRoutes, *gin.RouterGroup, httpRouteSecurity)
+	// authRouteMount binds authentication and session routes with shared guards.
 	authRouteMount func(*gin.RouterGroup, httpRouteSecurity)
 	// userRouteMount registers authenticated user resources with shared security middleware.
 	userRouteMount func(*gin.RouterGroup, httpRouteSecurity)
@@ -65,15 +64,22 @@ type (
 	paymentRouteMount func(*gin.RouterGroup, httpRouteSecurity)
 )
 
-// provideHTTPRouteMount returns the ordered application route registration
-// callback. It mounts panel families under /api/v1, passes the engine to
-// gateway registration, and retains idempotency dependencies as Wire
-// construction requirements.
-func provideHTTPRouteMount(auth authRouteMount, user userRouteMount, admin adminRouteMount, gateway gatewayRouteMount, payment paymentRouteMount, plugins pluginRouteMount,
-	_ *idempotency.IdempotencyCoordinator, _ *idempotency.IdempotencyCleanupService,
+// provideHTTPRouteMount orders the route families and retains idempotency
+// services as Wire construction requirements.
+func provideHTTPRouteMount(
+	public publicRouteMount,
+	auth authRouteMount,
+	user userRouteMount,
+	admin adminRouteMount,
+	gateway gatewayRouteMount,
+	payment paymentRouteMount,
+	plugins pluginRouteMount,
+	_ *idempotency.IdempotencyCoordinator,
+	_ *idempotency.IdempotencyCleanupService,
 ) httpRouteMount {
 	return func(r *gin.Engine, security httpRouteSecurity, catalog gin.HandlerFunc, pages func(*gin.RouterGroup)) {
 		v1 := r.Group("/api/v1")
+		public(r, v1, security)
 		auth(v1, security)
 		user(v1, security)
 		admin(v1, security, catalog)
@@ -84,28 +90,47 @@ func provideHTTPRouteMount(auth authRouteMount, user userRouteMount, admin admin
 	}
 }
 
-// provideAuthRouteMount binds authentication, public settings, unsubscribe,
-// marketplace, and session routes. Its authentication limiter uses fail-close
-// dependency handling, while public settings use the panel public-IP limiter
-// supplied through security.
-func provideAuthRouteMount(eModelMarketplace *routinghttp.MarketplaceHandler,
-	ePublicSettings *sitehttp.PublicHandler,
-	eNotification *notificationhttp.Handler,
-	ePasskey *identityhttp.PasskeyHandler,
-	eAuth *identityhttp.AuthenticationHandler,
-	eWeChatPayment *paymenthttp.WeChatPaymentHandler,
+// providePublicRouteMount shares the public IP limiter across settings,
+// email unsubscribe requests and marketplace metrics.
+func providePublicRouteMount(
+	marketplace *routinghttp.MarketplaceHandler,
+	settings *sitehttp.PublicHandler,
+	notifications *notificationhttp.Handler,
+) publicRouteMount {
+	return func(root gin.IRoutes, v1 *gin.RouterGroup, security httpRouteSecurity) {
+		limit := security.Panel.PublicIP()
+		settingsGroup := v1.Group("/settings", limit)
+		sitehttp.RegisterPublicRoutes(root, settingsGroup, settings)
+		notificationhttp.RegisterUnsubscribeRoute(settingsGroup, notifications)
+		routinghttp.RegisterPublicMarketplaceRoutes(v1, marketplace, limit)
+	}
+}
+
+// provideAuthRouteMount binds sign-in and session routes. Rate-limited
+// authentication endpoints fail closed when their counters are unavailable.
+// @project-doc docs/domains/identity_and_tenancy.md#authentication_boundaries
+func provideAuthRouteMount(
+	passkeys *identityhttp.PasskeyHandler,
+	auth *identityhttp.AuthenticationHandler,
+	wechat *paymenthttp.WeChatPaymentHandler,
 ) authRouteMount {
 	return func(v1 *gin.RouterGroup, security httpRouteSecurity) {
-		guards := identityhttp.AuthRouteMiddleware{JWT: security.JWT, Audit: security.Audit, BackendAuth: security.BackendAuth, BackendUser: security.BackendUser, Panel: security.Panel.Global(), Limit: func(key string, n int, window time.Duration) gin.HandlerFunc {
-			return security.AuthLimiter.LimitWithOptions(key, n, window, servermiddleware.RateLimitOptions{FailureMode: servermiddleware.RateLimitFailClose})
-		}}
-		identityhttp.RegisterAuthenticationRoutes(v1, eAuth, ePasskey, guards, func(group *gin.RouterGroup) { paymenthttp.RegisterWeChatAuthRoutes(group, eWeChatPayment) })
-		public := v1.Group("/settings")
-		public.Use(security.Panel.PublicIP())
-		sitehttp.RegisterPublicSettingsRoutes(public, ePublicSettings)
-		notificationhttp.RegisterUnsubscribeRoute(public, eNotification)
-		routinghttp.RegisterPublicMarketplaceRoutes(v1, eModelMarketplace, security.Panel.PublicIP())
-		identityhttp.RegisterSessionRoutes(v1, eAuth, guards)
+		guards := identityhttp.AuthRouteMiddleware{
+			JWT:         security.JWT,
+			Audit:       security.Audit,
+			BackendAuth: security.BackendAuth,
+			BackendUser: security.BackendUser,
+			Panel:       security.Panel.Global(),
+			Limit: func(key string, n int, window time.Duration) gin.HandlerFunc {
+				return security.AuthLimiter.LimitWithOptions(key, n, window, servermiddleware.RateLimitOptions{
+					FailureMode: servermiddleware.RateLimitFailClose,
+				})
+			},
+		}
+		identityhttp.RegisterAuthenticationRoutes(v1, auth, passkeys, guards, func(group *gin.RouterGroup) {
+			paymenthttp.RegisterWeChatAuthRoutes(group, wechat)
+		})
+		identityhttp.RegisterSessionRoutes(v1, auth, guards)
 	}
 }
 

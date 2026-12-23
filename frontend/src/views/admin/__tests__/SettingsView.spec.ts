@@ -51,6 +51,7 @@ const {
   fetchPublicSettings,
   adminSettingsFetch,
   showError,
+  showWarning,
   showSuccess,
   getMarketplaceModels,
   getMarketplaceStats,
@@ -108,6 +109,7 @@ const {
   fetchPublicSettings: vi.fn(),
   adminSettingsFetch: vi.fn(),
   showError: vi.fn(),
+  showWarning: vi.fn(),
   showSuccess: vi.fn(),
   getMarketplaceModels: vi.fn().mockResolvedValue([]),
   getMarketplaceStats: vi.fn().mockResolvedValue({
@@ -176,7 +178,7 @@ vi.mock('@/stores/app', () => ({
   useAppStore: () => ({
     showError,
     showSuccess,
-    showWarning: vi.fn(),
+    showWarning,
     showInfo: vi.fn(),
     fetchPublicSettings,
   }),
@@ -3192,6 +3194,116 @@ describe('admin SettingsView security tab controls', () => {
       }),
     )
   })
+  describe('site favicon', () => {
+    const logo = 'data:image/svg+xml;base64,PHN2Zy8+'
+    const png = 'data:image/png;base64,generated'
+    const generate = '[data-testid="generate-favicon"]'
+    const decode = vi.fn()
+    const drawImage = vi.fn()
+
+    // Stub browser pixels but use the real editor, dirty tracking and request builder.
+    beforeEach(() => {
+      getSettings.mockResolvedValue({ ...baseSettingsResponse, site_logo: logo })
+      showWarning.mockReset()
+      decode.mockReset().mockResolvedValue(undefined)
+      drawImage.mockReset()
+      vi.stubGlobal(
+        'Image',
+        class {
+          naturalWidth = 320
+          naturalHeight = 160
+          decode = decode
+        },
+      )
+      vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+        drawImage,
+      } as unknown as CanvasRenderingContext2D)
+      vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue(png)
+    })
+
+    afterEach(() => {
+      vi.unstubAllGlobals()
+      vi.restoreAllMocks()
+    })
+
+    // A manual preview reveals the save bar without publishing before submit.
+    it('previews, discards and saves the PNG without rendering it twice', async () => {
+      const wrapper = mountView()
+      await flushPromises()
+      await wrapper.get(generate).trigger('click')
+      await flushPromises()
+      expect(drawImage).toHaveBeenCalledWith(expect.anything(), 0, 48, 192, 96)
+      expect(wrapper.find(generate).exists()).toBe(false)
+      expect(updateSettings).not.toHaveBeenCalled()
+      await wrapper.get('[data-testid="settings-save-bar-discard"]').trigger('click')
+      await flushPromises()
+      await wrapper.get(generate).trigger('click')
+      await flushPromises()
+      updateSettings.mockResolvedValueOnce({
+        ...baseSettingsResponse,
+        site_logo: logo,
+        site_favicon_ready: true,
+      })
+      await saveFromSaveBar(wrapper)
+      expect(updateSettings).toHaveBeenCalledWith(
+        expect.objectContaining({ site_logo: logo, site_favicon: png }),
+      )
+      expect(decode).toHaveBeenCalledTimes(2)
+      expect(wrapper.find(generate).exists()).toBe(false)
+      await wrapper.get('form').trigger('submit.prevent')
+      await flushPromises()
+      expect(updateSettings.mock.calls[1][0]).not.toHaveProperty('site_favicon')
+      expect(decode).toHaveBeenCalledTimes(2)
+    })
+
+    // Automatic backfill includes existing logos without requiring a replacement upload.
+    it('backfills on an ordinary save and tolerates a failed image decode', async () => {
+      const wrapper = mountView()
+      await flushPromises()
+      decode.mockRejectedValueOnce(new Error('Cannot decode'))
+      await wrapper.get('#marketplace-metrics-min-samples').setValue('7')
+      await saveFromSaveBar(wrapper)
+      expect(showWarning).toHaveBeenCalledOnce()
+      expect(updateSettings.mock.calls[0][0]).not.toHaveProperty('site_favicon')
+      expect(updateSettings.mock.calls[0][0].site_logo).toBe(logo)
+      await wrapper.get('#marketplace-metrics-min-samples').setValue('8')
+      await saveFromSaveBar(wrapper)
+      expect(updateSettings.mock.calls[1][0].site_favicon).toBe(png)
+    })
+
+    // An old decode completing after a replacement cannot publish the stale preview.
+    it('invalidates pending manual work on replacement and skips rendering on removal', async () => {
+      const wrapper = mountView()
+      await flushPromises()
+      const upload = wrapper
+        .findAllComponents(ImageUploadStub)
+        .find((item) => item.props('modelValue') === logo)!
+      let finish!: () => void
+      decode.mockReturnValueOnce(
+        new Promise<void>((resolve) => {
+          finish = resolve
+        }),
+      )
+      await wrapper.get(generate).trigger('click')
+      upload.vm.$emit('update:modelValue', '/new.png')
+      finish()
+      await flushPromises()
+      expect(wrapper.find('img[src="' + png + '"]').exists()).toBe(false)
+      await saveFromSaveBar(wrapper)
+      expect(decode).toHaveBeenCalledTimes(2)
+      expect(updateSettings.mock.calls[0][0]).toMatchObject({
+        site_logo: '/new.png',
+        site_favicon: png,
+      })
+      upload.vm.$emit('update:modelValue', '')
+      await flushPromises()
+      await saveFromSaveBar(wrapper)
+      expect(updateSettings.mock.calls[1][0].site_logo).toBe('')
+      expect(updateSettings.mock.calls[1][0]).not.toHaveProperty('site_favicon')
+      expect(decode).toHaveBeenCalledTimes(2)
+    })
+  })
+
   // Selecting a cover updates only the local settings draft until save. The page
   // submits the image through the combined request and restores it when changes are discarded.
   it('saves and discards the social cover draft', async () => {

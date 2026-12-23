@@ -1027,6 +1027,10 @@ export default {
       uploadImage: 'Upload Image',
       remove: 'Remove',
       logoHint: 'PNG, JPG, or SVG. Max 300KB. Recommended: 80x80px square image.',
+      generateFavicon: 'Generate favicon',
+      faviconPending: 'Save settings to publish this favicon.',
+      faviconFailed:
+        'Could not generate the favicon. The site will keep using the logo. Try uploading a local image.',
       logoSizeError: 'Image size exceeds 300KB limit ({size}KB)',
       logoTypeError: 'Please select an image file',
       logoReadError: 'Failed to read the image file',

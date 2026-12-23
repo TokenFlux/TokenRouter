@@ -13,7 +13,7 @@
   - [身份登录与 One Tap](#身份登录与-one-tap)、[API Key 结算策略](#api-key-结算策略)、[API Key 凭据轮换](#api_key_rotation)。
   - [Codex 模型发现](#codex_model_discovery)、[分组协议、价格与路由策略](#分组协议价格与路由策略)、[提供商管理、测试与调度诊断](#提供商管理测试与调度诊断)、[创作台接口与管理设置](#创作台接口与管理设置)。
   - [支付管理恢复](#payment_admin_recovery)、[用户专属充值倍率与下单校验](#personal_recharge_multiplier_api)、[订阅自助撤销](#subscription_self_revoke_api)、[使用记录后台导出与统计筛选](#usage_export_tasks_api)。
-  - [公告接口](#announcement_api)、[社交分享封面](#social_share_image)、[站点页面](#site_pages)、[备份与系统维护](#备份与系统维护)、[SystemOne 与 MCP OAuth 入口](#systemone-与-mcp-oauth-入口)。
+  - [公告接口](#announcement_api)、[站点图标](#site_favicon)、[社交分享封面](#social_share_image)、[站点页面](#site_pages)、[备份与系统维护](#备份与系统维护)、[SystemOne 与 MCP OAuth 入口](#systemone-与-mcp-oauth-入口)。
 - [面板命令幂等](#write_idempotency)：幂等键构成、重放、冲突和存储故障策略。
 - [响应、错误与性能计时](#response_errors)：面板 envelope、协议错误格式与 `usage_logs.timings` 指标口径。
 - [请求关联](#请求关联)：本地请求 ID 透传、资金去重与诊断查询。
@@ -23,7 +23,7 @@
 
 ## 全局入口与中间件
 
-主 HTTP 服务在单个 Gin 引擎上安装公共中间件，并按 `common -> auth -> user -> admin -> plugin -> gateway -> payment -> page` 顺序挂载各模块路由。全局中间件执行顺序如下：
+主 HTTP 服务在单个 Gin 引擎上安装公共中间件，并按 `common -> public -> auth -> user -> admin -> plugin -> gateway -> payment -> page` 顺序挂载各模块路由。全局中间件执行顺序如下：
 
 ```text
 RequestLogger
@@ -49,6 +49,7 @@ RequestLogger
 | --- | --- | --- |
 | `/health`、`/setup/status` | 无 | `server`：进程健康检查和正常模式下的 setup 状态 |
 | `/api/event_logging/batch` | 无 | 兼容 Claude Code 遥测的空接收端，固定返回成功 |
+| `/favicon.ico`、`/api/v1/settings/*` | 无（设置组按 IP 限流） | `site`、`notification`：站点图标、公开设置、分享封面、法律文本及邮件退订，见[站点图标](#site_favicon) |
 | `/api/v1/auth/*` | 大多公开；账户管理子流程按路由要求 JWT 或短期状态 | `identity`：注册、登录、刷新、找回密码、OAuth、Passkey 登录和身份补全 |
 | `/api/v1/user/*`、`/keys`、`/team`、`/groups`、`/subscriptions`、`/redeem` 等 | 用户 JWT | `identity`、`team`、`apikey`、`billing`、`usage`：用户面板资源、团队、Key、用量和权益 |
 | `/api/v1/marketplace/models`、`/api/v1/marketplace/stats`、`/api/v1/marketplace/groups/:group_id/models/metrics` | 无（运行指标附公开 IP 限流） | `routing`：公开模型分组、首页汇总与按需模型运行指标 |
@@ -296,6 +297,13 @@ RequestLogger
 
 - 定向与归档：`site` 负责定向条件校验、余额和有效订阅匹配、起止时间、已读及到期归档；管理员查询前先归档过期公告，归档失败直接返回错误。
 - 兼容约定：起止时间省略保留原值、传零值清空，分页排序和 JSON 格式保持兼容；重复标记已读保留首次读取时间。
+
+<a id="site_favicon"></a>
+### 站点图标与抓取规则
+
+- `GET/HEAD /api/v1/settings/favicon` 继承公开设置的 IP 限流，无需登录。返回当前站点 192 × 192 PNG，携带 `nosniff`、内容 ETag 与 `Cache-Control: public, no-cache`，支持条件请求和 304。
+- 自定义 Logo 尚无匹配图标时返回 404，读取失败时返回错误，两者都用 `no-store`。首页直接声明可用图片地址，选择规则见[站点图标配置](configuration.md#site_favicon)。`GET/HEAD /favicon.ico` 以 302 跳转至图标接口，跳转响应使用 `no-store`。
+- 首次安装向导使用内置 PNG，无需读取数据库。内嵌站点的 `/robots.txt` 返回 UTF-8 纯文本，默认允许抓取。部署者可用 `data/public/robots.txt` 覆盖，需确保允许抓取首页和实际图标地址。
 
 <a id="social_share_image"></a>
 ### 社交分享封面

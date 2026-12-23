@@ -34,14 +34,10 @@ import (
 // normalization; the result is then filtered to submitted flat keys so omitted
 // fields do not acquire zero values from JSON decoding into AdminSettings.
 func SettingsParticipant() settings.Participant {
-	keys := []string{
+	fields := []string{
 		SettingKeySiteShareImage,
-		SettingKeySiteShareImageMeta,
-		"site_share_title",
-		"site_share_description",
 		settings.SettingKeySiteTexts,
 		SettingKeyDefaultLocale,
-		"site_title",
 		SettingKeyAPIBaseURL,
 		SettingKeyContactInfo,
 		SettingKeyCustomEndpoints,
@@ -60,19 +56,14 @@ func SettingsParticipant() settings.Participant {
 		SettingKeyPurchaseSubscriptionEnabled,
 		SettingKeyPurchaseSubscriptionURL,
 		SettingKeySiteLogo,
+		SettingKeySiteFavicon,
 		settings.SettingKeySiteName,
 		SettingKeySiteSubtitle,
 		SettingKeyTableDefaultPageSize,
 		SettingKeyTablePageSizeOptions,
 	}
-	fields := make([]string, 0, len(keys))
-	for _, key := range keys {
-		// Text mirrors and the derived cover descriptor are storage-only keys.
-		// Their owning grouped edits or validated upload supply them inside the prepared transaction.
-		if key != "site_title" && key != "site_share_title" && key != "site_share_description" && key != SettingKeySiteShareImageMeta {
-			fields = append(fields, key)
-		}
-	}
+	// Mirrors and image descriptors are storage-only keys derived by this participant.
+	keys := append(fields, "site_title", "site_share_title", "site_share_description", SettingKeySiteShareImageMeta, settingKeyFaviconSource)
 	return settings.Participant{Module: "site", Fields: fields, Keys: keys, Prepare: func(_ context.Context, input settings.Fields, current map[string]string) (settings.PreparedChange, error) {
 		if len(input) == 0 {
 			return settings.PreparedChange{}, nil
@@ -147,6 +138,9 @@ func SettingsParticipant() settings.Participant {
 			if _, ok := input[key]; !ok {
 				delete(values, key)
 			}
+		}
+		if err := prepareFavicon(input, current, values); err != nil {
+			return settings.PreparedChange{}, err
 		}
 		if _, sent := input[SettingKeySiteShareImage]; sent {
 			cover, err := ParseShareImage(value.SiteShareImage)

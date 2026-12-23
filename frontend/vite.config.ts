@@ -51,7 +51,8 @@ function injectBranding(
   html: string,
   config: {
     site_name?: string // Optional title branding text.
-    site_logo?: string // Optional favicon source URL.
+    site_logo?: string // Custom fallback while the PNG is pending.
+    site_favicon_ready?: boolean // Keep the template link when the PNG is published.
   },
 ): string {
   let brandedHtml = html
@@ -64,7 +65,7 @@ function injectBranding(
   }
 
   const siteLogo = config.site_logo?.trim()
-  if (siteLogo && isSafeImageUrl(siteLogo)) {
+  if (!config.site_favicon_ready && siteLogo && isSafeImageUrl(siteLogo)) {
     brandedHtml = brandedHtml.replace(
       /<link\s+rel=["']icon["'][^>]*>/i,
       `<link rel="icon" href="${escapeHtml(siteLogo)}" />`,
@@ -268,6 +269,7 @@ export default defineConfig(({ mode }) => {
           target: backendUrl,
           changeOrigin: true,
         },
+        '/favicon.ico': { target: backendUrl, changeOrigin: true },
         '/api': {
           target: backendUrl,
           changeOrigin: true,

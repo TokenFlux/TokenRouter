@@ -283,6 +283,7 @@ export interface SystemSettings extends AuthSourceDefaultFields {
   default_locale: string // Configured default locale.
   site_name: string // Configured site name.
   site_logo: string // Configured site logo.
+  site_favicon_ready?: boolean // A PNG is published for the custom logo.
   site_share_image: string // Saved cover image data URL.
   site_subtitle: string // Configured site subtitle.
   api_base_url: string // API base URL.
@@ -576,6 +577,7 @@ export interface UpdateSettingsRequest extends AuthSourceDefaultFields {
   default_locale?: string // Requested default locale.
   site_name?: string // Requested site name.
   site_logo?: string // Requested site logo.
+  site_favicon?: string // Derived PNG data URL for the submitted logo.
   site_share_image?: string // Uploaded cover; empty removes it.
   site_subtitle?: string // Requested site subtitle.
   api_base_url?: string // API base URL.

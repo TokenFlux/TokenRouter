@@ -133,7 +133,11 @@
             v-content-reveal="activeTab === 'general'"
             class="space-y-4"
           >
-            <GeneralSettings :form="form" :controller="general" :images-disabled="discarding" />
+            <GeneralSettings
+              :form="form"
+              :controller="general"
+              :images-disabled="discarding || saving"
+            />
           </div>
 
           <div
@@ -198,7 +202,11 @@
             >
               {{ t('admin.settings.discardChanges') }}
             </button>
-            <button type="submit" :disabled="saving || discarding" class="btn btn-primary">
+            <button
+              type="submit"
+              :disabled="saving || discarding || general.favicon.rendering.value"
+              class="btn btn-primary"
+            >
               <Icon
                 name="loader"
                 size="sm"
@@ -392,6 +400,7 @@ const buildPayload = createSettingsPayload(form, {
 })
 const hydration = createSettingsHydration(form, { general, security, users, email })
 const { loading, loadFailed, settingsStepUp, loadSettings, saveSettings } = useSettingsPersistence({
+  favicon: general.favicon,
   buildPayload,
   ...hydration,
   loadWebSearchConfig,
@@ -435,6 +444,7 @@ const discarding = ref(false)
 // is excluded from the search configuration snapshot.
 const { isDirty: isSettingsDirty, markClean: markSettingsClean } = useDirtyTracker({
   settings: () => ({
+    favicon: general.favicon.draft.value,
     form,
     authSourceDefaults,
     registrationEmailSuffixWhitelist: registrationEmailSuffixWhitelistTags.value,
@@ -543,6 +553,7 @@ for (const [key, target] of settingsSaveTargets) {
  * so no outstanding restoration can race with a newly selected image.
  */
 async function discardAllSettings() {
+  general.favicon.discard()
   discarding.value = true
   try {
     // Propagate disabled state before selecting dirty targets or restoring values;

@@ -722,10 +722,6 @@ type routeTestHandlers struct {
 	Admin *routeTestAdminHandlers
 	// Public announcement route receiver.
 	Announcement *routesite.AnnouncementHandler
-	// Authentication and session route receiver.
-	Auth *routeidentity.AuthenticationHandler
-	// WeChat payment OAuth route receiver.
-	WeChatPayment *paymenthttp.WeChatPaymentHandler
 	// CountTokensHTTP overrides token counting; when it is nil and
 	// TextEnabled is true, registration reads body limits from nonnil cfg
 	// and constructs the unavailable-funding fixture.
@@ -736,16 +732,11 @@ type routeTestHandlers struct {
 	// text-related gateway receivers, allowing route tests to exercise
 	// admission with minimal execution dependencies.
 	TextEnabled bool
-	// MessagesHTTP overrides Messages entry points; a nil receiver is
-	// constructed with shared message bindings and request activity when
-	// TextEnabled is true.
-	// Public model marketplace receiver.
-	ModelMarketplace *routerouting.MarketplaceHandler
 	// ModelsHTTP overrides model listing; a nil receiver is constructed
 	// with minimal model dependencies when TextEnabled is true for gateway
 	// route registration.
 	ModelsHTTP *modelhttp.Handler
-	// Notification and unsubscribe receiver.
+	// Notification settings receiver.
 	Notification *routenotification.Handler
 	// OpenAIEnabled constructs missing OpenAI text, WebSocket, media,
 	// auxiliary, and live receivers for the route fixture using their
@@ -767,8 +758,6 @@ type routeTestHandlers struct {
 	PaymentWebhook *paymenthttp.PaymentWebhookHandler
 	// Public plan route receiver.
 	Plans *routebilling.PlanHandler
-	// Public settings route receiver.
-	PublicSettings *routesite.PublicHandler
 	// PublicUsage overrides the public gateway usage endpoint; a nil
 	// receiver uses a minimal context-reading handler with the
 	// process-local calendar.
@@ -3404,23 +3393,19 @@ func newAuthRoutesTestRouter(redisClient *redis.Client) *gin.Engine {
 	router := gin.New()
 	v1 := router.Group("/api/v1")
 
-	RegisterAuthRoutes(
-		v1,
-		&routeTestHandlers{
-			Auth:          &routeidentity.AuthenticationHandler{},
-			WeChatPayment: &paymenthttp.WeChatPaymentHandler{},
-			Passkey:       &routeidentity.PasskeyHandler{},
-		},
-		routeidentity.JWTAuthMiddleware(func(c *gin.Context) {
-			c.Next()
-		}),
-		routeaudit.AuditLogMiddleware(func(c *gin.Context) {
-			c.Next()
-		}),
-		servermiddleware.NewRateLimiter(redisinfra.NewFixedWindowLimiter(redisClient, "rate_limit:")),
-		nil,
-		nil,
+	noop := func(c *gin.Context) { c.Next() }
+	mount := provideAuthRouteMount(
+		&routeidentity.PasskeyHandler{},
+		&routeidentity.AuthenticationHandler{},
+		&paymenthttp.WeChatPaymentHandler{},
 	)
+	mount(v1, httpRouteSecurity{
+		JWT:         noop,
+		Audit:       noop,
+		BackendAuth: routeidentity.BackendModeAuthGuard(nil),
+		BackendUser: routeidentity.BackendModeUserGuard(nil),
+		AuthLimiter: servermiddleware.NewRateLimiter(redisinfra.NewFixedWindowLimiter(redisClient, "rate_limit:")),
+	})
 
 	return router
 }
@@ -3553,6 +3538,22 @@ func routeInventoryValue(kind reflect.Type, depth int) reflect.Value {
 		return value
 	}
 	return reflect.Zero(kind)
+}
+
+// inventoryHTTPRouteMount uses the production registration order for both the
+// native route inventory and MCP catalogue. Only handler dependencies are stubs.
+func inventoryHTTPRouteMount(t *testing.T) httpRouteMount {
+	t.Helper()
+	return provideHTTPRouteMount(
+		routeInventoryMount[publicRouteMount](t, providePublicRouteMount),
+		routeInventoryMount[authRouteMount](t, provideAuthRouteMount),
+		routeInventoryMount[userRouteMount](t, provideUserRouteMount),
+		routeInventoryMount[adminRouteMount](t, provideAdminRouteMount),
+		routeInventoryMount[gatewayRouteMount](t, provideGatewayRouteMount),
+		routeInventoryMount[paymentRouteMount](t, providePaymentRouteMount),
+		routeInventoryMount[pluginRouteMount](t, providePluginRouteMount),
+		nil, nil,
+	)
 }
 
 // routeInventoryMount calls a registration factory with values from
@@ -3867,32 +3868,6 @@ func registerSettingsRoutes(admin *gin.RouterGroup, h *routeTestHandlers, stepUp
 	gatewayadmin.RegisterGatewaySettingsRoutes(group, &gatewayadmin.RuntimeSettingsHandler{})
 	routenotification.RegisterSettingsRoutes(group, h.Notification)
 	routesearch.RegisterSettingsRoutes(group, h.Search)
-}
-
-// RegisterAuthRoutes mounts authentication, sessions, public settings,
-// unsubscribe, and marketplace fixture routes. It combines JWT and audit
-// middleware with backend-mode guards, panel limits, and fail-closed endpoint
-// limits, then adds WeChat authentication through the supplied payment receiver.
-// @project-doc docs/domains/identity_and_tenancy.md#authentication_boundaries
-func RegisterAuthRoutes(
-	v1 *gin.RouterGroup,
-	h *routeTestHandlers,
-	jwtAuth routeidentity.JWTAuthMiddleware,
-	auditLog routeaudit.AuditLogMiddleware,
-	rateLimiter *servermiddleware.RateLimiter,
-	settingService *admission.BackendMode,
-	panelRateLimiter *servermiddleware.PanelRateLimiter,
-) {
-	guards := routeidentity.AuthRouteMiddleware{JWT: gin.HandlerFunc(jwtAuth), Audit: gin.HandlerFunc(auditLog), BackendAuth: routeidentity.BackendModeAuthGuard(legacyBackendModeReader(settingService)), BackendUser: routeidentity.BackendModeUserGuard(legacyBackendModeReader(settingService)), Panel: panelRateLimiter.Global(), Limit: func(key string, n int, window time.Duration) gin.HandlerFunc {
-		return rateLimiter.LimitWithOptions(key, n, window, servermiddleware.RateLimitOptions{FailureMode: servermiddleware.RateLimitFailClose})
-	}}
-	routeidentity.RegisterAuthenticationRoutes(v1, h.Auth, h.Passkey, guards, func(group *gin.RouterGroup) { paymenthttp.RegisterWeChatAuthRoutes(group, h.WeChatPayment) })
-	public := v1.Group("/settings")
-	public.Use(panelRateLimiter.PublicIP())
-	routesite.RegisterPublicSettingsRoutes(public, h.PublicSettings)
-	routenotification.RegisterUnsubscribeRoute(public, h.Notification)
-	routerouting.RegisterPublicMarketplaceRoutes(v1, h.ModelMarketplace)
-	routeidentity.RegisterSessionRoutes(v1, h.Auth, guards)
 }
 
 // legacyBackendModeReader converts an optional BackendMode pointer to the route

@@ -65,6 +65,9 @@ const (
 
 // PublicSource supplies display strings and module-interpreted browser settings from storage.
 type PublicSource interface {
+	// LoadSiteFavicon reads the logo, its source digest and the PNG together.
+	LoadSiteFavicon(context.Context) (map[string]string, error)
+
 	// LoadSiteShareImage reads the current encoded cover separately from public
 	// settings. Empty data means no cover is configured; storage errors propagate
 	// so image requests can distinguish missing content from a failed read.
@@ -265,6 +268,7 @@ func (s *PublicService) GetPublicSettings(ctx context.Context) (*PublicSettings,
 		AliyunCaptchaRegion:         input.Auth.AliyunRegion,
 		SiteName:                    s.getStringOrDefault(settings, settingscore.SettingKeySiteName, settingscore.DefaultSiteName),
 		SiteLogo:                    settings[SettingKeySiteLogo],
+		SiteFaviconReady:            FaviconReady(settings),
 		SiteShareTitle:              settings["site_share_title"],
 		SiteShareDescription:        settings["site_share_description"],
 		SiteShareImageURL:           shareImagePath(cover),
@@ -591,6 +595,7 @@ func (s *PublicService) GetPublicSettingsForInjection(ctx context.Context) (any,
 		SiteTitle                           string                               `json:"site_title"`                              // resolved browser title
 		SiteName                            string                               `json:"site_name"`                               // resolved branding name
 		SiteLogo                            string                               `json:"site_logo,omitempty"`                     // branding image location
+		SiteFaviconReady                    bool                                 `json:"site_favicon_ready,omitempty"`            // current logo has a saved PNG
 		SiteShareTitle                      string                               `json:"site_share_title"`                        // resolved sharing title
 		SiteShareDescription                string                               `json:"site_share_description"`                  // resolved sharing description
 		SiteShareImageURL                   string                               `json:"site_share_image_url"`                    // public cover resource path
@@ -685,6 +690,7 @@ func (s *PublicService) GetPublicSettingsForInjection(ctx context.Context) (any,
 		SiteTitle:                           settings.SiteTitle,
 		SiteName:                            settings.SiteName,
 		SiteLogo:                            settings.SiteLogo,
+		SiteFaviconReady:                    settings.SiteFaviconReady,
 		SiteShareTitle:                      settings.SiteShareTitle,
 		SiteShareDescription:                settings.SiteShareDescription,
 		SiteShareImageURL:                   settings.SiteShareImageURL,
@@ -972,6 +978,7 @@ func ParseTablePreferences(defaultPageSizeRaw, optionsRaw string) (int, []int) {
 func PublicValueKeys() []string {
 	return []string{
 		SettingKeySiteShareImageMeta,
+		settingKeyFaviconSource,
 		settingscore.SettingKeyFrontendURL,
 		"balance_unit_name_localized",
 		"oidc_connect_provider_name_localized",

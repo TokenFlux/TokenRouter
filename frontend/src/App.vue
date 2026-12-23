@@ -78,12 +78,11 @@ function updateDocumentTitle() {
 }
 
 watch(
-  () => sanitizeUrl(appStore.siteLogo || '', { allowRelative: true, allowDataUrl: true }),
-  (newLogo) => {
-    if (newLogo) {
-      updateFavicon(newLogo)
-    }
-  },
+  [
+    () => sanitizeUrl(appStore.siteLogo || '', { allowRelative: true, allowDataUrl: true }),
+    () => appStore.cachedPublicSettings?.site_favicon_ready,
+  ],
+  ([logo, ready]) => updateFavicon(logo, ready),
   { immediate: true },
 )
 

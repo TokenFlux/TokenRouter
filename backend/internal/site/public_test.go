@@ -50,3 +50,8 @@ func TestPublicSettingsExcludeMetricsIdentity(t *testing.T) {
 
 // LoadSiteShareImage leaves this text-only fixture without an uploaded cover.
 func (metricsInputSource) LoadSiteShareImage(context.Context) (string, error) { return "", nil }
+
+// LoadSiteFavicon leaves the fixture on the bundled icon.
+func (metricsInputSource) LoadSiteFavicon(context.Context) (map[string]string, error) {
+	return nil, nil
+}

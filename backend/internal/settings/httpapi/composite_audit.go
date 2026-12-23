@@ -457,6 +457,9 @@ func DiffSettings(before *composite.Snapshot, after *composite.Snapshot, beforeA
 	if before.SiteShareImage != after.SiteShareImage {
 		changed = append(changed, "site_share_image")
 	}
+	if req.SiteFavicon != "" {
+		changed = append(changed, "site_favicon")
+	}
 	if before.SiteLogo != after.SiteLogo {
 		changed = append(changed, "site_logo")
 	}

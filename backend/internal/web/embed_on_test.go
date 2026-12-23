@@ -1320,3 +1320,39 @@ func TestFrontendServer_SocialMetadataCache(t *testing.T) {
 	require.NotContains(t, changed.Body.String(), "share-image/first")
 	require.Equal(t, 2, provider.called)
 }
+
+// TestFrontendBrandingResources exercises the built template and the override
+// order with the same middleware that handles client-side navigation.
+func TestFrontendBrandingResources(t *testing.T) {
+	const link = `<link rel="icon" type="image/png" href="/api/v1/settings/favicon"`
+	const logo = "data:image/svg+xml;base64,PHN2Zy8+"
+	provider := &mockSettingsProvider{settings: map[string]any{"site_logo": logo}}
+	server, err := NewFrontendServer(provider)
+	require.NoError(t, err)
+	dir := t.TempDir()
+	server.SetOverrideDir(dir)
+	router := gin.New()
+	router.Use(server.Middleware())
+	get := func(path string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		require.Equal(t, 200, w.Code)
+		return w
+	}
+	require.Contains(t, get("/").Body.String(), `<link rel="icon" href="`+logo+`"`)
+	provider.settings = map[string]any{"site_logo": logo, "site_favicon_ready": true}
+	server.InvalidateCache()
+	html := get("/").Body.String()
+	require.Contains(t, html, link)
+	require.Equal(t, 1, strings.Count(html, `rel="icon"`))
+	require.Equal(t, 1, strings.Count(html, logo))
+	provider.settings = map[string]any{}
+	server.InvalidateCache()
+	require.Contains(t, get("/").Body.String(), link)
+	robots := get("/robots.txt")
+	require.Contains(t, robots.Header().Get("Content-Type"), "text/plain")
+	require.Equal(t, "User-agent: *\nAllow: /", strings.TrimSpace(robots.Body.String()))
+	const override = "User-agent: *\nDisallow: /private\n"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "robots.txt"), []byte(override), 0o600))
+	require.Equal(t, override, get("/robots.txt").Body.String())
+}

@@ -44,7 +44,7 @@ func TestGetShareImage(t *testing.T) {
 	require.NoError(t, err)
 	handler := NewPublicHandler(site.NewPublicService(source, timezone.NewCalendar(time.UTC), "UTC"), "test")
 	router := gin.New()
-	RegisterPublicSettingsRoutes(router.Group("/api/v1/settings"), handler)
+	RegisterPublicRoutes(router, router.Group("/api/v1/settings"), handler)
 	path := "/api/v1/settings/share-image/" + cover.Metadata.Hash
 	get := httptest.NewRecorder()
 	router.ServeHTTP(get, httptest.NewRequest(http.MethodGet, path, nil))

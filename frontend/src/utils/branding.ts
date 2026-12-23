@@ -1,26 +1,21 @@
 import { sanitizeUrl } from '@/utils/url'
 
-/**
- * branding.ts updates the document favicon from the configured site logo. URL
- * policy permits web URLs, root-relative paths, and image data URLs; a
- * rejected value leaves the existing icon intact, while an accepted value
- * reuses or creates the icon link.
- */
+// branding.ts mirrors the server's icon choice after public settings refresh.
+// Only a custom logo awaiting its PNG needs to override the template link.
 
-/**
- * updateFavicon updates or creates the document icon link after URL
- * validation. It requires a browser document and leaves the existing icon
- * untouched for rejected input; the SVG MIME hint uses the final string
- * suffix.
- */
-export function updateFavicon(logoUrl: string): void {
-  const sanitizedLogoUrl = sanitizeUrl(logoUrl, {
-    allowRelative: true,
-    allowDataUrl: true,
-  })
-  if (!sanitizedLogoUrl) {
-    return
-  }
+const faviconPath = '/api/v1/settings/favicon'
+
+// updateFavicon leaves unsafe input untouched and drops the MIME hint for
+// legacy logos, whose data or URL may represent any browser image format.
+export function updateFavicon(logoUrl: string, ready = false): void {
+  const usePNG = ready || !logoUrl.trim()
+  const href = usePNG
+    ? faviconPath
+    : sanitizeUrl(logoUrl, {
+        allowRelative: true,
+        allowDataUrl: true,
+      })
+  if (!href) return
 
   let link = document.querySelector<HTMLLinkElement>('link[rel="icon"]')
   if (!link) {
@@ -29,6 +24,7 @@ export function updateFavicon(logoUrl: string): void {
     document.head.appendChild(link)
   }
 
-  link.type = sanitizedLogoUrl.endsWith('.svg') ? 'image/svg+xml' : 'image/x-icon'
-  link.href = sanitizedLogoUrl
+  if (usePNG) link.type = 'image/png'
+  else link.removeAttribute('type')
+  link.href = href
 }

@@ -62,7 +62,7 @@ async function bootstrap() {
   if (appStore.siteName && appStore.siteName !== 'TokenRouter') {
     document.title = `${appStore.siteName} - AI API Gateway`
   }
-  updateFavicon(appStore.siteLogo)
+  updateFavicon(appStore.siteLogo, appStore.cachedPublicSettings?.site_favicon_ready)
 
   // Complete language initialization before checking configuration freshness; settings
   // translated for another locale are refreshed before the initial route starts.
