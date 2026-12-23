@@ -860,6 +860,7 @@ func (s *Antigravity) handleAntigravityConvertedHTTPError(
 			targetProvider.Record.ID,
 		)
 		c.Observe(ops.OpsUpstreamErrorEvent{
+			RuleBody:           respBody,
 			Platform:           targetProvider.Record.Platform,
 			ProviderID:         targetProvider.Record.ID,
 			ProviderName:       targetProvider.Record.Name,
@@ -874,6 +875,7 @@ func (s *Antigravity) handleAntigravityConvertedHTTPError(
 
 	if s.shouldFailoverUpstreamError(resp.StatusCode) {
 		event := ops.OpsUpstreamErrorEvent{
+			RuleBody:           respBody,
 			Platform:           targetProvider.Record.Platform,
 			ProviderID:         targetProvider.Record.ID,
 			ProviderName:       targetProvider.Record.Name,

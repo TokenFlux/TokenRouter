@@ -96,7 +96,7 @@ type RawChatPorts interface {
 	GrokDecision(context.Context, *http.Response, []byte, string) *failover.UpstreamFailoverError
 	// ObserveGrokError records vendor request identity, message, and handling kind
 	// in request diagnostics.
-	ObserveGrokError(*http.Response, string, string)
+	ObserveGrokError(*http.Response, []byte, string, string)
 	// ChatErrorResponse applies shared Chat failure rules and converts any
 	// returned observation. The execution caller retains response-body cleanup and
 	// honors returned recovery guidance before another provider attempt.

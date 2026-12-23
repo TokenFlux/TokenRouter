@@ -75,6 +75,7 @@ func DescribeImage(ctx context.Context, p Ports, o Options, in Input, imageURL s
 					kind = "failover"
 				}
 				p.Observe(Notice{
+					RuleBody:           respBody,
 					Platform:           in.Platform,
 					ProviderID:         in.ProviderID,
 					ProviderName:       in.ProviderName,

@@ -25,6 +25,7 @@ func (s *Gemini) geminiExchangeOptions(c *attempt, provider *gatewayprovider.Exe
 		},
 		Observe: func(value gemininative.ExchangeNotice) {
 			c.Observe(ops.OpsUpstreamErrorEvent{
+				RuleBody:           value.RuleBody,
 				Platform:           value.Platform,
 				ProviderID:         value.ProviderID,
 				ProviderName:       value.ProviderName,

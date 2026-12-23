@@ -37,6 +37,7 @@ func (a *attempt) classifyDispatch(ctx context.Context, target *gatewayprovider.
 		}
 		a.SetError(status, message, "")
 		a.Observe(ops.OpsUpstreamErrorEvent{
+			RuleBody: limit.Body,
 			Platform: platform, ProviderID: target.Record.ID, ProviderName: target.Record.Name,
 			UpstreamStatusCode: status, UpstreamRequestID: limit.Headers.Get("x-request-id"),
 			Kind: "failover", Message: message,

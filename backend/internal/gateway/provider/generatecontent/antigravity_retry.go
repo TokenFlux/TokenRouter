@@ -66,6 +66,7 @@ func (s *Antigravity) antigravityRetryAdapter(p antigravityRetryLoopParams) (*an
 
 		Observe: func(o antigravity.RetryObservation) {
 			p.c.Observe(ops.OpsUpstreamErrorEvent{
+				RuleBody:           o.RuleBody,
 				Platform:           p.provider.Record.Platform,
 				ProviderID:         o.ProviderID,
 				ProviderName:       o.ProviderName,

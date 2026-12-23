@@ -262,6 +262,7 @@ func (s *OpenAIAuxiliary) forwardDeepSeekAlphaSearch(
 	}
 	if failure, ok := errors.AsType[*deepseek.HTTPError](err); ok {
 		AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
+			RuleBody:           failure.Body,
 			Platform:           provider.Record.Platform,
 			ProviderID:         provider.Record.ID,
 			ProviderName:       provider.Record.Name,

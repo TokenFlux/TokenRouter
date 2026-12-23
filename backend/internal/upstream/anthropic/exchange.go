@@ -19,7 +19,8 @@ import (
 // ExchangeNotice contains provider-local recovery or retry details passed to
 // the synchronous observation callback for diagnostics.
 type ExchangeNotice struct {
-	Passthrough bool // API-key passthrough notice marker
+	RuleBody    []byte `json:"-"` // borrowed only for synchronous failure rule matching
+	Passthrough bool   // API-key passthrough notice marker
 	// Platform: selected platform; ProviderName: diagnostic provider name
 	Platform, ProviderName string
 	ProviderID             int64 // selected provider record ID
@@ -157,7 +158,7 @@ func Exchange(ctx context.Context, body []byte, options ExchangeOptions) (*http.
 					UpstreamURL:        options.SafeURL(upstreamReq.URL.String()),
 					Kind:               "signature_error",
 					Message:            options.ErrorMessage(respBody),
-					Detail:             options.Detail(respBody),
+					Detail:             options.Detail(respBody), RuleBody: respBody,
 				})
 
 				looksLikeToolSignatureError := func(msg string) bool {
@@ -228,7 +229,7 @@ func Exchange(ctx context.Context, body []byte, options ExchangeOptions) (*http.
 								UpstreamURL:        options.SafeURL(retryReq.URL.String()),
 								Kind:               "signature_retry_thinking",
 								Message:            options.ErrorMessage(retryRespBody),
-								Detail:             options.Detail(retryRespBody),
+								Detail:             options.Detail(retryRespBody), RuleBody: retryRespBody,
 							})
 							msg2 := options.ErrorMessage(retryRespBody)
 							// A repeated 400 signature error names a tool
@@ -328,7 +329,7 @@ func Exchange(ctx context.Context, body []byte, options ExchangeOptions) (*http.
 					UpstreamURL:        options.SafeURL(upstreamReq.URL.String()),
 					Kind:               "budget_constraint_error",
 					Message:            errMsg,
-					Detail:             options.Detail(respBody),
+					Detail:             options.Detail(respBody), RuleBody: respBody,
 				})
 
 				rectifiedBody, applied := options.RectifyBudget(body)

@@ -288,6 +288,7 @@ func (a *grokForwardAdapter) Health(ctx context.Context, status int, headers htt
 // diagnostics.
 func (a *grokForwardAdapter) Observe(n gatewayresponses.Notice) {
 	AppendOpsUpstreamError(a.c, ops.OpsUpstreamErrorEvent{
+		RuleBody:           n.RuleBody,
 		Platform:           n.Platform,
 		ProviderID:         n.ProviderID,
 		ProviderName:       n.ProviderName,

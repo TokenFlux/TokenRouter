@@ -253,6 +253,7 @@ func (s *OpenAIImagesExecutor) forwardOpenAIImagesAPIKey(
 				},
 				Observe: func() {
 					AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
+						RuleBody: respBody,
 						Platform: provider.Record.Platform,
 
 						ProviderID: provider.Record.ID,

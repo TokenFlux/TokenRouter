@@ -17,6 +17,7 @@ import (
 // ExchangeNotice identifies an upstream exchange observation and its selected
 // diagnostic fields.
 type ExchangeNotice struct {
+	RuleBody []byte `json:"-"` // borrowed only for synchronous failure rule matching
 	// Platform identifies the selected platform; ProviderName identifies its
 	// display name.
 	Platform, ProviderName string
@@ -156,6 +157,7 @@ func exchange(ctx context.Context, options ExchangeOptions) (ExchangeResult, err
 				}
 				if options.Observe != nil {
 					options.Observe(ExchangeNotice{
+						RuleBody:           respBody,
 						Platform:           options.Platform,
 						ProviderID:         options.ProviderID,
 						ProviderName:       options.ProviderName,

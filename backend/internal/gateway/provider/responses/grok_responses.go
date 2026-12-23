@@ -208,6 +208,7 @@ func Forward(ctx context.Context, p Ports, o Options, in Input) (*gatewayexecuti
 					kind = "failover"
 				}
 				p.Observe(Notice{
+					RuleBody:           respBody,
 					Platform:           in.Platform,
 					ProviderID:         in.ProviderID,
 					ProviderName:       in.ProviderName,

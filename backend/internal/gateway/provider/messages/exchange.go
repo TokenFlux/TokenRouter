@@ -80,6 +80,7 @@ func (r *Runtime) exchangeOptions(reqCtx context.Context, output HTTPBoundary, s
 	}
 	options.Observe = func(notice anthropic.ExchangeNotice) {
 		output.Observe(conversation.Notice{
+			RuleBody: notice.RuleBody,
 			Platform: notice.Platform, ProviderID: notice.ProviderID, ProviderName: notice.ProviderName,
 			UpstreamStatusCode: notice.UpstreamStatusCode, UpstreamRequestID: notice.UpstreamRequestID,
 			UpstreamURL: notice.UpstreamURL, Kind: notice.Kind, Message: notice.Message, Detail: notice.Detail,
@@ -128,6 +129,7 @@ func (r *Runtime) passthroughExchange(reqCtx context.Context, output HTTPBoundar
 	}
 	options.Observe = func(notice anthropic.ExchangeNotice) {
 		output.Observe(conversation.Notice{
+			RuleBody: notice.RuleBody,
 			Platform: notice.Platform, ProviderID: notice.ProviderID, ProviderName: notice.ProviderName,
 			UpstreamStatusCode: notice.UpstreamStatusCode, UpstreamRequestID: notice.UpstreamRequestID,
 			UpstreamURL: notice.UpstreamURL, Kind: notice.Kind, Message: notice.Message, Detail: notice.Detail, Passthrough: notice.Passthrough,

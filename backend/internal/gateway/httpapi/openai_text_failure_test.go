@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
@@ -109,6 +110,10 @@ func TestOpenAIRequestBodyLimitFailover_CompatAndWSBridgeKeepProviderFailover(t 
 	provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, ID: 163, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey}}
 	svc := textFailureFixture(nil, false)
 
+	BindErrorPassthroughService(c, gatewaytestkit.ErrorRules([]*errorpolicy.ErrorPassthroughRule{{
+		ID: 1, Enabled: true, MatchMode: errorpolicy.MatchModeAll, Platforms: []string{"openai"},
+		Keywords: []string{"proxy limit"}, ErrorCodes: []int{413}, PassthroughCode: true, SkipSLA: true,
+	}}))
 	failoverErr := svc.httpFailover(
 		context.Background(), c, provider, resp, upstreamBody, upstreamMessage, "gpt-5.2",
 	)
@@ -120,6 +125,11 @@ func TestOpenAIRequestBodyLimitFailover_CompatAndWSBridgeKeepProviderFailover(t 
 	require.False(t, gatewayprovider.OpenAIWSHTTPBridgeRequestScopedError(
 		provider, http.StatusRequestEntityTooLarge, upstreamMessage, upstreamBody,
 	))
+	events := GetOpsUpstreamErrors(c)
+	require.Len(t, events, 1)
+	require.True(t, events[0].SkipSLA)
+	require.False(t, events[0].SkipMonitoring)
+	require.Nil(t, events[0].RuleBody)
 }
 
 // TestFailoverOpenAIUpstreamHTTPError_NilContextSkipsTempUnschedulablePolicy

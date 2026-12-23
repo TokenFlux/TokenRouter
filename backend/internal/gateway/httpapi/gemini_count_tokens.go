@@ -250,15 +250,6 @@ func forwardGeminiCountViaOpenAI(
 				logBody = auxiliary.Output.Options.LogUpstreamErrorBody
 				logMaxBytes = auxiliary.Output.Options.LogUpstreamErrorBodyMaxBytes
 			}
-			decision := gatewayadapter.ApplyOpenAIResponseHealth(ctx, health, target, resp.StatusCode, resp.Header, respBody, false, prepared.UpstreamModel)
-			if decision.ShouldReturnGenericError() {
-				WriteGoogleError(c, http.StatusInternalServerError, "Upstream gateway error")
-				return fmt.Errorf("input_tokens upstream error: %d (not in custom error codes)", resp.StatusCode)
-			}
-			if failure := (gatewayadapter.OpenAIFailoverPolicy{Health: health}).ResponseFailure(target, resp, respBody, upstreamMsg, decision); failure != nil {
-				return failure
-			}
-
 			upstreamDetail := ""
 			if logBody {
 				if logMaxBytes <= 0 {
@@ -269,6 +260,7 @@ func forwardGeminiCountViaOpenAI(
 			}
 			SetOpsUpstreamError(c, resp.StatusCode, upstreamMsg, upstreamDetail)
 			AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
+				RuleBody:           respBody,
 				Platform:           target.Record.Platform,
 				ProviderID:         target.Record.ID,
 				ProviderName:       target.Record.Name,
@@ -278,6 +270,15 @@ func forwardGeminiCountViaOpenAI(
 				Message:            upstreamMsg,
 				Detail:             upstreamDetail,
 			})
+
+			decision := gatewayadapter.ApplyOpenAIResponseHealth(ctx, health, target, resp.StatusCode, resp.Header, respBody, false, prepared.UpstreamModel)
+			if decision.ShouldReturnGenericError() {
+				WriteGoogleError(c, http.StatusInternalServerError, "Upstream gateway error")
+				return fmt.Errorf("input_tokens upstream error: %d (not in custom error codes)", resp.StatusCode)
+			}
+			if failure := (gatewayadapter.OpenAIFailoverPolicy{Health: health}).ResponseFailure(target, resp, respBody, upstreamMsg, decision); failure != nil {
+				return failure
+			}
 
 			errMsg := "Upstream request failed"
 			switch resp.StatusCode {

@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
@@ -209,7 +210,7 @@ func TestForwardEmbeddings_RateLimitRetainsHeaders(t *testing.T) {
 	upstream := &auxiliaryHTTPRecorder{resp: &http.Response{
 		StatusCode: http.StatusTooManyRequests,
 		Header:     http.Header{"Content-Type": {"application/json"}, "Retry-After": {"30"}},
-		Body:       io.NopCloser(strings.NewReader(`{"error":{"message":"rate limited"}}`)),
+		Body:       io.NopCloser(strings.NewReader(`{"error":{"message":"rate limited","marker":"account quota"}}`)),
 	}}
 	svc := newAuxiliaryFixture(auxiliaryFixtureInputs{transport: upstream})
 	provider := &gatewayprovider.ExecutionProvider{
@@ -223,6 +224,12 @@ func TestForwardEmbeddings_RateLimitRetainsHeaders(t *testing.T) {
 		},
 	}
 
+	// Only the source body matches. The message and disabled log detail
+	// cannot supply the keyword once this attempt has been recovered.
+	BindErrorPassthroughService(c, gatewaytestkit.ErrorRules([]*errorpolicy.ErrorPassthroughRule{{
+		ID: 1, Enabled: true, MatchMode: errorpolicy.MatchModeAll, Platforms: []string{"openai"},
+		Keywords: []string{"account quota"}, ErrorCodes: []int{429}, PassthroughCode: true, SkipMonitoring: true,
+	}}))
 	result, err := svc.ForwardEmbeddings(context.Background(), c, provider, reqBody, "")
 
 	require.Nil(t, result)
@@ -237,6 +244,13 @@ func TestForwardEmbeddings_RateLimitRetainsHeaders(t *testing.T) {
 	require.Equal(t, "30", http.Header(failoverErr.ResponseHeaders).Get("Retry-After"))
 	require.Equal(t, 30*time.Second, failoverErr.RetryFailure().SameProviderRetryDelay)
 	require.False(t, c.Writer.Written())
+	events := GetOpsUpstreamErrors(c)
+	require.Len(t, events, 1)
+	require.True(t, events[0].SkipMonitoring)
+	require.Empty(t, events[0].Detail)
+	require.Nil(t, events[0].RuleBody)
+	SetOpsSelectedProvider(c, providercore.ProviderSnapshot{ID: 45, Platform: "openai"})
+	require.False(t, shouldSkipFinalOpsFailure(c))
 }
 
 func TestForwardEmbeddingsUsesSelectedProviderPolicy(t *testing.T) {

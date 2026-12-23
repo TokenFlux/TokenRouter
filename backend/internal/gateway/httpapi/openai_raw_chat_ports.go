@@ -157,6 +157,8 @@ func (p *openAIRawChatAdapter) GrokDecision(ctx context.Context, resp *http.Resp
 
 // ObserveGrokError records the selected provider's native Chat rejection in
 // request Ops state.
-func (p *openAIRawChatAdapter) ObserveGrokError(r *http.Response, msg, kind string) {
-	AppendOpsUpstreamError(p.c, ops.OpsUpstreamErrorEvent{Platform: p.provider.Record.Platform, ProviderID: p.provider.Record.ID, ProviderName: p.provider.Record.Name, UpstreamStatusCode: r.StatusCode, UpstreamRequestID: requeststate.FirstNonEmpty(r.Header.Get("x-request-id"), r.Header.Get("xai-request-id")), Kind: kind, Message: msg})
+func (p *openAIRawChatAdapter) ObserveGrokError(r *http.Response, body []byte, msg, kind string) {
+	AppendOpsUpstreamError(p.c, ops.OpsUpstreamErrorEvent{
+		RuleBody: body, Platform: p.provider.Record.Platform, ProviderID: p.provider.Record.ID, ProviderName: p.provider.Record.Name, UpstreamStatusCode: r.StatusCode, UpstreamRequestID: requeststate.FirstNonEmpty(r.Header.Get("x-request-id"), r.Header.Get("xai-request-id")), Kind: kind, Message: msg,
+	})
 }

@@ -70,7 +70,8 @@ type Decision struct {
 
 // Notice describes one upstream HTTP failure for request diagnostics.
 type Notice struct {
-	ProviderID int64 // selected provider identifier
+	RuleBody   []byte `json:"-"` // borrowed only for synchronous failure rule matching
+	ProviderID int64  // selected provider identifier
 	// Platform is the diagnostic platform; ProviderName is the configured name.
 	Platform, ProviderName string
 	UpstreamStatusCode     int // upstream HTTP status

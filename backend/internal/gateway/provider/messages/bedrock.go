@@ -188,6 +188,7 @@ func (r *Runtime) bedrockError(
 			return r.handleError(ctx, output, state, provider, resp, mappedModel)
 		}
 		output.Observe(conversation.Notice{
+			RuleBody:           respBody,
 			Platform:           provider.Record.Platform,
 			ProviderID:         provider.Record.ID,
 			ProviderName:       provider.Record.Name,

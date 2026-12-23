@@ -183,10 +183,10 @@ func RunRawChat(ctx context.Context, body []byte, defaultMappedModel string, p R
 		if profile.Grok {
 			failure := p.GrokDecision(ctx, resp, respBody, upstreamModel)
 			if failure != nil {
-				p.ObserveGrokError(resp, upstreamMsg, "failover")
+				p.ObserveGrokError(resp, respBody, upstreamMsg, "failover")
 				return nil, failure
 			}
-			p.ObserveGrokError(resp, upstreamMsg, "http_error")
+			p.ObserveGrokError(resp, respBody, upstreamMsg, "http_error")
 			return p.ChatErrorResponse(resp, billingModel)
 		}
 		if foErr := p.FailoverHTTP(ctx, resp, respBody, upstreamMsg, upstreamModel); foErr != nil {

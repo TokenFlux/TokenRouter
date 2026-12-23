@@ -361,6 +361,7 @@ func (p *openAINativeAnthropicAdapter) ObserveSignatureRetry(resp *http.Response
 		detail = logredact.TruncateUTF8(string(body), maxBytes)
 	}
 	AppendOpsUpstreamError(p.c, ops.OpsUpstreamErrorEvent{
+		RuleBody:           body,
 		Platform:           p.provider.Record.Platform,
 		ProviderID:         p.provider.Record.ID,
 		ProviderName:       p.provider.Record.Name,

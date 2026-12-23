@@ -144,6 +144,7 @@ func RecoverClaudeIR(
 		}
 		if options.Observe != nil {
 			options.Observe(RetryObservation{
+				RuleBody:           respBody,
 				ProviderID:         input.ProviderID,
 				ProviderName:       input.ProviderName,
 				UpstreamStatusCode: resp.StatusCode,
@@ -231,6 +232,7 @@ func RecoverClaudeIR(
 			}
 			if options.Observe != nil {
 				options.Observe(RetryObservation{
+					RuleBody:           retryBody,
 					ProviderID:         input.ProviderID,
 					ProviderName:       input.ProviderName,
 					UpstreamStatusCode: retryResp.StatusCode,
@@ -271,6 +273,7 @@ func RecoverClaudeIR(
 			}
 			if options.Observe != nil {
 				options.Observe(RetryObservation{
+					RuleBody:           respBody,
 					ProviderID:         input.ProviderID,
 					ProviderName:       input.ProviderName,
 					UpstreamStatusCode: resp.StatusCode,

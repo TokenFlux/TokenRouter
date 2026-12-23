@@ -77,6 +77,7 @@ type RetryInput struct {
 // RetryObservation carries provider and upstream diagnostic identity for the
 // owning error observer.
 type RetryObservation struct {
+	RuleBody           []byte `json:"-"` // borrowed only for synchronous failure rule matching
 	ProviderID         int64  // observed upstream provider identifier
 	ProviderName       string // observed provider diagnostic name
 	UpstreamStatusCode int    // observed HTTP status or zero

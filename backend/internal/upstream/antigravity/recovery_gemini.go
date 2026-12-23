@@ -126,6 +126,7 @@ func RecoverGemini(ctx context.Context, input GeminiRecoveryInput, resp *http.Re
 		upstreamMsg := logredact.SanitizeUpstreamQueries(strings.TrimSpace(googlewire.ExtractPlatformMessage(signatureCheckBody)))
 		upstreamDetail := options.ErrorDetail(signatureCheckBody)
 		options.Observe(RetryObservation{
+			RuleBody:           signatureCheckBody,
 			ProviderID:         input.ProviderID,
 			ProviderName:       input.ProviderName,
 			UpstreamStatusCode: resp.StatusCode,
@@ -160,6 +161,7 @@ func RecoverGemini(ctx context.Context, input GeminiRecoveryInput, resp *http.Re
 						retryOpsBody = retryUnwrapped
 					}
 					options.Observe(RetryObservation{
+						RuleBody:           retryOpsBody,
 						ProviderID:         input.ProviderID,
 						ProviderName:       input.ProviderName,
 						UpstreamStatusCode: retryResp.StatusCode,

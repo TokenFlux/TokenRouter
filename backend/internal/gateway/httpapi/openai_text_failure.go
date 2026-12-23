@@ -80,6 +80,7 @@ func (s *OpenAITextExecutor) httpFailover(
 		upstreamDetail = logredact.TruncateUTF8(string(respBody), maxBytes)
 	}
 	AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
+		RuleBody:           respBody,
 		Platform:           provider.Record.Platform,
 		ProviderID:         provider.Record.ID,
 		ProviderName:       provider.Record.Name,

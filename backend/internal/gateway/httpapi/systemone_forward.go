@@ -160,7 +160,9 @@ func (s *SystemOneExecutor) Forward(ctx context.Context, c *gin.Context, target 
 		return result, err
 	}
 	if failure, ok := errors.AsType[*jev.HTTPError](err); ok {
-		AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{Platform: selected.Record.Platform, ProviderID: selected.Record.ID, ProviderName: selected.Record.Name, UpstreamStatusCode: failure.Status, UpstreamRequestID: failure.Header.Get("x-request-id"), Kind: "upstream_error", Message: failure.Error()})
+		AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
+			RuleBody: failure.Body, Platform: selected.Record.Platform, ProviderID: selected.Record.ID, ProviderName: selected.Record.Name, UpstreamStatusCode: failure.Status, UpstreamRequestID: failure.Header.Get("x-request-id"), Kind: "upstream_error", Message: failure.Error(),
+		})
 		// A 422 describes this request's input validation. Present it directly
 		// before provider health classification so the request is not replayed elsewhere.
 		if failure.Status == http.StatusUnprocessableEntity {
