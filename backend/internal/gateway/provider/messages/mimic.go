@@ -3,7 +3,6 @@ package messages
 import (
 	"context"
 
-	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
 )
@@ -89,7 +88,7 @@ func (a *mimicAttempt) MimicMetadata(ctx context.Context, body []byte) string {
 // state supplied by the caller. Pre-mimic cache_control presence is recorded
 // on state before OAuth system or tool blocks are added so subsequent group
 // cache policy checks inspect the original request's marker state. Tool
-// restoration remains in state, and ineligible targets follow conversation.Mimic.
+// restoration remains in state, and ineligible targets keep their input.
 func (r *Runtime) mimic(ctx context.Context, output HTTPBoundary, state *AttemptState, target *gatewayadapter.ExecutionProvider, body []byte, system any, model string) []byte {
 	eligible := target != nil && target.View().IsOAuth()
 	if eligible && len(body) > 0 && state != nil {
@@ -100,5 +99,47 @@ func (r *Runtime) mimic(ctx context.Context, output HTTPBoundary, state *Attempt
 	a := newAttempt(r, output, target)
 	a.state = state
 	adapter := &mimicAttempt{attempt: a, systemRaw: system}
-	return conversation.Mimic(ctx, adapter, eligible, body, model)
+	return adapter.prepareMimic(ctx, eligible, body, model)
+}
+
+// prepareMimic applies identity, OAuth, and tool policy to an eligible request body.
+// Ineligible or empty bodies return the supplied slice with no port calls;
+// eligible bodies require usable ports and retain each callback's returned
+// bytes for the next step.
+//
+// System injection records that its rewrite path ran, which disables subsequent
+// system-cache stripping even when the returned body is unchanged. Nonempty
+// metadata enables identity injection before tool rewriting. A reported tool
+// rewrite binds its response restoration state; otherwise tools-last policy
+// supplies the final body. Slice ownership remains with the individual callback
+// implementations rather than being guaranteed by this orchestration.
+func (p *mimicAttempt) prepareMimic(ctx context.Context, eligible bool, body []byte, model string) []byte {
+	if !eligible || len(body) == 0 {
+		return body
+	}
+	enabled, prompt, blocks := p.SystemSettings(ctx)
+	rewritten := false
+	// Keep the system rewrite's cache annotations by selecting normalization
+	// options from whether that path ran. Byte equality cannot establish that
+	// choice, because a callback can return an already suitable body.
+	if enabled {
+		body = p.RewriteMimicSystem(body, model, prompt, blocks)
+		rewritten = true
+	}
+	options := anthropic.ClaudeOAuthNormalizeOptions{StripSystemCacheControl: !rewritten}
+	if metadata := p.MimicMetadata(ctx, body); metadata != "" {
+		options.InjectMetadata = true
+		options.MetadataUserID = metadata
+	}
+	body = p.NormalizeOAuth(body, options)
+	// A tool rewrite creates a response-restoration map that needs binding to
+	// this request. Without such a map, apply the separate tools-last breakpoint
+	// rule to the normalized body.
+	if next, found := p.RewriteTools(body); found {
+		body = next
+		p.BindTools()
+	} else {
+		body = anthropic.ApplyToolsLastCacheBreakpoint(body)
+	}
+	return body
 }

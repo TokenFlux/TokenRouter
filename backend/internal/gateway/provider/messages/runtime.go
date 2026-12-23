@@ -14,13 +14,13 @@ import (
 
 // runtime.go starts native Messages, token counting, and converted OpenAI
 // flows with fresh attempt state. Each native Messages entry creates its own
-// preparation state before invoking gateway/conversation, Converted executes OpenAI
+// preparation state for one provider, Converted executes OpenAI
 // Chat or Responses requests across Anthropic, Vertex, and Bedrock targets, and
 // Count uses its retained HTTP response to finish telemetry without a usage writer.
 
 // Execute forwards one parsed Messages request using fresh attempt state for
-// the selected provider. gateway/conversation controls preparation and partial
-// results; the outer gateway selects any replacement provider.
+// the selected provider. The attempt owns preparation and partial results. The
+// outer conversation loop selects any replacement provider.
 // @project-doc docs/architecture/gateway_request_lifecycle.md#protocol_conversion_boundary
 func (r *Runtime) Execute(ctx context.Context, output HTTPBoundary, target *gatewayadapter.ExecutionProvider, parsed *requeststate.ParsedRequest) (*gatewayexecution.NativeResult, error) {
 	var preStripEffort *string
@@ -29,8 +29,7 @@ func (r *Runtime) Execute(ctx context.Context, output HTTPBoundary, target *gate
 	}
 	adapter := newAttemptWithContext(ctx, r, output, target)
 	adapter.state.APIKeyID = parsedAPIKeyID(parsed)
-	result, err := conversation.Messages(ctx, adapter, adapter.input(), parsed)
-	out := result
+	out, err := adapter.forwardMessages(ctx, parsed)
 	// Preserve pre-strip Claude effort for usage recording when wire effort
 	// stripping cleared output_config.effort on the adopted outbound payload.
 	if out != nil && out.ReasoningEffort == nil && preStripEffort != nil {
@@ -50,7 +49,7 @@ func (r *Runtime) Count(ctx context.Context, output HTTPBoundary, target *gatewa
 	defer func() {
 		telemetry.ObserveRequestResult(ctx, telemetry.RequestAttemptFromResponse(adapter.response), failure)
 	}()
-	return conversation.CountTokens(ctx, adapter, adapter.input(), parsed)
+	return adapter.countTokens(ctx, parsed)
 }
 
 // Converted executes one IR-based OpenAI Chat, OpenAI Responses, or Gemini

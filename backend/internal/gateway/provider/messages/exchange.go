@@ -103,7 +103,7 @@ func (r *Runtime) exchangeOptions(reqCtx context.Context, output HTTPBoundary, s
 // building and retains shared exchange settings. Parsed inputs synchronize body
 // replacement into Parsed and input.Body, which stay mutable through the
 // exchange.
-func (r *Runtime) passthroughExchange(reqCtx context.Context, output HTTPBoundary, state *AttemptState, target *gatewayadapter.ExecutionProvider, token, proxy string, input *conversation.APIKeyInput) anthropic.ExchangeOptions {
+func (r *Runtime) passthroughExchange(reqCtx context.Context, output HTTPBoundary, state *AttemptState, target *gatewayadapter.ExecutionProvider, token, proxy string, input *passthroughInput) anthropic.ExchangeOptions {
 	options := r.exchangeOptions(reqCtx, output, state, target, token, "apikey", input.RequestModel, input.RequestStream, false, proxy, nil, func(body []byte) error {
 		if input.Parsed != nil {
 			if err := input.Parsed.ReplaceBody(body); err != nil {

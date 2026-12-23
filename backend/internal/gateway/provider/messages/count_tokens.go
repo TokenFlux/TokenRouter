@@ -1,14 +1,21 @@
-package conversation
+package messages
 
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
+	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
+	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
+	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	protocolanthropic "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
+	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
+	claude "github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
 )
 
 // count_tokens.go prepares and forwards token-count requests and handles
@@ -27,27 +34,17 @@ import (
 // publication. This keeps later request processing tied to accepted input rather
 // than an unaccepted repair proposal.
 
-// countPolicyBlockedClassifier lets count adapters recognize local policy
-// rejections returned by BuildCount without coupling forward to platform types.
-type countPolicyBlockedClassifier interface {
-	// CountPolicyBlocked returns the client error message and true when err
-	// represents a local beta policy rejection that should return HTTP 400.
-	CountPolicyBlocked(error) (string, bool)
-}
-
 // writeCountBuildError reports a local policy rejection as HTTP 400 or falls
 // back to HTTP 500 when count request construction fails for another reason.
-func writeCountBuildError(p CountPorts, err error) {
-	if classifier, ok := p.(countPolicyBlockedClassifier); ok {
-		if msg, blocked := classifier.CountPolicyBlocked(err); blocked {
-			p.CountError(400, "invalid_request_error", msg)
-			return
-		}
+func writeCountBuildError(p *countAttempt, err error) {
+	if msg, blocked := p.CountPolicyBlocked(err); blocked {
+		p.c.CountError(400, "invalid_request_error", msg)
+		return
 	}
-	p.CountError(500, "api_error", "Failed to build request")
+	p.c.CountError(500, "api_error", "Failed to build request")
 }
 
-// CountTokens prepares a count request, writes its protocol result, or returns
+// countTokens prepares a count request, writes its protocol result, or returns
 // a retry/error signal. Nil parsed input writes 400 and returns an error; handled
 // unsupported-platform or endpoint outcomes write 404 and return nil. A successful
 // send requires nonnil response metadata and the adapter owns response-body closure.
@@ -58,9 +55,10 @@ func writeCountBuildError(p CountPorts, err error) {
 // response even if its HTTP status is another error. Accepted wire bytes are
 // published only after a status below 400 and a successful body read. Size-limit reader
 // errors keep the reader's dedicated output instead of adding a generic count error.
-func CountTokens(ctx context.Context, p CountPorts, in MessageInput, parsed *requeststate.ParsedRequest) error {
+func (p *countAttempt) countTokens(ctx context.Context, parsed *requeststate.ParsedRequest) error {
+	in := p.input()
 	if parsed == nil {
-		p.CountError(400, "invalid_request_error", "Request body is empty")
+		p.c.CountError(400, "invalid_request_error", "Request body is empty")
 		return fmt.Errorf("parse request: empty request")
 	}
 
@@ -75,17 +73,17 @@ func CountTokens(ctx context.Context, p CountPorts, in MessageInput, parsed *req
 				mappedModel = resolvedModel
 			}
 			if mappedModel != reqModel {
-				passthroughBody = p.ReplaceModel(passthroughBody, mappedModel)
-				p.Log(fmt.Sprintf("CountTokens passthrough model mapping: %s -> %s (provider: %s)", reqModel, mappedModel, in.ProviderName))
+				passthroughBody = protocolopenai.ReplaceModelInBody(passthroughBody, mappedModel)
+				logging.LegacyPrintf("service.gateway", "CountTokens passthrough model mapping: %s -> %s (provider: %s)", reqModel, mappedModel, in.ProviderName)
 			}
 		}
-		return CountPassthrough(ctx, p, in, passthroughBody, mappedModel)
+		return p.countPassthrough(ctx, in, passthroughBody, mappedModel)
 	}
 
 	// This selected Bedrock path has no count exchange. Write the handled 404
 	// before returning nil so the outer handler does not add another error envelope.
 	if in.ProviderPresent && in.Bedrock {
-		p.CountError(404, "not_found_error", "count_tokens endpoint is not supported for Bedrock")
+		p.c.CountError(404, "not_found_error", "count_tokens endpoint is not supported for Bedrock")
 		return nil
 	}
 
@@ -93,7 +91,7 @@ func CountTokens(ctx context.Context, p CountPorts, in MessageInput, parsed *req
 	// clients can use their local estimate. Nil reports that response handling
 	// is finished, not that an upstream count succeeded.
 	if in.Platform == "antigravity" || in.Platform == "qoder" {
-		p.CountError(404, "not_found_error", "count_tokens endpoint is not supported for this platform")
+		p.c.CountError(404, "not_found_error", "count_tokens endpoint is not supported for this platform")
 		return nil
 	}
 
@@ -114,12 +112,12 @@ func CountTokens(ctx context.Context, p CountPorts, in MessageInput, parsed *req
 		upstreamModel := p.ResolveModel(ctx, reqModel)
 		if upstreamModel != "" && upstreamModel != reqModel {
 			originalReqModel := reqModel
-			if err := replaceBody(p.ReplaceModel(body, upstreamModel)); err != nil {
+			if err := replaceBody(protocolopenai.ReplaceModelInBody(body, upstreamModel)); err != nil {
 				return err
 			}
 			reqModel = upstreamModel
 			parsed.Model = upstreamModel
-			p.Log(fmt.Sprintf("CountTokens final model applied: %s -> %s (provider: %s)", originalReqModel, upstreamModel, in.ProviderName))
+			logging.LegacyPrintf("service.gateway", "CountTokens final model applied: %s -> %s (provider: %s)", originalReqModel, upstreamModel, in.ProviderName)
 		}
 	}
 
@@ -137,7 +135,7 @@ func CountTokens(ctx context.Context, p CountPorts, in MessageInput, parsed *req
 	// preparation. Other OAuth input applies system-cache stripping and cache
 	// policy before selecting rewritten tools or the tools-last breakpoint.
 	if shouldMimicClaudeCode {
-		normalizeOpts := NormalizeOptions{StripSystemCacheControl: true}
+		normalizeOpts := claude.ClaudeOAuthNormalizeOptions{StripSystemCacheControl: true}
 		normalizedBody := p.NormalizeOAuth(body, normalizeOpts)
 		if err := replaceBody(normalizedBody); err != nil {
 			return err
@@ -147,23 +145,21 @@ func CountTokens(ctx context.Context, p CountPorts, in MessageInput, parsed *req
 			if err := replaceBody(next); err != nil {
 				return err
 			}
-		} else if err := replaceBody(p.ToolsLast(body)); err != nil {
+		} else if err := replaceBody(claude.ApplyToolsLastCacheBreakpoint(body)); err != nil {
 			return err
 		}
 	}
 
-	if preparer, ok := p.(nativeMessagesReplayPreparer); ok {
-		// Unpack trc1:anthropic continuity envelopes before FilterThinking and
-		// retry hashing so count_tokens shares raw signature digests with /v1/messages.
-		rewritten, prepErr := preparer.PrepareNativeReplay(ctx, body, reqModel)
-		if prepErr != nil {
-			p.CountError(500, "api_error", "Failed to build request")
-			return prepErr
-		}
-		if !bytes.Equal(rewritten, body) {
-			if err := replaceBody(rewritten); err != nil {
-				return err
-			}
+	// Unpack trc1:anthropic continuity envelopes before FilterThinking and
+	// retry hashing so count_tokens shares raw signature digests with /v1/messages.
+	rewritten, prepErr := p.PrepareNativeReplay(ctx, body, reqModel)
+	if prepErr != nil {
+		p.c.CountError(500, "api_error", "Failed to build request")
+		return prepErr
+	}
+	if !bytes.Equal(rewritten, body) {
+		if err := replaceBody(rewritten); err != nil {
+			return err
 		}
 	}
 
@@ -181,7 +177,7 @@ func CountTokens(ctx context.Context, p CountPorts, in MessageInput, parsed *req
 
 	err := p.Credential(ctx)
 	if err != nil {
-		p.CountError(502, "upstream_error", "Failed to get access token")
+		p.c.CountError(502, "upstream_error", "Failed to get access token")
 		return err
 	}
 
@@ -197,8 +193,8 @@ func CountTokens(ctx context.Context, p CountPorts, in MessageInput, parsed *req
 
 	resp, err := p.SendCount(ctx, false)
 	if err != nil {
-		p.SetError(0, p.Sanitize(err.Error()), "")
-		p.CountError(502, "upstream_error", "Request failed")
+		p.c.SetError(0, logredact.SanitizeUpstreamQueries(err.Error()), "")
+		p.c.CountError(502, "upstream_error", "Request failed")
 		return fmt.Errorf("upstream request failed: %w", err)
 	}
 
@@ -206,8 +202,8 @@ func CountTokens(ctx context.Context, p CountPorts, in MessageInput, parsed *req
 	if err != nil {
 		// Limit errors already use the reader's dedicated count response.
 		// Other read failures need the generic envelope selected here.
-		if !p.IsTooLarge(err) {
-			p.CountError(502, "upstream_error", "Failed to read response")
+		if !errors.Is(err, httpclient.ErrResponseBodyTooLarge) {
+			p.c.CountError(502, "upstream_error", "Failed to read response")
 		}
 		return err
 	}
@@ -216,7 +212,7 @@ func CountTokens(ctx context.Context, p CountPorts, in MessageInput, parsed *req
 	// bytes can contain derived attribution or signatures, so rebuild from
 	// filtered logical input to keep those fields consistent with the repair.
 	if resp.StatusCode == 400 && p.RectifyCount(ctx, respBody, reqModel) {
-		p.Log(fmt.Sprintf("Provider %d: detected thinking block signature error on count_tokens, retrying with filtered thinking blocks", in.ProviderID))
+		logging.LegacyPrintf("service.gateway", "Provider %d: detected thinking block signature error on count_tokens, retrying with filtered thinking blocks", in.ProviderID)
 
 		// Repair is optional after the original response has been captured.
 		// A repair build or transport error retains that earlier metadata and
@@ -239,8 +235,8 @@ func CountTokens(ctx context.Context, p CountPorts, in MessageInput, parsed *req
 					if err != nil {
 						// The retry reader owns size-limit output too; add generic output
 						// only for another read failure before returning the error.
-						if !p.IsTooLarge(err) {
-							p.CountError(502, "upstream_error", "Failed to read response")
+						if !errors.Is(err, httpclient.ErrResponseBodyTooLarge) {
+							p.c.CountError(502, "upstream_error", "Failed to read response")
 						}
 						return err
 					}
@@ -265,21 +261,21 @@ func CountTokens(ctx context.Context, p CountPorts, in MessageInput, parsed *req
 
 	if resp.StatusCode >= 400 {
 		upstreamMsg := strings.TrimSpace(upstream.ExtractErrorMessage(respBody))
-		upstreamMsg = p.Sanitize(upstreamMsg)
+		upstreamMsg = logredact.SanitizeUpstreamQueries(upstreamMsg)
 		// Endpoint unavailability is handled before health classification. A
 		// completed 404 response lets the client estimate locally and ends this
 		// attempt without returning another output error to its caller.
 		if p.UnsupportedCount(resp.StatusCode, respBody) {
-			p.CountError(404, "not_found_error", "count_tokens endpoint is not supported by upstream")
+			p.c.CountError(404, "not_found_error", "count_tokens endpoint is not supported by upstream")
 			return nil
 		}
-		decision := p.CountHealth(ctx, resp.StatusCode, resp.Headers, respBody, reqModel)
+		decision := p.CountHealth(ctx, resp.StatusCode, resp.Header, respBody, reqModel)
 		if decision.Generic {
-			p.CountError(500, "upstream_error", "Upstream gateway error")
+			p.c.CountError(500, "upstream_error", "Upstream gateway error")
 			return fmt.Errorf("upstream error: %d (not in custom error codes)", resp.StatusCode)
 		}
 		if decision.Failover {
-			return p.CountFailover(resp.StatusCode, resp.Headers, respBody, decision.RetrySameProvider)
+			return p.CountFailover(resp.StatusCode, resp.Header, respBody, decision.RetrySameProvider)
 		}
 		upstreamDetail := ""
 		if in.LogErrorBody {
@@ -288,20 +284,20 @@ func CountTokens(ctx context.Context, p CountPorts, in MessageInput, parsed *req
 				maxBytes = 2048
 			}
 			// Store bounded response detail independently of the extracted summary.
-			upstreamDetail = p.Truncate(string(respBody), maxBytes)
+			upstreamDetail = logredact.TruncateUTF8(string(respBody), maxBytes)
 		}
-		p.SetError(resp.StatusCode, upstreamMsg, upstreamDetail)
+		p.c.SetError(resp.StatusCode, upstreamMsg, upstreamDetail)
 
 		// Optional error-body diagnostics stay in logs.
 		if in.LogErrorBody {
-			p.Log(fmt.Sprintf(
+			logging.LegacyPrintf("service.gateway",
 				"count_tokens upstream error %d (provider=%d platform=%s type=%s): %s",
 				resp.StatusCode,
 				in.ProviderID,
 				in.Platform,
 				in.ProviderType,
-				p.TruncateBytes(respBody, in.LogErrorBodyMaxBytes),
-			))
+				logredact.TruncateLine(respBody, in.LogErrorBodyMaxBytes),
+			)
 		}
 
 		// Keep the extracted upstream message in diagnostics while count output
@@ -321,23 +317,23 @@ func CountTokens(ctx context.Context, p CountPorts, in MessageInput, parsed *req
 		return fmt.Errorf("upstream error: %d message=%s", resp.StatusCode, upstreamMsg)
 	}
 
-	p.CountSuccess(resp.StatusCode, resp.Headers, respBody, false)
+	p.c.CountSuccess(resp.StatusCode, resp.Header, respBody, false)
 	return nil
 }
 
-// CountPassthrough builds and sends a count request with an exact apikey token
+// countPassthrough builds and sends a count request with an exact apikey token
 // and no client mimicry. It writes the protocol response on ordinary success or
 // handled endpoint unavailability, while provider policy can return a failover signal.
 // The adapter reads and closes each response body before final handling; a response
 // limit error retains its dedicated output rather than adding another generic error.
-func CountPassthrough(ctx context.Context, p CountPorts, in MessageInput, body []byte, mappedModel string) error {
+func (p *countAttempt) countPassthrough(ctx context.Context, in attemptProfile, body []byte, mappedModel string) error {
 	err := p.Credential(ctx)
 	if err != nil {
-		p.CountError(502, "upstream_error", "Failed to get access token")
+		p.c.CountError(502, "upstream_error", "Failed to get access token")
 		return err
 	}
-	if tokenType := p.TokenKind(); tokenType != "apikey" {
-		p.CountError(502, "upstream_error", "Invalid provider token type")
+	if tokenType := p.tokenType; tokenType != "apikey" {
+		p.c.CountError(502, "upstream_error", "Invalid provider token type")
 		return fmt.Errorf("anthropic api key passthrough requires apikey token, got: %s", tokenType)
 	}
 
@@ -349,8 +345,8 @@ func CountPassthrough(ctx context.Context, p CountPorts, in MessageInput, body [
 
 	resp, err := p.SendCount(ctx, true)
 	if err != nil {
-		p.SetError(0, p.Sanitize(err.Error()), "")
-		p.Observe(Notice{
+		p.c.SetError(0, logredact.SanitizeUpstreamQueries(err.Error()), "")
+		p.c.Observe(conversation.Notice{
 			Platform:           in.Platform,
 			ProviderID:         in.ProviderID,
 			ProviderName:       in.ProviderName,
@@ -358,9 +354,9 @@ func CountPassthrough(ctx context.Context, p CountPorts, in MessageInput, body [
 			UpstreamURL:        p.CountURL(),
 			Passthrough:        true,
 			Kind:               "request_error",
-			Message:            p.Sanitize(err.Error()),
+			Message:            logredact.SanitizeUpstreamQueries(err.Error()),
 		})
-		p.CountError(502, "upstream_error", "Request failed")
+		p.c.CountError(502, "upstream_error", "Request failed")
 		return fmt.Errorf("upstream request failed: %w", err)
 	}
 
@@ -368,32 +364,32 @@ func CountPassthrough(ctx context.Context, p CountPorts, in MessageInput, body [
 	if err != nil {
 		// Preserve the reader's dedicated limit response. Other read failures
 		// still need the generic count error before the caller returns.
-		if !p.IsTooLarge(err) {
-			p.CountError(502, "upstream_error", "Failed to read response")
+		if !errors.Is(err, httpclient.ErrResponseBodyTooLarge) {
+			p.c.CountError(502, "upstream_error", "Failed to read response")
 		}
 		return err
 	}
 
 	if resp.StatusCode >= 400 {
 		upstreamMsg := strings.TrimSpace(upstream.ExtractErrorMessage(respBody))
-		upstreamMsg = p.Sanitize(upstreamMsg)
+		upstreamMsg = logredact.SanitizeUpstreamQueries(upstreamMsg)
 
 		// A confirmed unsupported count endpoint returns 404 and nil so clients can estimate locally.
 		// Other 404 failures, such as an incorrect base URL, follow upstream error policy.
 		if p.UnsupportedCount(resp.StatusCode, respBody) {
-			p.Log(fmt.Sprintf(
+			logging.LegacyPrintf("service.gateway",
 				"[count_tokens] Upstream does not support count_tokens (404), returning 404: provider=%d name=%s msg=%s",
-				in.ProviderID, in.ProviderName, p.Truncate(upstreamMsg, 512)))
-			p.CountError(404, "not_found_error", "count_tokens endpoint is not supported by upstream")
+				in.ProviderID, in.ProviderName, logredact.TruncateUTF8(upstreamMsg, 512))
+			p.c.CountError(404, "not_found_error", "count_tokens endpoint is not supported by upstream")
 			return nil
 		}
-		decision := p.CountHealth(ctx, resp.StatusCode, resp.Headers, respBody, mappedModel)
+		decision := p.CountHealth(ctx, resp.StatusCode, resp.Header, respBody, mappedModel)
 		if decision.Generic {
-			p.CountError(500, "upstream_error", "Upstream gateway error")
+			p.c.CountError(500, "upstream_error", "Upstream gateway error")
 			return fmt.Errorf("upstream error: %d (not in custom error codes)", resp.StatusCode)
 		}
 		if decision.Failover {
-			return p.CountFailover(resp.StatusCode, resp.Headers, respBody, decision.RetrySameProvider)
+			return p.CountFailover(resp.StatusCode, resp.Header, respBody, decision.RetrySameProvider)
 		}
 
 		upstreamDetail := ""
@@ -403,16 +399,16 @@ func CountPassthrough(ctx context.Context, p CountPorts, in MessageInput, body [
 				maxBytes = 2048
 			}
 			// Store bounded response detail independently of the extracted summary.
-			upstreamDetail = p.Truncate(string(respBody), maxBytes)
+			upstreamDetail = logredact.TruncateUTF8(string(respBody), maxBytes)
 		}
-		p.SetError(resp.StatusCode, upstreamMsg, upstreamDetail)
-		p.Observe(Notice{
+		p.c.SetError(resp.StatusCode, upstreamMsg, upstreamDetail)
+		p.c.Observe(conversation.Notice{
 			RuleBody:           respBody,
 			Platform:           in.Platform,
 			ProviderID:         in.ProviderID,
 			ProviderName:       in.ProviderName,
 			UpstreamStatusCode: resp.StatusCode,
-			UpstreamRequestID:  resp.RequestID,
+			UpstreamRequestID:  resp.Header.Get("x-request-id"),
 			UpstreamURL:        p.CountURL(),
 			Passthrough:        true,
 			Kind:               "http_error",
@@ -434,6 +430,6 @@ func CountPassthrough(ctx context.Context, p CountPorts, in MessageInput, body [
 		return fmt.Errorf("upstream error: %d message=%s", resp.StatusCode, upstreamMsg)
 	}
 
-	p.CountSuccess(resp.StatusCode, resp.Headers, respBody, true)
+	p.c.CountSuccess(resp.StatusCode, resp.Header, respBody, true)
 	return nil
 }

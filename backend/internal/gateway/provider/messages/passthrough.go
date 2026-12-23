@@ -2,14 +2,14 @@ package messages
 
 import (
 	"context"
-	"net/http"
+	"fmt"
+	"time"
 
-	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
-	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
-	protocolcore "github.com/TokenFlux/TokenRouter/internal/protocol"
-	"github.com/TokenFlux/TokenRouter/internal/upstream"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
+	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
+	protocolanthropic "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 	claude "github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
 )
 
@@ -20,37 +20,36 @@ import (
 // and passes wire, response, and stream observations through hooks belonging to
 // the same request.
 
-// anthropicPassthroughAdapter binds native API key output to shared attempt
-// preparation.
-type anthropicPassthroughAdapter struct {
-	// attempt is retained by this synchronous wrapper so credentials,
-	// preparation state, and response hooks describe the same selected
-	// provider call.
-	*attempt // shared Messages preparation state
+// passthroughInput supplies body, model, timing, and parsed-state values for passthrough.
+type passthroughInput struct {
+	// Body retains the current passthrough bytes without an input-owned copy.
+	// Filtering callbacks decide allocation, and the caller keeps the returned
+	// representation available through the synchronous exchange.
+	Body []byte
+	// Parsed optionally receives body replacement before execution. It remains
+	// shared with the request caller, whose field/range views are reparsed by ReplaceBody.
+	Parsed *requeststate.ParsedRequest
+	// RequestModel names the mapped provider request; OriginalModel retains the
+	// logical input model before that passthrough mapping. Both are carried into
+	// the result for later output and completion decisions.
+	RequestModel, OriginalModel string    // provider request model; original input model
+	RequestStream               bool      // requested streaming output mode
+	StartTime                   time.Time // forwarding interval start time
 }
-
-// TokenKind returns the credential kind retained by the passthrough attempt.
-func (a *anthropicPassthroughAdapter) TokenKind() string { return a.tokenType }
 
 // ResolveProxy stores the selected provider proxy when both proxy references
 // exist. Passthrough uses this direct selection for the exchange, independently
 // of the ordinary custom-base relay branch.
-func (a *anthropicPassthroughAdapter) ResolveProxy() {
+func (a *attempt) ResolveProxy() {
 	if a.provider.Record.ProxyID != nil && a.provider.Record.Proxy != nil {
 		a.proxyURL = a.provider.Record.Proxy.URL()
 	}
 }
 
-// MarkPassthrough delegates native output observation to the current HTTP
-// request.
-func (a *anthropicPassthroughAdapter) MarkPassthrough() {
-	a.c.MarkPassthrough()
-}
-
-// CachePolicy applies group Anthropic prompt-cache breakpoint placement and
+// passthroughCachePolicy applies group Anthropic prompt-cache breakpoint placement and
 // ephemeral TTL rewriting on API-key passthrough requests while leaving
 // untouched passthrough payloads byte-for-byte unchanged when policy is passive.
-func (a *anthropicPassthroughAdapter) CachePolicy(ctx context.Context, body []byte, model string) []byte {
+func (a *attempt) passthroughCachePolicy(ctx context.Context, body []byte, model string) []byte {
 	if a.state != nil {
 		a.state.CachePolicyApplied = true
 	}
@@ -60,45 +59,59 @@ func (a *anthropicPassthroughAdapter) CachePolicy(ctx context.Context, body []by
 	})
 }
 
-// ExecutePassthrough runs the Anthropic executor using passthrough request and
-// response options. The hooks observe this attempt synchronously, and the
-// executor closes the successful exchange response before returning.
-func (a *anthropicPassthroughAdapter) ExecutePassthrough(ctx context.Context, in *conversation.APIKeyInput, h conversation.MessageHooks) (upstream.AttemptResult, error) {
-	options := a.s.passthroughExchange(ctx, a.c, a.state, a.provider, a.token, a.proxyURL, in)
-	target := &claude.Target{
-		ProviderID: a.provider.Record.ID, Model: in.RequestModel, Passthrough: true, Exchange: options,
-		Response:  a.s.responseOptions(a.c, a.state, a.provider, in.RequestModel, true),
-		StartedAt: in.StartTime,
-		BeforeResponse: func(ctx context.Context, resp *http.Response, wire []byte) (bool, error) {
-			a.response = resp
-			return h.Before(ctx, &conversation.ExchangeResponse{StatusCode: resp.StatusCode, Headers: resp.Header, RequestID: resp.Header.Get("x-request-id")}, wire)
-		},
-		OnWireBody: h.Wire,
-		OnStream: func(result *claude.StreamResult, _ error) {
-			if result != nil {
-				h.Stream(&conversation.StreamOutcome{Usage: result.Usage, Timings: timing.PerformanceFromContext(ctx), ClientDisconnect: result.ClientDisconnect})
-			}
-		},
-	}
-	result, err := (claude.Executor{}).Execute(ctx, upstream.AttemptInput{
-		Protocol:      protocolcore.ProtocolAnthropicMessages,
-		Body:          in.Body,
-		ResponseModel: in.OriginalModel,
-		Stream:        in.RequestStream,
-		Target:        target,
-	}, a.c.Sink())
-	return result, messageFailure(err)
-}
-
-// passthrough builds fresh attempt state and runs APIKeyPassthrough for the
+// passthrough builds fresh attempt state for API key forwarding to the
 // selected provider. Token-path trc1 continuity envelopes are unpacked or
 // stripped before shared passthrough filtering republishes the parsed request body.
-func (r *Runtime) passthrough(ctx context.Context, output HTTPBoundary, target *gatewayprovider.ExecutionProvider, input conversation.APIKeyInput) (*gatewayexecution.NativeResult, error) {
+func (r *Runtime) passthrough(ctx context.Context, output HTTPBoundary, target *gatewayprovider.ExecutionProvider, input passthroughInput) (*gatewayexecution.NativeResult, error) {
 	var err error
 	input.Body, err = r.prepareNativeMessagesReplay(ctx, target, input.RequestModel, input.Body)
 	if err != nil {
 		return nil, err
 	}
-	adapter := &anthropicPassthroughAdapter{attempt: newAttempt(r, output, target)}
-	return conversation.APIKeyPassthrough(ctx, adapter, adapter.input(), input)
+	p := newAttempt(r, output, target)
+	in := p.input()
+	done, err := p.Begin()
+	if err != nil {
+		return nil, err
+	}
+	// Keep the attempt active through credential acquisition and response
+	// handling. The deferred release also runs when an early policy or
+	// preparation error returns before the exchange completes.
+	defer done()
+	err = p.Credential(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if tokenType := p.tokenType; tokenType != "apikey" {
+		return nil, fmt.Errorf("anthropic api key passthrough requires apikey token, got: %s", tokenType)
+	}
+
+	p.ResolveProxy()
+
+	logging.LegacyPrintf("service.gateway", "[Anthropic auto passthrough] Selected API key passthrough: provider=%d name=%s model=%s stream=%v",
+		in.ProviderID, in.ProviderName, input.RequestModel, input.RequestStream)
+
+	p.c.MarkPassthrough()
+
+	input.Body = protocolanthropic.StripEmptyTextBlocks(input.Body)
+	// Search history eligibility follows the already mapped provider model.
+	// Remove unsupported server-tool blocks before the parsed body is republished
+	// so subsequent request views use this forwarding representation.
+	input.Body = p.FilterSearchHistory(input.Body, input.RequestModel)
+	// Apply group prompt-cache breakpoint and TTL policy for eligible Claude
+	// passthrough requests before republishing the shared parsed body so
+	// downstream views match wire bytes.
+	input.Body = p.passthroughCachePolicy(ctx, input.Body, input.RequestModel)
+	if input.Parsed != nil {
+		// Reparse the filtered body in the shared request state. Later body views
+		// and usage-hash extraction then read these bytes rather than the input
+		// representation retained before filtering.
+		if err := input.Parsed.ReplaceBody(input.Body); err != nil {
+			return nil, err
+		}
+	}
+
+	exchange := r.passthroughExchange(ctx, output, p.state, target, p.token, p.proxyURL, &input)
+	selected := &claude.Target{Model: input.RequestModel, Passthrough: true, Exchange: exchange, StartedAt: input.StartTime}
+	return p.exchangeMessages(ctx, in, selected, input.Body, input.OriginalModel, input.RequestStream, nil)
 }

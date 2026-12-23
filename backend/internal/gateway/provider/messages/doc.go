@@ -9,10 +9,12 @@
 //   - exchange.go: upstream request construction, retries, and response options.
 //
 // File groups:
+//   - messages.go and native_exchange.go: native preparation, shared dispatch and receipt capture.
+//   - count_tokens.go and count.go: slot-free counting and signature retry.
 //   - compatible_*.go: third-party native and converted Messages dispatch.
 //   - result_projection.go: inclusive client view of native token buckets.
 //   - contracts.go, preparation.go: dependency interfaces, runtime options, and construction.
 //   - requests.go, mimic.go, metadata.go: headers, client identity, and OAuth mimicry.
-//   - bedrock.go, passthrough.go, conversion_ir.go, count.go, search.go: platform handling, IR conversion, counting, and search.
-//   - responses.go, errors.go, transport.go, compatibility.go: responses, health observations, and compatibility errors.
+//   - bedrock.go, passthrough.go, conversion_ir.go, search.go: platform handling, IR conversion, counting, and search.
+//   - responses.go, errors.go, anthropic_error.go, transport.go, compatibility.go: responses, health observations, and compatibility errors.
 package messages

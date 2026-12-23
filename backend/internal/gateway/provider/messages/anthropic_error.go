@@ -1,12 +1,15 @@
-package conversation
+package messages
 
 import (
 	"context"
 	"fmt"
 	"strings"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
+	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
@@ -25,7 +28,7 @@ import (
 // those client display paths. Error results retain the source status in their
 // diagnostic text even when a rule supplies another client-facing status.
 
-// AnthropicError records direct HTTP failure observations and handles the
+// presentError records direct HTTP failure observations and handles the
 // selected recovery or client-output path. It can classify partial bytes after
 // a body read error. Generic policy writes a 500 response, failover returns its
 // signal before commitment, and remaining paths commit before applying display.
@@ -34,45 +37,48 @@ import (
 // Without one, HTTP 400 writes raw captured bytes and other statuses choose
 // built-in summaries. The returned error describes the source status and usable
 // summary, while response-resource closure stays with the exchange owner.
-func AnthropicError(ctx context.Context, p ErrorPorts, in ErrorInput) (*gatewayexecution.NativeResult, error) {
+func (p *errorExchange) presentError(ctx context.Context, models []string) (*gatewayexecution.NativeResult, error) {
 	// A completed unsuccessful HTTP exchange still used this provider. Record
 	// that activity before parsing the response so body-read failure does not
 	// prevent the direct error path's activity observation.
-	p.ScheduleActivity()
+	p.runtime.scheduleActivity(p.target)
+	status := p.response.StatusCode
+	requestID := p.response.Header.Get("x-request-id")
+	record := &p.target.Record
 	body, readErr := p.ReadBody()
 	if readErr != nil {
 		// A read failure can leave partial body evidence for later classification.
 		// Record the read error separately while retaining whatever bytes the
 		// adapter supplied for diagnostics and policy.
-		p.Log(fmt.Sprintf("[Forward] Failed to fully read upstream error body: Provider=%d(%s) Status=%d err=%v",
-			in.ProviderID, in.ProviderName, in.Status, readErr))
+		logging.LegacyPrintf("service.gateway", "[Forward] Failed to fully read upstream error body: Provider=%d(%s) Status=%d err=%v",
+			record.ID, record.Name, status, readErr)
 	}
 
 	// Keep a bounded routine excerpt even when optional body detail is disabled.
-	p.Log(fmt.Sprintf("[Forward] Upstream error (non-retryable): Provider=%d(%s) Status=%d RequestID=%s Body=%s",
-		in.ProviderID, in.ProviderName, in.Status, in.RequestID, p.Truncate(string(body), 1000)))
+	logging.LegacyPrintf("service.gateway", "[Forward] Upstream error (non-retryable): Provider=%d(%s) Status=%d RequestID=%s Body=%s",
+		record.ID, record.Name, status, requestID, logredact.TruncateUTF8(string(body), 1000))
 
 	upstreamMsg := strings.TrimSpace(upstream.ExtractErrorMessage(body))
-	upstreamMsg = p.Sanitize(upstreamMsg)
+	upstreamMsg = logredact.SanitizeUpstreamQueries(upstreamMsg)
 
-	p.ScopeDiagnostic(upstreamMsg, in.Status, in.RequestID)
+	p.ScopeDiagnostic(upstreamMsg, status, requestID)
 
 	upstreamDetail := ""
-	if in.LogBody {
-		maxBytes := in.LogBodyMaxBytes
+	if p.runtime.options.LogErrorBody {
+		maxBytes := p.runtime.options.LogErrorBodyMaxBytes
 		if maxBytes <= 0 {
 			maxBytes = 2048
 		}
 		// Bound stored body detail independently of the extracted error summary.
-		upstreamDetail = p.Truncate(string(body), maxBytes)
+		upstreamDetail = logredact.TruncateUTF8(string(body), maxBytes)
 	}
-	p.SetError(in.Status, upstreamMsg, upstreamDetail)
-	p.Observe(Notice{
+	p.output.SetError(status, upstreamMsg, upstreamDetail)
+	p.output.Observe(conversation.Notice{
 		RuleBody:           body,
-		Platform:           in.Platform,
-		ProviderID:         in.ProviderID,
-		UpstreamStatusCode: in.Status,
-		UpstreamRequestID:  in.RequestID,
+		Platform:           record.Platform,
+		ProviderID:         record.ID,
+		UpstreamStatusCode: status,
+		UpstreamRequestID:  requestID,
 		Kind:               "http_error",
 		Message:            upstreamMsg,
 		Detail:             upstreamDetail,
@@ -81,52 +87,47 @@ func AnthropicError(ctx context.Context, p ErrorPorts, in ErrorInput) (*gatewaye
 	// Health policy can terminate output or request provider recovery before a
 	// display rule runs. A display override therefore cannot undo a chosen
 	// failover or replace the generic policy rejection.
-	decision := p.Health(ctx, in.Status, in.RequestedModels)
+	decision := p.Health(ctx, status, models)
 	if decision.Generic {
-		p.Commit()
-		p.Message(500, "upstream_error", "Upstream gateway error")
-		return nil, fmt.Errorf("upstream error: %d (not in custom error codes)", in.Status)
+		p.output.Commit()
+		p.output.MessageError(500, "upstream_error", "Upstream gateway error")
+		return nil, fmt.Errorf("upstream error: %d (not in custom error codes)", status)
 	}
 	if decision.Failover {
-		return nil, p.Failover(in.Status, body, decision.RetrySameProvider)
+		return nil, p.Failover(status, body, decision.RetrySameProvider)
 	}
 
-	p.Commit()
+	p.output.Commit()
 
 	// Additional body logging follows its diagnostic flag and byte budget.
 	// Client display below independently chooses a structured summary, matched
 	// rule message, or the direct 400 raw-body path.
-	if in.LogBody {
-		p.Log(fmt.Sprintf(
+	if p.runtime.options.LogErrorBody {
+		logging.LegacyPrintf("service.gateway",
 			"Upstream error %d (provider=%d platform=%s type=%s): %s",
-			in.Status,
-			in.ProviderID,
-			in.Platform,
-			in.ProviderType,
-			p.TruncateBytes(body, in.LogBodyMaxBytes),
-		))
+			status,
+			record.ID,
+			record.Platform,
+			record.Type,
+			logredact.TruncateLine(body, p.runtime.options.LogErrorBodyMaxBytes),
+		)
 	}
 
 	// Match display rules against the source status and body, even though the
 	// committed client envelope can use another status or message after matching.
-	fallback := errorpolicy.UpstreamResponse(in.Status, true)
-	if status, errType, errMsg, matched := applyAnthropicDisplayRule(
-		p,
-		in.Platform,
-		in.Status,
-		body,
-		fallback.Status, fallback.Type, fallback.Message,
-	); matched {
-		p.Message(status, errType, errMsg)
-
+	fallback := errorpolicy.UpstreamResponse(status, true)
+	if rule := p.output.MatchRule(record.Platform, status, body); rule != nil {
+		out := rule.Resolve(status, upstream.ExtractErrorMessage(body), fallback)
+		p.output.ApplyRuleObservation(rule)
+		p.output.MessageError(out.Status, errorpolicy.MessagesType(out.Status, out.Type), out.Message)
 		summary := upstreamMsg
 		if summary == "" {
-			summary = errMsg
+			summary = out.Message
 		}
 		if summary == "" {
-			return nil, fmt.Errorf("upstream error: %d (passthrough rule matched)", in.Status)
+			return nil, fmt.Errorf("upstream error: %d (passthrough rule matched)", status)
 		}
-		return nil, fmt.Errorf("upstream error: %d (passthrough rule matched) message=%s", in.Status, summary)
+		return nil, fmt.Errorf("upstream error: %d (passthrough rule matched) message=%s", status, summary)
 	}
 
 	// An unmatched 400 retains the upstream's request-validation body. Other
@@ -134,25 +135,25 @@ func AnthropicError(ctx context.Context, p ErrorPorts, in ErrorInput) (*gatewaye
 	// server failure into gateway errors for the client's protocol.
 	statusCode, errType, errMsg := fallback.Status, errorpolicy.MessagesType(fallback.Status, fallback.Type), fallback.Message
 
-	if in.Status == 400 {
-		p.Raw(400, body)
+	if status == 400 {
+		p.output.RawError(400, body)
 		summary := upstreamMsg
 		if summary == "" {
 			// A missing extracted message leaves the returned diagnostic error with
 			// a bounded raw-body excerpt; the separate upstream 400 body has
 			// already been submitted through the raw-output path.
-			summary = p.TruncateBytes(body, 512)
+			summary = logredact.TruncateLine(body, 512)
 		}
 		if summary == "" {
-			return nil, fmt.Errorf("upstream error: %d", in.Status)
+			return nil, fmt.Errorf("upstream error: %d", status)
 		}
-		return nil, fmt.Errorf("upstream error: %d message=%s", in.Status, summary)
+		return nil, fmt.Errorf("upstream error: %d message=%s", status, summary)
 	}
 
-	p.Message(statusCode, errType, errMsg)
+	p.output.MessageError(statusCode, errType, errMsg)
 
 	if upstreamMsg == "" {
-		return nil, fmt.Errorf("upstream error: %d", in.Status)
+		return nil, fmt.Errorf("upstream error: %d", status)
 	}
-	return nil, fmt.Errorf("upstream error: %d message=%s", in.Status, upstreamMsg)
+	return nil, fmt.Errorf("upstream error: %d message=%s", status, upstreamMsg)
 }

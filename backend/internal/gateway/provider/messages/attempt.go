@@ -13,7 +13,6 @@ import (
 	"github.com/tidwall/gjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/clientmeta"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
@@ -24,11 +23,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/searchtools"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
-	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
-	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
-	protocolcore "github.com/TokenFlux/TokenRouter/internal/protocol"
 	protocolanthropic "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
-	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
@@ -43,12 +38,30 @@ import (
 // through the attempt state before the response reader uses it.
 //
 // Credentials, proxy, TLS selection, and response handles stay with the
-// selected provider while gateway/conversation controls preparation order. Health
+// selected provider for the lifetime of one HTTP exchange. Health
 // calls distinguish retry, failover, synthetic failover, and persistence modes
 // using the retained response or supplied evidence. The executor invokes
 // synchronous hooks for wire bytes, acceptance, response inspection, and stream
 // observations; the outer gateway remains responsible for choosing a
 // replacement provider.
+
+// attemptProfile captures provider eligibility and static options for one Messages attempt.
+type attemptProfile struct {
+	// ProviderPresent guards alternate provider paths; HTTPPresent enables
+	// HTTP beta/debug handling. OAuth enables mimicry and 403 retry eligibility,
+	// while Passthrough and Bedrock select their ordered early delegation paths.
+	ProviderPresent, HTTPPresent, OAuth, Passthrough, Bedrock bool   // selected provider presence; HTTP context presence; OAuth provider eligibility; API-key passthrough eligibility; Bedrock provider selection
+	ProviderID                                                int64  // selected upstream provider
+	ProviderName, ProviderType, Platform                      string // provider display name; provider authentication type; provider platform identifier
+	// LogErrorBody controls extra body detail independently of summary logging.
+	// FailoverOn400 permits the separate body-classification path for HTTP 400
+	// after ordinary status-based recovery has declined that status.
+	LogErrorBody, FailoverOn400 bool // detailed body logging; classified HTTP-400 recovery
+	// LogErrorBodyMaxBytes bounds detailed excerpts. The classified-400 and
+	// stream paths select 2048 for nonpositive limits; other calls use Truncate's
+	// empty result or TruncateBytes' own default directly.
+	LogErrorBodyMaxBytes int
+}
 
 // attempt retains preparation, credentials, and response state for one Messages
 // exchange.
@@ -116,8 +129,8 @@ func newAttemptWithContext(ctx context.Context, s *Runtime, c HTTPBoundary, prov
 // input captures provider presence and startup failure policy for the
 // forwarding flow. A missing provider leaves provider fields unset, while
 // Configured gates diagnostic and status-400 failover options.
-func (a *attempt) input() conversation.MessageInput {
-	in := conversation.MessageInput{ProviderPresent: a.provider != nil, HTTPPresent: a.c.Present()}
+func (a *attempt) input() attemptProfile {
+	in := attemptProfile{ProviderPresent: a.provider != nil, HTTPPresent: a.c.Present()}
 	if v := a.provider; v != nil {
 		in.ProviderID = v.Record.ID
 		in.ProviderName = v.Record.Name
@@ -157,18 +170,6 @@ func (a *attempt) MappedModel(model string) string {
 	return gatewayprovider.ExecutionModelPolicy(a.provider).WithContext(a.ctx).Mapped(model)
 }
 
-// ReplaceModel delegates rewriting the request model field in body bytes.
-func (a *attempt) ReplaceModel(body []byte, model string) []byte {
-	return protocolopenai.ReplaceModelInBody(body, model)
-}
-
-// Passthrough delegates native API key execution with this flow input. The
-// runtime creates fresh passthrough state and returns partial observations or a
-// typed failover error according to that path.
-func (a *attempt) Passthrough(ctx context.Context, in conversation.PassthroughInput) (*gatewayexecution.NativeResult, error) {
-	return a.s.passthrough(ctx, a.c, a.provider, conversation.APIKeyInput{Body: in.Body, Parsed: in.Parsed, RequestModel: in.RequestModel, OriginalModel: in.OriginalModel, RequestStream: in.Stream, StartTime: in.StartedAt})
-}
-
 // Bedrock delegates AWS execution using the selected provider and parsed
 // request. It shares this attempt beta state and returns the platform result or
 // classified failure to the flow.
@@ -199,12 +200,6 @@ func (a *attempt) DebugOriginal(body []byte, model string, stream bool) {
 	if a.s.dependencies.Debug != nil {
 		a.s.dependencies.Debug.Snapshot("CLIENT_ORIGINAL", a.c.RequestHeaders(), body, map[string]string{"provider": fmt.Sprintf("%d(%s)", a.provider.Record.ID, a.provider.Record.Name), "provider_type": a.provider.Record.Type, "model": model, "stream": strconv.FormatBool(stream)})
 	}
-}
-
-// ProviderMappedModel returns the selected effort-aware provider mapping for
-// later preparation decisions.
-func (a *attempt) ProviderMappedModel(model string) string {
-	return gatewayprovider.ExecutionModelPolicy(a.provider).WithContext(a.ctx).Mapped(model)
 }
 
 // IsClaudeCode recognizes direct or proxied Claude Code requests from available
@@ -258,9 +253,9 @@ func (a *attempt) Metadata(ctx context.Context, p *requeststate.ParsedRequest) s
 
 // NormalizeOAuth delegates Anthropic OAuth body normalization using the
 // supplied preparation options after recording pre-mimic cache state.
-func (a *attempt) NormalizeOAuth(body []byte, o conversation.NormalizeOptions) []byte {
+func (a *attempt) NormalizeOAuth(body []byte, o claude.ClaudeOAuthNormalizeOptions) []byte {
 	a.recordPreMimicCacheState(body)
-	return claude.NormalizeClaudeOAuthRequestBody(body, claude.ClaudeOAuthNormalizeOptions{StripSystemCacheControl: o.StripSystemCacheControl, InjectMetadata: o.InjectMetadata, MetadataUserID: o.MetadataUserID})
+	return claude.NormalizeClaudeOAuthRequestBody(body, o)
 }
 
 // recordPreMimicCacheState captures whether body carried any client
@@ -290,12 +285,6 @@ func (a *attempt) RewriteTools(body []byte) ([]byte, bool) {
 // BindTools assigns the saved rewrite map to response restoration state.
 func (a *attempt) BindTools() {
 	a.state.ToolNames = a.toolRewrite
-}
-
-// ToolsLast delegates the Anthropic tools-last cache breakpoint rewrite for
-// request bytes.
-func (a *attempt) ToolsLast(body []byte) []byte {
-	return claude.ApplyToolsLastCacheBreakpoint(body)
 }
 
 // NormalizeDateline delegates provider-qualified date normalization and its
@@ -467,16 +456,6 @@ func (a *attempt) HandleError(ctx context.Context, model string) (*gatewayexecut
 	return a.s.handleError(ctx, a.c, a.state, a.provider, a.response, model)
 }
 
-// Observe delegates one upstream notice to the current HTTP observation
-// adapter.
-func (a *attempt) Observe(n conversation.Notice) {
-	a.c.Observe(n)
-}
-
-// Failover400 reports whether the error body contains recognized Messages
-// compatibility failures.
-func (a *attempt) Failover400(body []byte) bool { return messageFailover400(body) }
-
 // FailoverError returns an upstream failure signal for outer provider
 // orchestration. Response bytes remain shared with its input, and retry carries
 // the caller eligibility for same-provider replay.
@@ -488,63 +467,6 @@ func (a *attempt) FailoverError(status int, body []byte, retry bool) error {
 	return failure
 }
 
-// IsFailover reports whether the error chain contains an UpstreamFailoverError.
-func (a *attempt) IsFailover(err error) bool {
-	var v *failover.UpstreamFailoverError
-	return errors.As(err, &v)
-}
-
-// Truncate delegates a UTF-8 diagnostic prefix capped by the supplied byte
-// limit.
-func (a *attempt) Truncate(value string, n int) string {
-	return logredact.TruncateUTF8(value, n)
-}
-
-// TruncateBytes delegates bounded one-line diagnostic formatting for supplied
-// body bytes.
-func (a *attempt) TruncateBytes(body []byte, n int) string {
-	return logredact.TruncateLine(body, n)
-}
-
-// Sanitize removes sensitive upstream query values from supplied diagnostic
-// text.
-func (a *attempt) Sanitize(value string) string {
-	return logredact.SanitizeUpstreamQueries(value)
-}
-
-// Log writes the supplied diagnostic message under the gateway logging
-// component.
-func (a *attempt) Log(value string) {
-	logging.LegacyPrintf("service.gateway", "%s", value)
-}
-
-// Execute delegates one prepared Messages exchange to the Anthropic executor.
-// Hooks synchronously observe wire bytes, acceptance, response inspection, and
-// stream usage; the executor owns successful response closure before returning.
-func (a *attempt) Execute(ctx context.Context, in conversation.MessageExecution) (upstream.AttemptResult, error) {
-	exchange := a.s.exchangeOptions(ctx, a.c, a.state, a.provider, a.token, a.tokenType, in.Model, in.Stream, in.Mimic, a.proxyURL, a.profile, in.ReplaceBody)
-	target := &claude.Target{
-		ProviderID:      a.provider.Record.ID,
-		Model:           in.Model,
-		Exchange:        exchange,
-		Response:        a.s.responseOptions(a.c, a.state, a.provider, in.Model, false),
-		StartedAt:       in.StartedAt,
-		MimicClaudeCode: in.Mimic,
-		BeforeResponse: func(ctx context.Context, resp *http.Response, wire []byte) (bool, error) {
-			a.response = resp
-			return in.Hooks.Before(ctx, &conversation.ExchangeResponse{StatusCode: resp.StatusCode, Headers: resp.Header, RequestID: resp.Header.Get("x-request-id")}, wire)
-		},
-		OnWireBody: in.Hooks.Wire, Accepted: in.Hooks.Accepted, BeforeStream: in.Hooks.BeforeStream,
-		OnStream: func(r *claude.StreamResult, _ error) {
-			if r != nil {
-				in.Hooks.Stream(&conversation.StreamOutcome{Usage: r.Usage, Timings: timing.PerformanceFromContext(ctx), ClientDisconnect: r.ClientDisconnect})
-			}
-		},
-	}
-	result, err := (claude.Executor{}).Execute(ctx, upstream.AttemptInput{Protocol: protocolcore.ProtocolAnthropicMessages, Body: in.Body, ResponseModel: in.OriginalModel, Stream: in.Stream, Target: target}, a.c.Sink())
-	return result, messageFailure(err)
-}
-
 // messageFailure classifies both buffered envelopes and stream events.
 // Preserve the cause so previously observed usage survives a late rejection.
 func messageFailure(err error) error {
@@ -552,21 +474,4 @@ func messageFailure(err error) error {
 		return &upstream.InBandError{Status: errorpolicy.MessagesFailure([]byte(event.RawData), gjson.Get(event.RawData, "error.type").String()).Status, Body: []byte(event.RawData), Cause: err}
 	}
 	return err
-}
-
-// Size returns the heartbeat-adjusted response byte count for this attempt.
-func (a *attempt) Size() int { return a.c.Size() }
-
-// Written reports whether the attempt HTTP writer has begun its response.
-func (a *attempt) Written() bool { return a.c.Written() }
-
-// GenericError delegates terminal generic Messages presentation to the current
-// HTTP adapter.
-func (a *attempt) GenericError() {
-	a.c.GenericError()
-}
-
-// ServiceTier returns the tier selected by the current HTTP response observer.
-func (a *attempt) ServiceTier() string {
-	return a.c.ServiceTier()
 }

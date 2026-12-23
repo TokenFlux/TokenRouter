@@ -8,9 +8,8 @@
 //   - conversion.go: the shared converted Messages exchange.
 //
 // File groups:
-//   - messages*.go and anthropic*.go: native Messages and API key passthrough.
-//   - conversion*.go and mimic.go: IR conversion, signature repair and client preparation.
+//   - conversion*.go: IR conversion and signature repair across Messages transports.
 //   - gemini*.go: Antigravity wrapped Gemini attempts.
-//   - count*.go: upstream Messages counting after slot-free admission.
-//   - responses.go and outcome.go: capability checks and recovery observations.
+//   - reply.go: HTTP response evidence and provider failure observations.
+//   - responses.go and outcome.go: capability checks and receipt eligibility.
 package conversation

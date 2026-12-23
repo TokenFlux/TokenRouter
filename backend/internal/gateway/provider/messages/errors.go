@@ -5,14 +5,11 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	gatewayhealth "github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
-	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 )
 
@@ -26,8 +23,8 @@ import (
 // Retry exhaustion first applies explicit provider policy, including custom
 // error code and pool decisions. Default persisted handling is then limited to
 // OAuth status 403 on that path; ordinary failover health uses the first
-// requested model. These decisions are passed to gateway/conversation, where error
-// rules and response commitment determine the final client presentation.
+// requested model. Error rules select presentation after
+// recovery and health decisions.
 
 // errorExchange binds upstream failure evidence to provider health and HTTP
 // presentation.
@@ -50,18 +47,9 @@ type errorExchange struct {
 // request ID, and requested models; caller ownership includes closing any
 // rebuilt body.
 func (r *Runtime) handleError(ctx context.Context, output HTTPBoundary, state *AttemptState, target *gatewayadapter.ExecutionProvider, response *http.Response, models ...string) (*gatewayexecution.NativeResult, error) {
-	ports := &errorExchange{runtime: r, output: output, state: state, target: target, response: response}
-	input := conversation.ErrorInput{
-		ProviderID: target.Record.ID, ProviderName: target.Record.Name, ProviderType: target.Record.Type,
-		Platform: target.Record.Platform, RequestID: response.Header.Get("x-request-id"), Status: response.StatusCode,
-		RequestedModels: models, LogBody: r.options.LogErrorBody, LogBodyMaxBytes: r.options.LogErrorBodyMaxBytes,
-	}
-	return conversation.AnthropicError(ctx, ports, input)
+	p := &errorExchange{runtime: r, output: output, state: state, target: target, response: response}
+	return p.presentError(ctx, models)
 }
-
-// ScheduleActivity delegates eligible provider activity scheduling before final
-// error handling.
-func (e *errorExchange) ScheduleActivity() { e.runtime.scheduleActivity(e.target) }
 
 // ReadBody stores bounded diagnostic bytes and returns the source read error.
 // The response remains caller-owned, and later health observation uses the
@@ -105,31 +93,6 @@ func (e *errorExchange) Failover(status int, body []byte, retry bool) error {
 	return &failover.UpstreamFailoverError{StatusCode: status, ResponseHeaders: e.response.Header.Clone(), ResponseBody: body, RetryableOnSameProvider: retry}
 }
 
-// Commit records semantic response commitment through the current HTTP
-// presentation adapter.
-func (e *errorExchange) Commit() { e.output.Commit() }
-
-// Message delegates the selected Anthropic error envelope to current HTTP
-// presentation.
-func (e *errorExchange) Message(status int, kind, message string) {
-	e.output.MessageError(status, kind, message)
-}
-
-// Raw delegates the selected JSON error bytes to current HTTP presentation.
-func (e *errorExchange) Raw(status int, body []byte) { e.output.RawError(status, body) }
-
-// MatchRule delegates presentation rule matching for platform, status, and
-// error bytes.
-func (e *errorExchange) MatchRule(platform string, status int, body []byte) *errorpolicy.ErrorPassthroughRule {
-	return e.output.MatchRule(platform, status, body)
-}
-
-// ApplyRuleObservation forwards matched passthrough rule monitoring and SLA
-// flags to the current HTTP output boundary.
-func (e *errorExchange) ApplyRuleObservation(rule *errorpolicy.ErrorPassthroughRule) {
-	e.output.ApplyRuleObservation(rule)
-}
-
 // ScopeDiagnostic logs saved mimic evidence for recognized Claude Code
 // authorization errors. Logging requires a present HTTP context and nonblank
 // MimicDebug retained by this attempt preparation.
@@ -138,36 +101,6 @@ func (e *errorExchange) ScopeDiagnostic(message string, status int, requestID st
 		logging.LegacyPrintf("service.gateway", "[ClaudeMimicDebugOnError] status=%d request_id=%s %s", status, requestID, e.state.MimicDebug)
 	}
 }
-
-// SetError records upstream failure status and details for current request
-// diagnostics.
-func (e *errorExchange) SetError(status int, message, detail string) {
-	e.output.SetError(status, message, detail)
-}
-
-// Observe appends the failure fields used by this error adapter to HTTP
-// diagnostics.
-func (e *errorExchange) Observe(notice conversation.Notice) {
-	e.output.Observe(notice)
-}
-
-// Log writes the supplied error diagnostic under the gateway logging component.
-func (*errorExchange) Log(message string) { logging.LegacyPrintf("service.gateway", "%s", message) }
-
-// Truncate delegates a UTF-8 diagnostic prefix using the supplied byte limit.
-func (*errorExchange) Truncate(value string, limit int) string {
-	return logredact.TruncateUTF8(value, limit)
-}
-
-// TruncateBytes delegates bounded one-line diagnostics for the supplied
-// response body bytes.
-func (*errorExchange) TruncateBytes(body []byte, limit int) string {
-	return logredact.TruncateLine(body, limit)
-}
-
-// Sanitize removes sensitive upstream query values from supplied error
-// diagnostic text.
-func (*errorExchange) Sanitize(value string) string { return logredact.SanitizeUpstreamQueries(value) }
 
 // failoverHealth applies default health observation to the first requested
 // model after capturing error bytes. Missing Health returns the provider policy

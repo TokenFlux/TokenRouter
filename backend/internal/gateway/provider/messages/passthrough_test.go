@@ -17,7 +17,6 @@ import (
 	"github.com/tidwall/gjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
@@ -302,7 +301,7 @@ func newPrivateHealthFixture() *provideradapter.UpstreamHealth {
 // execution. The runtime validates API key credentials and returns the selected
 // path observations or failure for fixture assertions.
 func passthroughFixture(runtime *Runtime, ctx context.Context, output HTTPBoundary, target *gatewayprovider.ExecutionProvider, body []byte, model, original string, stream bool, started time.Time) (*gatewayexecution.NativeResult, error) {
-	return runtime.passthrough(ctx, output, target, conversation.APIKeyInput{Body: body, RequestModel: model, OriginalModel: original, RequestStream: stream, StartTime: started})
+	return runtime.passthrough(ctx, output, target, passthroughInput{Body: body, RequestModel: model, OriginalModel: original, RequestStream: stream, StartTime: started})
 }
 
 // newAnthropicAPIKeyProviderForTest creates a schedulable Anthropic API key
