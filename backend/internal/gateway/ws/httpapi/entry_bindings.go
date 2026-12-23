@@ -21,6 +21,7 @@ import (
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	gatewayexchange "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/exchange"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/moderationflow"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider/capture"
@@ -151,14 +152,14 @@ func New(options ResponsesWSOptions, b Bindings) *ResponsesWSHandler {
 // those collections in the authenticated Key. Group data is projected only
 // when a Group exists, and callers keep the shared GroupID target stable while
 // the connection runs.
-func (p *ResponsesWSHandler) entryKey(key *apikey.APIKey) *gatewayws.EntryKey {
+func (h *ResponsesWSHandler) entryKey(key *apikey.APIKey) *gatewayws.EntryKey {
 	out := &gatewayws.EntryKey{
 		ID: key.ID,
 
 		GroupID:           key.GroupID,
 		ModelMapping:      apikey.CloneModelMapping(key.ModelMapping),
 		FastModePolicy:    key.FastModePolicy,
-		RefreshFastPolicy: p.bindings.Keys != nil && strings.TrimSpace(key.Key) != "",
+		RefreshFastPolicy: h.bindings.Keys != nil && strings.TrimSpace(key.Key) != "",
 	}
 	if key.Group != nil {
 		out.Group = &gatewayws.EntryGroup{
@@ -572,7 +573,7 @@ func (t *openAIWSEntryTarget) ResolveRouting(ctx context.Context, model string, 
 	if err != nil {
 		return "", err
 	}
-	billingModel, resolved, err := gatewayhttp.ResolveTextModelPricing(ctx, t.root.bindings.Pricing, t.root.key, t.provider, model, mapped, nil, protocol.ProtocolResponsesWebSocket)
+	billingModel, resolved, err := gatewayexchange.ResolveTextModelPricing(ctx, t.root.bindings.Pricing, t.root.key, t.provider, model, mapped, nil, protocol.ProtocolResponsesWebSocket)
 	if err != nil {
 		gatewayhttp.MarkOpsClientBusinessLimited(t.root.c, gatewayhttp.OpsClientBusinessLimitedReasonLocalPolicyDenied)
 		return "", err
@@ -588,7 +589,7 @@ func (t *openAIWSEntryTarget) ResolveRouting(ctx context.Context, model string, 
 			}
 			sub = funding.Subscription
 		}
-		if err = gatewayhttp.CheckWSGenerationCost(ctx, guard, t.root.bindings.Pricing, t.provider, mapped, admission.APICostGuardInput{RequestID: telemetry.RequestIDValue(ctx), Key: t.root.key, Subscription: sub, ResolvedPricing: resolved, BillingModel: billingModel, Body: payload}); err != nil {
+		if err = gatewayexchange.CheckWSGenerationCost(ctx, guard, t.root.bindings.Pricing, t.provider, mapped, admission.APICostGuardInput{RequestID: telemetry.RequestIDValue(ctx), Key: t.root.key, Subscription: sub, ResolvedPricing: resolved, BillingModel: billingModel, Body: payload}); err != nil {
 			status, _, _, _ := gatewayhttp.BillingErrorDetails(err)
 			if status < http.StatusInternalServerError {
 				gatewayhttp.MarkOpsClientBusinessLimited(t.root.c, gatewayhttp.OpsClientBusinessLimitedReasonLocalPolicyDenied)

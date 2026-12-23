@@ -34,7 +34,7 @@ import (
 // intended error status once before output.
 func WriteAnthropicStreamError(c *gin.Context, status int, errType, code, message string, streamStarted bool, observe func(*gin.Context, string, string, int)) {
 	if (streamStarted || CommittedSSE(c)) && InboundIsResponses(c) {
-		status, message = modelAttributeError(c, status, message)
+		status, message = ModelAttributeError(c, status, message)
 		if observe != nil {
 			observe(c, errType, message, status)
 		}

@@ -13,6 +13,7 @@ import (
 	conversationhttp "github.com/TokenFlux/TokenRouter/internal/gateway/conversation/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	gatewayexchange "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/exchange"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/promptpolicy"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
@@ -62,7 +63,7 @@ func openAIImageAdmissionOptions(cfg *config.Config) *gatewayhttp.OpenAIImageAdm
 // provideTextHTTP assembles OpenAI text preparation around the attempt
 // runtime. All protocols share the same execution runtime and request barrier.
 func provideTextHTTP(
-	source *gatewayhttp.OpenAIResponsesExecutor,
+	source *gatewayexchange.OpenAIResponsesExecutor,
 	funding *admission.FundingAdmission,
 	keys *apikey.APIKeyService,
 	resources *gatewayhttp.OpenAIHTTPResources,
@@ -115,7 +116,7 @@ func textOptions(cfg *config.Config) conversationhttp.TextOptions {
 // services; owner lookup returns untyped nil when source, Lineage, or Store is
 // absent, and the route-planning callback requires planner when invoked after
 // those dependency checks.
-func textBindings(source *gatewayhttp.OpenAIResponsesExecutor, funding *admission.FundingAdmission, keys *apikey.APIKeyService, resources *gatewayhttp.OpenAIHTTPResources, cyber *gatewayhttp.CyberHandler, rules *errorpolicy.ErrorPassthroughService, moderator *moderation.ContentModerationService, planner *gatewayadapter.RoutePlanner, cache session.GatewayCache, subscriptions *billing.SubscriptionService) conversationhttp.TextBindings {
+func textBindings(source *gatewayexchange.OpenAIResponsesExecutor, funding *admission.FundingAdmission, keys *apikey.APIKeyService, resources *gatewayhttp.OpenAIHTTPResources, cyber *gatewayhttp.CyberHandler, rules *errorpolicy.ErrorPassthroughService, moderator *moderation.ContentModerationService, planner *gatewayadapter.RoutePlanner, cache session.GatewayCache, subscriptions *billing.SubscriptionService) conversationhttp.TextBindings {
 	var moderationPort gatewayhttp.ModerationPort
 	if moderator != nil {
 		moderationPort = moderator

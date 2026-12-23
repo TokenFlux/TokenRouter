@@ -10,6 +10,10 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 )
 
+// OpenAIResponseDefaultMaxLineSize supplies the byte ceiling for native and compatible
+// SSE lines when a reader has no positive configured line limit.
+const OpenAIResponseDefaultMaxLineSize = 500 * 1024 * 1024
+
 // upstream_response_limit.go reads size-limited upstream response bodies and
 // presents overflow failures through protocol-specific callbacks.
 // Buffered upstream responses need a size bound before protocol decoding

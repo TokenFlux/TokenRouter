@@ -12,6 +12,7 @@ import (
 	countinghttp "github.com/TokenFlux/TokenRouter/internal/gateway/counting/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	gatewayexchange "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/exchange"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/promptpolicy"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
@@ -33,7 +34,7 @@ import (
 type openAITokenExecution struct {
 	// OpenAIAuxiliary supplies the selected-platform token exchanges. Handler
 	// dependency checks reject a missing auxiliary executor before these promoted methods are used.
-	*gatewayhttp.OpenAIAuxiliary
+	*gatewayexchange.OpenAIAuxiliary
 	planner *gatewayprovider.RoutePlanner // requested model routing
 	choices *selection.Compatible         // compatible provider selection
 }
@@ -41,7 +42,7 @@ type openAITokenExecution struct {
 // openAITokenTarget binds a selected execution provider to auxiliary token
 // forwarding.
 type openAITokenTarget struct {
-	source *gatewayhttp.OpenAIAuxiliary       // selected token execution
+	source *gatewayexchange.OpenAIAuxiliary   // selected token execution
 	value  *gatewayprovider.ExecutionProvider // selected provider target
 }
 
@@ -99,7 +100,7 @@ func (t openAITokenTarget) ForwardInputTokens(ctx context.Context, c *gin.Contex
 // dependencies for HTTP rejection, binds optional diagnostics, error rules, and
 // response ownership (returning untyped nil when source.Output.Responses is
 // absent), and attaches request activity when supplied.
-func provideOpenAITokensHTTP(source *gatewayhttp.OpenAIAuxiliary, funding *admission.FundingAdmission, keys *apikey.APIKeyService, concurrency *scheduler.ConcurrencyService, rules *errorpolicy.ErrorPassthroughService, cfg *config.Config, activity *gatewayRequestActivity, prompts *promptpolicy.Service, availability *gatewayModelAvailability, choices *selection.Compatible, planner *gatewayprovider.RoutePlanner) *countinghttp.OpenAITokensHandler {
+func provideOpenAITokensHTTP(source *gatewayexchange.OpenAIAuxiliary, funding *admission.FundingAdmission, keys *apikey.APIKeyService, concurrency *scheduler.ConcurrencyService, rules *errorpolicy.ErrorPassthroughService, cfg *config.Config, activity *gatewayRequestActivity, prompts *promptpolicy.Service, availability *gatewayModelAvailability, choices *selection.Compatible, planner *gatewayprovider.RoutePlanner) *countinghttp.OpenAITokensHandler {
 	options := countinghttp.OpenAITokenOptions{MaxSwitches: 3}
 	if cfg != nil {
 		options.MaxBodyBytes = cfg.Gateway.MaxRequestBodyBytes

@@ -104,21 +104,21 @@ func ObserveOpenAISSEBody(c *gin.Context, body string) {
 	})
 }
 
-// captureResponseModel fills a blank result model from current upstream
+// CaptureResponseModel fills a blank result model from current upstream
 // observation. Nil results and models already supplied by execution are
 // retained; a missing observer supplies empty evidence through its nil-safe
 // Model method.
-func captureResponseModel(c *gin.Context, result *gatewayexecution.Observation) {
+func CaptureResponseModel(c *gin.Context, result *gatewayexecution.Observation) {
 	if result != nil && result.UpstreamResponseModel == "" {
 		result.UpstreamResponseModel = UpstreamResponseModelObserverFromContext(c).Model()
 	}
 }
 
-// resetResponseModel clears model evidence before a recovery response in the
+// ResetResponseModel clears model evidence before a recovery response in the
 // same observer. Existing tier history stays available because ResetModel
 // clears only the model; absent observers are initialized, while unrelated
 // attempts need fresh observation state.
-func resetResponseModel(c *gin.Context) {
+func ResetResponseModel(c *gin.Context) {
 	if observer := UpstreamResponseModelObserverFromContext(c); observer != nil {
 		observer.ResetModel()
 	} else {

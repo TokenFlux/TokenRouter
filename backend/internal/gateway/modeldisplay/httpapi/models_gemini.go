@@ -11,7 +11,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/modeltrace"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
-	gemini "github.com/TokenFlux/TokenRouter/internal/upstream/gemini"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/gemini"
 )
 
 // models_gemini.go renders list and resource requests from the shared Key

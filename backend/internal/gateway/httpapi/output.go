@@ -37,9 +37,9 @@ type ResponseSink struct {
 	// timing identifies the final writer beneath optional HTTP wrappers. Nil
 	// disables source observation for requests outside HTTP text timing scope.
 	timing *timingWriter
-	// headersApplied observes provider metadata only when Begin can still set
+	// HeadersApplied observes provider metadata only when Begin can still set
 	// response headers. It runs synchronously after copying, before payload emission.
-	headersApplied func(http.Header)
+	HeadersApplied func(http.Header)
 }
 
 // NewResponseSink binds upstream delivery to the current HTTP writer and timing.
@@ -64,7 +64,7 @@ func (s ResponseSink) Begin(head upstream.OutputHead) error {
 	// Header access takes ownership from the heartbeat writer before commitment
 	// is sampled, so a timer cannot win between eligibility and metadata copying.
 	headers := s.Writer.Header()
-	observe := s.headersApplied
+	observe := s.HeadersApplied
 	if s.ctx == nil || s.ctx.Writer.Written() {
 		observe = nil
 	}

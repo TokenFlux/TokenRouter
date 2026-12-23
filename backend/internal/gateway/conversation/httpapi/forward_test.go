@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
-	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	gatewayexchange "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/exchange"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -30,22 +30,22 @@ import (
 func TestTextSession_ForwardWritesStageSpecificPreparationMessage(t *testing.T) {
 	cases := []struct {
 		name string
-		err  *gatewayhttp.TextPreparationError
+		err  *gatewayexchange.TextPreparationError
 		want string
 	}{
 		{
 			name: "route",
-			err:  &gatewayhttp.TextPreparationError{Cause: errors.New("boom"), Message: "Failed to prepare provider route"},
+			err:  &gatewayexchange.TextPreparationError{Cause: errors.New("boom"), Message: "Failed to prepare provider route"},
 			want: "Failed to prepare provider route",
 		},
 		{
 			name: "pricing",
-			err:  &gatewayhttp.TextPreparationError{Cause: errors.New("boom"), Message: "Failed to check model pricing"},
+			err:  &gatewayexchange.TextPreparationError{Cause: errors.New("boom"), Message: "Failed to check model pricing"},
 			want: "Failed to check model pricing",
 		},
 		{
 			name: "default",
-			err:  &gatewayhttp.TextPreparationError{Cause: errors.New("boom")},
+			err:  &gatewayexchange.TextPreparationError{Cause: errors.New("boom")},
 			want: "Failed to prepare request",
 		},
 	}
@@ -105,7 +105,7 @@ func TestTextSession_ForwardConversationAcquiresLateImageSlot(t *testing.T) {
 				},
 				bindings: AttemptBindings{
 					Forward: ForwardPorts{
-						Exchange: func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, gatewayhttp.TextExchange) (*gatewayexecution.Observation, error) {
+						Exchange: func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, gatewayexchange.TextExchange) (*gatewayexecution.Observation, error) {
 							exchanges++
 							return &gatewayexecution.Observation{}, nil
 						},

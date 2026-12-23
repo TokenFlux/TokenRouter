@@ -12,7 +12,7 @@ import (
 	egressprovider "github.com/TokenFlux/TokenRouter/internal/egress/provider"
 	"github.com/TokenFlux/TokenRouter/internal/egress/urlpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
-	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	gatewayexchange "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/exchange"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/promptpolicy"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/messages"
@@ -57,7 +57,7 @@ func provideGatewayRequestDebug(manager *lifecycle.Manager, cfg *config.Config) 
 // startup options are captured by messageExecutionOptions and the returned
 // executor uses the supplied response-header filter.
 // @project-doc docs/architecture/system_architecture.md#dependency_layers
-func provideMessagesExecution(credentials *provider.MessageCredentialSource, fingerprint *anthropic.RequestFingerprint, transport httpclient.UpstreamTransport, health *provideradapter.UpstreamHealth, tls *egressprovider.TLSProfiles, readers *gatewayadapter.RuntimeReaders, prices *billing.PriceResolver, search *searchtools.Emulator, activity *gatewayRequestActivity, debug *requestdebug.Trace, providers provider.TemporaryFailureStore, deferred *provider.DeferredService, cfg *config.Config, filter *egress.CompiledHeaderFilter, modelConfigs *routing.PricingConfigService) *gatewayhttp.MessagesExecutor {
+func provideMessagesExecution(credentials *provider.MessageCredentialSource, fingerprint *anthropic.RequestFingerprint, transport httpclient.UpstreamTransport, health *provideradapter.UpstreamHealth, tls *egressprovider.TLSProfiles, readers *gatewayadapter.RuntimeReaders, prices *billing.PriceResolver, search *searchtools.Emulator, activity *gatewayRequestActivity, debug *requestdebug.Trace, providers provider.TemporaryFailureStore, deferred *provider.DeferredService, cfg *config.Config, filter *egress.CompiledHeaderFilter, modelConfigs *routing.PricingConfigService) *gatewayexchange.MessagesExecutor {
 	deps := messages.Dependencies{Credentials: credentials, Fingerprint: fingerprint, Transport: transport, Health: health, TLS: tls, Prices: prices, Search: search, ProviderState: providers, Deferred: deferred}
 	if modelConfigs != nil {
 		deps.GroupPolicies = modelConfigs
@@ -72,7 +72,7 @@ func provideMessagesExecution(credentials *provider.MessageCredentialSource, fin
 	if activity != nil {
 		deps.Enter = activity.Enter
 	}
-	return gatewayhttp.NewMessagesExecutor(messages.NewRuntime(deps, messageExecutionOptions(cfg)), filter)
+	return gatewayexchange.NewMessagesExecutor(messages.NewRuntime(deps, messageExecutionOptions(cfg)), filter)
 }
 
 // messageExecutionOptions captures response, compatibility, stream, and

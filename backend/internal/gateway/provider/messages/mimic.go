@@ -113,31 +113,31 @@ func (r *Runtime) mimic(ctx context.Context, output HTTPBoundary, state *Attempt
 // rewrite binds its response restoration state; otherwise tools-last policy
 // supplies the final body. Slice ownership remains with the individual callback
 // implementations rather than being guaranteed by this orchestration.
-func (p *mimicAttempt) prepareMimic(ctx context.Context, eligible bool, body []byte, model string) []byte {
+func (a *mimicAttempt) prepareMimic(ctx context.Context, eligible bool, body []byte, model string) []byte {
 	if !eligible || len(body) == 0 {
 		return body
 	}
-	enabled, prompt, blocks := p.SystemSettings(ctx)
+	enabled, prompt, blocks := a.SystemSettings(ctx)
 	rewritten := false
 	// Keep the system rewrite's cache annotations by selecting normalization
 	// options from whether that path ran. Byte equality cannot establish that
 	// choice, because a callback can return an already suitable body.
 	if enabled {
-		body = p.RewriteMimicSystem(body, model, prompt, blocks)
+		body = a.RewriteMimicSystem(body, model, prompt, blocks)
 		rewritten = true
 	}
 	options := anthropic.ClaudeOAuthNormalizeOptions{StripSystemCacheControl: !rewritten}
-	if metadata := p.MimicMetadata(ctx, body); metadata != "" {
+	if metadata := a.MimicMetadata(ctx, body); metadata != "" {
 		options.InjectMetadata = true
 		options.MetadataUserID = metadata
 	}
-	body = p.NormalizeOAuth(body, options)
+	body = a.NormalizeOAuth(body, options)
 	// A tool rewrite creates a response-restoration map that needs binding to
 	// this request. Without such a map, apply the separate tools-last breakpoint
 	// rule to the normalized body.
-	if next, found := p.RewriteTools(body); found {
+	if next, found := a.RewriteTools(body); found {
 		body = next
-		p.BindTools()
+		a.BindTools()
 	} else {
 		body = anthropic.ApplyToolsLastCacheBreakpoint(body)
 	}

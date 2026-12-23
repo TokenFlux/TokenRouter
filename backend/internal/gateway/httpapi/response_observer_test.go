@@ -81,7 +81,7 @@ func TestResponseModelRetryClearsPreviousObservation(t *testing.T) {
 	c, _ := gin.CreateTestContext(nil)
 	o := BeginUpstreamResponseModelObservation(c)
 	o.ObserveOpenAI([]byte(`{"response":{"model":"failed-runtime"}}`), "response.failed")
-	resetResponseModel(c)
+	ResetResponseModel(c)
 	require.Empty(t, UpstreamResponseModelObserverFromContext(c).Model())
 	o.ObserveOpenAI([]byte(`{"response":{"model":"final-runtime"}}`), "response.completed")
 	require.Equal(t, "final-runtime", UpstreamResponseModelObserverFromContext(c).Model())

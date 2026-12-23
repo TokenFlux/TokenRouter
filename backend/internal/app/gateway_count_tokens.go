@@ -13,6 +13,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	gatewayexchange "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/exchange"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/promptpolicy"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/catalogue"
@@ -36,18 +37,18 @@ import (
 type countExecution struct {
 	planner   *gatewayprovider.RoutePlanner                                 // Key route planner
 	choices   *selection.Generic                                            // generic provider selection
-	messages  *gatewayhttp.MessagesExecutor                                 // Messages count execution
-	auxiliary *gatewayhttp.OpenAIAuxiliary                                  // OpenAI auxiliary execution
-	gemini    *gatewayhttp.GeminiExecutor                                   // Gemini count execution
+	messages  *gatewayexchange.MessagesExecutor                             // Messages count execution
+	auxiliary *gatewayexchange.OpenAIAuxiliary                              // OpenAI auxiliary execution
+	gemini    *gatewayexchange.GeminiExecutor                               // Gemini count execution
 	cooldown  func(context.Context, int64, *failover.UpstreamFailoverError) // provider retry cooldown
 }
 
 // countTarget carries one selected provider and its auxiliary counting
 // dependencies.
 type countTarget struct {
-	gateway   *gatewayhttp.MessagesExecutor      // Messages count execution
-	auxiliary *gatewayhttp.OpenAIAuxiliary       // OpenAI auxiliary execution
-	gemini    *gatewayhttp.GeminiExecutor        // Gemini count execution
+	gateway   *gatewayexchange.MessagesExecutor  // Messages count execution
+	auxiliary *gatewayexchange.OpenAIAuxiliary   // OpenAI auxiliary execution
+	gemini    *gatewayexchange.GeminiExecutor    // Gemini count execution
 	provider  *gatewayprovider.ExecutionProvider // selected execution provider
 }
 
@@ -89,7 +90,7 @@ func (t countTarget) ForwardCountTokens(ctx context.Context, c *gin.Context, par
 // execution services. With nil cfg it supplies a zero body-limit input and ten
 // provider switches; optional availability, client fallback, error rules, and
 // activity tracking are bound when present.
-func provideCountTokensHTTP(planner *gatewayprovider.RoutePlanner, messages *gatewayhttp.MessagesExecutor, funding *admission.FundingAdmission, rules *errorpolicy.ErrorPassthroughService, cfg *config.Config, activity *gatewayRequestActivity, prompts *promptpolicy.Service, availability *gatewayModelAvailability, choices *selection.Generic, cooldown *provider.RetryCooldown, auxiliary *gatewayhttp.OpenAIAuxiliary, gemini *gatewayhttp.GeminiExecutor, clientFallback gatewayhttp.ClientGroupFallbackResolver) *countinghttp.CountTokensHandler {
+func provideCountTokensHTTP(planner *gatewayprovider.RoutePlanner, messages *gatewayexchange.MessagesExecutor, funding *admission.FundingAdmission, rules *errorpolicy.ErrorPassthroughService, cfg *config.Config, activity *gatewayRequestActivity, prompts *promptpolicy.Service, availability *gatewayModelAvailability, choices *selection.Generic, cooldown *provider.RetryCooldown, auxiliary *gatewayexchange.OpenAIAuxiliary, gemini *gatewayexchange.GeminiExecutor, clientFallback gatewayhttp.ClientGroupFallbackResolver) *countinghttp.CountTokensHandler {
 	limit := int64(0)
 	switches := 10
 	if cfg != nil {

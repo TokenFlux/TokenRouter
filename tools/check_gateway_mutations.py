@@ -47,7 +47,7 @@ CASES = (
         "TestGatewayExecutionMatrix/grok_apikey__grok_videos_generations_video-generation_grok_videos_generations",
     ),
     (
-        "gateway/provider/text_ingress.go",
+        "gateway/provider/compat/text_ingress.go",
         "p.DispatchChat(ctx, protocol.ProtocolAnthropicMessages,",
         "p.DispatchChat(ctx, protocol.ProtocolOpenAIChatCompletions,",
         "app",
@@ -61,10 +61,10 @@ CASES = (
         "TestVideoOwnerCannotMigrate",
     ),
     (
-        "gateway/httpapi/grok_media_execution.go",
+        "gateway/httpapi/exchange/grok_media_execution.go",
         "observe(receipt)",
         "",
-        "gateway/httpapi",
+        "gateway/httpapi/exchange",
         "TestVideoCompletedBeforeDownloadFailure",
     ),
     (

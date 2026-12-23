@@ -19,6 +19,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	gatewayexchange "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/exchange"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/moderationflow"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
@@ -283,7 +284,7 @@ func TestAttemptForwardSkipsAndSharesCyberPayloadHash(t *testing.T) {
 					Cyber: gatewayhttp.NewBoundCyberHandler(nil, nil, moderationflow.Runtime{Tasks: cyberTasks}),
 				},
 				Forward: ForwardPorts{
-					Exchange: func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, gatewayhttp.TextExchange) (*gatewayexecution.Observation, error) {
+					Exchange: func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, gatewayexchange.TextExchange) (*gatewayexecution.Observation, error) {
 						return result, nil
 					},
 					Policy: gatewayhttp.ClientPolicy{
@@ -380,7 +381,7 @@ func TestAttemptForwardSkipsAndSharesCyberPayloadHash(t *testing.T) {
 					}),
 				},
 				Forward: ForwardPorts{
-					Exchange: func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, gatewayhttp.TextExchange) (*gatewayexecution.Observation, error) {
+					Exchange: func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, gatewayexchange.TextExchange) (*gatewayexecution.Observation, error) {
 						return result, forwardErr
 					},
 					Policy: gatewayhttp.ClientPolicy{

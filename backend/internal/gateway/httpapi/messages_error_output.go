@@ -29,7 +29,7 @@ func (o AnthropicForwardErrorOutput) Message(status int, kind, message string) {
 // extracts safe error fields so raw JSON is never appended to an event stream.
 func (o AnthropicForwardErrorOutput) Raw(status int, body []byte) {
 	if CommittedSSE(o.Context) {
-		errType, code, message := extractSSEErrorFields(status, body, "upstream_error", "Upstream request failed")
+		errType, code, message := ExtractSSEErrorFields(status, body, "upstream_error", "Upstream request failed")
 		WriteAnthropicStreamError(o.Context, status, errType, code, message, true, MarkOpsStreamError)
 		return
 	}

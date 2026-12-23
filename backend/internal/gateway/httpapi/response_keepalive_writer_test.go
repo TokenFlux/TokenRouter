@@ -286,7 +286,10 @@ func TestKeepaliveResponseWriterCleanupPreservesReplacement(t *testing.T) {
 // Header and string output must reach the recorder, and the wrapper must
 // report the delegated status, byte size, and written flag after response takeover.
 func TestOpenAICompactKeepaliveWriter_DelegatesWhenReady(t *testing.T) {
-	c, rec := newCompactBridgeTestContext(t, true)
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses/compact", nil)
+	MarkOpenAICompactClientStream(c)
 	// Delay the first beat while Header takes over through the wrapper, so
 	// subsequent assertions isolate response delegation from heartbeat-driven status and byte changes.
 	stop := StartOpenAICompactSSEKeepalive(c, time.Hour)

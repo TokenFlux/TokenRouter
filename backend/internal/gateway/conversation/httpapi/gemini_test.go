@@ -23,6 +23,7 @@ import (
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	gatewayexchange "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/exchange"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
@@ -43,7 +44,7 @@ import (
 
 // nativeGeminiPricingFixture counts forwarding, slot release, and scheduling feedback.
 type nativeGeminiPricingFixture struct {
-	executor *gatewayhttp.UnifiedTextExecutor
+	executor *gatewayexchange.UnifiedTextExecutor
 	bridge   *textSession               // retained native attempt adapter
 	response *httptest.ResponseRecorder // captured Google HTTP output
 	forwards int                        // platform forwarding call count
@@ -342,7 +343,7 @@ func newNativeGeminiPricingFixture(t *testing.T, platform, action string, cards 
 		fixture.forwards++
 		return &gatewayexecution.NativeResult{Model: fixture.bridge.forwardModel}, nil
 	}
-	fixture.executor = &gatewayhttp.UnifiedTextExecutor{Pricing: &admission.ModelPricing{Resolver: testkit.ResolverWithCards(t, calculator, cards)}}
+	fixture.executor = &gatewayexchange.UnifiedTextExecutor{Pricing: &admission.ModelPricing{Resolver: testkit.ResolverWithCards(t, calculator, cards)}}
 	runtime := testAttemptBindings(AttemptBindings{
 		Forward: ForwardPorts{
 			Exchange: fixture.executor.Exchange,
@@ -424,7 +425,7 @@ func TestNativeGeminiConsecutive429SelectionExhaustedReturns429AndUpstreamOpsAtt
 				TempUnschedule:                         func(context.Context, int64, *failover.UpstreamFailoverError) {},
 			},
 			Forward: ForwardPorts{
-				Exchange: (&gatewayhttp.UnifiedTextExecutor{}).Exchange,
+				Exchange: (&gatewayexchange.UnifiedTextExecutor{}).Exchange,
 				ForwardAntigravityGemini: func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, string, string, bool, []byte, ...conversation.GeminiSessionOption) (*gatewayexecution.NativeResult, error) {
 					forwardCalls++
 					body := []byte(`{"error":{"code":429,"message":"Upstream rate limit exceeded, please retry later","status":"RESOURCE_EXHAUSTED"}}`)
@@ -573,7 +574,7 @@ func TestNativeGeminiAttemptBridge_MixedGroupFailoverPreservesImmutableBodyAndUn
 		"gemini-2.5-pro": {InputPricePerToken: 2e-6, OutputPricePerToken: 12e-6},
 	})
 
-	native := &gatewayhttp.UnifiedTextExecutor{Pricing: &admission.ModelPricing{Resolver: testkit.ResolverWithCards(t, calculator, nil)}}
+	native := &gatewayexchange.UnifiedTextExecutor{Pricing: &admission.ModelPricing{Resolver: testkit.ResolverWithCards(t, calculator, nil)}}
 	runtime := testAttemptBindings(AttemptBindings{
 		Selection: SelectionPorts{
 			SelectText: func(context.Context, selection.TextRequest) (*gatewayprovider.SelectionResult, scheduler.PlatformDecision, error) {
@@ -588,7 +589,7 @@ func TestNativeGeminiAttemptBridge_MixedGroupFailoverPreservesImmutableBodyAndUn
 			TempUnschedule:                         func(context.Context, int64, *failover.UpstreamFailoverError) {},
 		},
 		Forward: ForwardPorts{
-			Exchange: func(ctx context.Context, c *gin.Context, target *gatewayprovider.ExecutionProvider, in gatewayhttp.TextExchange) (*gatewayexecution.Observation, error) {
+			Exchange: func(ctx context.Context, c *gin.Context, target *gatewayprovider.ExecutionProvider, in gatewayexchange.TextExchange) (*gatewayexecution.Observation, error) {
 				if in.NativeGemini != nil {
 					return native.Exchange(ctx, c, target, in)
 				}
@@ -677,7 +678,7 @@ func TestNativeGeminiAttemptBridge_ConvertedGenerateAndCountTokens(t *testing.T)
 		runtime := testAttemptBindings(AttemptBindings{
 			Recorder: &completion.Recorder{},
 			Forward: ForwardPorts{
-				Exchange: func(_ context.Context, c *gin.Context, target *gatewayprovider.ExecutionProvider, in gatewayhttp.TextExchange) (*gatewayexecution.Observation, error) {
+				Exchange: func(_ context.Context, c *gin.Context, target *gatewayprovider.ExecutionProvider, in gatewayexchange.TextExchange) (*gatewayexecution.Observation, error) {
 					clientModel, mappedModel, stream := in.ClientModel, in.MappedModel, in.Stream
 					calledConverted = true
 					require.Equal(t, protocol.ProtocolAnthropicMessages, target.Route.Protocol())
@@ -796,7 +797,7 @@ func TestNativeGeminiAttemptBridge_ConvertedGenerateAndCountTokens(t *testing.T)
 
 		runtime := testAttemptBindings(AttemptBindings{
 			Forward: ForwardPorts{
-				Exchange: func(_ context.Context, _ *gin.Context, _ *gatewayprovider.ExecutionProvider, in gatewayhttp.TextExchange) (*gatewayexecution.Observation, error) {
+				Exchange: func(_ context.Context, _ *gin.Context, _ *gatewayprovider.ExecutionProvider, in gatewayexchange.TextExchange) (*gatewayexecution.Observation, error) {
 					cacheKey := in.CacheKey
 					observedCacheKey = cacheKey
 					return nil, errors.New("pre-send setup failed")
@@ -898,8 +899,8 @@ func TestGeminiInterruptedUsageEligibility(t *testing.T) {
 			}
 		} else {
 			b.provider = gatewayprovider.NewExecutionProvider(&provider.Record{ID: 3, Platform: capability.PlatformAnthropic, Type: "apikey"})
-			b.bindings.Forward.Exchange = func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, gatewayhttp.TextExchange) (*gatewayexecution.Observation, error) {
-				return gatewayhttp.NativeTextResult(usage, "/v1/messages"), interrupted
+			b.bindings.Forward.Exchange = func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, gatewayexchange.TextExchange) (*gatewayexecution.Observation, error) {
+				return gatewayexchange.NativeTextResult(usage, "/v1/messages"), interrupted
 			}
 		}
 		out := b.Forward()

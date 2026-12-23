@@ -218,7 +218,7 @@ func (a convertedAttempt) run(ctx context.Context, p ConvertedResponsesPorts) (*
 func (a convertedAttempt) applySession(req *http.Request) {
 	messages := a.input.Source == protocol.ProtocolAnthropicMessages
 	profile := a.input.Profile
-	if a.cacheKey != "" && !(messages && profile.Platform == "grok") {
+	if a.cacheKey != "" && (!messages || profile.Platform != "grok") {
 		key := a.cacheKey
 		if messages || !a.input.CacheIsolated {
 			key = openai.IsolateOpenAIUpstreamSessionID(a.plan.APIKeyID, a.plan.IdentityNamespace, key)

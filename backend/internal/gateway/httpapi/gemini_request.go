@@ -21,7 +21,7 @@ type GeminiPathParseError struct {
 // Model-attribute failure state can replace status and message before the
 // shared HTTP-to-Google status mapping chooses the error name.
 func WriteGoogleError(c *gin.Context, status int, message string) {
-	status, message = modelAttributeError(c, status, message)
+	status, message = ModelAttributeError(c, status, message)
 	body, _ := json.Marshal(gin.H{"error": gin.H{"code": status, "message": message, "status": httpx.HTTPStatusToGoogleStatus(status)}})
 	writeGoogleErrorBody(c, status, body)
 }

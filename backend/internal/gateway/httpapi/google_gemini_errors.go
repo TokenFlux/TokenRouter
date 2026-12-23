@@ -215,7 +215,7 @@ func (s *GeminiOutput) resolveMessagesMappedError(
 // status. RESOURCE_EXHAUSTED is shared by size and quota failures.
 func (s *GeminiOutput) resolveGeminiRejection(platform string, status int, body []byte, upstreamMsg string, messages, pool bool) errorpolicy.Response {
 	out := errorpolicy.GoogleRejection(status, upstreamMsg, messages, pool)
-	out = resolveUpstreamResponse(s.Context, platform, status, body, out)
+	out = ResolveUpstreamResponse(s.Context, platform, status, body, out)
 	if messages {
 		out.Type = errorpolicy.MessagesType(out.Status, out.Type)
 	}
@@ -568,7 +568,7 @@ func (s *GeminiOutput) WriteLocalTerminalError(
 		DefaultOpenAIErrorOutput().WriteAnthropicStreamingError(c, status, errType, message, true)
 	case source == protocol.ProtocolOpenAIResponses || InboundIsResponses(c):
 		MarkOpsStreamFailure(c, errType, code, message, status)
-		if WriteResponsesFailedSSE(c, errType, code, message, ErrorRequestID(c), firstNonBlankModel(originalModel, ErrorRequestModel(c))) {
+		if WriteConvertedResponsesFailure(c, errType, code, message, originalModel) {
 			return
 		}
 		DefaultOpenAIErrorOutput().WriteStreamingErrorWithCode(c, status, errType, code, message, true, false)
@@ -595,5 +595,5 @@ func (s *GeminiOutput) WriteRawTerminalSSE(
 	} else {
 		MarkOpsStreamFailure(s.Context, errType, code, message, status)
 	}
-	return emitLocalTerminalSSE(s.Context, data)
+	return EmitLocalTerminalSSE(s.Context, data)
 }

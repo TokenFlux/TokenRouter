@@ -2726,7 +2726,7 @@ func TestOpsOriginalEventAcrossRule(t *testing.T) {
 		BindErrorPassthroughService(c, gatewaytestkit.ErrorRules([]*errorpolicy.ErrorPassthroughRule{rule}))
 		raw := []byte(`{"type":"response.failed","response":{"error":{"status_code":413,"message":"too large","marker":"size-rule"}}}`)
 		AppendOpsUpstreamError(c, opscore.OpsUpstreamErrorEvent{Platform: "openai", ProviderID: 7, UpstreamStatusCode: 413, RuleBody: raw, Kind: "http_error"})
-		out := resolveUpstreamResponse(c, "openai", 413, []byte(`{"error":{"message":"too large"}}`), errorpolicy.Rejection(413))
+		out := ResolveUpstreamResponse(c, "openai", 413, []byte(`{"error":{"message":"too large"}}`), errorpolicy.Rejection(413))
 		require.Equal(t, 422, out.Status)
 		DefaultOpenAIErrorOutput().StreamError(c, out.Status, out.Type, out.Message, true)
 	})

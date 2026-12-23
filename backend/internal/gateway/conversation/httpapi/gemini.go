@@ -12,6 +12,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	gatewayexchange "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/exchange"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
@@ -189,7 +190,7 @@ func (b *textSession) forwardGemini(requestCtx context.Context) conversation.Out
 		gatewayhttp.WriteGoogleError(b.c, http.StatusNotFound, "Unsupported Gemini action: "+b.action)
 		return conversation.Outcome{Stop: true, Err: errors.New("unsupported Gemini action: " + b.action)}
 	}
-	in := gatewayhttp.TextExchange{Source: b.source, Body: b.forwardBody, ClientModel: b.reqModel, MappedModel: b.forwardModel, CacheKey: b.convertedPromptCacheKey(), Stream: b.reqStream}
+	in := gatewayexchange.TextExchange{Source: b.source, Body: b.forwardBody, ClientModel: b.reqModel, MappedModel: b.forwardModel, CacheKey: b.convertedPromptCacheKey(), Stream: b.reqStream}
 	if nativeRoute {
 		in.NativeGemini = b.sendNativeGemini
 	}
@@ -210,7 +211,7 @@ func (b *textSession) sendNativeGemini(ctx context.Context, target *gatewaycaptu
 	if err != nil {
 		gatewayhttp.MarkOpsClientBusinessLimited(b.c, gatewayhttp.OpsClientBusinessLimitedReasonLocalPolicyDenied)
 		gatewayhttp.WriteGoogleError(b.c, http.StatusBadRequest, "Failed to parse request body")
-		return nil, &gatewayhttp.TextPreparationError{Cause: err}
+		return nil, &gatewayexchange.TextPreparationError{Cause: err}
 	}
 	if target.Record.Platform == capability.PlatformAntigravity {
 		return b.bindings.Forward.ForwardAntigravityGemini(ctx, b.c, target, b.forwardModel, b.action, b.reqStream, body, conversation.WithGeminiSession(derefGroupID(b.apiKey.GroupID), b.sessionHash))

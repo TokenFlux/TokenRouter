@@ -13,6 +13,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/clientmeta"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	gatewayexchange "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/exchange"
 	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
@@ -214,7 +215,7 @@ func (h *TextHandler) prepareResponses(c *gin.Context, in *textIngress) {
 		return
 	}
 	groupMapping := groupMappingRoutePlan.Mapping()
-	forwardBody, routingModel, forwardImageIntent := gatewayhttp.GroupMappedImageIntent("/v1/responses", reqModel, admitted, groupMapping, gatewayhttp.OpenAICompatibleRequestPlatform(apikey.CopyAPIKey(apiKey)), h.bindings.ReplaceModel)
+	forwardBody, routingModel, forwardImageIntent := gatewayexchange.GroupMappedImageIntent("/v1/responses", reqModel, admitted, groupMapping, gatewayhttp.OpenAICompatibleRequestPlatform(apikey.CopyAPIKey(apiKey)), h.bindings.ReplaceModel)
 	forwardModel := strings.TrimSpace(routingModel)
 	if forwardModel == "" {
 		forwardModel = reqModel
@@ -249,7 +250,7 @@ func (h *TextHandler) prepareResponses(c *gin.Context, in *textIngress) {
 		return acquired
 	}
 
-	gatewayhttp.SeedOpenAIForwardImageIntentHint(c, groupMapping.Mapped, forwardImageIntent)
+	gatewayexchange.SeedOpenAIForwardImageIntentHint(c, groupMapping.Mapped, forwardImageIntent)
 
 	// Validate function_call_output context before forwarding to prevent upstream 400 errors.
 	if !gatewayhttp.ValidateOpenAIFunctionCallOutput(c, body, reqLog) {

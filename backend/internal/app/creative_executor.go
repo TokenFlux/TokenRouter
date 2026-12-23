@@ -10,7 +10,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/creative"
 	creativeprovider "github.com/TokenFlux/TokenRouter/internal/creative/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
-	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	gatewayexchange "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/exchange"
 	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/generatecontent"
@@ -217,9 +217,9 @@ func provideCreativeExecutor(
 // unset, and MaxSwitches defaults to three when unconfigured.
 func provideImageDependencies(
 	cfg *config.Config,
-	auxiliary *gatewayhttp.OpenAIAuxiliary,
-	imageExecutor *gatewayhttp.OpenAIImagesExecutor,
-	grokExec *gatewayhttp.GrokExecutor,
+	auxiliary *gatewayexchange.OpenAIAuxiliary,
+	imageExecutor *gatewayexchange.OpenAIImagesExecutor,
+	grokExec *gatewayexchange.GrokExecutor,
 	grokProber *provider.GrokQuotaService,
 	geminiForward *generatecontent.Gemini,
 	tokens *provider.GeminiTokenSource,
@@ -272,10 +272,10 @@ func provideImageDependencies(
 }
 
 // provideImageConversion binds the client-facing codec and heartbeat settings.
-func provideImageConversion(cfg *config.Config, targets *images.Dependencies, attributes *routing.ModelAttributeService) *gatewayhttp.ImageConversion {
+func provideImageConversion(cfg *config.Config, targets *images.Dependencies, attributes *routing.ModelAttributeService) *gatewayexchange.ImageConversion {
 	deps := *targets
 	deps.Attributes = attributes
-	out := &gatewayhttp.ImageConversion{Dependencies: deps}
+	out := &gatewayexchange.ImageConversion{Dependencies: deps}
 	if cfg != nil {
 		out.Keepalive = time.Duration(cfg.Gateway.Images.StreamKeepaliveIntervalSeconds) * time.Second
 	}

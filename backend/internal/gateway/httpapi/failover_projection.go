@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
@@ -10,6 +11,9 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
+
+// UnknownWriteMessage warns clients about an unconfirmed resource mutation.
+const UnknownWriteMessage = "The upstream write outcome is unknown. Check the resource before submitting again."
 
 // failover_projection.go converts upstream failover evidence into the fields
 // used by final OpenAI HTTP error output.
@@ -43,7 +47,7 @@ func FailurePresentation(err *failover.UpstreamFailoverError) errorpolicy.Respon
 		status, msg := CredentialFailoverClientResponse(err)
 		return errorpolicy.Response{Status: status, Type: "upstream_error", Message: msg}
 	case err.Reason == failover.WriteOutcomeUnknown:
-		return errorpolicy.Response{Status: 502, Type: "write_outcome_unknown", Message: unknownWriteMessage}
+		return errorpolicy.Response{Status: 502, Type: "write_outcome_unknown", Message: UnknownWriteMessage}
 	case health.IsOpenAIRequestBodyTooLarge(err):
 		return errorpolicy.Rejection(413)
 	case err.RequestScopedTransient:
@@ -83,7 +87,7 @@ func ProjectOpenAIFailoverError(err *failover.UpstreamFailoverError) *OpenAIFail
 		}
 		if f.Default.Status == 0 {
 			if f.Status == 400 || f.Status == 404 {
-				f.Default = openAIResponseRejection(f.Status, !openai.StreamRequestRejection(f.Status, f.Body, f.UpstreamMessage), f.UpstreamMessage, f.Body)
+				f.Default = OpenAIResponseRejection(f.Status, !openai.StreamRequestRejection(f.Status, f.Body, f.UpstreamMessage), f.UpstreamMessage, f.Body)
 			} else {
 				f.Default = errorpolicy.UpstreamResponse(f.Status, false)
 			}
@@ -93,4 +97,35 @@ func ProjectOpenAIFailoverError(err *failover.UpstreamFailoverError) *OpenAIFail
 		}
 	}
 	return f
+}
+
+// OpenAIResponseRejection separates missing resources from routing failures
+// and keeps transient 400s out of deterministic input errors.
+func OpenAIResponseRejection(status int, transient bool, message string, body []byte) errorpolicy.Response {
+	missingResource := status == http.StatusNotFound && !strings.Contains(strings.ToLower(message), "unknown request url")
+	out := errorpolicy.Response{Status: http.StatusBadGateway, Type: "upstream_error", Message: "Upstream request failed"}
+	switch {
+	case status == http.StatusTooManyRequests || (!transient && (errorpolicy.RequestRejection(status) || missingResource)):
+		out = errorpolicy.Rejection(status)
+	case status == http.StatusUnauthorized || status == http.StatusForbidden:
+		out.Status, out.Type, out.Message = MapOpenAIUpstreamError(status)
+	case status == http.StatusPaymentRequired:
+		out.Message = "Upstream payment required: insufficient balance or billing issue"
+	}
+	if message != "" && openai.IsOpenAIContextWindowError(message, body) {
+		out.Message = message
+	}
+	return out
+}
+
+// ResponseFailureMessage keeps diagnostics out of public HTTP and WebSocket
+// errors. A size rejection can disclose only a recognized capacity hint.
+func ResponseFailureMessage(status int, message string) string {
+	if status == http.StatusRequestEntityTooLarge {
+		return errorpolicy.PayloadLimitMessage(message)
+	}
+	if safe := errorpolicy.SafeMessage(message); safe != "" {
+		return safe
+	}
+	return errorpolicy.Rejection(status).Message
 }

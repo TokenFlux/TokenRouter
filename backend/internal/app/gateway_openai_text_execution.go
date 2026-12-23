@@ -12,6 +12,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/clientmeta"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	gatewayexchange "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/exchange"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/promptpolicy"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/catalogue"
@@ -31,7 +32,7 @@ import (
 
 // openAITextStore adds usage snapshot persistence to request-side writes.
 type openAITextStore interface {
-	gatewayhttp.OpenAIRequestStore
+	gatewayexchange.OpenAIRequestStore
 	UpdateExtra(context.Context, int64, map[string]any) error
 }
 
@@ -45,8 +46,8 @@ type openAITextStore interface {
 // provideCompactExecutor constructs context recovery with optional startup
 // model and logging choices. Nil cfg leaves the Compact executor fields unset,
 // allowing its execution path to apply the platform defaults.
-func provideCompactExecutor(cfg *config.Config) *gatewayhttp.CompactExecutor {
-	value := &gatewayhttp.CompactExecutor{}
+func provideCompactExecutor(cfg *config.Config) *gatewayexchange.CompactExecutor {
+	value := &gatewayexchange.CompactExecutor{}
 	if cfg != nil {
 		value.Models = catalogue.CompactModels{Default: cfg.Gateway.OpenAI.CompactModel}
 		value.LogBody = cfg.Gateway.UpstreamErrorBodyLog.Enabled
@@ -75,7 +76,7 @@ func provideAnthropicPromptCache() *session.AnthropicPromptCache {
 // Codex usage writes. choices supplies response sticky TTL and tasks supplies
 // background ownership; the returned executor shares resources assembled by
 // openAITextExecution.
-func provideOpenAITextExecutor(cfg *config.Config, store *executionProviderStore, identity *gatewaycredentials.ExecutionAgentIdentity, credentials *provider.OpenAIExecutionCredentials, transport httpclient.UpstreamTransport, profiles *egressprovider.TLSProfiles, routers *egress.TLSFingerprintRouterService, readers *gatewayadapter.RuntimeReaders, grok *gatewayhttp.GrokExecutor, output *gatewayhttp.OpenAIResponseOutput, cache *session.AnthropicPromptCache, choices *selection.Compatible, compact *gatewayhttp.CompactExecutor, tasks *lifecycle.Tasks) *gatewayhttp.OpenAITextExecutor {
+func provideOpenAITextExecutor(cfg *config.Config, store *executionProviderStore, identity *gatewaycredentials.ExecutionAgentIdentity, credentials *provider.OpenAIExecutionCredentials, transport httpclient.UpstreamTransport, profiles *egressprovider.TLSProfiles, routers *egress.TLSFingerprintRouterService, readers *gatewayadapter.RuntimeReaders, grok *gatewayexchange.GrokExecutor, output *gatewayexchange.OpenAIResponseOutput, cache *session.AnthropicPromptCache, choices *selection.Compatible, compact *gatewayexchange.CompactExecutor, tasks *lifecycle.Tasks) *gatewayexchange.OpenAITextExecutor {
 	text := openAITextExecution(cfg, store, identity, credentials, transport, profiles, routers, readers, grok, output, cache, choices.OpenAIHTTPResponseStickyTTL, compact)
 	text.CodexUsage.Go = tasks.Go
 	return text
@@ -94,43 +95,43 @@ func provideOpenAIImageBridgePolicy(cfg *config.Config) *modelinput.ResponseImag
 
 // provideOpenAIEncryptedLineage binds shared session state and the selection
 // TTL reader.
-func provideOpenAIEncryptedLineage(state *session.OpenAIWSStateStore, choices *selection.Compatible) *gatewayhttp.OpenAIEncryptedLineage {
-	return &gatewayhttp.OpenAIEncryptedLineage{Store: state, TTL: choices.SessionStickyTTL}
+func provideOpenAIEncryptedLineage(state *session.OpenAIWSStateStore, choices *selection.Compatible) *gatewayexchange.OpenAIEncryptedLineage {
+	return &gatewayexchange.OpenAIEncryptedLineage{Store: state, TTL: choices.SessionStickyTTL}
 }
 
 // provideOpenAIWebSockets constructs WS execution using shared text requests
 // and output. text and lineage are required; runtime, connections, prompts,
 // selection, image policy, and cache are supplied to the WS executor for its
 // own connection and turn handling.
-func provideOpenAIWebSockets(runtime *ws.Runtime, cfg *config.Config, connections *openaiws.OpenAIWSConnections, text *gatewayhttp.OpenAITextExecutor, prompts *promptpolicy.Service, choices *selection.Compatible, lineage *gatewayhttp.OpenAIEncryptedLineage, imagePolicy *modelinput.ResponseImagePolicy, cache session.GatewayCache) *wshttp.OpenAIWebSocketExecutor {
+func provideOpenAIWebSockets(runtime *ws.Runtime, cfg *config.Config, connections *openaiws.OpenAIWSConnections, text *gatewayexchange.OpenAITextExecutor, prompts *promptpolicy.Service, choices *selection.Compatible, lineage *gatewayexchange.OpenAIEncryptedLineage, imagePolicy *modelinput.ResponseImagePolicy, cache session.GatewayCache) *wshttp.OpenAIWebSocketExecutor {
 	return wshttp.NewOpenAIWebSocketExecutor(wshttp.OpenAIWSDependencies{Runtime: runtime, Options: openAIWSExecutionOptions(cfg), Connections: connections, Requests: text.Requests, Output: text.Output, Grok: text.Grok, FastPolicy: text.FastPolicy, Prompts: prompts, Selection: choices, State: lineage.Store, Lineage: lineage, ImageBridge: imagePolicy, Cache: cache})
 }
 
 // provideOpenAIResponses binds Responses execution to the text runtime's
 // request and output instances. text is required, and the assembled lineage and
 // image policy are retained for continuation and response-image decisions.
-func provideOpenAIResponses(text *gatewayhttp.OpenAITextExecutor, choices *selection.Compatible, lineage *gatewayhttp.OpenAIEncryptedLineage, imagePolicy *modelinput.ResponseImagePolicy) *gatewayhttp.OpenAIResponsesExecutor {
-	return &gatewayhttp.OpenAIResponsesExecutor{Requests: text.Requests, Output: text.Output, Text: text, Grok: text.Grok, Lineage: lineage, ImageBridge: imagePolicy}
+func provideOpenAIResponses(text *gatewayexchange.OpenAITextExecutor, choices *selection.Compatible, lineage *gatewayexchange.OpenAIEncryptedLineage, imagePolicy *modelinput.ResponseImagePolicy) *gatewayexchange.OpenAIResponsesExecutor {
+	return &gatewayexchange.OpenAIResponsesExecutor{Requests: text.Requests, Output: text.Output, Text: text, Grok: text.Grok, Lineage: lineage, ImageBridge: imagePolicy}
 }
 
 // provideOpenAIAuxiliary constructs auxiliary execution using the text
 // runtime's requests, output, and Codex observer. text and activity are
 // required; the authorization service is passed to auxiliary methods for
 // platform queries.
-func provideOpenAIAuxiliary(text *gatewayhttp.OpenAITextExecutor, authorization *provider.OpenAIAuthorization, activity *gatewayRequestActivity) *gatewayhttp.OpenAIAuxiliary {
-	executor := &gatewayhttp.OpenAIAuxiliary{Requests: text.Requests, Output: text.Output, CodexUsage: text.CodexUsage, Authorization: authorization, Enter: activity.Enter}
+func provideOpenAIAuxiliary(text *gatewayexchange.OpenAITextExecutor, authorization *provider.OpenAIAuthorization, activity *gatewayRequestActivity) *gatewayexchange.OpenAIAuxiliary {
+	executor := &gatewayexchange.OpenAIAuxiliary{Requests: text.Requests, Output: text.Output, CodexUsage: text.CodexUsage, Authorization: authorization, Enter: activity.Enter}
 	return executor
 }
 
 // provideOpenAIImages constructs image execution with shared request, output,
 // and activity. The cooldown writer uses the same provider store, and runtime
 // cooldown settings are bound when the text request readers are present.
-func provideOpenAIImages(text *gatewayhttp.OpenAITextExecutor, activity *gatewayRequestActivity) *gatewayhttp.OpenAIImagesExecutor {
+func provideOpenAIImages(text *gatewayexchange.OpenAITextExecutor, activity *gatewayRequestActivity) *gatewayexchange.OpenAIImagesExecutor {
 	cooldown := &provideradapter.ImageToolCooldown{Store: text.Requests.Providers}
 	if text.Requests.Readers != nil {
 		cooldown.Settings = text.Requests.Readers.Provider.GetOpenAIImagesOAuthUnavailableCooldownSettings
 	}
-	result := &gatewayhttp.OpenAIImagesExecutor{Requests: text.Requests, Output: text.Output, Cooldown: cooldown, Enter: activity.Enter}
+	result := &gatewayexchange.OpenAIImagesExecutor{Requests: text.Requests, Output: text.Output, Cooldown: cooldown, Enter: activity.Enter}
 	return result
 }
 
@@ -139,9 +140,9 @@ func provideOpenAIImages(text *gatewayhttp.OpenAITextExecutor, activity *gateway
 // retained. Optional Grok execution contributes credentials, fast policy,
 // transport failure handling, routes, and its ordinary usage-write throttle;
 // cfg binds startup request options and forced instructions.
-func openAITextExecution(cfg *config.Config, store openAITextStore, identity *gatewaycredentials.ExecutionAgentIdentity, credentials *provider.OpenAIExecutionCredentials, transport httpclient.UpstreamTransport, profiles *egressprovider.TLSProfiles, routers *egress.TLSFingerprintRouterService, readers *gatewayadapter.RuntimeReaders, grok *gatewayhttp.GrokExecutor, output *gatewayhttp.OpenAIResponseOutput, prompts *session.AnthropicPromptCache, ttl func() time.Duration, compact *gatewayhttp.CompactExecutor) *gatewayhttp.OpenAITextExecutor {
+func openAITextExecution(cfg *config.Config, store openAITextStore, identity *gatewaycredentials.ExecutionAgentIdentity, credentials *provider.OpenAIExecutionCredentials, transport httpclient.UpstreamTransport, profiles *egressprovider.TLSProfiles, routers *egress.TLSFingerprintRouterService, readers *gatewayadapter.RuntimeReaders, grok *gatewayexchange.GrokExecutor, output *gatewayexchange.OpenAIResponseOutput, prompts *session.AnthropicPromptCache, ttl func() time.Duration, compact *gatewayexchange.CompactExecutor) *gatewayexchange.OpenAITextExecutor {
 	policy := &provideradapter.OpenAIProbePolicy{Available: true, DefaultBrowserUserAgent: clientmeta.CodexBrowserUserAgent, Profiles: profiles}
-	requests := &gatewayhttp.OpenAIRequests{Providers: store, Identity: identity, Credentials: credentials, Transport: transport, Profiles: profiles, Routers: routers, Readers: readers, ClientPolicy: policy}
+	requests := &gatewayexchange.OpenAIRequests{Providers: store, Identity: identity, Credentials: credentials, Transport: transport, Profiles: profiles, Routers: routers, Readers: readers, ClientPolicy: policy}
 	if routers != nil {
 		policy.Routers = routers
 	}
@@ -149,7 +150,7 @@ func openAITextExecution(cfg *config.Config, store openAITextStore, identity *ga
 		policy.AllowClaudeCode = readers.Gateway.IsOpenAIAllowClaudeCodeCodexPluginEnabled
 		policy.BrowserUserAgent = readers.Gateway.GetOpenAICodexUserAgent
 	}
-	executor := &gatewayhttp.OpenAITextExecutor{Compact: compact, Requests: requests, Output: output, Grok: grok, Continuation: &session.CompatResponses{TTL: ttl}, PromptCache: prompts, CodexUsage: &provideradapter.CodexUsageObserver{Store: store}, ResponseTTL: ttl}
+	executor := &gatewayexchange.OpenAITextExecutor{Compact: compact, Requests: requests, Output: output, Grok: grok, Continuation: &session.CompatResponses{TTL: ttl}, PromptCache: prompts, CodexUsage: &provideradapter.CodexUsageObserver{Store: store}, ResponseTTL: ttl}
 	if grok != nil {
 		requests.Failure = grok.Failure
 		requests.GrokRoutes = grok.Routes
@@ -165,7 +166,7 @@ func openAITextExecution(cfg *config.Config, store openAITextStore, identity *ga
 
 	if cfg != nil {
 		v := cfg.Security.URLAllowlist
-		requests.Options = gatewayhttp.OpenAIRequestOptions{ForceCLI: cfg.Gateway.OpenAI.Codex.ForceCLI, AllowTimeoutHeaders: cfg.Gateway.OpenAI.PassthroughAllowTimeoutHeaders, URLPolicy: egress.OperatorURLPolicy{Enabled: v.Enabled, AllowInsecureHTTP: v.AllowInsecureHTTP, AllowPrivateHosts: v.AllowPrivateHosts, UpstreamHosts: v.UpstreamHosts}}
+		requests.Options = gatewayexchange.OpenAIRequestOptions{ForceCLI: cfg.Gateway.OpenAI.Codex.ForceCLI, AllowTimeoutHeaders: cfg.Gateway.OpenAI.PassthroughAllowTimeoutHeaders, URLPolicy: egress.OperatorURLPolicy{Enabled: v.Enabled, AllowInsecureHTTP: v.AllowInsecureHTTP, AllowPrivateHosts: v.AllowPrivateHosts, UpstreamHosts: v.UpstreamHosts}}
 		policy.ForceCLI = cfg.Gateway.OpenAI.Codex.ForceCLI
 		executor.ForcedTemplate = cfg.Gateway.OpenAI.Codex.ForcedInstructionsTemplate
 	}
@@ -176,8 +177,8 @@ func openAITextExecution(cfg *config.Config, store openAITextStore, identity *ga
 // admission and binds Qoder's lifecycle barrier. When cfg is present it captures
 // message queue mode and wait policy; a queue helper is added only when both
 // queue and cfg are supplied.
-func provideUnifiedTextExecutor(openai *gatewayhttp.OpenAIResponsesExecutor, anthropic *gatewayhttp.MessagesExecutor, gemini *gatewayhttp.GeminiExecutor, antigravity *gatewayhttp.AntigravityExecutor, qoder *gatewayqoder.QoderRuntime, _ *qoderRequestActivity, refresh *provideradapter.QoderRequestRefresh, queue *scheduler.UserMessageQueueService, cfg *config.Config, prices *billing.PriceResolver, costGuard *admission.APICostGuard, image *gatewayhttp.ImageConversion) *gatewayhttp.UnifiedTextExecutor {
-	executor := &gatewayhttp.UnifiedTextExecutor{Images: image, OpenAI: openai, Anthropic: anthropic, Gemini: gemini, Antigravity: antigravity, Qoder: qoder, QoderRefresh: refresh}
+func provideUnifiedTextExecutor(openai *gatewayexchange.OpenAIResponsesExecutor, anthropic *gatewayexchange.MessagesExecutor, gemini *gatewayexchange.GeminiExecutor, antigravity *gatewayexchange.AntigravityExecutor, qoder *gatewayqoder.QoderRuntime, _ *qoderRequestActivity, refresh *provideradapter.QoderRequestRefresh, queue *scheduler.UserMessageQueueService, cfg *config.Config, prices *billing.PriceResolver, costGuard *admission.APICostGuard, image *gatewayexchange.ImageConversion) *gatewayexchange.UnifiedTextExecutor {
+	executor := &gatewayexchange.UnifiedTextExecutor{Images: image, OpenAI: openai, Anthropic: anthropic, Gemini: gemini, Antigravity: antigravity, Qoder: qoder, QoderRefresh: refresh}
 	executor.Pricing = &admission.ModelPricing{Resolver: prices}
 	executor.CostGuard = costGuard
 	if cfg != nil {

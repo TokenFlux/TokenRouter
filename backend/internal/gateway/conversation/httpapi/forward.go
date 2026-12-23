@@ -12,6 +12,7 @@ import (
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	gatewayexchange "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/exchange"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
@@ -42,7 +43,7 @@ func (b *textSession) Forward() conversation.Outcome {
 		}
 		return b.forwardConversation(ctx)
 	}()
-	if prepErr, local := errors.AsType[*gatewayhttp.TextPreparationError](out.Err); local {
+	if prepErr, local := errors.AsType[*gatewayexchange.TextPreparationError](out.Err); local {
 		// Preserve a rejection already written by pricing or a capability gate.
 		// The HTTP adapter alone presents unhandled preparation errors.
 		if !gatewayhttp.IsResponseCommitted(b.c) && !gatewayhttp.TerminalSSEDelivered(b.c) && !gatewayhttp.HasOpsClientBusinessLimited(b.c) && (!b.c.Writer.Written() || gatewayhttp.CommittedSSE(b.c)) {
@@ -79,7 +80,7 @@ func (b *textSession) forwardConversation(ctx context.Context) conversation.Outc
 		}
 	}
 	f := b.bindings.Forward
-	in := gatewayhttp.TextExchange{Source: b.source, Body: b.forwardBody, CacheKey: b.promptCacheKey, ClientModel: b.reqModel, Stream: b.reqStream}
+	in := gatewayexchange.TextExchange{Source: b.source, Body: b.forwardBody, CacheKey: b.promptCacheKey, ClientModel: b.reqModel, Stream: b.reqStream}
 	switch b.source {
 	case protocol.ProtocolAnthropicMessages, protocol.ProtocolOpenAIChatCompletions:
 		var tls egress.TLSFingerprintRouterMatchResult
@@ -94,13 +95,13 @@ func (b *textSession) forwardConversation(ctx context.Context) conversation.Outc
 		in.TLS = []egress.TLSFingerprintRouterMatchResult{tls}
 		if b.source == protocol.ProtocolAnthropicMessages {
 			in.MappedModel = b.forwardModel
-			gatewayhttp.BindNativeMessageStreamState(b.c, b.streamStarted)
+			gatewayexchange.BindNativeMessageStreamState(b.c, b.streamStarted)
 		}
 	case protocol.ProtocolOpenAIResponses:
 		in.Body = deriveOpenAIForwardAttemptBody(b.reqLog, b.forwardBody, b.provider, &b.passthroughFailoverState)
 	}
 	result, err := f.Exchange(ctx, b.c, b.provider, in)
-	if b.source == protocol.ProtocolAnthropicMessages && gatewayhttp.NativeMessageIntercepted(b.c) {
+	if b.source == protocol.ProtocolAnthropicMessages && gatewayexchange.NativeMessageIntercepted(b.c) {
 		return conversation.Outcome{Stop: true}
 	}
 	return b.observeResult(result, err)
@@ -109,7 +110,7 @@ func (b *textSession) forwardConversation(ctx context.Context) conversation.Outc
 // observeResult captures usage independently from the HTTP commit point.
 func (b *textSession) observeResult(result *gatewayexecution.Observation, err error) conversation.Outcome {
 	b.result = result
-	if _, rejected := errors.AsType[*gatewayhttp.TextPreparationError](err); rejected {
+	if _, rejected := errors.AsType[*gatewayexchange.TextPreparationError](err); rejected {
 		return conversation.Outcome{Stop: true, Err: err}
 	}
 	if gatewayhttp.GetOpsCyberPolicy(b.c) != nil {

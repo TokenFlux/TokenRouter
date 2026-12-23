@@ -17,6 +17,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewaygeneration "github.com/TokenFlux/TokenRouter/internal/gateway/generation"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	gatewayexchange "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/exchange"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/capture"
 	gatewayvideo "github.com/TokenFlux/TokenRouter/internal/gateway/video"
@@ -640,10 +641,10 @@ func (p *generationRequestAdapter) checkImageCost(ctx context.Context) error {
 			operation = "edit"
 		}
 		req = &ir.Request{Model: p.requestModel, Image: &ir.ImageOptions{N: info.OutputCount, Size: info.ImageSize, Quality: info.Quality, Operation: operation}}
-		quote := gatewayhttp.EstimateImageRequest(ctx, target, req, p.groupMapping, p.requestModel)
+		quote := gatewayexchange.EstimateImageRequest(ctx, target, req, p.groupMapping, p.requestModel)
 		quote.Usage.Prompt = info.Prompt
 		quote.Usage.SourceCount = info.SourceCount
 		return guard.CheckImage(ctx, input, p.h.Prices, quote)
 	}
-	return guard.CheckImage(ctx, input, p.h.Prices, gatewayhttp.EstimateImageRequest(ctx, target, req, p.groupMapping, p.requestModel))
+	return guard.CheckImage(ctx, input, p.h.Prices, gatewayexchange.EstimateImageRequest(ctx, target, req, p.groupMapping, p.requestModel))
 }

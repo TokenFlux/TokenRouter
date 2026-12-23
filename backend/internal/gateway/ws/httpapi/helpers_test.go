@@ -23,6 +23,7 @@ import (
 	egressprovider "github.com/TokenFlux/TokenRouter/internal/egress/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/clientmeta"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	gatewayexchange "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/exchange"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/promptpolicy"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	gatewaycredentials "github.com/TokenFlux/TokenRouter/internal/gateway/provider/credentials"
@@ -111,10 +112,10 @@ type auxiliaryFixtureInputs struct {
 // wsFixtureOptions supplies separate WS, pool, request and output settings to
 // fixtures.
 type wsFixtureOptions struct {
-	WS      gatewayws.Parameters              // WebSocket turn execution settings
-	Pool    openaiws.WSPoolOptions            // connection pool sizing settings
-	Request gatewayhttp.OpenAIRequestOptions  // HTTP request preparation settings
-	Output  gatewayhttp.OpenAIResponseOptions // HTTP response handling settings
+	WS      gatewayws.Parameters                  // WebSocket turn execution settings
+	Pool    openaiws.WSPoolOptions                // connection pool sizing settings
+	Request gatewayexchange.OpenAIRequestOptions  // HTTP request preparation settings
+	Output  gatewayexchange.OpenAIResponseOptions // HTTP response handling settings
 }
 
 // wsFixtureInputs supplies optional settings and shared execution services to
@@ -136,11 +137,11 @@ type wsFixtureInputs struct {
 // wsExecutionFixture shares request, response and session dependencies across
 // HTTP and WS tests.
 type wsExecutionFixture struct {
-	*OpenAIWebSocketExecutor                                      // shared Responses WS execution facade
-	Responses                *gatewayhttp.OpenAIResponsesExecutor // HTTP Responses execution facade
-	Text                     *gatewayhttp.OpenAITextExecutor      // shared text execution facade
-	choices                  *selection.Compatible                // bound compatible provider selector
-	options                  *wsFixtureOptions                    // optional fixture transport settings
+	*OpenAIWebSocketExecutor                                          // shared Responses WS execution facade
+	Responses                *gatewayexchange.OpenAIResponsesExecutor // HTTP Responses execution facade
+	Text                     *gatewayexchange.OpenAITextExecutor      // shared text execution facade
+	choices                  *selection.Compatible                    // bound compatible provider selector
+	options                  *wsFixtureOptions                        // optional fixture transport settings
 }
 
 // openAIWSCaptureDialer records handshake inputs and returns a supplied shared
@@ -333,7 +334,7 @@ func (s *wsExecutionFixture) handleGrokProviderUpstreamError(
 // service before execution. The fixture binds runtime blocks, model-transient
 // state and turn origins with an optional health observer and a 128 MiB
 // response read limit.
-func newAuxiliaryFixture(v auxiliaryFixtureInputs) *gatewayhttp.OpenAIAuxiliary {
+func newAuxiliaryFixture(v auxiliaryFixtureInputs) *gatewayexchange.OpenAIAuxiliary {
 	blocks := provider.NewRuntimeBlockState(time.Now)
 	models := provider.NewModelTransientState(0)
 	credentials := v.credentials // optional request credential service
@@ -342,12 +343,12 @@ func newAuxiliaryFixture(v auxiliaryFixtureInputs) *gatewayhttp.OpenAIAuxiliary 
 	}
 	identity := gatewaycredentials.NewExecutionAgentIdentity(&provider.OpenAITaskCoordinator{}, v.store, nil, nil)
 	turns := &gatewayhttp.CodexTurnStateHeaders{Origins: session.NewCodexTurnOrigins(time.Now), TTL: func() time.Duration { return time.Hour }}
-	requests := &gatewayhttp.OpenAIRequests{Options: gatewayhttp.OpenAIRequestOptions{URLPolicy: egress.OperatorURLPolicy{AllowInsecureHTTP: v.allowHTTP}}, Providers: v.store, Identity: identity, Credentials: credentials, Transport: v.transport, Profiles: v.profiles, Turns: turns, ClientPolicy: &provideradapter.OpenAIProbePolicy{Available: true, DefaultBrowserUserAgent: clientmeta.CodexBrowserUserAgent, Profiles: v.profiles}, Failure: &gatewayhttp.UpstreamTransportFailure{Health: &provideradapter.TransportHealth{Runtime: blocks}}}
+	requests := &gatewayexchange.OpenAIRequests{Options: gatewayexchange.OpenAIRequestOptions{URLPolicy: egress.OperatorURLPolicy{AllowInsecureHTTP: v.allowHTTP}}, Providers: v.store, Identity: identity, Credentials: credentials, Transport: v.transport, Profiles: v.profiles, Turns: turns, ClientPolicy: &provideradapter.OpenAIProbePolicy{Available: true, DefaultBrowserUserAgent: clientmeta.CodexBrowserUserAgent, Profiles: v.profiles}, Failure: &gatewayexchange.UpstreamTransportFailure{Health: &provideradapter.TransportHealth{Runtime: blocks}}}
 	grok := &provideradapter.GrokHealth{Store: v.store, Health: v.observer, Runtime: blocks, ModelTransient: models, NormalizeModel: func(value *provider.Record, model string) string {
 		return (gatewayadapter.ModelPolicy{Record: value}).NormalizeOpenAI(model)
 	}}
-	output := &gatewayhttp.OpenAIResponseOutput{Options: gatewayhttp.OpenAIResponseOptions{Configured: true, ReadLimit: 128 * 1024 * 1024}, Health: &provideradapter.OpenAIResponseHealth{Health: v.observer, Runtime: blocks, ModelTransient: models}, GrokHealth: grok, Headers: egress.CompileHeaderFilter(egress.ResponseHeaderOptions{})}
-	return &gatewayhttp.OpenAIAuxiliary{Requests: requests, Output: output, Authorization: v.authorization, CodexUsage: &provideradapter.CodexUsageObserver{Store: v.store, Throttle: provider.NewWriteThrottle(30 * time.Second)}}
+	output := &gatewayexchange.OpenAIResponseOutput{Options: gatewayexchange.OpenAIResponseOptions{Configured: true, ReadLimit: 128 * 1024 * 1024}, Health: &provideradapter.OpenAIResponseHealth{Health: v.observer, Runtime: blocks, ModelTransient: models}, GrokHealth: grok, Headers: egress.CompileHeaderFilter(egress.ResponseHeaderOptions{})}
+	return &gatewayexchange.OpenAIAuxiliary{Requests: requests, Output: output, Authorization: v.authorization, CodexUsage: &provideradapter.CodexUsageObserver{Store: v.store, Throttle: provider.NewWriteThrottle(30 * time.Second)}}
 }
 
 // wsFixturePoolOptions returns a copied Pool configuration or nil for missing
@@ -388,7 +389,7 @@ func newWSFixture(v wsFixtureInputs) *wsExecutionFixture {
 	output.Observer = v.health
 	output.Corrector = v.corrector
 	output.Headers = nil
-	output.Options = gatewayhttp.OpenAIResponseOptions{ReadLimit: 128 * 1024 * 1024}
+	output.Options = gatewayexchange.OpenAIResponseOptions{ReadLimit: 128 * 1024 * 1024}
 	if v.options != nil {
 		requests.Options = v.options.Request
 		output.Options = v.options.Output
@@ -427,16 +428,16 @@ func newWSFixture(v wsFixtureInputs) *wsExecutionFixture {
 	requests.GrokRoutes = routes
 	fast := &modelinput.ExecutionFastPolicy{Attributes: requests.Readers.Attributes}
 	connections := openaiws.NewOpenAIWSConnections(wsFixturePoolOptions(v.options), v.dialer, v.pool)
-	grokExecutor := &gatewayhttp.GrokExecutor{Attributes: requests.Readers.Attributes, Credentials: credentials, Transport: v.transport, Output: output, Health: output.GrokHealth, Routes: routes, Dialer: connections.Dialer(), FastPolicy: fast, Failure: requests.Failure}
-	text := &gatewayhttp.OpenAITextExecutor{Requests: requests, Output: output, Grok: grokExecutor, Credentials: credentials, FastPolicy: fast, Continuation: &session.CompatResponses{TTL: choices.OpenAIHTTPResponseStickyTTL}, PromptCache: session.NewAnthropicPromptCache(time.Now), CodexUsage: aux.CodexUsage, ResponseTTL: choices.OpenAIHTTPResponseStickyTTL, Compact: &gatewayhttp.CompactExecutor{}}
-	lineage := &gatewayhttp.OpenAIEncryptedLineage{Store: state, TTL: choices.SessionStickyTTL}
+	grokExecutor := &gatewayexchange.GrokExecutor{Attributes: requests.Readers.Attributes, Credentials: credentials, Transport: v.transport, Output: output, Health: output.GrokHealth, Routes: routes, Dialer: connections.Dialer(), FastPolicy: fast, Failure: requests.Failure}
+	text := &gatewayexchange.OpenAITextExecutor{Requests: requests, Output: output, Grok: grokExecutor, Credentials: credentials, FastPolicy: fast, Continuation: &session.CompatResponses{TTL: choices.OpenAIHTTPResponseStickyTTL}, PromptCache: session.NewAnthropicPromptCache(time.Now), CodexUsage: aux.CodexUsage, ResponseTTL: choices.OpenAIHTTPResponseStickyTTL, Compact: &gatewayexchange.CompactExecutor{}}
+	lineage := &gatewayexchange.OpenAIEncryptedLineage{Store: state, TTL: choices.SessionStickyTTL}
 	imagePolicy := &modelinput.ResponseImagePolicy{}
 	var wsOptions *gatewayws.Parameters
 	if v.options != nil {
 		wsOptions = &v.options.WS
 	}
 	ws := &OpenAIWebSocketExecutor{OpenAIWSDependencies: OpenAIWSDependencies{Options: wsOptions, Connections: connections, Requests: requests, Output: output, Grok: grokExecutor, FastPolicy: fast, Prompts: v.prompts, Selection: choices, State: state, Lineage: lineage, ImageBridge: imagePolicy, Cache: v.cache}}
-	responses := &gatewayhttp.OpenAIResponsesExecutor{Requests: requests, Output: output, Text: text, Grok: grokExecutor, Lineage: lineage, ImageBridge: imagePolicy}
+	responses := &gatewayexchange.OpenAIResponsesExecutor{Requests: requests, Output: output, Text: text, Grok: grokExecutor, Lineage: lineage, ImageBridge: imagePolicy}
 	return &wsExecutionFixture{OpenAIWebSocketExecutor: ws, Responses: responses, Text: text, choices: choices, options: v.options}
 }
 

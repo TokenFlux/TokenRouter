@@ -20,6 +20,7 @@ import (
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewaygeneration "github.com/TokenFlux/TokenRouter/internal/gateway/generation"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	gatewayexchange "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/exchange"
 	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	gatewaygrok "github.com/TokenFlux/TokenRouter/internal/gateway/provider/grok"
@@ -41,7 +42,7 @@ import (
 type Handler struct {
 	Policy           gatewayhttp.ClientPolicy
 	Diagnoser        routing.ModelAvailabilityDiagnoser
-	ImageConversion  *gatewayhttp.ImageConversion
+	ImageConversion  *gatewayexchange.ImageConversion
 	BoundVideo       func(context.Context, *int64, int64) (*gatewayadapter.SelectionResult, error)
 	UpdateCodexUsage func(context.Context, int64, http.Header)
 

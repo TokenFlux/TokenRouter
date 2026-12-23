@@ -17,7 +17,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/app/lifecycle"
 	"github.com/TokenFlux/TokenRouter/internal/config"
-	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	gatewayexchange "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/exchange"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	gatewayqoder "github.com/TokenFlux/TokenRouter/internal/gateway/provider/qoder"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
@@ -343,7 +343,7 @@ func TestQoderAttributeRoutesAcrossPreviewProbeAndGateway(t *testing.T) {
 	require.NoError(t, err)
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil).WithContext(ctx)
-	_, err = (&gatewayhttp.UnifiedTextExecutor{Qoder: runtime}).Exchange(ctx, c, &gatewayprovider.ExecutionProvider{Record: *record}, gatewayhttp.TextExchange{Source: protocol.ProtocolOpenAIResponses, Body: body})
+	_, err = (&gatewayexchange.UnifiedTextExecutor{Qoder: runtime}).Exchange(ctx, c, &gatewayprovider.ExecutionProvider{Record: *record}, gatewayexchange.TextExchange{Source: protocol.ProtocolOpenAIResponses, Body: body})
 	require.NoError(t, err)
 	require.Len(t, transport.requests, 2)
 	for _, request := range transport.requests {

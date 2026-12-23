@@ -58,7 +58,7 @@ func (h OpenAIErrorOutput) WriteAnthropicStreamingError(c *gin.Context, status i
 // writeAnthropicStreamingErrorWithCode preserves a supplied client reason in
 // the nested error object before and after stream commitment.
 func (h OpenAIErrorOutput) writeAnthropicStreamingErrorWithCode(c *gin.Context, status int, kind, code, message string, started bool) {
-	status, message = modelAttributeError(c, status, message)
+	status, message = ModelAttributeError(c, status, message)
 	kind = errorpolicy.MessagesType(status, kind)
 	if !started && !CommittedSSE(c) {
 		WriteAnthropicError(c, status, kind, code, message)
@@ -84,7 +84,7 @@ func (h OpenAIErrorOutput) writeAnthropicStreamingErrorWithCode(c *gin.Context, 
 	if err != nil {
 		payload = []byte(`{"type":"error","error":{"type":"upstream_error","message":"Upstream request failed"}}`)
 	}
-	emitLocalTerminalSSE(c, fmt.Appendf(nil, "event: error\ndata: %s\n\n", payload))
+	EmitLocalTerminalSSE(c, fmt.Appendf(nil, "event: error\ndata: %s\n\n", payload))
 }
 
 // WriteStreamingErrorWithCode writes a client error in the format permitted by
@@ -107,7 +107,7 @@ func (h OpenAIErrorOutput) WriteStreamingErrorWithCode(
 	streamStarted bool,
 	countTowardsSLA bool,
 ) {
-	status, message = modelAttributeError(c, status, message)
+	status, message = ModelAttributeError(c, status, message)
 	// Stop Compact heartbeats before checking downstream SSE commitment so an
 	// active Compact worker finishes and cannot interleave with terminal output.
 	if (h.stopCompact != nil && h.stopCompact(c)) || CommittedSSE(c) {
@@ -130,7 +130,7 @@ func (h OpenAIErrorOutput) WriteStreamingErrorWithCode(
 		}
 		// Use generic SSE error framing for other routes or when the Responses
 		// terminal could not be written, leaving the committed HTTP status in place.
-		writeOpenAIGenericErrorSSE(c, errType, code, message)
+		WriteOpenAIGenericErrorSSE(c, errType, code, message)
 		return
 	}
 
@@ -143,11 +143,11 @@ func (h OpenAIErrorOutput) WriteStreamingErrorWithCode(
 	}})
 }
 
-// writeOpenAIGenericErrorSSE encodes an OpenAI-shaped SSE error frame and sends
+// WriteOpenAIGenericErrorSSE encodes an OpenAI-shaped SSE error frame and sends
 // it through the terminal local SSE helper. Empty codes are omitted from the
 // error object, marshaling failure falls back to a fixed upstream_error frame,
 // and false reports that the writer lacks http.Flusher.
-func writeOpenAIGenericErrorSSE(c *gin.Context, errType, code, message string) bool {
+func WriteOpenAIGenericErrorSSE(c *gin.Context, errType, code, message string) bool {
 	errorObject := gin.H{"type": errType, "message": message}
 	if code != "" {
 		errorObject["code"] = code
@@ -158,15 +158,15 @@ func writeOpenAIGenericErrorSSE(c *gin.Context, errType, code, message string) b
 	if err != nil {
 		payload = []byte(`{"error":{"type":"upstream_error","message":"Upstream request failed"}}`)
 	}
-	return emitLocalTerminalSSE(c, fmt.Appendf(nil, "event: error\ndata: %s\n\n", payload))
+	return EmitLocalTerminalSSE(c, fmt.Appendf(nil, "event: error\ndata: %s\n\n", payload))
 }
 
-// writeCommittedClientSSEError emits a terminal SSE error for the inbound
+// WriteCommittedClientSSEError emits a terminal SSE error for the inbound
 // client protocol after an event stream is already committed. Anthropic
 // Messages clients receive an Anthropic error event, Gemini GenerateContent
 // clients receive a Google data-only terminal error frame, and OpenAI clients
 // use WriteStreamingErrorWithCode to select Responses or generic SSE framing.
-func writeCommittedClientSSEError(c *gin.Context, status int, errType, code, message string) {
+func WriteCommittedClientSSEError(c *gin.Context, status int, errType, code, message string) {
 	if c != nil && c.Request != nil {
 		source, _ := requeststate.ClientProtocolFromContext(c.Request.Context())
 		switch source {
@@ -192,7 +192,7 @@ func DefaultOpenAIErrorOutput() OpenAIErrorOutput {
 // live context and configured stop, observation and metadata callbacks for
 // Compact terminal output.
 func (h OpenAIErrorOutput) WriteError(c *gin.Context, status int, kind, message string) {
-	status, message = modelAttributeError(c, status, message)
+	status, message = ModelAttributeError(c, status, message)
 	writeOpenAIRequestError(c, status, kind, message, h.stopCompact, h.markStream, h.metadata)
 }
 
@@ -244,7 +244,7 @@ func writeOpenAIRequestError(c *gin.Context, status int, kind, message string, s
 				return
 			}
 		}
-		if sseCommitted && writeOpenAIGenericErrorSSE(c, kind, "", message) {
+		if sseCommitted && WriteOpenAIGenericErrorSSE(c, kind, "", message) {
 			return
 		}
 	}

@@ -19,7 +19,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
-	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	gatewayexchange "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/exchange"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/messages"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
@@ -548,7 +548,7 @@ func newResponseRuntimeFixture(options *messages.Options, deps messages.Dependen
 // response options and HTTP output. The supplied response remains caller-owned,
 // and original/mapped models are passed separately to presentation.
 func nonStreamResponseFixture(runtime *messages.Runtime, ctx context.Context, response *http.Response, c *gin.Context, target *gatewayprovider.ExecutionProvider, original, mapped string) (*protocol.TokenUsage, error) {
-	boundary := gatewayhttp.NewMessageForwardBoundary(c, nil)
+	boundary := gatewayexchange.NewMessageForwardBoundary(c, nil)
 	options := messages.ResponseOptionsForTest(runtime, boundary, target, mapped, false)
 	return claude.NonStreamResponse(ctx, response, upstream.NewOutputContext(boundary.Sink()), options, original, mapped)
 }
@@ -557,7 +557,7 @@ func nonStreamResponseFixture(runtime *messages.Runtime, ctx context.Context, re
 // passthrough response options. The supplied response remains caller-owned.
 // The fixture returns parsed usage and leaves the emitted body on the Gin writer.
 func passthroughResponseFixture(runtime *messages.Runtime, ctx context.Context, response *http.Response, c *gin.Context, target *gatewayprovider.ExecutionProvider) (*protocol.TokenUsage, error) {
-	boundary := gatewayhttp.NewMessageForwardBoundary(c, nil)
+	boundary := gatewayexchange.NewMessageForwardBoundary(c, nil)
 	options := messages.ResponseOptionsForTest(runtime, boundary, target, "", true)
 	return claude.NonStreamResponsePassthrough(ctx, response, upstream.NewOutputContext(boundary.Sink()), options)
 }
@@ -573,7 +573,7 @@ func newStreamingRuntimeFixture() *messages.Runtime {
 // response options. The caller owns the response and upstream pipe, while
 // returned stream observations accompany any reader error.
 func streamResponseFixture(runtime *messages.Runtime, ctx context.Context, response *http.Response, c *gin.Context, target *gatewayprovider.ExecutionProvider, started time.Time, original, mapped string, mimic bool) (*claude.StreamResult, error) {
-	boundary := gatewayhttp.NewMessageForwardBoundary(c, nil)
+	boundary := gatewayexchange.NewMessageForwardBoundary(c, nil)
 	options := messages.ResponseOptionsForTest(runtime, boundary, target, mapped, false)
 	return claude.StreamResponse(ctx, response, upstream.NewOutputContext(boundary.Sink()), options.StreamOptions, started, original, mapped, mimic)
 }
@@ -583,7 +583,7 @@ func streamResponseFixture(runtime *messages.Runtime, ctx context.Context, respo
 // while returned observations retain usage collected during disconnect
 // handling.
 func passthroughStreamFixture(runtime *messages.Runtime, ctx context.Context, response *http.Response, c *gin.Context, target *gatewayprovider.ExecutionProvider, started time.Time, model string) (*claude.StreamResult, error) {
-	boundary := gatewayhttp.NewMessageForwardBoundary(c, nil)
+	boundary := gatewayexchange.NewMessageForwardBoundary(c, nil)
 	options := messages.ResponseOptionsForTest(runtime, boundary, target, model, true)
 	return claude.StreamResponsePassthrough(ctx, response, upstream.NewOutputContext(boundary.Sink()), options.StreamOptions, started, model)
 }

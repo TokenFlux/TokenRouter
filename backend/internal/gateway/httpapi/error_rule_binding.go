@@ -158,11 +158,7 @@ func SelectFailure(c *gin.Context, rules ErrorRuleMatcher, platform string, stat
 	if svc, ok := rules.(*errorpolicy.ErrorPassthroughService); rules == nil || (ok && svc == nil) {
 		return fallback, nil
 	}
-	policy := activePolicy(c, platform, status)
-	if policy == nil {
-		policy = &attemptPolicy{}
-	}
-	rule := policy.match(rules, platform, status, body)
+	rule := matchAttemptRule(c, rules, platform, status, body)
 	if rule == nil {
 		return fallback, nil
 	}
@@ -173,9 +169,26 @@ func SelectFailure(c *gin.Context, rules ErrorRuleMatcher, platform string, stat
 	return rule.Resolve(status, message, fallback), rule
 }
 
-// resolveUpstreamResponse chooses a public response without mutating the
+// ResolveUpstreamResponse chooses a public response without mutating the
 // source status retained for recovery, attempt diagnostics and scheduling.
-func resolveUpstreamResponse(c *gin.Context, platform string, status int, body []byte, fallback errorpolicy.Response) errorpolicy.Response {
+func ResolveUpstreamResponse(c *gin.Context, platform string, status int, body []byte, fallback errorpolicy.Response) errorpolicy.Response {
 	st, kind, message, _ := ApplyErrorPassthroughRule(c, platform, status, body, fallback.Status, fallback.Type, fallback.Message)
 	return errorpolicy.Response{Status: st, Type: kind, Message: message}
+}
+
+// MatchUpstreamRule reuses the rule selected for the active dispatch even
+// when a protocol adapter supplies a sanitized copy of the failure.
+func MatchUpstreamRule(c *gin.Context, platform string, status int, body []byte) *errorpolicy.ErrorPassthroughRule {
+	rules := BoundErrorPassthroughService(c)
+	if rules == nil {
+		return nil
+	}
+	return matchAttemptRule(c, rules, platform, status, body)
+}
+
+func matchAttemptRule(c *gin.Context, rules ErrorRuleMatcher, platform string, status int, body []byte) *errorpolicy.ErrorPassthroughRule {
+	if policy := activePolicy(c, platform, status); policy != nil {
+		return policy.match(rules, platform, status, body)
+	}
+	return rules.MatchRule(platform, status, body)
 }

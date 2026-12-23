@@ -18,6 +18,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	gatewayexchange "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/exchange"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
@@ -117,7 +118,7 @@ func TestTextSession_CompleteHandsOffCostHoldBeforeHandlerExit(t *testing.T) {
 				body:     []byte(`{"model":"gpt-4o"}`),
 			}
 			if tc.native {
-				session.result = gatewayhttp.NativeTextResult(&gatewayexecution.NativeResult{
+				session.result = gatewayexchange.NativeTextResult(&gatewayexecution.NativeResult{
 					RequestID:     "up-native",
 					Model:         "gpt-4o",
 					UpstreamModel: "gpt-4o",
@@ -193,10 +194,10 @@ func TestTextSession_NativeGeminiImageMandatoryAndChatPayloadHash(t *testing.T) 
 				Recorder: recorder,
 				Support:  &gatewayhttp.AttemptResources{Submission: gatewayhttp.NewCompletionSubmission(pool, true)},
 				Forward: ForwardPorts{
-					Exchange: func(ctx context.Context, _ *gin.Context, target *gatewayprovider.ExecutionProvider, in gatewayhttp.TextExchange) (*gatewayexecution.Observation, error) {
+					Exchange: func(ctx context.Context, _ *gin.Context, target *gatewayprovider.ExecutionProvider, in gatewayexchange.TextExchange) (*gatewayexecution.Observation, error) {
 						require.NotNil(t, in.NativeGemini)
 						native, err := in.NativeGemini(ctx, target)
-						return gatewayhttp.NativeTextResult(native, "/v1beta/models/gemini-2.5-flash-image:generateContent"), err
+						return gatewayexchange.NativeTextResult(native, "/v1beta/models/gemini-2.5-flash-image:generateContent"), err
 					},
 					ForwardGeminiNative: func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, string, string, bool, []byte) (*gatewayexecution.NativeResult, error) {
 						return &gatewayexecution.NativeResult{

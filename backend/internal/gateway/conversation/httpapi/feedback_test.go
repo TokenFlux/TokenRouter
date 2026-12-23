@@ -12,7 +12,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
-	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	gatewayexchange "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/exchange"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -45,7 +45,7 @@ func TestGeminiMessagesForwardSkipsScheduleReportOnModelAttributeError(t *testin
 	reported := 0
 	runtime := testAttemptBindings(AttemptBindings{
 		Forward: ForwardPorts{
-			Exchange: func(context.Context, *gin.Context, *gatewaycapture.ExecutionProvider, gatewayhttp.TextExchange) (*gatewayexecution.Observation, error) {
+			Exchange: func(context.Context, *gin.Context, *gatewaycapture.ExecutionProvider, gatewayexchange.TextExchange) (*gatewayexecution.Observation, error) {
 				return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "ultra effort unsupported")
 			},
 		},

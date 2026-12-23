@@ -6,7 +6,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
-	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	gatewayexchange "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/exchange"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/generatecontent"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
@@ -92,8 +92,8 @@ func provideGeminiForward(store geminiRateLimits, tokens *provider.GeminiTokenSo
 
 // provideGeminiExecutor exposes the assembled Gemini runtime to gateway HTTP
 // execution.
-func provideGeminiExecutor(runtime *generatecontent.Gemini) *gatewayhttp.GeminiExecutor {
-	return &gatewayhttp.GeminiExecutor{Runtime: runtime}
+func provideGeminiExecutor(runtime *generatecontent.Gemini) *gatewayexchange.GeminiExecutor {
+	return &gatewayexchange.GeminiExecutor{Runtime: runtime}
 }
 
 // provideAntigravityForward assembles Antigravity execution with retry, health,
@@ -118,6 +118,6 @@ func provideAntigravityForward(store *providerpostgres.ProviderStore, tokens *pr
 
 // provideAntigravityExecutor exposes Antigravity forwarding through the gateway
 // HTTP executor.
-func provideAntigravityExecutor(runtime *generatecontent.Antigravity) *gatewayhttp.AntigravityExecutor {
-	return &gatewayhttp.AntigravityExecutor{Runtime: runtime}
+func provideAntigravityExecutor(runtime *generatecontent.Antigravity) *gatewayexchange.AntigravityExecutor {
+	return &gatewayexchange.AntigravityExecutor{Runtime: runtime}
 }

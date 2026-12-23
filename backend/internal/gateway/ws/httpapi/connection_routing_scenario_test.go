@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
-	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	gatewayexchange "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/exchange"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
@@ -65,21 +65,21 @@ func TestSetOpenAICodexRoutingHintCanonicalizesOfficialServiceTiers(t *testing.T
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			headers := make(http.Header)
-			gatewayhttp.SetOpenAICodexRoutingHint(headers, oauthProvider, tt.model, tt.serviceTier)
+			gatewayexchange.SetOpenAICodexRoutingHint(headers, oauthProvider, tt.model, tt.serviceTier)
 			require.Equal(t, tt.want, headers.Get("x-codex-routing-hint"))
 		})
 	}
 
 	t.Run("invalid header value is omitted", func(t *testing.T) {
 		headers := make(http.Header)
-		gatewayhttp.SetOpenAICodexRoutingHint(headers, oauthProvider, "gpt-5.6\ninvalid", "priority")
+		gatewayexchange.SetOpenAICodexRoutingHint(headers, oauthProvider, "gpt-5.6\ninvalid", "priority")
 		require.Empty(t, headers.Get("x-codex-routing-hint"))
 	})
 
 	for _, model := range []string{"gpt-5.6;evil", "gpt=5.6"} {
 		t.Run("delimiter in model is omitted: "+model, func(t *testing.T) {
 			headers := make(http.Header)
-			gatewayhttp.SetOpenAICodexRoutingHint(headers, oauthProvider, model, "priority")
+			gatewayexchange.SetOpenAICodexRoutingHint(headers, oauthProvider, model, "priority")
 			require.Empty(t, headers.Get("x-codex-routing-hint"))
 		})
 	}
@@ -88,7 +88,7 @@ func TestSetOpenAICodexRoutingHintCanonicalizesOfficialServiceTiers(t *testing.T
 		headers := make(http.Header)
 		headers["x-codex-routing-hint"] = []string{"lowercase-spoof"}
 		headers["X-Codex-Routing-Hint"] = []string{"canonical-spoof"}
-		gatewayhttp.SetOpenAICodexRoutingHint(headers, &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey}}, "gpt-5.6", "priority")
+		gatewayexchange.SetOpenAICodexRoutingHint(headers, &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey}}, "gpt-5.6", "priority")
 		for key := range headers {
 			require.False(t, strings.EqualFold(key, "x-codex-routing-hint"))
 		}
@@ -97,7 +97,7 @@ func TestSetOpenAICodexRoutingHintCanonicalizesOfficialServiceTiers(t *testing.T
 	t.Run("oauth replaces spoofed lowercase hint", func(t *testing.T) {
 		headers := make(http.Header)
 		headers["x-codex-routing-hint"] = []string{"model=spoof;tier=flex"}
-		gatewayhttp.SetOpenAICodexRoutingHint(headers, oauthProvider, "gpt-5.6", "priority")
+		gatewayexchange.SetOpenAICodexRoutingHint(headers, oauthProvider, "gpt-5.6", "priority")
 		require.Equal(t, "model=gpt-5.6;tier=priority", headers.Get("x-codex-routing-hint"))
 		require.Len(t, headers, 1)
 	})
@@ -162,7 +162,7 @@ func TestOpenAIOAuthHTTPBuildersSendRoutingHintFromFinalBody(t *testing.T) {
 // the legacy Responses token and keeps independent values, while API Key
 // passthrough retains the caller's beta list.
 func TestOpenAIHTTPPassthroughStripsOnlyOAuthLegacyResponsesBeta(t *testing.T) {
-	svc := newWSFixture(wsFixtureInputs{options: &wsFixtureOptions{Request: gatewayhttp.OpenAIRequestOptions{URLPolicy: egress.OperatorURLPolicy{Enabled: false}}}})
+	svc := newWSFixture(wsFixtureInputs{options: &wsFixtureOptions{Request: gatewayexchange.OpenAIRequestOptions{URLPolicy: egress.OperatorURLPolicy{Enabled: false}}}})
 	body := []byte(`{"model":"gpt-5.6-codex","service_tier":"priority"}`)
 
 	build := func(t *testing.T, provider *gatewayprovider.ExecutionProvider, betaValues []string, rawLowercaseKey bool) http.Header {

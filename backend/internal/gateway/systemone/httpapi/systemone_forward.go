@@ -15,6 +15,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	gatewayexchange "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/exchange"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/transport"
@@ -140,7 +141,7 @@ func (s *Executor) Forward(ctx context.Context, c *gin.Context, target *gatewayp
 		ContentType: contentType, ImagesOptIn: c.GetHeader(systemone.ImagesHeader),
 		ApplyHeaders: func(h http.Header) {
 			transport.ApplyExecutionHeadersWithModel(ctx, selected, mapped, h)
-			transport.FinalizeRequestHeaders(selected, jev.EndpointURL(base, "systemone"), gatewayhttp.ClientHeaderReader(c), h)
+			transport.FinalizeRequestHeaders(selected, jev.EndpointURL(base, "systemone"), gatewayexchange.ClientHeaderReader(c), h)
 		},
 		Do: func(req *http.Request) (*http.Response, error) {
 			return s.Transport.Do(req, proxy, selected.Record.ID, selected.Record.Concurrency)

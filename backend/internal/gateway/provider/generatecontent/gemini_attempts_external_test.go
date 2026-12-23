@@ -23,6 +23,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	gatewayexchange "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/exchange"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/generatecontent"
 	gatewayhealth "github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
@@ -1257,7 +1258,7 @@ func TestGeminiToolCallReplayAcrossProtocols(t *testing.T) {
 				svc := newGeminiFixture(geminiDependencies{
 					httpUpstream: stub, cfg: &generatecontent.Options{}, tokenProvider: newGeminiTokenSourceForTest(),
 				})
-				executor := &gatewayhttp.GeminiExecutor{Runtime: svc}
+				executor := &gatewayexchange.GeminiExecutor{Runtime: svc}
 				provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{
 					ID:           101,
 					Platform:     capability.PlatformGemini,

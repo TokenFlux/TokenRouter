@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -16,26 +15,12 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 
-	"github.com/TokenFlux/TokenRouter/internal/egress"
-	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	httptestkit "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
-	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
-	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
-	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
-	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
 )
-
-// keepaliveTestTransport supplies deterministic HTTP header waits inside synctest.
-type keepaliveTestTransport func(*http.Request) (*http.Response, error)
-
-// keepaliveDelayedBody delays its first read while preserving the fixture payload.
-type keepaliveDelayedBody struct {
-	io.Reader         // remaining upstream payload bytes
-	beforeRead func() // first-read wait assertion
-}
 
 // failingSSEWriter simulates a client disconnect error while keeping http.Flusher.
 type failingSSEWriter struct {
@@ -45,9 +30,6 @@ type failingSSEWriter struct {
 
 // Write returns the configured write failure without writing bytes to the client.
 func (w *failingSSEWriter) Write([]byte) (int, error) { return 0, w.err }
-
-// RoundTrip runs the fixture's synchronous transport without opening a network connection.
-func (f keepaliveTestTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 // TestDownstreamSSEKeepaliveFraming exercises complete frames, split boundaries,
 // terminal events and client protocols. Idle beats must use the selected wire
@@ -74,7 +56,7 @@ func TestDownstreamSSEKeepaliveFraming(t *testing.T) {
 		{"truncated terminal", protocol.ProtocolOpenAIResponses, []string{"event: response.completed\ndata: {\"text\":\"" + strings.Repeat("x", 5000) + "\"}\n\n"}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			runSSEKeepaliveTest(t, tc.protocol, "", true, 0, func(t *testing.T, c *gin.Context, rec *httptest.ResponseRecorder) {
+			httptestkit.RunStream(t, "/v1/messages", tc.protocol, "", true, TextRequestTiming(), DownstreamSSEKeepalive(10*time.Millisecond, 0), func(t *testing.T, c *gin.Context, rec *httptest.ResponseRecorder) {
 				c.Header("Content-Type", "text/event-stream")
 				for _, piece := range tc.pieces {
 					_, err := c.Writer.WriteString(piece)
@@ -98,7 +80,7 @@ func TestDownstreamSSEKeepaliveFraming(t *testing.T) {
 // idle and then closes it. The worker must emit empty tool-input deltas only
 // while that block remains open and return to ping after its stop event.
 func TestDownstreamSSEKeepaliveClaudeToolDelta(t *testing.T) {
-	runSSEKeepaliveTest(t, protocol.ProtocolAnthropicMessages, "claude-cli/2.1.193 (external, cli)", true, 0, func(t *testing.T, c *gin.Context, rec *httptest.ResponseRecorder) {
+	httptestkit.RunStream(t, "/v1/messages", protocol.ProtocolAnthropicMessages, "claude-cli/2.1.193 (external, cli)", true, TextRequestTiming(), DownstreamSSEKeepalive(10*time.Millisecond, 0), func(t *testing.T, c *gin.Context, rec *httptest.ResponseRecorder) {
 		c.Header("Content-Type", "text/event-stream")
 		_, err := c.Writer.WriteString("event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":3,\"content_block\":{\"type\":\"tool_use\"}}\n\n")
 		require.NoError(t, err)
@@ -121,14 +103,14 @@ func TestDownstreamSSEKeepaliveClaudeToolDelta(t *testing.T) {
 func TestDownstreamSSEKeepaliveHeaderWait(t *testing.T) {
 	for _, mode := range []string{"stream", "buffered", "status", "header access", "json"} {
 		t.Run(mode, func(t *testing.T) {
-			runSSEKeepaliveTest(t, protocol.ProtocolOpenAIResponses, "", mode != "buffered", 0, func(t *testing.T, c *gin.Context, rec *httptest.ResponseRecorder) {
+			httptestkit.RunStream(t, "/v1/messages", protocol.ProtocolOpenAIResponses, "", mode != "buffered", TextRequestTiming(), DownstreamSSEKeepalive(10*time.Millisecond, 0), func(t *testing.T, c *gin.Context, rec *httptest.ResponseRecorder) {
 				if mode == "status" {
 					c.Writer.WriteHeader(http.StatusTooManyRequests)
 				}
 				if mode == "json" {
 					c.Header("Content-Type", "application/json")
 				}
-				client := &http.Client{Transport: keepaliveTestTransport(func(*http.Request) (*http.Response, error) {
+				client := &http.Client{Transport: httptestkit.RoundTripFunc(func(*http.Request) (*http.Response, error) {
 					if mode == "header access" {
 						c.Writer.Header().Set("X-Handler", "owns headers")
 					}
@@ -160,7 +142,7 @@ func TestDownstreamSSEKeepaliveHeaderWait(t *testing.T) {
 // budget. Only beats before the cutoff may reach the client; observing another
 // upstream byte renews activity and permits downstream heartbeats again.
 func TestDownstreamSSEKeepaliveStallLimit(t *testing.T) {
-	runSSEKeepaliveTest(t, protocol.ProtocolOpenAIResponses, "", true, 25*time.Millisecond, func(t *testing.T, c *gin.Context, rec *httptest.ResponseRecorder) {
+	httptestkit.RunStream(t, "/v1/messages", protocol.ProtocolOpenAIResponses, "", true, TextRequestTiming(), DownstreamSSEKeepalive(10*time.Millisecond, 25*time.Millisecond), func(t *testing.T, c *gin.Context, rec *httptest.ResponseRecorder) {
 		w, ok := c.Writer.(*sseKeepaliveWriter)
 		require.True(t, ok)
 		c.Header("Content-Type", "text/event-stream")
@@ -181,7 +163,7 @@ func TestDownstreamSSEKeepaliveStallLimit(t *testing.T) {
 // waiting heartbeats until the codec begins actual output or handler metadata.
 func TestDownstreamSSEKeepaliveInitialOutputPreservesWait(t *testing.T) {
 	for _, deferred := range []bool{false, true} {
-		runSSEKeepaliveTest(t, protocol.ProtocolOpenAIResponses, "", true, 0, func(t *testing.T, c *gin.Context, rec *httptest.ResponseRecorder) {
+		httptestkit.RunStream(t, "/v1/messages", protocol.ProtocolOpenAIResponses, "", true, TextRequestTiming(), DownstreamSSEKeepalive(10*time.Millisecond, 0), func(t *testing.T, c *gin.Context, rec *httptest.ResponseRecorder) {
 			w, ok := c.Writer.(*sseKeepaliveWriter)
 			require.True(t, ok)
 			w.openHeaderWait(c.Request.Context())
@@ -209,7 +191,7 @@ func TestDownstreamSSEKeepaliveInitialOutputPreservesWait(t *testing.T) {
 // while timer writes remain possible. Returned header copies must prevent data
 // races without changing the committed wire headers or interleaving partial frames.
 func TestDownstreamSSEKeepaliveConcurrentHeaders(t *testing.T) {
-	runSSEKeepaliveTest(t, protocol.ProtocolOpenAIChatCompletions, "", true, 0, func(t *testing.T, c *gin.Context, rec *httptest.ResponseRecorder) {
+	httptestkit.RunStream(t, "/v1/messages", protocol.ProtocolOpenAIChatCompletions, "", true, TextRequestTiming(), DownstreamSSEKeepalive(10*time.Millisecond, 0), func(t *testing.T, c *gin.Context, rec *httptest.ResponseRecorder) {
 		w, ok := c.Writer.(*sseKeepaliveWriter)
 		require.True(t, ok)
 		w.openHeaderWait(c.Request.Context())
@@ -254,82 +236,6 @@ func readKeepaliveBody(t *testing.T, c *gin.Context, rec *httptest.ResponseRecor
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return rec.Body.String()
-}
-
-// Read invokes the first-read hook once before consuming any upstream payload.
-func (r *keepaliveDelayedBody) Read(p []byte) (int, error) {
-	if r.beforeRead != nil {
-		r.beforeRead()
-		r.beforeRead = nil
-	}
-	return r.Reader.Read(p)
-}
-
-// TestDownstreamSSEKeepaliveThinkingWait returns headers immediately but delays
-// the first upstream event. Staged Responses, Grok and Anthropic conversion
-// must deliver downstream heartbeats before any provider content becomes available.
-func TestDownstreamSSEKeepaliveThinkingWait(t *testing.T) {
-	for _, name := range []string{"responses", "grok", "anthropic conversion"} {
-		conversion := name == "anthropic conversion"
-		t.Run(name, func(t *testing.T) {
-			runSSEKeepaliveTest(t, protocol.ProtocolOpenAIResponses, "", true, 0, func(t *testing.T, c *gin.Context, rec *httptest.ResponseRecorder) {
-				payload := "data: {\"type\":\"response.output_text.delta\",\"delta\":\"hello\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_test\",\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}}\n\n"
-				if conversion {
-					payload = "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_test\",\"role\":\"assistant\",\"model\":\"model\",\"content\":[],\"usage\":{\"input_tokens\":1}}}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":1}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
-				}
-				client := &http.Client{Transport: keepaliveTestTransport(func(*http.Request) (*http.Response, error) {
-					body := &keepaliveDelayedBody{Reader: strings.NewReader(payload), beforeRead: func() {
-						time.Sleep(25 * time.Millisecond)
-						synctest.Wait()
-						if !strings.Contains(readKeepaliveBody(t, c, rec), ": keepalive\n\n") {
-							t.Error("downstream heartbeat missing before the first upstream event")
-						}
-					}}
-					return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"text/event-stream"}}, Body: io.NopCloser(body)}, nil
-				})}
-				req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodPost, "https://upstream.test", nil)
-				require.NoError(t, err)
-				resp, err := timing.Do(client, req)
-				require.NoError(t, err)
-				defer func() { require.NoError(t, resp.Body.Close()) }()
-				timing.ObserveResponse(req.Context(), resp)
-				if conversion {
-					ex, exErr := convert.NewExchange(
-						[]byte(`{"model":"model","stream":true,"input":"hi"}`),
-						convert.Options{
-							Route: convert.Route{
-								Client:   protocol.ProtocolOpenAIResponses,
-								Upstream: protocol.ProtocolAnthropicMessages,
-							},
-						},
-					)
-					require.NoError(t, exErr)
-					_, exErr = ex.UpstreamRequest()
-					require.NoError(t, exErr)
-					fixture := newResponsesFixture(responsesFixtureInputs{})
-					targetProv := &gatewayprovider.ExecutionProvider{Record: providercore.Record{Platform: capability.PlatformAnthropic}}
-					_, err = anthropic.ReadConvertedStreaming(
-						req.Context(),
-						resp,
-						upstream.NewDeferredOutputContext(NewResponseSink(c)),
-						ex,
-						fixture.Output.ConvertedAnthropicOptions(c, targetProv, resp, protocol.ProtocolOpenAIResponses, "model", "model", "model", 0),
-						"model",
-						"model",
-						time.Now(),
-					)
-				} else {
-					fixture := newResponsesFixture(responsesFixtureInputs{})
-					platform := capability.PlatformOpenAI
-					if name == "grok" {
-						platform = capability.PlatformGrok
-					}
-					_, err = fixture.Output.ReadStreamObservation(req.Context(), resp, c, &gatewayprovider.ExecutionProvider{Record: providercore.Record{Platform: platform}}, time.Now(), "model", "model", "")
-				}
-				require.NoError(t, err)
-			})
-		})
-	}
 }
 
 // TestDownstreamSSEKeepaliveHTTPFailover exercises real network header waiting
@@ -422,46 +328,12 @@ func TestDownstreamSSEKeepaliveHTTPFailover(t *testing.T) {
 	}
 }
 
-// TestDownstreamSSEKeepaliveIgnoresUpstreamHeartbeatCadence sends upstream comments
-// more frequently than downstream beats. Those reads renew the stall clock,
-// while clients still receive local heartbeats before the first business event.
-func TestDownstreamSSEKeepaliveIgnoresUpstreamHeartbeatCadence(t *testing.T) {
-	runSSEKeepaliveTest(t, protocol.ProtocolOpenAIResponses, "", true, 12*time.Millisecond, func(t *testing.T, c *gin.Context, rec *httptest.ResponseRecorder) {
-		reader, writer := io.Pipe()
-		defer func() { require.NoError(t, reader.Close()) }()
-		go func() {
-			defer func() { _ = writer.Close() }()
-			for range 8 {
-				time.Sleep(5 * time.Millisecond)
-				_, _ = io.WriteString(writer, ": upstream-only-marker\n\n")
-			}
-			_, _ = io.WriteString(writer, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"content\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_active\",\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}}\n\n")
-		}()
-		client := &http.Client{Transport: keepaliveTestTransport(func(*http.Request) (*http.Response, error) {
-			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"text/event-stream"}}, Body: reader}, nil
-		})}
-		req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodPost, "https://upstream.test", nil)
-		require.NoError(t, err)
-		resp, err := timing.Do(client, req)
-		require.NoError(t, err)
-		timing.ObserveResponse(req.Context(), resp)
-		fixture := newResponsesFixture(responsesFixtureInputs{})
-		_, err = fixture.Output.ReadStreamObservation(req.Context(), resp, c, &gatewayprovider.ExecutionProvider{Record: providercore.Record{Platform: capability.PlatformOpenAI}}, time.Now(), "model", "model", "")
-		require.NoError(t, err)
-		synctest.Wait()
-		body := readKeepaliveBody(t, c, rec)
-		require.NotContains(t, body, "upstream-only-marker")
-		require.GreaterOrEqual(t, strings.Count(body, ": keepalive\n\n"), 2)
-		require.Less(t, strings.Index(body, ": keepalive"), strings.Index(body, "response.output_text.delta"))
-	})
-}
-
 // TestDownstreamSSEKeepaliveLongHeaderWait keeps the transport pending beyond
 // several body inactivity budgets. Heartbeats must continue after their own
 // HTTP commitment, then respect a fresh body budget when upstream headers arrive.
 func TestDownstreamSSEKeepaliveLongHeaderWait(t *testing.T) {
-	runSSEKeepaliveTest(t, protocol.ProtocolOpenAIResponses, "", true, 25*time.Millisecond, func(t *testing.T, c *gin.Context, rec *httptest.ResponseRecorder) {
-		client := &http.Client{Transport: keepaliveTestTransport(func(*http.Request) (*http.Response, error) {
+	httptestkit.RunStream(t, "/v1/messages", protocol.ProtocolOpenAIResponses, "", true, TextRequestTiming(), DownstreamSSEKeepalive(10*time.Millisecond, 25*time.Millisecond), func(t *testing.T, c *gin.Context, rec *httptest.ResponseRecorder) {
+		client := &http.Client{Transport: httptestkit.RoundTripFunc(func(*http.Request) (*http.Response, error) {
 			time.Sleep(85 * time.Millisecond)
 			synctest.Wait()
 			require.GreaterOrEqual(t, strings.Count(readKeepaliveBody(t, c, rec), ": keepalive"), 8)
@@ -486,7 +358,7 @@ func TestDownstreamSSEKeepaliveLongHeaderWait(t *testing.T) {
 // transport observations. Accepted handler bytes must renew the body budget,
 // while subsequent timer heartbeats cannot keep a silent response alive forever.
 func TestDownstreamSSEKeepaliveHandlerActivity(t *testing.T) {
-	runSSEKeepaliveTest(t, protocol.ProtocolOpenAIResponses, "", true, 25*time.Millisecond, func(t *testing.T, c *gin.Context, rec *httptest.ResponseRecorder) {
+	httptestkit.RunStream(t, "/v1/messages", protocol.ProtocolOpenAIResponses, "", true, TextRequestTiming(), DownstreamSSEKeepalive(10*time.Millisecond, 25*time.Millisecond), func(t *testing.T, c *gin.Context, rec *httptest.ResponseRecorder) {
 		stages := timing.StagesFromContext(c.Request.Context())
 		stages.ObserveUpstreamActivity(time.Now().Add(-time.Hour))
 		c.Header("Content-Type", "text/event-stream")
@@ -508,24 +380,6 @@ func TestDownstreamSSEKeepaliveHandlerActivity(t *testing.T) {
 	})
 }
 
-// runSSEKeepalivePathTest executes handle under TextRequestTiming and
-// DownstreamSSEKeepalive on the specified endpoint path inside synctest.
-// Callers use it when route path matching selects protocol-specific SSE error
-// envelopes such as Responses response.failed versus generic event: error.
-func runSSEKeepalivePathTest(t *testing.T, path string, p protocol.ProtocolID, handle func(*testing.T, *gin.Context, *httptest.ResponseRecorder)) {
-	t.Helper()
-	synctest.Test(t, func(t *testing.T) {
-		rec := httptest.NewRecorder()
-		engine := gin.New()
-		engine.POST(path, TextRequestTiming(), DownstreamSSEKeepalive(10*time.Millisecond, 0), func(c *gin.Context) {
-			c.Request = c.Request.WithContext(requeststate.WithClientProtocol(c.Request.Context(), p))
-			timing.StagesFromContext(c.Request.Context()).SetStream(true)
-			handle(t, c, rec)
-		})
-		engine.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, path, nil))
-	})
-}
-
 // commitHeaderWaitHeartbeat opens the header-wait window and advances the
 // synctest clock until DownstreamSSEKeepalive commits HTTP 200 text/event-stream
 // and flushes at least one idle heartbeat frame.
@@ -541,20 +395,6 @@ func commitHeaderWaitHeartbeat(t *testing.T, c *gin.Context) {
 	require.True(t, CommittedSSE(c))
 	require.False(t, TerminalSSEDelivered(c))
 	require.Positive(t, StreamHeartbeatBytes(c))
-}
-
-// assertKeepaliveSSEBodyValid verifies that every non-blank line in body is
-// valid SSE syntax with parseable JSON payloads, catching trailing raw JSON.
-func assertKeepaliveSSEBodyValid(t *testing.T, body string) {
-	t.Helper()
-	for line := range strings.SplitSeq(body, "\n") {
-		if line == "" || strings.HasPrefix(line, ":") || strings.HasPrefix(line, "event: ") {
-			continue
-		}
-		require.True(t, strings.HasPrefix(line, "data: "), "expected SSE framing, found raw line %q in %q", line, body)
-		payload := strings.TrimPrefix(line, "data: ")
-		require.True(t, json.Valid([]byte(payload)), "SSE data line must hold valid JSON: %q", payload)
-	}
 }
 
 // TestDownstreamSSEKeepaliveHeaderWaitErrorStopsBeats lets header-wait
@@ -618,7 +458,7 @@ func TestDownstreamSSEKeepaliveHeaderWaitErrorStopsBeats(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			runSSEKeepalivePathTest(t, tc.path, tc.proto, func(t *testing.T, c *gin.Context, rec *httptest.ResponseRecorder) {
+			httptestkit.RunStream(t, tc.path, tc.proto, "", true, TextRequestTiming(), DownstreamSSEKeepalive(10*time.Millisecond, 0), func(t *testing.T, c *gin.Context, rec *httptest.ResponseRecorder) {
 				commitHeaderWaitHeartbeat(t, c)
 				tc.emit(c)
 
@@ -631,356 +471,10 @@ func TestDownstreamSSEKeepaliveHeaderWaitErrorStopsBeats(t *testing.T) {
 				body := readKeepaliveBody(t, c, rec)
 				require.Equal(t, http.StatusOK, rec.Code)
 				require.Contains(t, body, tc.wantToken)
-				assertKeepaliveSSEBodyValid(t, body)
+				httptestkit.AssertSSEBody(t, body)
 				streamErr, ok := GetOpsStreamError(c)
 				require.True(t, ok)
 				require.Equal(t, http.StatusBadGateway, streamErr.IntendedStatus)
-			})
-		})
-	}
-}
-
-// TestDownstreamSSEKeepaliveHeaderWaitDirectHTTPErrorsEmitSSE triggers direct
-// single-attempt error adapters after DownstreamSSEKeepalive commits an event
-// stream. Every adapter across Anthropic, OpenAI, Gemini, Antigravity, and
-// local policy checks must emit valid SSE error frames and stop further beats.
-func TestDownstreamSSEKeepaliveHeaderWaitDirectHTTPErrorsEmitSSE(t *testing.T) {
-	provider := &gatewayprovider.ExecutionProvider{
-		Record: providercore.Record{ID: 1, Name: "fixture", Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey},
-	}
-	geminiProvider := &gatewayprovider.ExecutionProvider{
-		Record: providercore.Record{ID: 2, Name: "gemini-fixture", Platform: capability.PlatformGemini, Type: capability.ProviderTypeAPIKey},
-	}
-	antigravityProvider := &gatewayprovider.ExecutionProvider{
-		Record: providercore.Record{ID: 3, Name: "ag-fixture", Platform: capability.PlatformAntigravity, Type: capability.ProviderTypeAPIKey},
-	}
-	badReqBody := []byte(`{"error":{"type":"invalid_request_error","code":"invalid_param","message":"bad input"}}`)
-
-	cases := []struct {
-		name      string              // adapter scenario label
-		path      string              // client request endpoint
-		proto     protocol.ProtocolID // client wire protocol
-		wantToken string              // expected terminal SSE marker
-		wantCode  int                 // expected recorded Ops status
-		emit      func(*gin.Context)  // direct error adapter invocation
-	}{
-		{
-			name:      "AnthropicForwardErrorOutput.Message",
-			path:      EndpointMessages,
-			proto:     protocol.ProtocolAnthropicMessages,
-			wantToken: `data: {"type":"error"`,
-			wantCode:  http.StatusBadRequest,
-			emit: func(c *gin.Context) {
-				(AnthropicForwardErrorOutput{Context: c}).Message(http.StatusBadRequest, "invalid_request_error", "bad messages input")
-			},
-		},
-		{
-			name:      "AnthropicForwardErrorOutput.Raw",
-			path:      EndpointMessages,
-			proto:     protocol.ProtocolAnthropicMessages,
-			wantToken: `"type":"error"`,
-			wantCode:  http.StatusBadRequest,
-			emit: func(c *gin.Context) {
-				(AnthropicForwardErrorOutput{Context: c}).Raw(http.StatusBadRequest, badReqBody)
-			},
-		},
-		{
-			name:      "WriteForwardAnthropicError",
-			path:      EndpointMessages,
-			proto:     protocol.ProtocolAnthropicMessages,
-			wantToken: "event: error\n",
-			wantCode:  http.StatusBadRequest,
-			emit: func(c *gin.Context) {
-				WriteForwardAnthropicError(c, http.StatusBadRequest, "invalid_request_error", "bad input")
-			},
-		},
-		{
-			name:      "WriteForwardAnthropicErrorBody",
-			path:      EndpointMessages,
-			proto:     protocol.ProtocolAnthropicMessages,
-			wantToken: "event: error\n",
-			wantCode:  http.StatusBadRequest,
-			emit: func(c *gin.Context) {
-				WriteForwardAnthropicErrorBody(c, http.StatusBadRequest, badReqBody)
-			},
-		},
-		{
-			name:      "WriteForwardChatError",
-			path:      EndpointChatCompletions,
-			proto:     protocol.ProtocolOpenAIChatCompletions,
-			wantToken: "event: error\n",
-			wantCode:  http.StatusBadRequest,
-			emit: func(c *gin.Context) {
-				WriteForwardChatError(c, http.StatusBadRequest, "invalid_request_error", "bad chat input")
-			},
-		},
-		{
-			name:      "WriteForwardChatErrorBody",
-			path:      EndpointChatCompletions,
-			proto:     protocol.ProtocolOpenAIChatCompletions,
-			wantToken: "event: error\n",
-			wantCode:  http.StatusBadRequest,
-			emit: func(c *gin.Context) {
-				WriteForwardChatErrorBody(c, http.StatusBadRequest, badReqBody)
-			},
-		},
-		{
-			name:      "WriteForwardResponsesFallbackError",
-			path:      EndpointResponses,
-			proto:     protocol.ProtocolOpenAIResponses,
-			wantToken: "event: response.failed\n",
-			wantCode:  http.StatusBadGateway,
-			emit: func(c *gin.Context) {
-				WriteForwardResponsesFallbackError(c, http.StatusBadGateway, "upstream_error", "fallback failed")
-			},
-		},
-		{
-			name:      "WriteForwardPassthroughErrorEnvelope",
-			path:      EndpointResponses,
-			proto:     protocol.ProtocolOpenAIResponses,
-			wantToken: "event: response.failed\n",
-			wantCode:  http.StatusBadGateway,
-			emit: func(c *gin.Context) {
-				WriteForwardPassthroughErrorEnvelope(c, http.StatusBadGateway, nil, "Upstream request failed", func(*gin.Context, int, []byte) bool { return false })
-			},
-		},
-		{
-			name:      "WriteForwardFastPolicyBlocked messages",
-			path:      EndpointMessages,
-			proto:     protocol.ProtocolAnthropicMessages,
-			wantToken: "event: error\n",
-			wantCode:  http.StatusForbidden,
-			emit: func(c *gin.Context) {
-				WriteForwardFastPolicyBlocked(c, "fast tier denied", func(*gin.Context) bool { return false }, func(*gin.Context, int, string, string) {})
-			},
-		},
-		{
-			name:      "WriteOpenAIForwardRejection",
-			path:      EndpointResponses,
-			proto:     protocol.ProtocolOpenAIResponses,
-			wantToken: "event: response.failed\n",
-			wantCode:  http.StatusBadRequest,
-			emit: func(c *gin.Context) {
-				WriteOpenAIForwardRejection(c, http.StatusBadRequest, "invalid_request_error", "invalid tool", "tools")
-			},
-		},
-		{
-			name:      "OpenAIResponseOutput.ResponseError 400",
-			path:      EndpointResponses,
-			proto:     protocol.ProtocolOpenAIResponses,
-			wantToken: "event: response.failed\n",
-			wantCode:  http.StatusBadRequest,
-			emit: func(c *gin.Context) {
-				out := &OpenAIResponseOutput{}
-				resp := &http.Response{
-					StatusCode: http.StatusBadRequest,
-					Header:     http.Header{"Content-Type": []string{"application/json"}},
-					Body:       io.NopCloser(strings.NewReader(string(badReqBody))),
-				}
-				_, _ = out.ResponseError(c.Request.Context(), resp, c, provider, []byte(`{"model":"gpt-5.4"}`), "gpt-5.4")
-			},
-		},
-		{
-			name:      "WriteOpenAIUpstreamClientError",
-			path:      EndpointResponses,
-			proto:     protocol.ProtocolOpenAIResponses,
-			wantToken: "event: response.failed\n",
-			wantCode:  http.StatusBadRequest,
-			emit: func(c *gin.Context) {
-				WriteOpenAIUpstreamClientError(c, http.StatusBadRequest, badReqBody, "bad input")
-			},
-		},
-		{
-			name:      "GeminiOutput.GeminiMappedError",
-			path:      EndpointMessages,
-			proto:     protocol.ProtocolAnthropicMessages,
-			wantToken: `data: {"type":"error"`,
-			wantCode:  http.StatusBadRequest,
-			emit: func(c *gin.Context) {
-				out := &GeminiOutput{GoogleOutput: GoogleOutput{Context: c}}
-				_ = out.GeminiMappedError(geminiProvider, http.StatusBadRequest, "req-1", []byte(`{"error":{"message":"invalid prompt"}}`))
-			},
-		},
-		{
-			name:      "AntigravityOutput.MappedClaudeError",
-			path:      EndpointMessages,
-			proto:     protocol.ProtocolAnthropicMessages,
-			wantToken: `data: {"type":"error"`,
-			wantCode:  http.StatusBadRequest,
-			emit: func(c *gin.Context) {
-				out := &AntigravityOutput{GoogleOutput: GoogleOutput{Context: c}}
-				_ = out.MappedClaudeError(antigravityProvider, http.StatusBadRequest, "req-2", []byte(`{"error":{"message":"bad ag input"}}`))
-			},
-		},
-		{
-			name:      "AntigravityOutput.MappedAntigravityCompatError",
-			path:      EndpointChatCompletions,
-			proto:     protocol.ProtocolOpenAIChatCompletions,
-			wantToken: "event: error\n",
-			wantCode:  http.StatusBadRequest,
-			emit: func(c *gin.Context) {
-				out := &AntigravityOutput{GoogleOutput: GoogleOutput{Context: c}}
-				_ = out.MappedAntigravityCompatError(antigravityProvider, http.StatusBadRequest, "req-3", []byte(`{"error":{"message":"bad compat input"}}`))
-			},
-		},
-		{
-			name:      "writeTextResponsesError",
-			path:      EndpointResponses,
-			proto:     protocol.ProtocolOpenAIResponses,
-			wantToken: "event: response.failed\n",
-			wantCode:  http.StatusBadGateway,
-			emit: func(c *gin.Context) {
-				writeTextResponsesError(c, http.StatusBadGateway, "upstream_error", "conversion failed")
-			},
-		},
-		{
-			name:      "WriteForwardMessageGenericError",
-			path:      EndpointMessages,
-			proto:     protocol.ProtocolAnthropicMessages,
-			wantToken: `data: {"type":"error"`,
-			wantCode:  http.StatusInternalServerError,
-			emit: func(c *gin.Context) {
-				WriteForwardMessageGenericError(c, func() {})
-			},
-		},
-		{
-			name:      "AnthropicResponseTooLarge",
-			path:      EndpointMessages,
-			proto:     protocol.ProtocolAnthropicMessages,
-			wantToken: `data: {"type":"error"`,
-			wantCode:  http.StatusBadGateway,
-			emit: func(c *gin.Context) {
-				AnthropicResponseTooLarge(c)
-			},
-		},
-		{
-			name:      "OpenAIResponseTooLarge",
-			path:      EndpointChatCompletions,
-			proto:     protocol.ProtocolOpenAIChatCompletions,
-			wantToken: "event: error\n",
-			wantCode:  http.StatusBadGateway,
-			emit: func(c *gin.Context) {
-				OpenAIResponseTooLarge(c)
-			},
-		},
-		{
-			name:      "OpenAIRequests.EnforceClient messages",
-			path:      EndpointMessages,
-			proto:     protocol.ProtocolAnthropicMessages,
-			wantToken: "event: error\n",
-			wantCode:  http.StatusForbidden,
-			emit: func(c *gin.Context) {
-				codexProvider := &gatewayprovider.ExecutionProvider{
-					Record: providercore.Record{
-						ID:       4,
-						Name:     "codex-only",
-						Platform: capability.PlatformOpenAI,
-						Type:     capability.ProviderTypeOAuth,
-						Extra:    map[string]any{"codex_cli_only": true},
-					},
-				}
-				_ = (&OpenAIRequests{}).EnforceClient(c.Request.Context(), c, codexProvider, nil, egress.TLSFingerprintRouterMatchResult{})
-			},
-		},
-		{
-			name:      "openAIMessagesExecutionAdapter.Error",
-			path:      EndpointMessages,
-			proto:     protocol.ProtocolAnthropicMessages,
-			wantToken: "event: error\n",
-			wantCode:  http.StatusForbidden,
-			emit: func(c *gin.Context) {
-				(&openAIMessagesExecutionAdapter{c: c}).Error(http.StatusForbidden, "forbidden_error", "reasoning limit exceeded")
-				require.True(t, IsResponseCommitted(c))
-			},
-		},
-		{
-			name:      "WriteGrokForwardInvalidRequest responses",
-			path:      EndpointResponses,
-			proto:     protocol.ProtocolOpenAIResponses,
-			wantToken: "event: response.failed\n",
-			wantCode:  http.StatusBadRequest,
-			emit: func(c *gin.Context) {
-				WriteGrokForwardInvalidRequest(c, "unsupported tool", "tools")
-				require.True(t, IsResponseCommitted(c))
-			},
-		},
-		{
-			name:      "WriteGrokForwardInvalidRequest messages",
-			path:      EndpointMessages,
-			proto:     protocol.ProtocolAnthropicMessages,
-			wantToken: "event: error\n",
-			wantCode:  http.StatusBadRequest,
-			emit: func(c *gin.Context) {
-				WriteGrokForwardInvalidRequest(c, "unsupported tool", "tools")
-				require.True(t, IsResponseCommitted(c))
-			},
-		},
-		{
-			name:      "OpenAIResponseOutput.ProtocolError",
-			path:      EndpointResponses,
-			proto:     protocol.ProtocolOpenAIResponses,
-			wantToken: "event: response.failed\n",
-			wantCode:  http.StatusBadGateway,
-			emit: func(c *gin.Context) {
-				resp := &http.Response{Header: http.Header{"Content-Type": []string{"application/json"}}}
-				_ = (&OpenAIResponseOutput{}).ProtocolError(resp, c, "malformed upstream payload")
-			},
-		},
-		{
-			name:      "CyberHandler.RejectSession anthropic",
-			path:      EndpointMessages,
-			proto:     protocol.ProtocolAnthropicMessages,
-			wantToken: "event: error\n",
-			wantCode:  http.StatusForbidden,
-			emit: func(c *gin.Context) {
-				p := &cyberTestPorts{enabled: true, scope: true, found: "blocked"}
-				require.True(t, newCyberTest(p).RejectSession(c, prefaceKey(), nil, "claude-sonnet-4-5", CyberBlockAnthropic))
-			},
-		},
-		{
-			name:      "CyberHandler.RejectSession responses",
-			path:      EndpointResponses,
-			proto:     protocol.ProtocolOpenAIResponses,
-			wantToken: "event: response.failed\n",
-			wantCode:  http.StatusForbidden,
-			emit: func(c *gin.Context) {
-				p := &cyberTestPorts{enabled: true, scope: true, found: "blocked"}
-				require.True(t, newCyberTest(p).RejectSession(c, prefaceKey(), nil, "gpt-5.4", CyberBlockResponses))
-			},
-		},
-		{
-			name:      "UnifiedTextExecutor.prepareNativeMessages parse error",
-			path:      EndpointMessages,
-			proto:     protocol.ProtocolAnthropicMessages,
-			wantToken: `data: {"type":"error"`,
-			wantCode:  http.StatusBadRequest,
-			emit: func(c *gin.Context) {
-				_, _, _, err := (&UnifiedTextExecutor{}).prepareNativeMessages(c, provider, []byte("{bad-json"))
-				require.Error(t, err)
-				require.True(t, IsResponseCommitted(c))
-			},
-		},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			runSSEKeepalivePathTest(t, tc.path, tc.proto, func(t *testing.T, c *gin.Context, rec *httptest.ResponseRecorder) {
-				commitHeaderWaitHeartbeat(t, c)
-				tc.emit(c)
-
-				require.True(t, TerminalSSEDelivered(c))
-				beatsAfterTerminal := StreamHeartbeatBytes(c)
-				time.Sleep(40 * time.Millisecond)
-				synctest.Wait()
-				require.Equal(t, beatsAfterTerminal, StreamHeartbeatBytes(c))
-
-				body := readKeepaliveBody(t, c, rec)
-				require.Equal(t, http.StatusOK, rec.Code)
-				require.Contains(t, body, tc.wantToken)
-				assertKeepaliveSSEBodyValid(t, body)
-				streamErr, ok := GetOpsStreamError(c)
-				require.True(t, ok)
-				require.Equal(t, tc.wantCode, streamErr.IntendedStatus)
 			})
 		})
 	}
@@ -1011,7 +505,7 @@ func TestTerminalSSEDeliveredWithoutKeepaliveMiddlewareSuppressesDuplicateFallba
 		require.False(t, DefaultOpenAIErrorOutput().EnsureFallback(c, true))
 		require.False(t, EnsureAnthropicErrorResponse(c, true))
 		require.Equal(t, 1, strings.Count(rec.Body.String(), "event: error\n"))
-		assertKeepaliveSSEBodyValid(t, rec.Body.String())
+		httptestkit.AssertSSEBody(t, rec.Body.String())
 	})
 
 	t.Run("failed terminal client write still deduplicates fallback", func(t *testing.T) {

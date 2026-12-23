@@ -37,7 +37,7 @@ const (
 	// sseKeepaliveWriterKey retains the downstream writer for snapshots and byte
 	// accounting after outer wrappers replace the request's current response writer.
 	sseKeepaliveWriterKey = "downstream_sse_keepalive_writer"
-	// localTerminalSSEWrittenKey records that emitLocalTerminalSSE attempted a
+	// localTerminalSSEWrittenKey records that EmitLocalTerminalSSE attempted a
 	// terminal error frame, allowing TerminalSSEDelivered to deduplicate fallback
 	// output even when DownstreamSSEKeepalive is disabled or a write fails.
 	localTerminalSSEWrittenKey = "gateway_local_terminal_sse_written"

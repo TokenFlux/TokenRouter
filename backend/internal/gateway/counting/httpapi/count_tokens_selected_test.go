@@ -15,6 +15,7 @@ import (
 	"github.com/tidwall/gjson"
 
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	gatewayexchange "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/exchange"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/generatecontent"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/messages"
@@ -82,7 +83,7 @@ func TestSelectedGeminiCountUsesNativeCountProtocol(t *testing.T) {
 	require.NoError(t, err)
 	target := gatewayadapter.NewExecutionProvider(&provider.Record{ID: 1, Platform: "gemini", Type: "apikey", Credentials: map[string]any{"api_key": "test-key", "model_mapping": map[string]any{"draw-alias": "gemini-2.5-flash"}}})
 	transport := &auxiliaryHTTPRecorder{resp: &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"totalTokens":37}`))}}
-	executor := &gatewayhttp.GeminiExecutor{Runtime: &generatecontent.Gemini{Transport: transport, Options: generatecontent.Options{Configured: true, ResponseReadLimit: 1 << 20}}}
+	executor := &gatewayexchange.GeminiExecutor{Runtime: &generatecontent.Gemini{Transport: transport, Options: generatecontent.Options{Configured: true, ResponseReadLimit: 1 << 20}}}
 	require.NoError(t, ForwardSelectedCountTokens(context.Background(), c, target, parsed, nil, nil, executor))
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.JSONEq(t, `{"input_tokens":37}`, rec.Body.String())
@@ -154,12 +155,12 @@ func TestSelectedCountFinalizesObservedExchange(t *testing.T) {
 				}
 				transport := &auxiliaryHTTPRecorder{pool: httpclient.NewUpstreamPool(), resp: response}
 				auxiliary := countAuxiliary(transport)
-				messages := gatewayhttp.NewMessagesExecutor(messages.NewRuntime(messages.Dependencies{
+				messages := gatewayexchange.NewMessagesExecutor(messages.NewRuntime(messages.Dependencies{
 					Credentials: &provider.MessageCredentialSource{},
 					Transport:   transport,
 					Search:      search.NewSearchTools(nil, nil),
 				}, messages.Options{Configured: true, ResponseReadLimit: 1 << 20}), nil)
-				gemini := &gatewayhttp.GeminiExecutor{Runtime: &generatecontent.Gemini{
+				gemini := &gatewayexchange.GeminiExecutor{Runtime: &generatecontent.Gemini{
 					Transport: transport,
 					Errors:    &provideradapter.GeminiErrorObserver{},
 					Options:   generatecontent.Options{Configured: true, ResponseReadLimit: 1 << 20},
@@ -246,7 +247,7 @@ func TestSelectedGeminiCountIRConversionOmitsSignatures(t *testing.T) {
 				Body:       io.NopCloser(strings.NewReader(`{"totalTokens":91}`)),
 			},
 		}
-		executor := &gatewayhttp.GeminiExecutor{
+		executor := &gatewayexchange.GeminiExecutor{
 			Runtime: &generatecontent.Gemini{
 				Transport: transport,
 				Options: generatecontent.Options{
@@ -295,7 +296,7 @@ func TestSelectedGeminiCountIRConversionOmitsSignatures(t *testing.T) {
 			},
 		}
 		tokens := &provider.GeminiTokenSource{}
-		executor := &gatewayhttp.GeminiExecutor{
+		executor := &gatewayexchange.GeminiExecutor{
 			Runtime: &generatecontent.Gemini{
 				Transport: transport,
 				Tokens:    tokens,
@@ -339,9 +340,9 @@ func (r *auxiliaryHTTPRecorder) DoWithTLS(req *http.Request, proxy string, id in
 	return r.Do(req, proxy, id, limit)
 }
 
-func countAuxiliary(transport *auxiliaryHTTPRecorder) *gatewayhttp.OpenAIAuxiliary {
-	return &gatewayhttp.OpenAIAuxiliary{
-		Requests: &gatewayhttp.OpenAIRequests{Credentials: &provider.OpenAIExecutionCredentials{}, Transport: transport},
-		Output:   &gatewayhttp.OpenAIResponseOutput{Options: gatewayhttp.OpenAIResponseOptions{Configured: true, ReadLimit: 128 << 20}},
+func countAuxiliary(transport *auxiliaryHTTPRecorder) *gatewayexchange.OpenAIAuxiliary {
+	return &gatewayexchange.OpenAIAuxiliary{
+		Requests: &gatewayexchange.OpenAIRequests{Credentials: &provider.OpenAIExecutionCredentials{}, Transport: transport},
+		Output:   &gatewayexchange.OpenAIResponseOutput{Options: gatewayexchange.OpenAIResponseOptions{Configured: true, ReadLimit: 128 << 20}},
 	}
 }

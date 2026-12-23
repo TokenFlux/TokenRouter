@@ -12,6 +12,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	gatewayexchange "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/exchange"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/capture"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
@@ -55,7 +56,7 @@ func TestQoderNativeChainCompletionFailures(t *testing.T) {
 			body := []byte(`{"model":"auto","stream":true,"messages":[{"role":"user","content":"hi"}]}`)
 			// Execute the prepared Qoder attempt directly and feed its partial
 			// usage-bearing result into completion recording.
-			executor, input := platform.Runtime.PrepareQoderTargetWithContext(t.Context(), gatewayhttp.QoderRequestMetadata(nil), provider, body, protocol.ProtocolOpenAIChatCompletions, "auto")
+			executor, input := platform.Runtime.PrepareQoderTargetWithContext(t.Context(), gatewayexchange.QoderRequestMetadata(nil), provider, body, protocol.ProtocolOpenAIChatCompletions, "auto")
 			r, err := executor.Execute(context.Background(), input, gatewayhttp.ResponseSink{Writer: rec})
 			require.Error(t, err)
 			require.True(t, r.Served && r.HasUsage)

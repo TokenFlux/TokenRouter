@@ -13,6 +13,7 @@ import (
 	"github.com/tidwall/gjson"
 
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	gatewayexchange "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/exchange"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
@@ -65,7 +66,7 @@ type messagesCountSink struct {
 // compatible platforms use the auxiliary count path. Remaining platforms
 // require their matching bound executor, and missing execution support writes
 // unavailable output with a terminal error.
-func ForwardSelectedCountTokens(ctx context.Context, c *gin.Context, target *gatewayadapter.ExecutionProvider, parsed *requeststate.ParsedRequest, messages *gatewayhttp.MessagesExecutor, auxiliary *gatewayhttp.OpenAIAuxiliary, gemini *gatewayhttp.GeminiExecutor) error {
+func ForwardSelectedCountTokens(ctx context.Context, c *gin.Context, target *gatewayadapter.ExecutionProvider, parsed *requeststate.ParsedRequest, messages *gatewayexchange.MessagesExecutor, auxiliary *gatewayexchange.OpenAIAuxiliary, gemini *gatewayexchange.GeminiExecutor) error {
 	if target == nil || parsed == nil {
 		return errors.New("count_tokens target is unavailable")
 	}
@@ -112,7 +113,7 @@ func forwardGeminiMessagesCount(
 	c *gin.Context,
 	target *gatewayadapter.ExecutionProvider,
 	parsed *requeststate.ParsedRequest,
-	executor *gatewayhttp.GeminiExecutor,
+	executor *gatewayexchange.GeminiExecutor,
 ) error {
 	rawClient := parsed.Body.Bytes()
 	upstreamModel := gatewayadapter.ExecutionModelPolicy(target).UpstreamModel(ctx, parsed.Model)

@@ -16,6 +16,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	gatewayexchange "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/exchange"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/generatecontent"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
@@ -49,7 +50,7 @@ func TestGeminiForwardConverted_CallMemoryReplayAndSignatureRetryWithStripEffort
 					cfg:           &generatecontent.Options{},
 					tokenProvider: newGeminiTokenSourceForTest(),
 				})
-				executor := &httpapi.GeminiExecutor{Runtime: svc}
+				executor := &gatewayexchange.GeminiExecutor{Runtime: svc}
 
 				provider := &gatewayprovider.ExecutionProvider{
 					Record: providercore.Record{

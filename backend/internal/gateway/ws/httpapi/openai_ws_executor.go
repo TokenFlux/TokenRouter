@@ -6,7 +6,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
-	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	gatewayexchange "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/exchange"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/promptpolicy"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
@@ -43,17 +43,17 @@ type OpenAIWSDependencies struct {
 	// Runtime publishes immutable settings snapshots. forTurn captures Options
 	// from it while retaining the other dependency references for the current turn.
 	Runtime     *gatewayws.Runtime
-	Connections *openaiws.OpenAIWSConnections       // shared upstream connection resources
-	Requests    *gatewayhttp.OpenAIRequests         // shared authenticated request builder
-	Output      *gatewayhttp.OpenAIResponseOutput   // shared response policy services
-	Grok        *gatewayhttp.GrokExecutor           // Grok HTTP bridge executor
-	FastPolicy  *modelinput.ExecutionFastPolicy     // service tier policy evaluator
-	Prompts     *promptpolicy.Service               // user prompt replacement service
-	Selection   OpenAIWSSelection                   // transport and session selector
-	State       *session.OpenAIWSStateStore         // optional response affinity storage
-	Lineage     *gatewayhttp.OpenAIEncryptedLineage // rejected ciphertext session tracking
-	ImageBridge *modelinput.ResponseImagePolicy     // Codex image injection policy
-	Cache       session.GatewayCache                // optional session isolation cache
+	Connections *openaiws.OpenAIWSConnections           // shared upstream connection resources
+	Requests    *gatewayexchange.OpenAIRequests         // shared authenticated request builder
+	Output      *gatewayexchange.OpenAIResponseOutput   // shared response policy services
+	Grok        *gatewayexchange.GrokExecutor           // Grok HTTP bridge executor
+	FastPolicy  *modelinput.ExecutionFastPolicy         // service tier policy evaluator
+	Prompts     *promptpolicy.Service                   // user prompt replacement service
+	Selection   OpenAIWSSelection                       // transport and session selector
+	State       *session.OpenAIWSStateStore             // optional response affinity storage
+	Lineage     *gatewayexchange.OpenAIEncryptedLineage // rejected ciphertext session tracking
+	ImageBridge *modelinput.ResponseImagePolicy         // Codex image injection policy
+	Cache       session.GatewayCache                    // optional session isolation cache
 }
 
 // OpenAIWebSocketExecutor adapts frames, credentials, health, and HTTP bridging

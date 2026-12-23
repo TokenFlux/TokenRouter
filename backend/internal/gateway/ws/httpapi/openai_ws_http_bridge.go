@@ -24,6 +24,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	gatewayexchange "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/exchange"
 	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/compat"
@@ -774,7 +775,7 @@ func (s *OpenAIWebSocketExecutor) proxyOpenAIWSHTTPBridgeTurn(
 		if err != nil {
 			return nil, fmt.Errorf("apply grok prompt cache identity: %w", err)
 		}
-		body, err = gatewayhttp.ApplyGrokFreeRequestToolCacheRoute(c, body, grokMixedCacheIntentBody, provider, grokCacheIdentity)
+		body, err = gatewayexchange.ApplyGrokFreeRequestToolCacheRoute(c, body, grokMixedCacheIntentBody, provider, grokCacheIdentity)
 		if err != nil {
 			return nil, fmt.Errorf("apply grok Free function-tool cache route: %w", err)
 		}
@@ -871,7 +872,7 @@ func (s *OpenAIWebSocketExecutor) proxyOpenAIWSHTTPBridgeTurn(
 			RuleBody: respBody, Kind: "http_error", Message: upstreamMsg,
 		}, telemetry.RequestAttemptFromResponse(resp))
 		if resp.StatusCode == http.StatusBadRequest &&
-			upstream.ExtractErrorCode(respBody) == gatewayhttp.OpenAIInvalidEncryptedContentReason {
+			upstream.ExtractErrorCode(respBody) == gatewayexchange.OpenAIInvalidEncryptedContentReason {
 			s.Lineage.MarkPayload(
 				c, body, "ingress_ws_http_bridge_invalid_encrypted_lineage_mark", provider.Record.ID, turn,
 			)
@@ -1173,7 +1174,7 @@ func (s *OpenAIWebSocketExecutor) proxyOpenAIWSHTTPBridgeTurn(
 			retry := requestScopedCapacity
 			if eventType == "error" {
 				code, kind, detail := openai.ParseWSErrorEventFields(upstreamMessage)
-				if reason, _ := upstreamopenai.ClassifyWSErrorEventFromRaw(code, kind, message); reason == gatewayhttp.OpenAIInvalidEncryptedContentReason {
+				if reason, _ := upstreamopenai.ClassifyWSErrorEventFromRaw(code, kind, message); reason == gatewayexchange.OpenAIInvalidEncryptedContentReason {
 					s.Lineage.MarkPayload(c, body, "ingress_ws_http_bridge_invalid_encrypted_lineage_mark", provider.Record.ID, turn)
 				}
 				status = upstreamopenai.ClassifyStreamFailure(upstreamMessage, message).Status
@@ -1215,16 +1216,16 @@ func (s *OpenAIWebSocketExecutor) proxyOpenAIWSHTTPBridgeTurn(
 					upstreamEventErr = errors.New("upstream response failed with status not in custom error codes")
 				}
 			} else if !wroteDownstream && retry && (turn == 1 || status == http.StatusTooManyRequests) {
-				var applied *gatewayhttp.AppliedOpenAIResponseEffects
+				var applied *gatewayexchange.AppliedOpenAIResponseEffects
 				if c != nil && !requestScopedCapacity {
-					applied = &gatewayhttp.AppliedOpenAIResponseEffects{StatusCode: status, StopScheduling: decision.StopScheduling}
+					applied = &gatewayexchange.AppliedOpenAIResponseEffects{StatusCode: status, StopScheduling: decision.StopScheduling}
 				}
 				return nil, s.Output.NewStreamPolicyFailureWithModel(
 					c, provider, true, resp.Header.Get("x-request-id"), resp.Header, upstreamMessage, message, applied, mappedModel,
 				)
 			}
 			if wroteDownstream && requestScopedCapacity && !capacityFailoverSuppressedLogged {
-				gatewayhttp.LogOpenAICapacityFailoverSuppressed(ctx, provider, "ws_http_bridge", resp.Header.Get("x-request-id"), eventType)
+				gatewayexchange.LogOpenAICapacityFailoverSuppressed(ctx, provider, "ws_http_bridge", resp.Header.Get("x-request-id"), eventType)
 				capacityFailoverSuppressedLogged = true
 			}
 			switch {
@@ -1399,7 +1400,7 @@ func (s *OpenAIWebSocketExecutor) resolveGrokWSCacheIdentity(ctx context.Context
 	if err != nil {
 		return "", err
 	}
-	return gatewayhttp.ResolveGrokCacheIdentity(c, body, "", upstreamModel), nil
+	return gatewayexchange.ResolveGrokCacheIdentity(c, body, "", upstreamModel), nil
 }
 
 // resolveGrokWSUpstreamModel returns the upstream component of bridge model

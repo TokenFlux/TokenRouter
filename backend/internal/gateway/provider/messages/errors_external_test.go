@@ -17,6 +17,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	gatewayexchange "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/exchange"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/messages"
 	gatewaytelemetry "github.com/TokenFlux/TokenRouter/internal/gateway/telemetry"
@@ -69,7 +70,7 @@ func TestAnthropicErrorEntryRuleAndMonitoring(t *testing.T) {
 			svc := messages.NewRuntime(messages.Dependencies{}, messages.Options{})
 			var result *gatewayexecution.NativeResult
 			var err error
-			result, err = messages.ErrorForTest(svc, context.Background(), gatewayhttp.NewMessageForwardBoundary(c, nil), provider, resp)
+			result, err = messages.ErrorForTest(svc, context.Background(), gatewayexchange.NewMessageForwardBoundary(c, nil), provider, resp)
 			require.Nil(t, result)
 			require.ErrorContains(t, err, "passthrough rule matched")
 			require.Equal(t, http.StatusTeapot, recorder.Code)
@@ -150,7 +151,7 @@ func TestGatewayHandleErrorResponse_NoRuleKeepsDefault(t *testing.T) {
 	}
 	provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, ID: 11, Platform: capability.PlatformAnthropic, Type: capability.ProviderTypeAPIKey}}
 
-	_, err := messages.ErrorForTest(svc, context.Background(), gatewayhttp.NewMessageForwardBoundary(c, nil), provider, resp)
+	_, err := messages.ErrorForTest(svc, context.Background(), gatewayexchange.NewMessageForwardBoundary(c, nil), provider, resp)
 	require.Error(t, err)
 	assert.Equal(t, http.StatusUnprocessableEntity, rec.Code)
 
@@ -181,7 +182,7 @@ func TestGatewayHandleErrorResponse_AppliesRuleFor422(t *testing.T) {
 	}
 	provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, ID: 1, Platform: capability.PlatformAnthropic, Type: capability.ProviderTypeAPIKey}}
 
-	_, err := messages.ErrorForTest(svc, context.Background(), gatewayhttp.NewMessageForwardBoundary(c, nil), provider, resp)
+	_, err := messages.ErrorForTest(svc, context.Background(), gatewayexchange.NewMessageForwardBoundary(c, nil), provider, resp)
 	require.Error(t, err)
 	assert.Equal(t, http.StatusTeapot, rec.Code)
 
@@ -208,7 +209,7 @@ func TestHandleErrorResponse_SetsResponseCommitted(t *testing.T) {
 	}
 	provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, ID: 100, Platform: capability.PlatformAnthropic, Type: capability.ProviderTypeAPIKey}}
 
-	_, err := messages.ErrorForTest(svc, context.Background(), gatewayhttp.NewMessageForwardBoundary(c, nil), provider, resp)
+	_, err := messages.ErrorForTest(svc, context.Background(), gatewayexchange.NewMessageForwardBoundary(c, nil), provider, resp)
 	require.Error(t, err)
 	assert.True(t, gatewayhttp.IsResponseCommitted(c), "non-failover error path must mark response committed")
 	var payload map[string]any
@@ -235,7 +236,7 @@ func TestHandleErrorResponse_PassthroughRuleSetsCommitted(t *testing.T) {
 	}
 	provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, ID: 200, Platform: capability.PlatformAnthropic, Type: capability.ProviderTypeAPIKey}}
 
-	_, err := messages.ErrorForTest(svc, context.Background(), gatewayhttp.NewMessageForwardBoundary(c, nil), provider, resp)
+	_, err := messages.ErrorForTest(svc, context.Background(), gatewayexchange.NewMessageForwardBoundary(c, nil), provider, resp)
 	require.Error(t, err)
 	assert.True(t, gatewayhttp.IsResponseCommitted(c), "passthrough rule path must mark response committed")
 	assert.Equal(t, http.StatusBadRequest, rec.Code)

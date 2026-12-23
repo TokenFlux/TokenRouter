@@ -7,6 +7,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	gatewayexchange "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/exchange"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	gatewaycaptureadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider/capture"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
@@ -43,7 +44,7 @@ func (b *textSession) Complete() {
 }
 
 func (b *textSession) captureCompletion(capture gatewaycaptureadapter.OpenAICapture) *completion.Input {
-	gatewayhttp.StampOpenAIRequestedReasoningEffort(capture.Result, b.c)
+	gatewayexchange.StampOpenAIRequestedReasoningEffort(capture.Result, b.c)
 	capture.UserAgent = b.c.GetHeader("User-Agent")
 	capture.IPAddress = clientip.GetClientIP(b.c)
 	capture.InboundEndpoint = gatewayhttp.GetInboundEndpoint(b.c)

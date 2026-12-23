@@ -77,7 +77,7 @@ func WriteForwardAnthropicErrorBody(c *gin.Context, statusCode int, body []byte)
 		return
 	}
 	if CommittedSSE(c) {
-		errType, _, message := extractSSEErrorFields(statusCode, body, "upstream_error", "Upstream request failed")
+		errType, _, message := ExtractSSEErrorFields(statusCode, body, "upstream_error", "Upstream request failed")
 		DefaultOpenAIErrorOutput().WriteAnthropicStreamingError(c, statusCode, errType, message, true)
 		return
 	}
@@ -121,7 +121,7 @@ func WriteForwardChatError(c *gin.Context, statusCode int, errType, message stri
 func WriteForwardChatErrorBody(c *gin.Context, statusCode int, body []byte) {
 	MarkResponseCommitted(c)
 	if CommittedSSE(c) {
-		errType, code, message := extractSSEErrorFields(statusCode, body, "upstream_error", "Upstream request failed")
+		errType, code, message := ExtractSSEErrorFields(statusCode, body, "upstream_error", "Upstream request failed")
 		DefaultOpenAIErrorOutput().WriteStreamingErrorWithCode(c, statusCode, errType, code, message, true, false)
 		return
 	}
@@ -286,7 +286,7 @@ func WriteForwardFastPolicyBlocked(c *gin.Context, message string, stop func(*gi
 		return
 	}
 	if CommittedSSE(c) {
-		writeCommittedClientSSEError(c, http.StatusForbidden, "permission_error", "", message)
+		WriteCommittedClientSSEError(c, http.StatusForbidden, "permission_error", "", message)
 		return
 	}
 	c.JSON(http.StatusForbidden, gin.H{"error": gin.H{"type": "permission_error", "message": message}})

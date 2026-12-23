@@ -13,6 +13,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	gatewayexchange "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/exchange"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
@@ -57,7 +58,7 @@ func TestFixedMessagesOpenUsesBoundDependenciesAndExplicitState(t *testing.T) {
 func TestMessageObservedAttemptRetainsPartialUsageAndCopiesMetadata(t *testing.T) {
 	first := 12
 	result := &execution.NativeResult{Model: "model", Usage: protocol.TokenUsage{OutputTokens: 2}, UpstreamHeaders: http.Header{"X-Request-Id": []string{"upstream"}}, Timings: &timing.Performance{Stream: true, Values: map[string]int64{"upstream_started_ms": 0, "upstream_first_output_ms": int64(first)}}, ImageOutputSizes: []string{"1K"}}
-	observed := gatewayhttp.NativeTextResult(result, "/v1/messages").Snapshot(context.Canceled)
+	observed := gatewayexchange.NativeTextResult(result, "/v1/messages").Snapshot(context.Canceled)
 	result.Timings.Values["upstream_first_output_ms"] = 99
 	http.Header(result.UpstreamHeaders).Set("X-Request-Id", "changed")
 	result.ImageOutputSizes[0] = "4K"

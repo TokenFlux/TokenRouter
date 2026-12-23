@@ -6,7 +6,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	conversationhttp "github.com/TokenFlux/TokenRouter/internal/gateway/conversation/httpapi"
-	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	gatewayexchange "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/exchange"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
 	openaiwire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
@@ -21,10 +21,10 @@ func provideTextAttemptBindings(
 	common transportBindings,
 	choices *selection.Compatible,
 	generic *selection.Generic,
-	unified *gatewayhttp.UnifiedTextExecutor,
+	unified *gatewayexchange.UnifiedTextExecutor,
 	availability *gatewayModelAvailability,
 	cooldown *provider.RetryCooldown,
-	auxiliary *gatewayhttp.OpenAIAuxiliary,
+	auxiliary *gatewayexchange.OpenAIAuxiliary,
 ) conversationhttp.AttemptBindings {
 	b := conversationhttp.AttemptBindings{
 		Support: common.Support, Recorder: common.Recorder, Diagnoser: common.Diagnoser,
@@ -71,7 +71,7 @@ func provideTextAttemptBindings(
 	}
 	if unified != nil {
 		b.Forward.ForwardGeminiCountTokens = func(ctx context.Context, c *gin.Context, target *gatewaycapture.ExecutionProvider, body []byte, requested, mapped string) error {
-			return gatewayhttp.ForwardConvertedGeminiCountTokens(ctx, c, target, body, requested, mapped, unified.Anthropic, auxiliary)
+			return gatewayexchange.ForwardConvertedGeminiCountTokens(ctx, c, target, body, requested, mapped, unified.Anthropic, auxiliary)
 		}
 	}
 

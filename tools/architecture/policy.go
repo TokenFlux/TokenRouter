@@ -267,6 +267,11 @@ func (l location) projectImport(target string) string {
 		return "业务代码不能反向依赖应用装配层"
 	}
 	if !l.test && l.role != "fixture" {
+		// Shared request and delivery code stays independent of all outbound
+		// executors. Catalogue and administration have no provider exchange.
+		if within(target, "internal/gateway/httpapi/exchange") && (l.dir == "internal/gateway/httpapi" || gatewayHTTPBusiness(l.dir) == "modeldisplay" || gatewayHTTPBusiness(l.dir) == "admin") {
+			return "公共 HTTP、目录和管理入口不能依赖上游交换"
+		}
 		// Model discovery resolves the local catalogue. No selection or
 		// provider exchange is needed even for a Gemini resource lookup.
 		if gatewayHTTPBusiness(l.dir) == "modeldisplay" && within(target, "internal/gateway/provider") {

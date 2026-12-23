@@ -20,6 +20,7 @@ import (
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	gatewayexchange "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/exchange"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/generatecontent"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
@@ -163,8 +164,8 @@ func TestAntigravityForwardConverted_AllProtocolsAndModelFamilies(t *testing.T) 
 					},
 					upstreamStub,
 				)
-				unified := &gatewayhttp.UnifiedTextExecutor{
-					Antigravity: &gatewayhttp.AntigravityExecutor{Runtime: svc},
+				unified := &gatewayexchange.UnifiedTextExecutor{
+					Antigravity: &gatewayexchange.AntigravityExecutor{Runtime: svc},
 				}
 				prov := newAntigravityCompatProvider(capability.ProviderTypeOAuth)
 
@@ -202,7 +203,7 @@ func TestAntigravityForwardConverted_AllProtocolsAndModelFamilies(t *testing.T) 
 				c, rec := newAntigravityCompatContext(http.MethodPost, path, reqBody)
 				c.Set("api_key", &apikey.APIKey{ID: 77})
 
-				res, execErr := unified.Exchange(t.Context(), c, prov, gatewayhttp.TextExchange{Source: source, Body: reqBody, MappedModel: m.model})
+				res, execErr := unified.Exchange(t.Context(), c, prov, gatewayexchange.TextExchange{Source: source, Body: reqBody, MappedModel: m.model})
 				require.NoError(t, execErr)
 				require.NotNil(t, res)
 				require.Equal(t, gatewayhttp.EndpointAntigravityGenerateContent, res.UpstreamEndpoint)
@@ -589,10 +590,10 @@ func TestAntigravityForwardConverted_UpstreamErrorsStickyFailoverAndStripEffort(
 		c, _ := newAntigravityCompatContext(http.MethodPost, "/v1/messages", body)
 		ctx := requeststate.WithPrefetchedStickySession(t.Context(), prov.Record.ID, 1)
 
-		unified := &gatewayhttp.UnifiedTextExecutor{
-			Antigravity: &gatewayhttp.AntigravityExecutor{Runtime: svc},
+		unified := &gatewayexchange.UnifiedTextExecutor{
+			Antigravity: &gatewayexchange.AntigravityExecutor{Runtime: svc},
 		}
-		res, err := unified.Exchange(ctx, c, prov, gatewayhttp.TextExchange{Source: protocol.ProtocolAnthropicMessages, Body: body, MappedModel: "claude-opus-4-6-thinking"})
+		res, err := unified.Exchange(ctx, c, prov, gatewayexchange.TextExchange{Source: protocol.ProtocolAnthropicMessages, Body: body, MappedModel: "claude-opus-4-6-thinking"})
 		require.Nil(t, res)
 		var failoverErr *failover.UpstreamFailoverError
 		require.ErrorAs(t, err, &failoverErr)

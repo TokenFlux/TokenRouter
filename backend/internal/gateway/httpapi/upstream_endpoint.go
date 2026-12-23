@@ -30,11 +30,11 @@ import (
 // failure capture when execution returns no result carrying upstream metadata.
 const openAIUpstreamEndpointContextKey = "openai_actual_upstream_endpoint"
 
-// resolveOpenAITextProtocolForAttempt chooses this attempt's text protocol and
+// ResolveOpenAITextProtocolForAttempt chooses this attempt's text protocol and
 // records its endpoint for errors with no forwarding result. API Key settings
 // interpret preferred; an already resolved Chat or Responses route then takes
 // precedence over that choice. Other targets begin with Responses.
-func resolveOpenAITextProtocolForAttempt(
+func ResolveOpenAITextProtocolForAttempt(
 	c *gin.Context,
 	provider *gatewayprovider.ExecutionProvider,
 	preferred openai.TextProtocol,

@@ -30,10 +30,10 @@ func ProjectWebSocketFailure(rules *errorpolicy.ErrorPassthroughService, platfor
 	if rules != nil {
 		rule = rules.MatchRule(platform, status, body)
 	}
-	fallback := errorpolicy.Response{Status: status, Type: errorpolicy.ClientType(status), Message: responseFailureMessage(status, failure.Message)}
+	fallback := errorpolicy.Response{Status: status, Type: errorpolicy.ClientType(status), Message: ResponseFailureMessage(status, failure.Message)}
 	selection := rule.Resolve(status, failure.Message, fallback)
 	numeric := rule != nil || failure.EventStatus != 0
-	frame := projectFailureFields(body, status, selection, numeric)
+	frame := ProjectFailureFields(body, status, selection, numeric)
 	if rule != nil {
 		failure.SkipMonitoring = rule.SkipMonitoring
 		failure.SkipSLA = rule.SkipSLA
@@ -82,11 +82,11 @@ func ObserveWebSocketDelivery(c *gin.Context, event string, body []byte, wire in
 	}
 }
 
-// projectFailureFields rebuilds the client envelope whenever an error needs
+// ProjectFailureFields rebuilds the client envelope whenever an error needs
 // normalization. Keep only protocol identity and compatible machine details.
 // Patching individual fields would leave duplicated diagnostics and retry
 // hints at the event root or inside the Response object.
-func projectFailureFields(body []byte, upstreamStatus int, selection errorpolicy.Response, numeric bool) []byte {
+func ProjectFailureFields(body []byte, upstreamStatus int, selection errorpolicy.Response, numeric bool) []byte {
 	root := gjson.ParseBytes(body)
 	failed := root.Get("type").String() == "response.failed"
 	original := root.Get("error")

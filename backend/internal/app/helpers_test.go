@@ -54,6 +54,7 @@ import (
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	generationhttp "github.com/TokenFlux/TokenRouter/internal/gateway/generation/httpapi"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	gatewayexchange "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/exchange"
 	httptestkit "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/testkit"
 	modelhttp "github.com/TokenFlux/TokenRouter/internal/gateway/modeldisplay/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/moderationflow"
@@ -211,7 +212,7 @@ type fixtureRetryStore struct {
 // provider-switch options for HTTP tests.
 type gatewayHTTPFixtureInput struct {
 	Cooldown  *providercore.RetryCooldown
-	Auxiliary *gatewayhttp.OpenAIAuxiliary
+	Auxiliary *gatewayexchange.OpenAIAuxiliary
 
 	// Request credential execution component.
 	Credentials *gatewayhttp.RequestCredentialExecutor
@@ -221,7 +222,7 @@ type gatewayHTTPFixtureInput struct {
 	Choices *selection.Compatible
 	// Native takes precedence over the OpenAI-only UnifiedTextExecutor that
 	// the fixture otherwise constructs when binding each handler callback.
-	Native  *gatewayhttp.UnifiedTextExecutor
+	Native  *gatewayexchange.UnifiedTextExecutor
 	Generic *selection.Generic // Generic provider selection component.
 	// Source supplies captured response and socket executors at
 	// construction; replacing this pointer later does not replace those
@@ -591,17 +592,17 @@ type gatewayExecutionFixture struct {
 	// and binds Responses, WebSockets, Grok, and Auxiliary to that shared
 	// execution setup. Hand-built fixtures supply these references themselves.
 	// OpenAI text execution component.
-	Text *gatewayhttp.OpenAITextExecutor
+	Text *gatewayexchange.OpenAITextExecutor
 	// OpenAI request preparation component.
-	Requests *gatewayhttp.OpenAIRequests
+	Requests *gatewayexchange.OpenAIRequests
 	// OpenAI Responses execution component.
-	Responses *gatewayhttp.OpenAIResponsesExecutor
+	Responses *gatewayexchange.OpenAIResponsesExecutor
 	// OpenAI WebSocket execution component.
 	WebSockets *wshttp.OpenAIWebSocketExecutor
 	// Grok protocol execution component.
-	Grok *gatewayhttp.GrokExecutor
+	Grok *gatewayexchange.GrokExecutor
 	// OpenAI auxiliary execution component.
-	Auxiliary *gatewayhttp.OpenAIAuxiliary
+	Auxiliary *gatewayexchange.OpenAIAuxiliary
 	// Attempt completion recording component.
 	Recorder *completion.Recorder
 	Blocks   *session.CyberBlocks          // Cyber session block component.
@@ -975,7 +976,7 @@ type protocolLabRouter struct {
 	settlements       *protocolLabSettlementStore          // thread-safe captured billing command store
 	qoderClient       *protocolLabQoderClient              // Qoder stream client bound to lab pool
 	qoderTokens       *provideradapter.QoderTokenProvider  // in-memory Qoder session cache
-	unified           *gatewayhttp.UnifiedTextExecutor     // assembled unified text executor
+	unified           *gatewayexchange.UnifiedTextExecutor // assembled unified text executor
 	wsExecutor        *wshttp.OpenAIWebSocketExecutor      // assembled Responses WebSocket executor
 	countTokens       *countinghttp.CountTokensHandler     // assembled Messages count_tokens handler
 }
@@ -1208,7 +1209,7 @@ func newGenericExecutionAndSelectionFixture(
 	pricingConfigService *routing.PricingConfigService,
 	resolver *billing.PriceResolver,
 	headerFilter *egress.CompiledHeaderFilter,
-) (*messageExecutionFixture, *selection.Generic, *gatewayhttp.MessagesExecutor) {
+) (*messageExecutionFixture, *selection.Generic, *gatewayexchange.MessagesExecutor) {
 	var retryStore providercore.RetryCooldownStore
 	if providerRepo != nil {
 		retryStore = fixtureRetryStore{providerRepo}
@@ -1358,11 +1359,11 @@ func newGatewayHTTPEndpoints(input gatewayHTTPFixtureInput) *gatewayHTTPEndpoint
 		// Fill the minimal request executor on the retained Source so
 		// early rejection fixtures can bind handlers while still
 		// lacking usable upstream dependencies.
-		input.Source.Text = &gatewayhttp.OpenAITextExecutor{Requests: &gatewayhttp.OpenAIRequests{}, CodexUsage: &provideradapter.CodexUsageObserver{}}
+		input.Source.Text = &gatewayexchange.OpenAITextExecutor{Requests: &gatewayexchange.OpenAIRequests{}, CodexUsage: &provideradapter.CodexUsageObserver{}}
 		input.Source.Requests = input.Source.Text.Requests
 	}
 
-	var responses *gatewayhttp.OpenAIResponsesExecutor
+	var responses *gatewayexchange.OpenAIResponsesExecutor
 	var sockets *wshttp.OpenAIWebSocketExecutor
 	planner := gatewayprovider.NewRoutePlanner(nil)
 	var cache session.GatewayCache
@@ -1371,7 +1372,7 @@ func newGatewayHTTPEndpoints(input gatewayHTTPFixtureInput) *gatewayHTTPEndpoint
 		// same lineage store so continuation validation observes the
 		// fixture's shared response ownership.
 		if input.Source.Responses == nil {
-			input.Source.Responses = &gatewayhttp.OpenAIResponsesExecutor{Requests: input.Source.Requests, Text: input.Source.Text, Lineage: &gatewayhttp.OpenAIEncryptedLineage{Store: session.NewOpenAIWSStateStore(input.Source.Cache, gatewaytransport.LogOpenAIWSModeInfo), TTL: func() time.Duration { return time.Hour }}}
+			input.Source.Responses = &gatewayexchange.OpenAIResponsesExecutor{Requests: input.Source.Requests, Text: input.Source.Text, Lineage: &gatewayexchange.OpenAIEncryptedLineage{Store: session.NewOpenAIWSStateStore(input.Source.Cache, gatewaytransport.LogOpenAIWSModeInfo), TTL: func() time.Duration { return time.Hour }}}
 		}
 		if input.Source.WebSockets == nil {
 			input.Source.WebSockets = &wshttp.OpenAIWebSocketExecutor{OpenAIWSDependencies: wshttp.OpenAIWSDependencies{
@@ -1383,7 +1384,7 @@ func newGatewayHTTPEndpoints(input gatewayHTTPFixtureInput) *gatewayHTTPEndpoint
 			planner = input.Source.Planner
 		}
 	}
-	var images *gatewayhttp.OpenAIImagesExecutor
+	var images *gatewayexchange.OpenAIImagesExecutor
 	if input.Source != nil {
 		images = provideOpenAIImages(input.Source.Text, &gatewayRequestActivity{Operations: lifecycle.NewOperations("image-execution-fixture")})
 	}
@@ -1396,7 +1397,7 @@ func newGatewayHTTPEndpoints(input gatewayHTTPFixtureInput) *gatewayHTTPEndpoint
 	// cross-platform executor is supplied, keeping ordinary OpenAI
 	// fixtures usable through unified text entry points.
 	if unified == nil {
-		unified = &gatewayhttp.UnifiedTextExecutor{
+		unified = &gatewayexchange.UnifiedTextExecutor{
 			OpenAI: responses,
 		}
 	}
@@ -1572,7 +1573,7 @@ func newGatewayExecutionPricingConfigServiceForTest(groupID int64, platform stri
 // keeping mapped model and request data associated with their attempt. Optional
 // availability diagnostics are bound only when supplied. Completion submission
 // runs inline because the worker pool is absent.
-func newMessageEndpointsFixture(source *messageExecutionFixture, messages *gatewayhttp.MessagesExecutor, funding *admission.FundingAdmission, concurrency *gatewayhttp.ConcurrencyHelper, options conversationhttp.TextOptions, availability *gatewayModelAvailability, choices *selection.Generic) *messageEndpointsFixture {
+func newMessageEndpointsFixture(source *messageExecutionFixture, messages *gatewayexchange.MessagesExecutor, funding *admission.FundingAdmission, concurrency *gatewayhttp.ConcurrencyHelper, options conversationhttp.TextOptions, availability *gatewayModelAvailability, choices *selection.Generic) *messageEndpointsFixture {
 	plan := func(ctx context.Context, key *apikey.APIKey, model string) routing.RoutePlan {
 		var group *routing.Group
 		var id *int64
@@ -1584,7 +1585,7 @@ func newMessageEndpointsFixture(source *messageExecutionFixture, messages *gatew
 	var settings *gateway.RuntimeSettings
 	resources := &gatewayhttp.OpenAIHTTPResources{Concurrency: concurrency}
 	bindings := conversationhttp.TextBindings{Resources: resources, Dependencies: gatewayhttp.OpenAIDependencies{Handler: true, Gateway: true, Keys: true, Funding: true, Concurrency: true}, PlanRoute: plan, ClientVersions: settings.GetClaudeCodeVersionBounds, Funding: funding, IsolateSession: messageSessionIsolation(source.Cache)}
-	unified := &gatewayhttp.UnifiedTextExecutor{Anthropic: messages}
+	unified := &gatewayexchange.UnifiedTextExecutor{Anthropic: messages}
 	transport := provideTransportBindings(nil, nil, resources, nil, nil, nil, GatewayCompletionRecorders{OpenAI: source.Recorder}, nil, availability, nil, unified)
 	b := provideTextAttemptBindings(transport, nil, choices, unified, availability, source.Cooldown, nil)
 	b.Selection.SelectText = func(ctx context.Context, in selection.TextRequest) (*gatewayprovider.SelectionResult, scheduler.PlatformDecision, error) {
@@ -5642,7 +5643,7 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 
 	msgOptions := messageExecutionOptions(cfg)
 	msgOptions.StreamInterval = stall
-	messagesExec := gatewayhttp.NewMessagesExecutor(messages.NewRuntime(messages.Dependencies{
+	messagesExec := gatewayexchange.NewMessagesExecutor(messages.NewRuntime(messages.Dependencies{
 		Credentials: &providercore.MessageCredentialSource{
 			Claude: func(_ context.Context, p *providercore.Record) (string, error) {
 				if p == nil {
@@ -5982,7 +5983,7 @@ func buildProtocolLabAntigravityExecutor(
 	dailyReset func() *int64,
 	activity *gatewayRequestActivity,
 	toolCalls *session.GeminiToolCalls,
-) (*gatewayhttp.AntigravityExecutor, *providercore.AntigravityTokenSource) {
+) (*gatewayexchange.AntigravityExecutor, *providercore.AntigravityTokenSource) {
 	agHealth := &providercore.AntigravityHealth{
 		Store:     store,
 		ModelKeys: provideradapter.AntigravityModelLimitKeys,

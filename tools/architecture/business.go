@@ -176,7 +176,7 @@ var (
 			Production: gatewayWire + " " + gatewayServices + " apikey/httpapi infra/httpclient/... upstream/deepseek upstream/jev upstream/openai/ws/... usage",
 			Tests:      "billing/testkit identity modelcatalog/provider protocol/testkit server/middleware settings settings/testkit team upstream/grok/testkit upstream/ollama",
 		},
-		"gateway/httpapi/testkit": {Production: "scheduler"},
+		"gateway/httpapi/testkit": {Production: "scheduler protocol"},
 		"gateway/provider": {
 			Production: gatewayWire + " " + gatewayServices + " identity search settings protocol/qoder upstream/bedrock upstream/gemini/codeassist upstream/ollama upstream/opencode upstream/vertex",
 			Tests:      "billing/testkit config infra/timingwheel modelcatalog/provider protocol/testkit routing/testkit scheduler/rediscache scheduler/rediscache/codec search/provider server/httpx settings/testkit team usage",

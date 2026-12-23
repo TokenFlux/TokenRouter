@@ -13,6 +13,7 @@ import (
 	egressprovider "github.com/TokenFlux/TokenRouter/internal/egress/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	gatewayexchange "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/exchange"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/transport"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
@@ -120,7 +121,7 @@ func (s *Executor) Forward(ctx context.Context, c *gin.Context, target *gatewayp
 		Enter:             s.Enter,
 		ApplyHeaders: func(h http.Header) {
 			transport.ApplyExecutionHeadersWithModel(ctx, selected, logicalModel, h)
-			transport.FinalizeRequestHeaders(selected, endpointURL, gatewayhttp.ClientHeaderReader(c), h)
+			transport.FinalizeRequestHeaders(selected, endpointURL, gatewayexchange.ClientHeaderReader(c), h)
 		},
 		Do: func(req *http.Request) (*http.Response, error) {
 			return s.Transport.DoWithTLS(req, proxy, selected.Record.ID, selected.Record.Concurrency, tlsProfile)

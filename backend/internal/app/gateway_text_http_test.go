@@ -33,6 +33,7 @@ import (
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	gatewayexchange "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/exchange"
 	httptestkit "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/moderationflow"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
@@ -194,14 +195,14 @@ func TestChatCompletionsChecksFinalOutput(t *testing.T) {
 		t.Run(model, func(t *testing.T) {
 			ctx := routing.WithModelAttributes(context.Background(), &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: catalogtestkit.OfflineView}})
 			target := &gatewayprovider.ExecutionProvider{Record: providercore.Record{Platform: "openai", Type: "apikey"}}
-			_, _, err := gatewayhttp.ResolveTextModelPricing(ctx, nil, nil, target, model, model, nil, protocol.ProtocolOpenAIChatCompletions)
+			_, _, err := gatewayexchange.ResolveTextModelPricing(ctx, nil, nil, target, model, model, nil, protocol.ProtocolOpenAIChatCompletions)
 			if model == "gpt-image-1.5" {
 				require.NoError(t, err)
 			} else {
 				require.ErrorContains(t, err, "MODEL_CAPABILITY_UNSUPPORTED")
 			}
 			target.Record.Credentials = map[string]any{"model_mapping": map[string]any{model: "gpt-4o"}}
-			_, _, err = gatewayhttp.ResolveTextModelPricing(ctx, nil, nil, target, model, model, nil, protocol.ProtocolOpenAIChatCompletions)
+			_, _, err = gatewayexchange.ResolveTextModelPricing(ctx, nil, nil, target, model, model, nil, protocol.ProtocolOpenAIChatCompletions)
 			require.NoError(t, err)
 		})
 	}
@@ -213,7 +214,7 @@ func TestChatCompletionsChecksFinalOutput(t *testing.T) {
 func TestChatCompletionsChecksGroupMappedImageOutput(t *testing.T) {
 	ctx := routing.WithModelAttributes(context.Background(), &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: catalogtestkit.OfflineView}})
 	target := &gatewayprovider.ExecutionProvider{Record: providercore.Record{Platform: "openai", Type: "apikey", Credentials: map[string]any{"model_mapping": map[string]any{"group-alias": "gpt-image-2"}}}}
-	_, _, err := gatewayhttp.ResolveTextModelPricing(ctx, nil, nil, target, "draw", "group-alias", nil, protocol.ProtocolOpenAIChatCompletions)
+	_, _, err := gatewayexchange.ResolveTextModelPricing(ctx, nil, nil, target, "draw", "group-alias", nil, protocol.ProtocolOpenAIChatCompletions)
 	require.ErrorContains(t, err, "MODEL_CAPABILITY_UNSUPPORTED")
 }
 
@@ -261,7 +262,7 @@ func TestGatewayHandlerPreCancelledCompatibleRequestsDoNotSelectProvider(t *test
 	billingCacheService.Start()
 	t.Cleanup(billingCacheService.Stop)
 	h := newGatewayHTTPEndpoints(gatewayHTTPFixtureInput{
-		Native:  &gatewayhttp.UnifiedTextExecutor{Anthropic: messages},
+		Native:  &gatewayexchange.UnifiedTextExecutor{Anthropic: messages},
 		Generic: gatewayServiceChoices,
 		Source:  &gatewayExecutionFixture{},
 		Funding: newFundingAdmissionFixture(billingCacheService, cfg),
@@ -2875,7 +2876,7 @@ func TestMixedGroupTextHTTP(t *testing.T) {
 				recording := gatewaytestkit.NewRecording(logs, funds, nil, false)
 				recording.Options.DefaultMultiplier = 1
 				source.Recorder = recording.Core(nil)
-				native := &gatewayhttp.UnifiedTextExecutor{OpenAI: source.Responses, Anthropic: gatewayhttp.NewMessagesExecutor(messages.NewRuntime(messages.Dependencies{Credentials: &providercore.MessageCredentialSource{}, Transport: transport, Deferred: &providercore.DeferredService{}, Search: searchtools.NewEmulator(mixedHTTPNoSearch{}, nil, nil, nil, nil, nil)}, messages.Options{Configured: true, AllowInsecureHTTP: true, ResponseReadLimit: 1 << 20}), nil), Gemini: &gatewayhttp.GeminiExecutor{Runtime: &generatecontent.Gemini{Transport: transport, Options: generatecontent.Options{Configured: true, AllowInsecureHTTP: true, ResponseReadLimit: 1 << 20}}}}
+				native := &gatewayexchange.UnifiedTextExecutor{OpenAI: source.Responses, Anthropic: gatewayexchange.NewMessagesExecutor(messages.NewRuntime(messages.Dependencies{Credentials: &providercore.MessageCredentialSource{}, Transport: transport, Deferred: &providercore.DeferredService{}, Search: searchtools.NewEmulator(mixedHTTPNoSearch{}, nil, nil, nil, nil, nil)}, messages.Options{Configured: true, AllowInsecureHTTP: true, ResponseReadLimit: 1 << 20}), nil), Gemini: &gatewayexchange.GeminiExecutor{Runtime: &generatecontent.Gemini{Transport: transport, Options: generatecontent.Options{Configured: true, AllowInsecureHTTP: true, ResponseReadLimit: 1 << 20}}}}
 				eligibility := newBillingEligibilityFixture(cfg)
 				t.Cleanup(eligibility.Stop)
 				resources := provideOpenAIHTTPResources(scheduler.NewConcurrencyService(nil), cfg)

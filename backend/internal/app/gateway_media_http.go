@@ -12,6 +12,7 @@ import (
 	deepseekhttp "github.com/TokenFlux/TokenRouter/internal/gateway/deepseektools/httpapi"
 	generationhttp "github.com/TokenFlux/TokenRouter/internal/gateway/generation/httpapi"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	gatewayexchange "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/exchange"
 	inferencehttp "github.com/TokenFlux/TokenRouter/internal/gateway/inference/httpapi"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	realtimehttp "github.com/TokenFlux/TokenRouter/internal/gateway/realtime/httpapi"
@@ -29,7 +30,7 @@ import (
 // exchange and the shared request activity, funding and slot controls.
 
 func provideOperationAdmission(
-	common transportBindings, source *gatewayhttp.OpenAIResponsesExecutor,
+	common transportBindings, source *gatewayexchange.OpenAIResponsesExecutor,
 	keys *apikey.APIKeyService, funding *admission.FundingAdmission,
 	resources *gatewayhttp.OpenAIHTTPResources, planner *gatewayadapter.RoutePlanner,
 	cfg *config.Config, activity *gatewayRequestActivity,
@@ -62,8 +63,8 @@ func provideOperationAdmission(
 func provideGenerationHTTP(
 	op gatewayhttp.Operation, common transportBindings, guard *admission.APICostGuard, prices *billing.PriceResolver,
 	resources *gatewayhttp.OpenAIHTTPResources, prober *provider.GrokQuotaService,
-	cfg *config.Config, grok *gatewayhttp.GrokExecutor, video *gatewayvideo.VideoTasks,
-	images *gatewayhttp.OpenAIImagesExecutor, cache session.GatewayCache,
+	cfg *config.Config, grok *gatewayexchange.GrokExecutor, video *gatewayvideo.VideoTasks,
+	images *gatewayexchange.OpenAIImagesExecutor, cache session.GatewayCache,
 ) *generationhttp.Handler {
 	h := &generationhttp.Handler{
 		Operation: op, CostGuard: guard, Prices: prices, VideoTasks: video, EligibilityProber: prober,
@@ -85,7 +86,7 @@ func provideGenerationHTTP(
 func provideOperationHTTP(
 	op gatewayhttp.Operation, common transportBindings, generation *generationhttp.Handler,
 	systemOne *systemonehttp.Executor, deepSeekTools *deepseekhttp.Executor,
-	auxiliary *gatewayhttp.OpenAIAuxiliary, grok *gatewayhttp.GrokExecutor,
+	auxiliary *gatewayexchange.OpenAIAuxiliary, grok *gatewayexchange.GrokExecutor,
 	credentials *gatewayhttp.RequestCredentialExecutor, search *searchhttp.Handler,
 ) gatewayhttp.OperationRoutes {
 	inference := &inferencehttp.Handler{Operation: op, Policy: common.Policy, Diagnoser: common.Diagnoser, ReplaceModelInBody: openaiwire.ReplaceModelInBody, ForwardEmbeddings: auxiliary.ForwardEmbeddings, ForwardAlphaSearch: auxiliary.ForwardAlphaSearch}

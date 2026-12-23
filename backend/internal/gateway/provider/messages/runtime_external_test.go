@@ -25,6 +25,7 @@ import (
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	gatewayexchange "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/exchange"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/capture"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/messages"
@@ -1069,13 +1070,13 @@ func TestGatewayService_AnthropicOAuth_SystemPromptInjectionCanBeDisabled(t *tes
 // newHTTPRuntimeFixture constructs HTTP forwarding using the supplied
 // dependencies, options, and header filter. It replaces Search with the default
 // test emulator and uses a 128 MiB read cap when options are absent.
-func newHTTPRuntimeFixture(options *messages.Options, deps messages.Dependencies, filter *egress.CompiledHeaderFilter) *gatewayhttp.MessagesExecutor {
+func newHTTPRuntimeFixture(options *messages.Options, deps messages.Dependencies, filter *egress.CompiledHeaderFilter) *gatewayexchange.MessagesExecutor {
 	value := messages.Options{ResponseReadLimit: 128 * 1024 * 1024}
 	if options != nil {
 		value = *options
 	}
 	deps.Search = search.NewSearchTools(nil, nil)
-	return gatewayhttp.NewMessagesExecutor(messages.NewRuntime(deps, value), filter)
+	return gatewayexchange.NewMessagesExecutor(messages.NewRuntime(deps, value), filter)
 }
 
 // compileResponseHeaderFilter returns the default compiled response policy when
@@ -1178,13 +1179,13 @@ func TestGatewayServiceAnthropicCompatibilityForwardersUseFinalOAuthModel(t *tes
 		path string // HTTP fixture request path
 		body []byte // inbound protocol fixture bytes
 		// selected protocol fixture invocation
-		call func(*gatewayhttp.MessagesExecutor, context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, []byte) error
+		call func(*gatewayexchange.MessagesExecutor, context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, []byte) error
 	}{
 		{
 			name: "chat completions",
 			path: "/v1/chat/completions",
 			body: []byte(`{"model":"group-model","messages":[{"role":"user","content":"hello"}],"stream":false}`),
-			call: func(svc *gatewayhttp.MessagesExecutor, ctx context.Context, c *gin.Context, provider *gatewayprovider.ExecutionProvider, body []byte) error {
+			call: func(svc *gatewayexchange.MessagesExecutor, ctx context.Context, c *gin.Context, provider *gatewayprovider.ExecutionProvider, body []byte) error {
 				_, err := svc.ForwardConverted(ctx, c, provider, protocolcore.ProtocolOpenAIChatCompletions, body)
 				return err
 			},
@@ -1193,7 +1194,7 @@ func TestGatewayServiceAnthropicCompatibilityForwardersUseFinalOAuthModel(t *tes
 			name: "responses",
 			path: "/v1/responses",
 			body: []byte(`{"model":"group-model","input":"hello","stream":false}`),
-			call: func(svc *gatewayhttp.MessagesExecutor, ctx context.Context, c *gin.Context, provider *gatewayprovider.ExecutionProvider, body []byte) error {
+			call: func(svc *gatewayexchange.MessagesExecutor, ctx context.Context, c *gin.Context, provider *gatewayprovider.ExecutionProvider, body []byte) error {
 				_, err := svc.ForwardConverted(ctx, c, provider, protocolcore.ProtocolOpenAIResponses, body)
 				return err
 			},
@@ -1342,7 +1343,7 @@ func TestGatewayService_Forward_StreamMissingTerminalPreservesPartialUsage(t *te
 		Hydrated:            true,
 		AnthropicFastPolicy: routing.GroupAnthropicFastPolicyFollowRequest,
 	})
-	result, err := svc.Execute(ctx, gatewayhttp.NewMessageForwardBoundary(c, nil), newAnthropicOAuthProviderForPartialUsageTest(), parsed)
+	result, err := svc.Execute(ctx, gatewayexchange.NewMessageForwardBoundary(c, nil), newAnthropicOAuthProviderForPartialUsageTest(), parsed)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "missing terminal event")
 	require.NotNil(t, result, "流中断但已观测到 usage 时必须返回部分结果")
@@ -1377,7 +1378,7 @@ func TestGatewayService_Forward_StreamReadErrorAfterOutputPreservesPartialUsage(
 	}}
 	svc := newForwardPartialUsageServiceForTest(upstream)
 
-	result, err := svc.Execute(context.Background(), gatewayhttp.NewMessageForwardBoundary(c, nil), newAnthropicOAuthProviderForPartialUsageTest(), parsed)
+	result, err := svc.Execute(context.Background(), gatewayexchange.NewMessageForwardBoundary(c, nil), newAnthropicOAuthProviderForPartialUsageTest(), parsed)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "stream read error")
 	require.NotNil(t, result)
@@ -1404,7 +1405,7 @@ func TestGatewayService_Forward_StreamErrorWithoutUsageReturnsNilResult(t *testi
 	}}
 	svc := newForwardPartialUsageServiceForTest(upstream)
 
-	result, err := svc.Execute(context.Background(), gatewayhttp.NewMessageForwardBoundary(c, nil), newAnthropicOAuthProviderForPartialUsageTest(), parsed)
+	result, err := svc.Execute(context.Background(), gatewayexchange.NewMessageForwardBoundary(c, nil), newAnthropicOAuthProviderForPartialUsageTest(), parsed)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "missing terminal event")
 	require.Nil(t, result, "无已观测 usage 时不应生成零用量记录")
@@ -1431,7 +1432,7 @@ func TestGatewayService_Forward_FailoverErrorKeepsNilResult(t *testing.T) {
 	}}
 	svc := newForwardPartialUsageServiceForTest(upstream)
 
-	result, err := svc.Execute(context.Background(), gatewayhttp.NewMessageForwardBoundary(c, nil), newAnthropicOAuthProviderForPartialUsageTest(), parsed)
+	result, err := svc.Execute(context.Background(), gatewayexchange.NewMessageForwardBoundary(c, nil), newAnthropicOAuthProviderForPartialUsageTest(), parsed)
 	require.Error(t, err)
 	var failoverErr *failover.UpstreamFailoverError
 	require.ErrorAs(t, err, &failoverErr)
@@ -1466,7 +1467,7 @@ func TestGatewayService_AnthropicAPIKeyPassthrough_ForwardStreamMissingTerminalP
 	}}
 	svc := newForwardPartialUsageServiceForTest(upstream)
 
-	result, err := svc.Execute(context.Background(), gatewayhttp.NewMessageForwardBoundary(c, nil), newAnthropicAPIKeyProviderForTest(), parsed)
+	result, err := svc.Execute(context.Background(), gatewayexchange.NewMessageForwardBoundary(c, nil), newAnthropicAPIKeyProviderForTest(), parsed)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "missing terminal event")
 	require.NotNil(t, result)
@@ -1501,7 +1502,7 @@ func TestGatewayService_Forward_PreOutputSSEOverloadedErrorUsesSemantic529(t *te
 	provider.Record.Credentials["temp_unschedulable_rules"] = []any{map[string]any{
 		"error_code": float64(529), "keywords": []any{"Overloaded"}, "duration_minutes": float64(10),
 	}}
-	result, err := svc.Execute(context.Background(), gatewayhttp.NewMessageForwardBoundary(c, nil), provider, parsed)
+	result, err := svc.Execute(context.Background(), gatewayexchange.NewMessageForwardBoundary(c, nil), provider, parsed)
 	require.Error(t, err)
 	require.Nil(t, result)
 	var failoverErr *failover.UpstreamFailoverError
@@ -1533,7 +1534,7 @@ func TestGatewayService_Forward_PostOutputSSEOverloadedErrorKeepsExistingStatus(
 	}}
 	repo := &gatewayForwardErrorPolicyRepoStub{}
 	svc := newPartialRuntime(upstream, repo)
-	result, err := svc.Execute(context.Background(), gatewayhttp.NewMessageForwardBoundary(c, nil), newAnthropicOAuthProviderForPartialUsageTest(), parsed)
+	result, err := svc.Execute(context.Background(), gatewayexchange.NewMessageForwardBoundary(c, nil), newAnthropicOAuthProviderForPartialUsageTest(), parsed)
 	require.Error(t, err)
 	require.NotNil(t, result)
 	require.EqualValues(t, 1, result.Usage.InputTokens)

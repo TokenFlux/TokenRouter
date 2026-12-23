@@ -53,10 +53,10 @@ type catalogueRules struct {
 func (v catalogueRules) AttributeTarget(requested, model string, source, target protocol.ProtocolID) modelrules.Target {
 	// Compact can send a model selected by its own mapping. Look up attributes
 	// under that final model while retaining both protocol identities on the target.
-	if source == protocol.ProtocolResponsesCompact && v.ModelPolicy.Record.IsOpenAI() {
-		_, model = v.ModelPolicy.ForwardMappedModels(requested, true)
+	if source == protocol.ProtocolResponsesCompact && v.Record.IsOpenAI() {
+		_, model = v.ForwardMappedModels(requested, true)
 	}
-	route := v.ModelPolicy.Record.ModelAttributeRoute(model, string(source), string(target))
+	route := v.Record.ModelAttributeRoute(model, string(source), string(target))
 	if target == protocol.ProtocolAnthropicMessages {
 		route.FastBetaHeaderSet = v.fastBetaHeaderSet
 		route.FastBetaHeaderEnabled = v.fastBetaHeaderEnabled
@@ -68,7 +68,7 @@ func (v catalogueRules) AttributeTarget(requested, model string, source, target 
 // model policy, admitting models exposed directly or through effort-scoped
 // mappings.
 func (v catalogueRules) Supports(ctx context.Context, model string) bool {
-	return v.ModelPolicy.SupportsAnyEffort(ctx, model)
+	return v.SupportsAnyEffort(ctx, model)
 }
 
 // Rules captures model rules and returns their routing catalogue

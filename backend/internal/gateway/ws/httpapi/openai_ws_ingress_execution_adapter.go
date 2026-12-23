@@ -18,6 +18,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/clientmeta"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	gatewayexchange "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/exchange"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/transport"
@@ -230,7 +231,7 @@ func (s *OpenAIWebSocketExecutor) executeWSIngressAdapter(
 		return payload, nil
 	}
 
-	groupID := gatewayhttp.OpenAIResponseGroupID(c)
+	groupID := gatewayexchange.OpenAIResponseGroupID(c)
 	stateStore := s.State
 	var baseAcquireReq openaiws.WSAcquireRequest
 	var pool *openaiws.WSConnPool
@@ -446,7 +447,7 @@ func (s *OpenAIWebSocketExecutor) executeWSIngressAdapter(
 				c.Request.Header.Set(protocolopenai.CodexTurnStateHeader, turnState)
 			}
 			if c != nil && sessionHash != "" {
-				c.Set(gatewayhttp.OpenAIWSIngressLineageContextKey, sessionHash)
+				c.Set(gatewayexchange.OpenAIWSIngressLineageContextKey, sessionHash)
 			}
 		},
 		OpenPoolFn: openPool,
@@ -506,7 +507,7 @@ func (s *OpenAIWebSocketExecutor) executeWSIngressAdapter(
 					baseAcquireReq.Headers = updatedHeaders
 				}
 			}
-			gatewayhttp.SetOpenAICodexRoutingHint(baseAcquireReq.Headers, provider, nextRoutingFields[0].String(), nextRoutingFields[1].String())
+			gatewayexchange.SetOpenAICodexRoutingHint(baseAcquireReq.Headers, provider, nextRoutingFields[0].String(), nextRoutingFields[1].String())
 		},
 	}
 	runtime := gatewayws.IngressSession{State: state, Store: stateStore, Codec: wsReplayCodec{}, Port: port, Hooks: wsIngressHooks(hooks), Refresh: func() gatewayws.Parameters {

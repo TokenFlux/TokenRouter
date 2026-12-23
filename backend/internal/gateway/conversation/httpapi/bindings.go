@@ -11,6 +11,7 @@ import (
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	gatewayexchange "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/exchange"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -29,7 +30,7 @@ type ForwardPorts struct {
 	GeminiAttributes         *routing.ModelAttributeService
 
 	Policy   gatewayhttp.ClientPolicy
-	Exchange func(context.Context, *gin.Context, *gatewaycapture.ExecutionProvider, gatewayhttp.TextExchange) (*gatewayexecution.Observation, error)
+	Exchange func(context.Context, *gin.Context, *gatewaycapture.ExecutionProvider, gatewayexchange.TextExchange) (*gatewayexecution.Observation, error)
 	// ReplaceModelInBody prepares model-rewritten request bytes. The
 	// request-local mapped-body cache retains returned storage and its
 	// consumers treat those bytes as immutable.

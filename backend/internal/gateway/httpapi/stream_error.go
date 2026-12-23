@@ -98,10 +98,10 @@ func WriteResponsesFailedSSE(c *gin.Context, errType, code, message, requestID, 
 		return true
 	}
 
-	return emitLocalTerminalSSE(c, fmt.Appendf(nil, "event: response.failed\ndata: %s\n\n", payload))
+	return EmitLocalTerminalSSE(c, fmt.Appendf(nil, "event: response.failed\ndata: %s\n\n", payload))
 }
 
-// emitLocalTerminalSSE writes a gateway-generated terminal SSE frame through
+// EmitLocalTerminalSSE writes a gateway-generated terminal SSE frame through
 // the full response writer chain without upstream timing attribution. Missing
 // contexts or writers without http.Flusher return false so callers may choose
 // an alternate fallback.
@@ -113,7 +113,7 @@ func WriteResponsesFailedSSE(c *gin.Context, errType, code, message, requestID, 
 // middleware is absent or the client write fails. Delivery errors are attached
 // to Gin and still return true because a committed event stream cannot revert
 // to a plain JSON status response.
-func emitLocalTerminalSSE(c *gin.Context, data []byte) bool {
+func EmitLocalTerminalSSE(c *gin.Context, data []byte) bool {
 	if c == nil || c.Writer == nil {
 		return false
 	}
@@ -131,11 +131,11 @@ func emitLocalTerminalSSE(c *gin.Context, data []byte) bool {
 	return true
 }
 
-// extractSSEErrorFields extracts safe client error type, optional code, and
+// ExtractSSEErrorFields extracts safe client error type, optional code, and
 // sanitized message from captured upstream error bytes when a committed event
 // stream cannot emit raw JSON. Missing or blank fields fall back to defaultType
 // and defaultMessage, with HTTP 400 defaulting its type to invalid_request_error.
-func extractSSEErrorFields(status int, body []byte, defaultType, defaultMessage string) (string, string, string) {
+func ExtractSSEErrorFields(status int, body []byte, defaultType, defaultMessage string) (string, string, string) {
 	errType := strings.TrimSpace(gjson.GetBytes(body, "error.type").String())
 	if errType == "" {
 		if status == http.StatusBadRequest {
@@ -210,4 +210,13 @@ func SynthesizeResponseID(requestID string) string {
 	// the resp_ shape expected by clients reading terminal Responses
 	// events.
 	return "resp_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+}
+
+// WriteConvertedResponsesFailure keeps the original client model in a converted
+// failure frame, falling back to the request identity when the exchange has none.
+func WriteConvertedResponsesFailure(c *gin.Context, kind, code, message, originalModel string) bool {
+	if strings.TrimSpace(originalModel) == "" {
+		originalModel = ErrorRequestModel(c)
+	}
+	return WriteResponsesFailedSSE(c, kind, code, message, ErrorRequestID(c), originalModel)
 }

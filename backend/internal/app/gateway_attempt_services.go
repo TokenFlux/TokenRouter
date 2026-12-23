@@ -8,6 +8,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	gatewayexchange "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/exchange"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
 	"github.com/TokenFlux/TokenRouter/internal/moderation"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -23,14 +24,14 @@ type transportBindings struct {
 	Recorder         *completion.Recorder
 	Policy           gatewayhttp.ClientPolicy
 	Choices          *selection.Compatible
-	Images           *gatewayhttp.ImageConversion
+	Images           *gatewayexchange.ImageConversion
 	Diagnoser        routing.ModelAvailabilityDiagnoser
 	UpdateCodexUsage func(context.Context, int64, http.Header)
 }
 
 // provideTransportBindings exposes service references independent of text execution.
 func provideTransportBindings(
-	source *gatewayhttp.OpenAIResponsesExecutor,
+	source *gatewayexchange.OpenAIResponsesExecutor,
 	keys *apikey.APIKeyService,
 	resources *gatewayhttp.OpenAIHTTPResources,
 	cyber *gatewayhttp.CyberHandler,
@@ -38,7 +39,7 @@ func provideTransportBindings(
 	moderator *moderation.ContentModerationService,
 	records GatewayCompletionRecorders,
 	worker *completion.UsageRecordWorkerPool, availability *gatewayModelAvailability, choices *selection.Compatible,
-	unified *gatewayhttp.UnifiedTextExecutor,
+	unified *gatewayexchange.UnifiedTextExecutor,
 ) transportBindings {
 	support := &gatewayhttp.AttemptResources{Rules: rules, Cyber: cyber, Submission: gatewayhttp.NewCompletionSubmission(worker, true)}
 	if resources != nil {

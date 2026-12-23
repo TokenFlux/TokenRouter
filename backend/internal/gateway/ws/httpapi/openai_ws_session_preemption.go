@@ -8,6 +8,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	gatewayexchange "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/exchange"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	gatewayws "github.com/TokenFlux/TokenRouter/internal/gateway/ws"
@@ -80,7 +81,7 @@ func (s *OpenAIWebSocketExecutor) BeginOpenAIWSIngressSessionPreemption(
 	}
 
 	preemptSessionHash := ""
-	preemptGroupID := gatewayhttp.OpenAIResponseGroupID(c)
+	preemptGroupID := gatewayexchange.OpenAIResponseGroupID(c)
 	if provider != nil && provider.Record.Platform == capability.PlatformOpenAI && provider.Record.Type == capability.ProviderTypeOAuth {
 		preemptSessionHash = gatewayhttp.GenerateOpenAISessionHash(c, firstClientMessage)
 	}

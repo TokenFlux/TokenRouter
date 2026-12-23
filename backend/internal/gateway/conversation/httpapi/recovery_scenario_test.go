@@ -21,6 +21,7 @@ import (
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	gatewayexchange "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/exchange"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
@@ -130,7 +131,7 @@ func testProviderDisappearsDuringRetry(t *testing.T, mode accessview.GroupSchedu
 	rt := testAttemptBindings(AttemptBindings{
 		Sessions:  SessionPorts{New: generic.NewSessionAttempts, Track: generic.TrackSessionAttempt},
 		Selection: SelectionPorts{SelectText: choices.SelectText},
-		Forward: ForwardPorts{Exchange: func(_ context.Context, _ *gin.Context, p *gatewayprovider.ExecutionProvider, _ gatewayhttp.TextExchange) (*gatewayexecution.Observation, error) {
+		Forward: ForwardPorts{Exchange: func(_ context.Context, _ *gin.Context, p *gatewayprovider.ExecutionProvider, _ gatewayexchange.TextExchange) (*gatewayexecution.Observation, error) {
 			attempts = append(attempts, p.Record.ID)
 			if p.Record.ID == 1 {
 				return nil, &failover.UpstreamFailoverError{StatusCode: 502}
@@ -259,7 +260,7 @@ func TestRetryAfterSurvivesSelectionExhaustion(t *testing.T) {
 				c.Request = httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/messages", nil)
 				start := time.Now()
 				var calls []time.Duration
-				rt := testAttemptBindings(AttemptBindings{Selection: SelectionPorts{SelectText: choices.SelectText}, Forward: ForwardPorts{Exchange: func(_ context.Context, _ *gin.Context, p *gatewayprovider.ExecutionProvider, _ gatewayhttp.TextExchange) (*gatewayexecution.Observation, error) {
+				rt := testAttemptBindings(AttemptBindings{Selection: SelectionPorts{SelectText: choices.SelectText}, Forward: ForwardPorts{Exchange: func(_ context.Context, _ *gin.Context, p *gatewayprovider.ExecutionProvider, _ gatewayexchange.TextExchange) (*gatewayexecution.Observation, error) {
 					calls = append(calls, time.Since(start))
 					if len(calls) == 1 {
 						return nil, &failover.UpstreamFailoverError{StatusCode: 503, RetryableOnSameProvider: true, ResponseHeaders: map[string][]string{"Retry-After": {"30"}}}
