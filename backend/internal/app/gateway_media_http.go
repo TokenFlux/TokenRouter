@@ -12,7 +12,6 @@ import (
 	deepseekhttp "github.com/TokenFlux/TokenRouter/internal/gateway/deepseektools/httpapi"
 	generationhttp "github.com/TokenFlux/TokenRouter/internal/gateway/generation/httpapi"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	inferencehttp "github.com/TokenFlux/TokenRouter/internal/gateway/inference/httpapi"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	realtimehttp "github.com/TokenFlux/TokenRouter/internal/gateway/realtime/httpapi"
@@ -20,6 +19,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	systemonehttp "github.com/TokenFlux/TokenRouter/internal/gateway/systemone/httpapi"
 	gatewayvideo "github.com/TokenFlux/TokenRouter/internal/gateway/video"
+	openaiwire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	upstreamgrok "github.com/TokenFlux/TokenRouter/internal/upstream/grok"
@@ -29,18 +29,26 @@ import (
 // exchange and the shared request activity, funding and slot controls.
 
 func provideOperationAdmission(
-	common attemptsupport.Bindings, source *gatewayhttp.OpenAIResponsesExecutor,
+	common transportBindings, source *gatewayhttp.OpenAIResponsesExecutor,
 	keys *apikey.APIKeyService, funding *admission.FundingAdmission,
 	resources *gatewayhttp.OpenAIHTTPResources, planner *gatewayadapter.RoutePlanner,
 	cfg *config.Config, activity *gatewayRequestActivity,
-) attemptsupport.Operation {
-	op := attemptsupport.Operation{
-		Common: common, Quota: keys, MaxSwitches: 3, PlanRoute: planner.PlanKey,
+) gatewayhttp.Operation {
+	op := gatewayhttp.Operation{
+		Resources: common.Support, Recorder: common.Recorder, MaxSwitches: 3, PlanRoute: planner.PlanKey,
 		AcquireUser: resources.AcquireUser, CheckFunding: funding.CheckKey,
 		Dependencies: gatewayhttp.OpenAIDependencies{
 			Handler: true, Gateway: source != nil, Keys: keys != nil, Funding: funding != nil,
 			Concurrency: resources != nil && resources.Concurrency != nil && resources.Concurrency.Service() != nil,
 		},
+	}
+	if choices := common.Choices; choices != nil {
+		op.Selection = gatewayhttp.OperationSelection{
+			SelectProvider:                         choices.SelectProviderWithSchedulerForCapability,
+			ReportSelection:                        choices.ReportOpenAIProviderScheduleResultForSelection,
+			RecordOpenAIProviderSwitchForSelection: choices.RecordOpenAIProviderSwitchForSelection,
+			ObserveOpenAIProviderHealthFailure:     choices.ObserveOpenAIProviderHealthFailure,
+		}
 	}
 	if cfg != nil && cfg.Gateway.Failover.MaxProviderSwitches > 0 {
 		op.MaxSwitches = cfg.Gateway.Failover.MaxProviderSwitches
@@ -52,7 +60,7 @@ func provideOperationAdmission(
 }
 
 func provideGenerationHTTP(
-	op attemptsupport.Operation, guard *admission.APICostGuard, prices *billing.PriceResolver,
+	op gatewayhttp.Operation, common transportBindings, guard *admission.APICostGuard, prices *billing.PriceResolver,
 	resources *gatewayhttp.OpenAIHTTPResources, prober *provider.GrokQuotaService,
 	cfg *config.Config, grok *gatewayhttp.GrokExecutor, video *gatewayvideo.VideoTasks,
 	images *gatewayhttp.OpenAIImagesExecutor, cache session.GatewayCache,
@@ -60,8 +68,13 @@ func provideGenerationHTTP(
 	h := &generationhttp.Handler{
 		Operation: op, CostGuard: guard, Prices: prices, VideoTasks: video, EligibilityProber: prober,
 		AcquireImage: resources.AcquireImage, Isolate: messageSessionIsolation(cache),
-		SelectImages: op.Common.Selection.SelectImages, ForwardImages: images.ForwardImages,
+		Policy: common.Policy, Diagnoser: common.Diagnoser, UpdateCodexUsage: common.UpdateCodexUsage, ImageConversion: common.Images,
+		ForwardImages:    images.ForwardImages,
 		ForwardGrokMedia: grok.ForwardGrokMedia, VideoContent: grok.ForwardVideoContent,
+	}
+	if choices := common.Choices; choices != nil {
+		h.SelectImages = choices.SelectProviderWithSchedulerForImages
+		h.BoundVideo = choices.BoundVideo
 	}
 	if cfg != nil && cfg.Gateway.Images.NonstreamKeepaliveIntervalSeconds > 0 {
 		h.ImageKeepalive = time.Duration(cfg.Gateway.Images.NonstreamKeepaliveIntervalSeconds) * time.Second
@@ -70,12 +83,15 @@ func provideGenerationHTTP(
 }
 
 func provideOperationHTTP(
-	op attemptsupport.Operation, generation *generationhttp.Handler,
+	op gatewayhttp.Operation, common transportBindings, generation *generationhttp.Handler,
 	systemOne *systemonehttp.Executor, deepSeekTools *deepseekhttp.Executor,
 	auxiliary *gatewayhttp.OpenAIAuxiliary, grok *gatewayhttp.GrokExecutor,
 	credentials *gatewayhttp.RequestCredentialExecutor, search *searchhttp.Handler,
 ) gatewayhttp.OperationRoutes {
-	inference := &inferencehttp.Handler{Operation: op, ForwardEmbeddings: auxiliary.ForwardEmbeddings, ForwardAlphaSearch: auxiliary.ForwardAlphaSearch}
+	inference := &inferencehttp.Handler{Operation: op, Policy: common.Policy, Diagnoser: common.Diagnoser, ReplaceModelInBody: openaiwire.ReplaceModelInBody, ForwardEmbeddings: auxiliary.ForwardEmbeddings, ForwardAlphaSearch: auxiliary.ForwardAlphaSearch}
+	if common.Choices != nil {
+		inference.RecordSwitch = common.Choices.RecordOpenAIProviderSwitch
+	}
 	decisions := &systemonehttp.Handler{Operation: op, ForwardSystemOne: systemOne.Forward}
 	tools := &deepseekhttp.Handler{Operation: op, DeepSeekTools: deepSeekTools.Forward}
 	voice := &audiohttp.Handler{Operation: op, Voice: grok.ForwardGrokVoice}

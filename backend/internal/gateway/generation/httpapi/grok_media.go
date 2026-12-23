@@ -185,12 +185,12 @@ func recordGrokMediaUsage(
 		UserAgent:          userAgent,
 		IPAddress:          clientIP,
 		RequestPayloadHash: requestPayloadHash,
-		APIKeyService:      h.Quota,
+		APIKeyService:      h.Resources.Quota,
 
 		ClientSessionID:    sessionID,
 		PricingUsageFields: pricingUsageFields,
 	})
-	completionRecorder := h.Common.Recorder
+	completionRecorder := h.Recorder
 	completionLog := logging.L().With(
 		zap.String("component", "handler.openai_gateway.grok_media"),
 		zap.Int64("user_id", subject.UserID),
@@ -250,7 +250,7 @@ func (o grokVideoObserver) ObserveVideo(n gatewayvideo.VideoNotice) {
 
 // submitUsage keeps charged image and video receipts on the mandatory queue.
 func (h *Handler) submitUsage(c *gin.Context, result *gatewayexecution.Observation, task completion.UsageRecordTask) {
-	submission := h.Common.Support.Submission
+	submission := h.Resources.Submission
 	if result != nil && (result.ImageCount > 0 || result.VideoCount > 0) {
 		submission.SubmitMandatory(c, task)
 		return

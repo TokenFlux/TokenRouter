@@ -19,7 +19,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/moderationflow"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
@@ -130,7 +129,7 @@ func TestCompletionCaptureBeforeSubmission(t *testing.T) {
 					}))
 					<-workerHeld
 
-					support := &attemptsupport.Support{
+					support := &gatewayhttp.AttemptResources{
 						Submission: gatewayhttp.NewCompletionSubmission(pool, true),
 					}
 					if mode == "typed nil quota" {
@@ -280,18 +279,20 @@ func TestAttemptForwardSkipsAndSharesCyberPayloadHash(t *testing.T) {
 			cyberTasks := &syncCyberTasks{}
 			result := &gatewayexecution.Observation{ModelIdentity: gatewayexecution.ModelIdentity{Model: "gpt-5", UpstreamModel: "gpt-5"}}
 			runtime := testAttemptBindings(AttemptBindings{
-				Support: &attemptsupport.Support{
+				Support: &gatewayhttp.AttemptResources{
 					Cyber: gatewayhttp.NewBoundCyberHandler(nil, nil, moderationflow.Runtime{Tasks: cyberTasks}),
 				},
 				Forward: ForwardPorts{
 					Exchange: func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, gatewayhttp.TextExchange) (*gatewayexecution.Observation, error) {
 						return result, nil
 					},
-					MatchOpenAITLSFingerprintRouterForRequest: func(*gin.Context, *gatewayprovider.ExecutionProvider) egress.TLSFingerprintRouterMatchResult {
-						return egress.TLSFingerprintRouterMatchResult{}
-					},
-					EnforceOpenAIClientPolicyForRequest: func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, []byte, egress.TLSFingerprintRouterMatchResult) error {
-						return nil
+					Policy: gatewayhttp.ClientPolicy{
+						MatchTLS: func(*gin.Context, *gatewayprovider.ExecutionProvider) egress.TLSFingerprintRouterMatchResult {
+							return egress.TLSFingerprintRouterMatchResult{}
+						},
+						EnforceClient: func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, []byte, egress.TLSFingerprintRouterMatchResult) error {
+							return nil
+						},
 					},
 				},
 			})
@@ -372,7 +373,7 @@ func TestAttemptForwardSkipsAndSharesCyberPayloadHash(t *testing.T) {
 			forwardErr := errors.New("upstream cyber policy violation")
 			runtime := testAttemptBindings(AttemptBindings{
 				Recorder: completion.NewRecorder(recording.Dependencies, recording.Options),
-				Support: &attemptsupport.Support{
+				Support: &gatewayhttp.AttemptResources{
 					Cyber: gatewayhttp.NewBoundCyberHandler(nil, nil, moderationflow.Runtime{
 						Recorder: completion.NewRecorder(cyberRecording.Dependencies, cyberRecording.Options),
 						Tasks:    cyberTasks,
@@ -382,11 +383,13 @@ func TestAttemptForwardSkipsAndSharesCyberPayloadHash(t *testing.T) {
 					Exchange: func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, gatewayhttp.TextExchange) (*gatewayexecution.Observation, error) {
 						return result, forwardErr
 					},
-					MatchOpenAITLSFingerprintRouterForRequest: func(*gin.Context, *gatewayprovider.ExecutionProvider) egress.TLSFingerprintRouterMatchResult {
-						return egress.TLSFingerprintRouterMatchResult{}
-					},
-					EnforceOpenAIClientPolicyForRequest: func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, []byte, egress.TLSFingerprintRouterMatchResult) error {
-						return nil
+					Policy: gatewayhttp.ClientPolicy{
+						MatchTLS: func(*gin.Context, *gatewayprovider.ExecutionProvider) egress.TLSFingerprintRouterMatchResult {
+							return egress.TLSFingerprintRouterMatchResult{}
+						},
+						EnforceClient: func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, []byte, egress.TLSFingerprintRouterMatchResult) error {
+							return nil
+						},
 					},
 				},
 			})

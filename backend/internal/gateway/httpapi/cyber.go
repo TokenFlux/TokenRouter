@@ -24,12 +24,9 @@ import (
 // settings, and group scope before lookup; a found block writes the selected
 // client error form and submits a dedicated Ops observation.
 //
-// Policy recording can write a supplied block plan before warning scope checks
-// or request deduplication. In-scope evidence then sets the handled marker,
-// attempts warning persistence, and asks moderationflow.Runtime to snapshot
-// completion data for background work. These decisions are separate: a handled
-// marker reports dispatch preparation, while task acceptance and persisted
-// warning success retain their own behavior in the bound dependencies.
+// Policy recording first deduplicates the turn and checks warning scope.
+// Accepted evidence writes the ordered session keys once, then captures
+// warning and completion data for background processing.
 
 // Cyber response formats choose the local block envelope, and the recorded key
 // marks policy handling already performed for this HTTP request or WS turn.
@@ -95,11 +92,8 @@ type CyberPolicyCall struct {
 	Usage          *completion.Input
 	Model          string // requested model observation
 	ForwardErrored bool   // enable cyber usage completion
-	// BlockKey supplies the deferred single-key block, while Plan contains early
-	// block keys. HasPlan selects Plan.ScopeKey over BlockKey before deduplication and warning scope checks.
-	BlockKey string                   // deferred session block key
-	Plan     moderationflow.BlockPlan // early scope and block keys
-	HasPlan  bool                     // supplied block plan applies
+	// A scope groups transcript keys. Explicit keys are valid without a scope.
+	Plan moderationflow.BlockPlan
 }
 
 // NewCyberHandler binds cyber request operations and the supplied moderation runtime.
@@ -190,20 +184,10 @@ func (h *CyberHandler) EnqueueBlocked(c *gin.Context, key *apikey.APIKey, model,
 	h.runtime.Ops.Enqueue(moderationflow.BuildSessionBlockedOpsEntry(h.Meta(c, key, nil, model, "openai", false, blockKey)))
 }
 
-// RecordPolicy handles current upstream policy evidence and prepares completion dispatch.
-// Callers provide an initialized handler and stable call data. No marker or
-// context returns false; a prior handled marker returns true after any supplied
-// early block plan has been processed again.
-//
-// A supplied plan reaches early block processing before warning scope validation
-// and deduplication. Scope rejection or failure returns false with any completed
-// early block action retained.
-// Admitted evidence sets the handled marker before warning persistence and
-// runtime dispatch, preventing a later request callback from repeating those
-// operations. True reports that handling decision, not successful persistence
-// or accepted background execution. Callers serialize recording and retain the
-// same turn until snapshots are captured; its check and handled-marker write
-// form separate operations.
+// RecordPolicy accepts a marked turn at most once. Scope rejection and
+// lookup errors leave it unhandled and do not write session blocks.
+// A true result reports admission, independent of background task acceptance.
+// Callers serialize this operation with all other writers for the turn.
 func (h *CyberHandler) RecordPolicy(c *gin.Context, in CyberPolicyCall) bool {
 	mark := h.backend.Mark(c)
 	if mark == nil || c == nil {
@@ -214,16 +198,11 @@ func (h *CyberHandler) RecordPolicy(c *gin.Context, in CyberPolicyCall) bool {
 	if c.GetBool(CyberPolicyRecordedKey) {
 		return true
 	}
-	explicitBlockKey := strings.TrimSpace(in.BlockKey)
-	metaBlockKey := explicitBlockKey
-	if in.HasPlan && strings.TrimSpace(in.Plan.ScopeKey) != "" {
-		metaBlockKey = strings.TrimSpace(in.Plan.ScopeKey)
-	}
 	platform := "openai"
 	if in.Provider != nil && strings.TrimSpace(in.Provider.Platform) != "" {
 		platform = in.Provider.Platform
 	}
-	meta := h.Meta(c, in.Key, in.Provider, in.Model, platform, GetOpsStream(c), metaBlockKey)
+	meta := h.Meta(c, in.Key, in.Provider, in.Model, platform, GetOpsStream(c), strings.TrimSpace(in.Plan.ScopeKey))
 	excerpt := CurrentOpenAICyberWarningPromptExcerpt(c)
 	warning := BuildOpenAICyberWarningInput(h.endpoints, c, in.Key, in.Provider, in.Model, mark.UpstreamStatus, []byte(mark.Body), mark.Message, excerpt)
 	if h.moderator != nil {
@@ -239,15 +218,11 @@ func (h *CyberHandler) RecordPolicy(c *gin.Context, in CyberPolicyCall) bool {
 	// Set request deduplication after scope admission and before writing session
 	// blocks, warning persistence, or background completion dispatch.
 	c.Set(CyberPolicyRecordedKey, true)
-	dispatchBlockKey := explicitBlockKey
-	if in.HasPlan {
-		// Write the structured plan with its distinct ScopeKey and Keys; do not
-		// pass Plan.ScopeKey as an exact BlockKey into Dispatch.
-		h.runtime.MarkBeforeScope(in.Plan)
-		dispatchBlockKey = ""
-	}
+	// The runtime ignores empty plans. Never replay a scope as an exact
+	// session key in the deferred task.
+	h.runtime.MarkBeforeScope(in.Plan)
 	RecordOpenAICyberWarningWithSnapshot(h.endpoints, h.moderator, c, RequestLogger(c, "handler.openai_gateway.cyber_policy"), in.Key, in.Provider, in.Model, mark.UpstreamStatus, []byte(mark.Body), mark.Message, excerpt, CurrentOpenAICyberWarningSnapshot(c))
-	h.runtime.Dispatch(c.Request.Context(), moderationflow.PolicyCompletion{Usage: in.Usage, Meta: meta, Mark: *mark, ForwardErrored: in.ForwardErrored, BlockKey: dispatchBlockKey})
+	h.runtime.Dispatch(c.Request.Context(), moderationflow.PolicyCompletion{Usage: in.Usage, Meta: meta, Mark: *mark, ForwardErrored: in.ForwardErrored})
 	return true
 }
 

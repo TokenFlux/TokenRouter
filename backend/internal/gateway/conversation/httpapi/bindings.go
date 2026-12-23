@@ -6,13 +6,11 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/TokenFlux/TokenRouter/internal/egress"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -30,15 +28,8 @@ type ForwardPorts struct {
 	ForwardGeminiCountTokens func(context.Context, *gin.Context, *gatewaycapture.ExecutionProvider, []byte, string, string) error
 	GeminiAttributes         *routing.ModelAttributeService
 
-	// EnforceOpenAIClientPolicyForRequest checks the selected client's
-	// eligibility before forwarding. A failure can write HTTP output and
-	// ends this attempted exchange.
-	EnforceOpenAIClientPolicyForRequest func(ctx context.Context, c *gin.Context, provider *gatewaycapture.ExecutionProvider, body []byte, tlsRouterMatch egress.TLSFingerprintRouterMatchResult) error
-	Exchange                            func(context.Context, *gin.Context, *gatewaycapture.ExecutionProvider, gatewayhttp.TextExchange) (*gatewayexecution.Observation, error)
-	// MatchOpenAITLSFingerprintRouterForRequest resolves the chosen
-	// provider's TLS route from current HTTP client metadata before request
-	// construction.
-	MatchOpenAITLSFingerprintRouterForRequest func(c *gin.Context, provider *gatewaycapture.ExecutionProvider) egress.TLSFingerprintRouterMatchResult
+	Policy   gatewayhttp.ClientPolicy
+	Exchange func(context.Context, *gin.Context, *gatewaycapture.ExecutionProvider, gatewayhttp.TextExchange) (*gatewayexecution.Observation, error)
 	// ReplaceModelInBody prepares model-rewritten request bytes. The
 	// request-local mapped-body cache retains returned storage and its
 	// consumers treat those bytes as immutable.
@@ -72,7 +63,6 @@ type SelectionPorts struct {
 // AttemptBindings supplies app-owned services and platform callbacks for text-attempt
 // runtime construction.
 type AttemptBindings struct {
-	// authorized group switch callbacks
 	// request session tracking callbacks
 	Sessions SessionPorts
 	// selected platform forwarding callbacks
@@ -80,18 +70,11 @@ type AttemptBindings struct {
 	// provider selection and feedback callbacks
 	Selection SelectionPorts
 	// shared HTTP attempt helpers
-	Support *attemptsupport.Support
+	Support *gatewayhttp.AttemptResources
 	// shared usage completion recorder
 	Recorder *completion.Recorder
 	// compatibility model availability reader
 	Diagnoser routing.ModelAvailabilityDiagnoser
 	// routed model availability reader
 	ResolvedDiagnoser routing.ModelAvailabilityDiagnoser
-}
-
-func (b *textSession) support() *attemptsupport.Support {
-	if b.bindings.Support != nil {
-		return b.bindings.Support
-	}
-	return &attemptsupport.Support{}
 }

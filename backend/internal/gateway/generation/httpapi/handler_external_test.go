@@ -19,7 +19,6 @@ import (
 	audiohttp "github.com/TokenFlux/TokenRouter/internal/gateway/audio/httpapi"
 	generationhttp "github.com/TokenFlux/TokenRouter/internal/gateway/generation/httpapi"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	inferencehttp "github.com/TokenFlux/TokenRouter/internal/gateway/inference/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -143,5 +142,5 @@ func TestVideoHTTPRejectsUnpersistableResolution(t *testing.T) {
 func admittedGeneration(c *gin.Context) *generationhttp.Handler {
 	c.Set(string(keyhttp.ContextKeyAPIKey), &apikey.APIKey{ID: 2, Group: &routing.Group{}})
 	c.Set(authctx.ContextKeyUser, authctx.AuthSubject{UserID: 1, Concurrency: 1})
-	return &generationhttp.Handler{Operation: attemptsupport.Operation{Dependencies: gatewayhttp.OpenAIDependencies{Handler: true, Keys: true, Funding: true, Concurrency: true, Gateway: true}}}
+	return &generationhttp.Handler{Operation: gatewayhttp.Operation{Dependencies: gatewayhttp.OpenAIDependencies{Handler: true, Keys: true, Funding: true, Concurrency: true, Gateway: true}}}
 }

@@ -17,7 +17,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
@@ -84,8 +83,8 @@ func TestGrokRealtimeAdmissionOrderAndSlot(t *testing.T) {
 		order = append(order, "billing")
 		return nil
 	}
-	handler.Common.Support = &attemptsupport.Support{}
-	handler.Common.Selection.SelectProviderWithSchedulerForCapability = func(_ context.Context, _ *int64, _, _, model string, _ map[int64]struct{}, _ egress.OpenAIUpstreamTransport, _ provider.OpenAIEndpointCapability, _, _ bool, _ ...string) (*gatewayprovider.SelectionResult, scheduler.PlatformDecision, error) {
+	handler.Resources = &gatewayhttp.AttemptResources{}
+	handler.Selection.SelectProvider = func(_ context.Context, _ *int64, _, _, model string, _ map[int64]struct{}, _ egress.OpenAIUpstreamTransport, _ provider.OpenAIEndpointCapability, _, _ bool, _ ...string) (*gatewayprovider.SelectionResult, scheduler.PlatformDecision, error) {
 		selects++
 		require.Equal(t, "grok-voice-mapped", model)
 		return &gatewayprovider.SelectionResult{Acquired: true, Provider: gatewayprovider.NewExecutionProvider(&provider.Record{ID: int64(selects), Platform: "grok"}), ReleaseFunc: func() { releases++ }}, scheduler.PlatformDecision{}, nil

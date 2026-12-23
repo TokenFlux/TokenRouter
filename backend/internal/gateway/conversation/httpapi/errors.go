@@ -10,7 +10,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/catalogue"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
@@ -59,7 +58,7 @@ func (b *textSession) SelectionFailure(err error, excluded int, last *failover.A
 	if b.forwardModel != "" && b.bindings.ResolvedDiagnoser != nil {
 		diag, model = b.bindings.ResolvedDiagnoser, b.forwardModel
 	}
-	cls := attemptsupport.ClassifyNoProviderErrorFromGin(b.c, diag, b.apiKey, model, b.reqModel, b.requestPlatform)
+	cls := gatewayhttp.DiagnoseRequestSelection(b.c, diag, b.apiKey, model, b.reqModel, b.requestPlatform)
 	cls = gatewayhttp.RefineSelectionError(err, cls)
 	if !cls.ModelNotFound {
 		gatewayhttp.MarkOpsRoutingCapacityLimitedIfNoAvailable(b.c, err)
@@ -75,7 +74,7 @@ func (b *textSession) Exhausted(failure *failover.AttemptFailure) {
 	if failure != nil {
 		errors.As(failure.Cause, &original)
 	}
-	gatewayhttp.WriteTextFailure(b.c, b.source, b.support().Rules, original, b.streamStarted != nil && *b.streamStarted)
+	gatewayhttp.WriteTextFailure(b.c, b.source, b.bindings.Support.Rules, original, b.streamStarted != nil && *b.streamStarted)
 }
 
 func (b *textSession) OtherFailure(err error) {
@@ -101,16 +100,16 @@ func (b *textSession) OtherFailure(err error) {
 		b.writeError(status, kind, "", message)
 	}
 	statusCode := 0
-	if v, ok := attemptsupport.GetContextInt64(b.c, gatewayhttp.OpsUpstreamStatusCodeKey); ok {
-		statusCode = int(v)
+	if v, ok := gatewayhttp.GetOpsUpstreamStatusCode(b.c); ok {
+		statusCode = v
 	} else if b.c != nil && b.c.Writer != nil && b.c.Writer.Written() {
 		statusCode = b.c.Writer.Status()
 	}
-	recordedWarning := b.support().RecordOpenAIForwardErrorCyberWarning(b.c, b.reqLog, b.apiKey, b.provider, b.reqModel, statusCode, err)
+	recordedWarning := b.bindings.Support.RecordOpenAIForwardErrorCyberWarning(b.c, b.reqLog, b.apiKey, b.provider, b.reqModel, statusCode, err)
 	if !recordedWarning {
-		b.support().RecordOpenAICyberWarning(b.c, b.reqLog, b.apiKey, b.provider, b.reqModel, statusCode, nil, err.Error())
+		b.bindings.Support.RecordOpenAICyberWarning(b.c, b.reqLog, b.apiKey, b.provider, b.reqModel, statusCode, nil, err.Error())
 	}
-	b.reportAttemptScheduleResult(attemptsupport.OpenAIProviderScheduleModel(b.c, b.provider, b.forwardModel, b.requireCompact, b.result), false, nil, statusCode, err)
+	b.reportAttemptScheduleResult(gatewayhttp.OpenAIProviderScheduleModel(b.c, b.provider, b.forwardModel, b.requireCompact, b.result), false, nil, statusCode, err)
 	upstreamErrorAlreadyCommunicated := gatewayhttp.OpenAIForwardErrorAlreadyCommunicated(b.c, b.writerSizeBeforeForward, err)
 
 	if upstreamErrorAlreadyCommunicated || gatewayhttp.TerminalSSEDelivered(b.c) || recordedWarning && gatewayhttp.HeartbeatAdjustedWrittenSize(b.c) != b.writerSizeBeforeForward {
@@ -124,7 +123,7 @@ func (b *textSession) OtherFailure(err error) {
 			gatewayhttp.WriteGoogleError(b.c, http.StatusBadGateway, "Upstream request failed")
 		}
 	default:
-		if !b.support().EnsureOpenAIStreamReadErrorResponse(b.c, err, b.streamStarted != nil && *b.streamStarted) {
+		if !writeStreamReadFailure(b.c, err, b.streamStarted != nil && *b.streamStarted) {
 			gatewayhttp.DefaultOpenAIErrorOutput().EnsureResponse(b.c, b.streamStarted != nil && *b.streamStarted, err)
 		}
 	}

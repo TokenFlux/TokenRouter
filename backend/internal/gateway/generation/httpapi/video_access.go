@@ -13,7 +13,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/video"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -30,20 +29,20 @@ func (h *Handler) AccessVideo(c *gin.Context, endpoint grok.GrokMediaEndpoint, i
 	ctx := c.Request.Context()
 	key, _ := keyhttp.GetAPIKeyFromContext(c)
 	subject, authenticated := authctx.GetAuthSubjectFromContext(c)
-	lookup := h.Common.Selection.BoundVideo
+	lookup := h.BoundVideo
 	if !authenticated || subject.UserID <= 0 || key == nil || key.ID <= 0 || owner <= 0 || id == "" || !endpoint.IsVideoLookupRequest() || lookup == nil {
-		attemptsupport.WriteError(c, 404, "not_found_error", "Video request not found")
+		gatewayhttp.DefaultOpenAIErrorOutput().WriteError(c, 404, "not_found_error", "Video request not found")
 		return
 	}
 	selected, err := lookup(ctx, key.GroupID, owner)
 	if err != nil || selected == nil || selected.Provider == nil || selected.Provider.Record.ID != owner {
 		log.Warn("grok_media.video_lookup_bound_provider_unavailable", zap.Int64("bound_provider_id", owner), zap.Error(err))
-		attemptsupport.WriteError(c, 404, "not_found_error", "Video request not found")
+		gatewayhttp.DefaultOpenAIErrorOutput().WriteError(c, 404, "not_found_error", "Video request not found")
 		return
 	}
 	target := selected.Provider
 	gatewayhttp.SetOpsSelectedProvider(c, target.Record.RoutingSnapshot())
-	release, ok := h.Common.Support.AcquireResponsesProviderSlot(c, key.GroupID, "", selected, false, started, log)
+	release, ok := h.Resources.AcquireOpenAIProviderSlot(c, key.GroupID, "", selected, false, started, log, nil)
 	if !ok {
 		return
 	}
@@ -81,9 +80,9 @@ func (h *Handler) AccessVideo(c *gin.Context, endpoint grok.GrokMediaEndpoint, i
 	case grok.GrokMediaEndpointVideoContent:
 		result, err = h.VideoContent(ctx, c, target, id, observe)
 	}
-	selectionPorts := h.Common.Selection
+	selectionPorts := h.Selection
 	if err == nil {
-		attemptsupport.ReportScheduleResult(ctx, selectionPorts, nil, target, grokMediaScheduleModel(target, "", result), true, nil)
+		selectionPorts.ReportScheduleResult(ctx, nil, target, grokMediaScheduleModel(target, "", result), true, nil, nil)
 		return
 	}
 	if gatewayhttp.FailoverClientGone(c) {
@@ -91,14 +90,14 @@ func (h *Handler) AccessVideo(c *gin.Context, endpoint grok.GrokMediaEndpoint, i
 	}
 	if failure, ok := errors.AsType[*failover.UpstreamFailoverError](err); ok {
 		if failover.IsProviderFault(failure, failure.StatusCode) {
-			attemptsupport.ReportScheduleResult(ctx, selectionPorts, nil, target, "", false, nil, failure)
+			selectionPorts.ReportScheduleResult(ctx, nil, target, "", false, nil, failure)
 		}
-		h.Common.Support.HandleFailoverExhausted(c, failure, gatewayhttp.HeartbeatAdjustedWrittenSize(c) != before)
+		h.Resources.HandleFailoverExhausted(c, failure, gatewayhttp.HeartbeatAdjustedWrittenSize(c) != before)
 		return
 	}
-	attemptsupport.ReportScheduleResult(ctx, selectionPorts, nil, target, "", false, nil, err)
+	selectionPorts.ReportScheduleResult(ctx, nil, target, "", false, nil, err)
 	if !gatewayhttp.IsResponseCommitted(c) && gatewayhttp.HeartbeatAdjustedWrittenSize(c) == before {
-		attemptsupport.WriteError(c, 502, "upstream_error", "Upstream request failed")
+		gatewayhttp.DefaultOpenAIErrorOutput().WriteError(c, 502, "upstream_error", "Upstream request failed")
 	}
 	log.Warn("grok_media.forward_failed", zap.Int64("provider_id", owner), zap.Error(err))
 }

@@ -1,8 +1,6 @@
-package attemptsupport
+package httpapi
 
 import (
-	"context"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -15,8 +13,6 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
-	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
@@ -24,11 +20,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
-// Compatible text entries can dispatch through Chat or Responses independently
-// of their inbound URL. The fixtures check result/context/default endpoint
-// precedence, request cancellation and explicit post-write recovery permission,
-// and proxy observations that expose selected connection metadata without
-// credential fields.
+// provider_attempt_test.go checks endpoint precedence, local tool rejection
+// and proxy observations without credentials.
 
 // TestHandleOpenAISelectionBusinessErrorWritesChatFunctionToolError verifies
 // that exhaustion due to unsupported Chat function tools is a local client
@@ -38,7 +31,7 @@ func TestHandleOpenAISelectionBusinessErrorWritesChatFunctionToolError(t *testin
 	c, _ := gin.CreateTestContext(recorder)
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
 	err := apperror.BadRequest(modelinput.NativeChatFunctionToolsUnsupported, "Use /v1/responses instead.")
-	require.True(t, (&Support{}).HandleOpenAISelectionBusinessError(c, err, false))
+	require.True(t, HandleOpenAISelectionBusinessError(c, err, false))
 	require.Equal(t, http.StatusBadRequest, recorder.Code)
 	require.Contains(t, recorder.Body.String(), "invalid_request_error")
 	require.Contains(t, recorder.Body.String(), "/v1/responses")
@@ -60,40 +53,40 @@ func TestResolveOpenAIUpstreamEndpointPrefersForwardResult(t *testing.T) {
 		{
 			name:            "grok raw chat result overrides stale context",
 			provider:        &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformGrok, Type: capability.ProviderTypeOAuth}},
-			result:          &gatewayexecution.Observation{UpstreamEndpoint: gatewayhttp.EndpointChatCompletions},
-			runtimeEndpoint: gatewayhttp.EndpointResponses,
-			want:            gatewayhttp.EndpointChatCompletions,
+			result:          &gatewayexecution.Observation{UpstreamEndpoint: EndpointChatCompletions},
+			runtimeEndpoint: EndpointResponses,
+			want:            EndpointChatCompletions,
 		},
 		{
 			name:     "grok chat bridged to responses",
 			provider: &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformGrok, Type: capability.ProviderTypeOAuth}},
-			result:   &gatewayexecution.Observation{UpstreamEndpoint: gatewayhttp.EndpointResponses},
-			want:     gatewayhttp.EndpointResponses,
+			result:   &gatewayexecution.Observation{UpstreamEndpoint: EndpointResponses},
+			want:     EndpointResponses,
 		},
 		{
 			name:     "grok empty result keeps responses default",
 			provider: &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformGrok, Type: capability.ProviderTypeOAuth}},
 			result:   &gatewayexecution.Observation{},
-			want:     gatewayhttp.EndpointResponses,
+			want:     EndpointResponses,
 		},
 		{
 			name:            "grok raw error uses runtime endpoint",
 			provider:        &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformGrok, Type: capability.ProviderTypeOAuth}},
-			runtimeEndpoint: gatewayhttp.EndpointChatCompletions,
-			want:            gatewayhttp.EndpointChatCompletions,
+			runtimeEndpoint: EndpointChatCompletions,
+			want:            EndpointChatCompletions,
 		},
 		{
 			name:     "openai behavior remains responses",
 			provider: &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth}},
 			result:   &gatewayexecution.Observation{},
-			want:     gatewayhttp.EndpointResponses,
+			want:     EndpointResponses,
 		},
 		{
 			name:            "openai api key chat attempt records runtime endpoint",
 			provider:        &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey}},
 			result:          &gatewayexecution.Observation{},
-			runtimeEndpoint: gatewayhttp.EndpointChatCompletions,
-			want:            gatewayhttp.EndpointChatCompletions,
+			runtimeEndpoint: EndpointChatCompletions,
+			want:            EndpointChatCompletions,
 		},
 		{
 			name: "openai api key responses attempt records runtime endpoint",
@@ -105,24 +98,24 @@ func TestResolveOpenAIUpstreamEndpointPrefersForwardResult(t *testing.T) {
 				},
 			},
 			result:          &gatewayexecution.Observation{},
-			runtimeEndpoint: gatewayhttp.EndpointResponses,
-			want:            gatewayhttp.EndpointResponses,
+			runtimeEndpoint: EndpointResponses,
+			want:            EndpointResponses,
 		},
 		{
 			name:            "responses fallback records runtime chat endpoint",
 			provider:        &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey}},
 			result:          &gatewayexecution.Observation{},
-			inboundEndpoint: gatewayhttp.EndpointResponses,
-			runtimeEndpoint: gatewayhttp.EndpointChatCompletions,
-			want:            gatewayhttp.EndpointChatCompletions,
+			inboundEndpoint: EndpointResponses,
+			runtimeEndpoint: EndpointChatCompletions,
+			want:            EndpointChatCompletions,
 		},
 		{
 			name:            "messages native path records runtime responses endpoint",
 			provider:        &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey}},
 			result:          &gatewayexecution.Observation{},
-			inboundEndpoint: gatewayhttp.EndpointMessages,
-			runtimeEndpoint: gatewayhttp.EndpointResponses,
-			want:            gatewayhttp.EndpointResponses,
+			inboundEndpoint: EndpointMessages,
+			runtimeEndpoint: EndpointResponses,
+			want:            EndpointResponses,
 		},
 	}
 
@@ -132,53 +125,14 @@ func TestResolveOpenAIUpstreamEndpointPrefersForwardResult(t *testing.T) {
 			c, _ := gin.CreateTestContext(rec)
 			inboundEndpoint := tt.inboundEndpoint
 			if inboundEndpoint == "" {
-				inboundEndpoint = gatewayhttp.EndpointChatCompletions
+				inboundEndpoint = EndpointChatCompletions
 			}
 			c.Request = httptest.NewRequest(http.MethodPost, inboundEndpoint, nil)
 			c.Set("_gateway_inbound_endpoint", inboundEndpoint)
-			gatewayhttp.SetActualOpenAIUpstreamEndpoint(c, tt.runtimeEndpoint)
+			SetActualOpenAIUpstreamEndpoint(c, tt.runtimeEndpoint)
 			require.Equal(t, tt.want, ResolveOpenAIUpstreamEndpoint(c, tt.provider, tt.result))
 		})
 	}
-}
-
-// TestOpenAIForwardMayFailoverOnlyAfterNonSemanticWrite writes and flushes an
-// SSE comment before checking recovery. It verifies the explicit
-// SafeToFailoverAfterWrite flag permits replay after changed output size, while
-// its absence rejects that path.
-func TestOpenAIForwardMayFailoverOnlyAfterNonSemanticWrite(t *testing.T) {
-	rec := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(rec)
-	before := gatewayhttp.HeartbeatAdjustedWrittenSize(c)
-
-	_, err := fmt.Fprint(c.Writer, ":\n\n")
-	require.NoError(t, err)
-	c.Writer.Flush()
-
-	require.True(t, OpenAIForwardMayFailover(c, before, &failover.UpstreamFailoverError{
-		SafeToFailoverAfterWrite: true,
-	}))
-	require.False(t, OpenAIForwardMayFailover(c, before, &failover.UpstreamFailoverError{}))
-}
-
-// TestOpenAIRequestAllowsFailoverReplayStopsCanceledClient supplies missing and
-// active request contexts, then cancels the active one. It checks missing input
-// rejects replay and cancellation changes the active request from allowed to
-// denied.
-func TestOpenAIRequestAllowsFailoverReplayStopsCanceledClient(t *testing.T) {
-	require.False(t, OpenAIRequestAllowsFailoverReplay(nil))
-
-	rec := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(rec)
-	requestCtx, cancel := context.WithCancel(context.Background())
-	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil).WithContext(requestCtx)
-
-	require.True(t, OpenAIRequestAllowsFailoverReplay(c))
-	// End the request before another replay check, isolating cancellation
-	// from output-size evidence so no disconnected client can authorize an
-	// additional upstream attempt.
-	cancel()
-	require.False(t, OpenAIRequestAllowsFailoverReplay(c))
 }
 
 // TestAppendOpenAIProviderProxyLogFields logs a provider with a loaded

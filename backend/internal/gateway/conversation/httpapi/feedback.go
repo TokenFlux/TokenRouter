@@ -5,7 +5,6 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
@@ -25,7 +24,7 @@ func (b *textSession) Success() {
 		b.bindings.Selection.UpdateCodexUsageSnapshotFromHeaders(b.Context(), b.provider.Record.ID, b.result.ResponseHeaders)
 	}
 	succeeded := b.result.SucceededForScheduling()
-	b.reportAttemptScheduleResult(attemptsupport.OpenAIProviderScheduleModel(b.c, b.provider, b.forwardModel, b.requireCompact, b.result), succeeded, ttft, 0)
+	b.reportAttemptScheduleResult(gatewayhttp.OpenAIProviderScheduleModel(b.c, b.provider, b.forwardModel, b.requireCompact, b.result), succeeded, ttft, 0)
 	if succeeded {
 		b.rebindEscapedStickySession()
 	}
@@ -78,7 +77,7 @@ func (b *textSession) reportAttemptScheduleResult(
 // without cache writes, and store errors are logged without failing the client
 // response.
 func (b *textSession) rebindEscapedStickySession() {
-	sticky := b.support().Sticky
+	sticky := b.bindings.Support.Sticky
 	if b.selection == nil || !b.selection.StickyRebindOnSuccess || b.sessionHash == "" || b.provider == nil || sticky == nil {
 		return
 	}

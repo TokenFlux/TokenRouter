@@ -12,15 +12,14 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/execution"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
+	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 )
 
 // TestClaimedVideoSurvivesQueueOverflow blocks the sole worker and fills its queue before submitting both kinds of paid media.
 func TestClaimedVideoSurvivesQueueOverflow(t *testing.T) {
 	pool := completion.NewUsageRecordWorkerPoolWithOptions(completion.UsageRecordWorkerPoolOptions{WorkerCount: 1, QueueSize: 1, TaskTimeout: time.Second, OverflowPolicy: "drop"})
 	pool.Start()
-	h := &Handler{Operation: attemptsupport.Operation{Common: attemptsupport.Bindings{Support: &attemptsupport.Support{Submission: httpapi.NewCompletionSubmission(pool, true)}}}}
+	h := &Handler{Operation: gatewayhttp.Operation{Resources: &gatewayhttp.AttemptResources{Submission: gatewayhttp.NewCompletionSubmission(pool, true)}}}
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Request = httptest.NewRequest(http.MethodGet, "/v1/videos/example", nil)
 	block, release := make(chan struct{}), make(chan struct{})

@@ -11,7 +11,6 @@ import (
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/inference"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/capture"
@@ -31,18 +30,14 @@ func (p *request) Report(ctx context.Context, _ inference.Selection, result *gat
 		return
 	}
 	provider := p.selection.Provider
-	model := attemptsupport.OpenAIProviderScheduleModel(p.c, provider, p.requestedModel, false, result)
-	if success {
-		attemptsupport.ReportScheduleResult(ctx, p.h.Common.Selection, p.selection, provider, model, true, nil)
-		return
-	}
-	attemptsupport.ReportScheduleResult(ctx, p.h.Common.Selection, p.selection, provider, model, false, nil, err)
+	model := gatewayhttp.OpenAIProviderScheduleModel(p.c, provider, p.requestedModel, false, result)
+	p.h.Selection.ReportScheduleResult(ctx, p.selection, provider, model, success, nil, err)
 }
 
 func (p *request) ClientGone() bool { return gatewayhttp.FailoverClientGone(p.c) }
 
 func (p *request) Acquire(_ context.Context, _ inference.Selection) (func(), bool) {
-	return p.h.Common.Support.AcquireResponsesProviderSlot(p.c, p.apiKey.GroupID, p.sessionHash, p.selection, false, &p.streamStarted, p.reqLog)
+	return p.h.Resources.AcquireOpenAIProviderSlot(p.c, p.apiKey.GroupID, p.sessionHash, p.selection, false, &p.streamStarted, p.reqLog, nil)
 }
 
 // capture freezes the selected provider and all request metadata before
@@ -54,10 +49,10 @@ func (p *request) capture(result *gatewayexecution.Observation, hash string) com
 		Subscription: p.subscription, InboundEndpoint: gatewayhttp.GetInboundEndpoint(c),
 		UpstreamEndpoint: gatewayhttp.GetUpstreamEndpoint(c, target.Record.Platform),
 		UserAgent:        c.GetHeader("User-Agent"), IPAddress: clientip.GetClientIP(c),
-		RequestPayloadHash: hash, APIKeyService: p.h.Quota, ClientSessionID: gatewayhttp.ExtractClientSessionID(c),
+		RequestPayloadHash: hash, APIKeyService: p.h.Resources.Quota, ClientSessionID: gatewayhttp.ExtractClientSessionID(c),
 		PricingUsageFields: p.groupMapping.ToUsageFields(p.requestedModel, result.UpstreamModel),
 	})
-	recorder := p.h.Common.Recorder
+	recorder := p.h.Recorder
 	log := logging.L().With(zap.String("component", "handler.openai_gateway."+p.name),
 		zap.Int64("user_id", p.userID), zap.Int64("api_key_id", key.ID), zap.Any("group_id", key.GroupID),
 		zap.String("model", p.requestedModel), zap.Int64("provider_id", target.Record.ID))
@@ -109,7 +104,7 @@ func (p *request) finishFailure(f *inference.Failure) {
 		p.reqLog.Warn("openai_"+p.name+".forward_failed", zap.Int64("provider_id", p.selection.Provider.Record.ID), zap.Error(f.Err))
 	case "exhausted":
 		if last, ok := errors.AsType[*failover.UpstreamFailoverError](f.Outcome.Err); ok {
-			p.h.Common.Support.HandleFailoverExhausted(p.c, last, f.Outcome.OutputChanged)
+			p.h.Resources.HandleFailoverExhausted(p.c, last, f.Outcome.OutputChanged)
 		}
 	}
 }

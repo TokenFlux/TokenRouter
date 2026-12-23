@@ -7,7 +7,6 @@ import (
 
 	conversationhttp "github.com/TokenFlux/TokenRouter/internal/gateway/conversation/httpapi"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
 	openaiwire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
@@ -19,7 +18,7 @@ import (
 // provideTextAttemptBindings adds continuation, session and group recovery
 // to the same service instances used by media and WebSocket connections.
 func provideTextAttemptBindings(
-	common attemptsupport.Bindings,
+	common transportBindings,
 	choices *selection.Compatible,
 	generic *selection.Generic,
 	unified *gatewayhttp.UnifiedTextExecutor,
@@ -30,15 +29,16 @@ func provideTextAttemptBindings(
 	b := conversationhttp.AttemptBindings{
 		Support: common.Support, Recorder: common.Recorder, Diagnoser: common.Diagnoser,
 		Forward: conversationhttp.ForwardPorts{
-			MatchOpenAITLSFingerprintRouterForRequest: common.Forward.MatchOpenAITLSFingerprintRouterForRequest,
-			EnforceOpenAIClientPolicyForRequest:       common.Forward.EnforceOpenAIClientPolicyForRequest,
-			ReplaceModelInBody:                        openaiwire.ReplaceModelInBody,
+			Policy:             common.Policy,
+			ReplaceModelInBody: openaiwire.ReplaceModelInBody,
 		},
 		Selection: conversationhttp.SelectionPorts{
-			ReportSelection:                        common.Selection.ReportSelection,
-			RecordOpenAIProviderSwitchForSelection: common.Selection.RecordOpenAIProviderSwitchForSelection,
-			UpdateCodexUsageSnapshotFromHeaders:    common.Selection.UpdateCodexUsageSnapshotFromHeaders,
+			UpdateCodexUsageSnapshotFromHeaders: common.UpdateCodexUsage,
 		},
+	}
+	if common.Choices != nil {
+		b.Selection.ReportSelection = common.Choices.ReportOpenAIProviderScheduleResultForSelection
+		b.Selection.RecordOpenAIProviderSwitchForSelection = common.Choices.RecordOpenAIProviderSwitchForSelection
 	}
 	if availability != nil {
 		b.ResolvedDiagnoser = availability.Resolved
@@ -46,7 +46,7 @@ func provideTextAttemptBindings(
 	if choices != nil {
 		b.Selection.SelectText = choices.SelectText
 		b.Sessions.StickyProviderID = choices.StickyProviderID
-		b.Selection.ObserveOpenAIProviderHealthFailure = common.Selection.ObserveOpenAIProviderHealthFailure
+		b.Selection.ObserveOpenAIProviderHealthFailure = choices.ObserveOpenAIProviderHealthFailure
 	}
 	if generic != nil {
 		b.Sessions.New = generic.NewSessionAttempts

@@ -17,7 +17,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
@@ -60,7 +59,7 @@ func TestSystemOneFailoverRules(t *testing.T) {
 			rule.SkipMonitoring = true
 			rules := gatewaytestkit.ErrorRules([]*errorpolicy.ErrorPassthroughRule{rule})
 			defer rules.Stop()
-			runtime := &Handler{Operation: attemptsupport.Operation{Common: attemptsupport.Bindings{Support: &attemptsupport.Support{Rules: rules}}}}
+			runtime := &Handler{Operation: gatewayhttp.Operation{Resources: &gatewayhttp.AttemptResources{Rules: rules}}}
 			runtime.BindErrors(c)
 			run := &systemOneRun{h: runtime, c: c}
 			run.renderFailure(&failover.UpstreamFailoverError{StatusCode: 503, ResponseBody: []byte(`{"error":{"message":"busy"}}`), ResponseHeaders: http.Header{"Retry-After": []string{"17"}}})
@@ -126,7 +125,7 @@ func TestSystemOneConsumesOneRPM(t *testing.T) {
 	checker := admission.NewFundingAdmission(systemOneFunds{}, scheduler.NewRPMAdmission(cache, nil, scheduler.Diagnostics{}))
 	called := 0
 	runtime := &Handler{
-		Operation: attemptsupport.Operation{CheckFunding: checker.CheckKey},
+		Operation: gatewayhttp.Operation{CheckFunding: checker.CheckKey},
 		ForwardSystemOne: func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, []byte) (upstream.AttemptResult, error) {
 			called++
 			return upstream.AttemptResult{Served: true, HasUsage: true}, nil

@@ -16,7 +16,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -58,7 +57,7 @@ func newDeepSeekTestRun(kind deepseek.ToolKind, groupID int64, bindings Handler)
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
 	c.Request = httptest.NewRequest(http.MethodPost, kind.EndpointPath(), nil)
-	bindings.Common.Support = &attemptsupport.Support{
+	bindings.Resources = &gatewayhttp.AttemptResources{
 		Submission: gatewayhttp.NewCompletionSubmission(nil, true),
 	}
 	stream := false
@@ -90,7 +89,7 @@ func TestDeepSeekToolsReportsGroupSelectionFeedbackWithoutTTFT(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var observations []deepSeekScheduleObservation
-			legacyCalls := 0
+
 			target := newDeepSeekPoolProvider(101, 2)
 			expectedSelection := &gatewayprovider.SelectionResult{
 				Provider:                  target,
@@ -100,36 +99,30 @@ func TestDeepSeekToolsReportsGroupSelectionFeedbackWithoutTTFT(t *testing.T) {
 			}
 
 			run, _ := newDeepSeekTestRun(deepseek.ToolOCR, 7, Handler{
-				Operation: attemptsupport.Operation{Common: attemptsupport.Bindings{
-					Selection: attemptsupport.SelectionPorts{
-						SelectProviderWithSchedulerForCapability: func(
-							context.Context,
-							*int64,
-							string,
-							string,
-							string,
-							map[int64]struct{},
-							egress.OpenAIUpstreamTransport,
-							provider.OpenAIEndpointCapability,
-							bool,
-							bool,
-							...string,
-						) (*gatewayprovider.SelectionResult, scheduler.PlatformDecision, error) {
-							return expectedSelection, scheduler.PlatformDecision{}, nil
-						},
-						ReportSelection: func(sel *gatewayprovider.SelectionResult, providerID int64, model string, success bool, ttftMs *int) {
-							observations = append(observations, deepSeekScheduleObservation{
-								selection:  sel,
-								providerID: providerID,
-								model:      model,
-								success:    success,
-								hasTTFT:    ttftMs != nil,
-							})
-						},
-						ReportOpenAIProviderScheduleResult: func(*gatewayprovider.ExecutionProvider, string, bool, *int, ...error) bool {
-							legacyCalls++
-							return false
-						},
+				Operation: gatewayhttp.Operation{Selection: gatewayhttp.OperationSelection{
+					SelectProvider: func(
+						context.Context,
+						*int64,
+						string,
+						string,
+						string,
+						map[int64]struct{},
+						egress.OpenAIUpstreamTransport,
+						provider.OpenAIEndpointCapability,
+						bool,
+						bool,
+						...string,
+					) (*gatewayprovider.SelectionResult, scheduler.PlatformDecision, error) {
+						return expectedSelection, scheduler.PlatformDecision{}, nil
+					},
+					ReportSelection: func(sel *gatewayprovider.SelectionResult, providerID int64, model string, success bool, ttftMs *int) {
+						observations = append(observations, deepSeekScheduleObservation{
+							selection:  sel,
+							providerID: providerID,
+							model:      model,
+							success:    success,
+							hasTTFT:    ttftMs != nil,
+						})
 					},
 				}},
 				DeepSeekTools: func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, deepseek.ToolKind, deepseek.PreparedToolRequest) (deepseek.ToolResult, error) {
@@ -138,7 +131,7 @@ func TestDeepSeekToolsReportsGroupSelectionFeedbackWithoutTTFT(t *testing.T) {
 			})
 
 			require.NoError(t, run.Execute(context.Background(), 3))
-			require.Zero(t, legacyCalls)
+
 			require.Len(t, observations, 1)
 			require.Same(t, expectedSelection, observations[0].selection)
 			require.Equal(t, int64(101), observations[0].providerID)
@@ -160,41 +153,39 @@ func TestDeepSeekToolsDegradedFastSwitchSkipsSameProviderPoolRetries(t *testing.
 	switchRecords := 0
 
 	run, _ := newDeepSeekTestRun(deepseek.ToolSearch, 9, Handler{
-		Operation: attemptsupport.Operation{Common: attemptsupport.Bindings{
-			Selection: attemptsupport.SelectionPorts{
-				SelectProviderWithSchedulerForCapability: func(
-					_ context.Context,
-					_ *int64,
-					_ string,
-					_ string,
-					_ string,
-					excluded map[int64]struct{},
-					_ egress.OpenAIUpstreamTransport,
-					_ provider.OpenAIEndpointCapability,
-					_ bool,
-					_ bool,
-					_ ...string,
-				) (*gatewayprovider.SelectionResult, scheduler.PlatformDecision, error) {
-					if _, skipped := excluded[201]; !skipped {
-						return &gatewayprovider.SelectionResult{
-							Provider:           degraded,
-							Acquired:           true,
-							AdvancedScheduler:  true,
-							DegradedFastSwitch: true,
-						}, scheduler.PlatformDecision{}, nil
-					}
+		Operation: gatewayhttp.Operation{Selection: gatewayhttp.OperationSelection{
+			SelectProvider: func(
+				_ context.Context,
+				_ *int64,
+				_ string,
+				_ string,
+				_ string,
+				excluded map[int64]struct{},
+				_ egress.OpenAIUpstreamTransport,
+				_ provider.OpenAIEndpointCapability,
+				_ bool,
+				_ bool,
+				_ ...string,
+			) (*gatewayprovider.SelectionResult, scheduler.PlatformDecision, error) {
+				if _, skipped := excluded[201]; !skipped {
 					return &gatewayprovider.SelectionResult{
-						Provider:          healthy,
-						Acquired:          true,
-						AdvancedScheduler: true,
+						Provider:           degraded,
+						Acquired:           true,
+						AdvancedScheduler:  true,
+						DegradedFastSwitch: true,
 					}, scheduler.PlatformDecision{}, nil
-				},
-				ReportSelection: func(*gatewayprovider.SelectionResult, int64, string, bool, *int) {},
-				RecordOpenAIProviderSwitchForSelection: func(sel *gatewayprovider.SelectionResult) {
-					if sel != nil && sel.Provider != nil && sel.Provider.Record.ID == 201 {
-						switchRecords++
-					}
-				},
+				}
+				return &gatewayprovider.SelectionResult{
+					Provider:          healthy,
+					Acquired:          true,
+					AdvancedScheduler: true,
+				}, scheduler.PlatformDecision{}, nil
+			},
+			ReportSelection: func(*gatewayprovider.SelectionResult, int64, string, bool, *int) {},
+			RecordOpenAIProviderSwitchForSelection: func(sel *gatewayprovider.SelectionResult) {
+				if sel != nil && sel.Provider != nil && sel.Provider.Record.ID == 201 {
+					switchRecords++
+				}
 			},
 		}},
 		DeepSeekTools: func(_ context.Context, _ *gin.Context, selected *gatewayprovider.ExecutionProvider, _ deepseek.ToolKind, _ deepseek.PreparedToolRequest) (deepseek.ToolResult, error) {
@@ -227,49 +218,47 @@ func TestDeepSeekToolsDeduplicatesPoolRetryNegativeFeedback(t *testing.T) {
 	var scheduleObservations []deepSeekScheduleObservation
 
 	run, _ := newDeepSeekTestRun(deepseek.ToolTTS, 12, Handler{
-		Operation: attemptsupport.Operation{Common: attemptsupport.Bindings{
-			Selection: attemptsupport.SelectionPorts{
-				SelectProviderWithSchedulerForCapability: func(
-					_ context.Context,
-					_ *int64,
-					_ string,
-					_ string,
-					_ string,
-					excluded map[int64]struct{},
-					_ egress.OpenAIUpstreamTransport,
-					_ provider.OpenAIEndpointCapability,
-					_ bool,
-					_ bool,
-					_ ...string,
-				) (*gatewayprovider.SelectionResult, scheduler.PlatformDecision, error) {
-					if _, skipped := excluded[301]; !skipped {
-						return &gatewayprovider.SelectionResult{
-							Provider:          primary,
-							Acquired:          true,
-							AdvancedScheduler: true,
-						}, scheduler.PlatformDecision{}, nil
-					}
+		Operation: gatewayhttp.Operation{Selection: gatewayhttp.OperationSelection{
+			SelectProvider: func(
+				_ context.Context,
+				_ *int64,
+				_ string,
+				_ string,
+				_ string,
+				excluded map[int64]struct{},
+				_ egress.OpenAIUpstreamTransport,
+				_ provider.OpenAIEndpointCapability,
+				_ bool,
+				_ bool,
+				_ ...string,
+			) (*gatewayprovider.SelectionResult, scheduler.PlatformDecision, error) {
+				if _, skipped := excluded[301]; !skipped {
 					return &gatewayprovider.SelectionResult{
-						Provider:          backup,
+						Provider:          primary,
 						Acquired:          true,
 						AdvancedScheduler: true,
 					}, scheduler.PlatformDecision{}, nil
-				},
-				ObserveOpenAIProviderHealthFailure: func(_ context.Context, p *gatewayprovider.ExecutionProvider, _ error) bool {
-					healthObserved = append(healthObserved, p.Record.ID)
-					return false
-				},
-				ReportSelection: func(sel *gatewayprovider.SelectionResult, providerID int64, model string, success bool, ttftMs *int) {
-					scheduleObservations = append(scheduleObservations, deepSeekScheduleObservation{
-						selection:  sel,
-						providerID: providerID,
-						model:      model,
-						success:    success,
-						hasTTFT:    ttftMs != nil,
-					})
-				},
-				RecordOpenAIProviderSwitchForSelection: func(*gatewayprovider.SelectionResult) {},
+				}
+				return &gatewayprovider.SelectionResult{
+					Provider:          backup,
+					Acquired:          true,
+					AdvancedScheduler: true,
+				}, scheduler.PlatformDecision{}, nil
 			},
+			ObserveOpenAIProviderHealthFailure: func(_ context.Context, p *gatewayprovider.ExecutionProvider, _ error) bool {
+				healthObserved = append(healthObserved, p.Record.ID)
+				return false
+			},
+			ReportSelection: func(sel *gatewayprovider.SelectionResult, providerID int64, model string, success bool, ttftMs *int) {
+				scheduleObservations = append(scheduleObservations, deepSeekScheduleObservation{
+					selection:  sel,
+					providerID: providerID,
+					model:      model,
+					success:    success,
+					hasTTFT:    ttftMs != nil,
+				})
+			},
+			RecordOpenAIProviderSwitchForSelection: func(*gatewayprovider.SelectionResult) {},
 		}},
 		DeepSeekTools: func(_ context.Context, _ *gin.Context, selected *gatewayprovider.ExecutionProvider, _ deepseek.ToolKind, _ deepseek.PreparedToolRequest) (deepseek.ToolResult, error) {
 			if selected.Record.ID == 301 {
@@ -306,34 +295,32 @@ func TestDeepSeekToolsSkipsNegativeFeedbackOnCanceledAndNonFailoverErrors(t *tes
 
 	makeBindings := func(forwardFn func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, deepseek.ToolKind, deepseek.PreparedToolRequest) (deepseek.ToolResult, error)) Handler {
 		return Handler{
-			Operation: attemptsupport.Operation{Common: attemptsupport.Bindings{
-				Selection: attemptsupport.SelectionPorts{
-					SelectProviderWithSchedulerForCapability: func(
-						context.Context,
-						*int64,
-						string,
-						string,
-						string,
-						map[int64]struct{},
-						egress.OpenAIUpstreamTransport,
-						provider.OpenAIEndpointCapability,
-						bool,
-						bool,
-						...string,
-					) (*gatewayprovider.SelectionResult, scheduler.PlatformDecision, error) {
-						return &gatewayprovider.SelectionResult{
-							Provider:          target,
-							Acquired:          true,
-							AdvancedScheduler: true,
-						}, scheduler.PlatformDecision{}, nil
-					},
-					ObserveOpenAIProviderHealthFailure: func(context.Context, *gatewayprovider.ExecutionProvider, error) bool {
-						healthCalls++
-						return false
-					},
-					ReportSelection: func(*gatewayprovider.SelectionResult, int64, string, bool, *int) {
-						scheduleCalls++
-					},
+			Operation: gatewayhttp.Operation{Selection: gatewayhttp.OperationSelection{
+				SelectProvider: func(
+					context.Context,
+					*int64,
+					string,
+					string,
+					string,
+					map[int64]struct{},
+					egress.OpenAIUpstreamTransport,
+					provider.OpenAIEndpointCapability,
+					bool,
+					bool,
+					...string,
+				) (*gatewayprovider.SelectionResult, scheduler.PlatformDecision, error) {
+					return &gatewayprovider.SelectionResult{
+						Provider:          target,
+						Acquired:          true,
+						AdvancedScheduler: true,
+					}, scheduler.PlatformDecision{}, nil
+				},
+				ObserveOpenAIProviderHealthFailure: func(context.Context, *gatewayprovider.ExecutionProvider, error) bool {
+					healthCalls++
+					return false
+				},
+				ReportSelection: func(*gatewayprovider.SelectionResult, int64, string, bool, *int) {
+					scheduleCalls++
 				},
 			}},
 			DeepSeekTools: forwardFn,

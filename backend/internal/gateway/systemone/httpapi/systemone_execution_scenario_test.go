@@ -21,7 +21,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/systemone"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
@@ -119,7 +118,7 @@ func TestSystemOnePoolRetryExecution(t *testing.T) {
 	prices := testkit.ResolverWithCards(t, testkit.Calculator(nil, map[string]*pricing.ModelPricing{"jev-latest": {InputPricePerToken: 4.2e-8}}), nil)
 	executor := &Executor{Transport: transport, Pricing: &admission.ModelPricing{Resolver: prices}}
 	runtime := &Handler{
-		Operation:        attemptsupport.Operation{CheckFunding: func(context.Context, *apikey.APIKey, *billing.UserSubscription, string, bool) error { return nil }},
+		Operation:        gatewayhttp.Operation{CheckFunding: func(context.Context, *apikey.APIKey, *billing.UserSubscription, string, bool) error { return nil }},
 		ForwardSystemOne: executor.Forward,
 	}
 	recorder := httptest.NewRecorder()
@@ -158,7 +157,7 @@ func TestSystemOneMultipartRetryMapping(t *testing.T) {
 		prices := testkit.ResolverWithCards(t, testkit.Calculator(nil, map[string]*pricing.ModelPricing{"jev-latest": {InputPricePerToken: 4.2e-8}}), nil)
 		executor := &Executor{Transport: transport, Pricing: &admission.ModelPricing{Resolver: prices}}
 		runtime := &Handler{
-			Operation:        attemptsupport.Operation{CheckFunding: func(context.Context, *apikey.APIKey, *billing.UserSubscription, string, bool) error { return nil }},
+			Operation:        gatewayhttp.Operation{CheckFunding: func(context.Context, *apikey.APIKey, *billing.UserSubscription, string, bool) error { return nil }},
 			ForwardSystemOne: executor.Forward,
 		}
 		recorder := httptest.NewRecorder()

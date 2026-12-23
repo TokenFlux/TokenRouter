@@ -7,7 +7,6 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	gatewaycaptureadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider/capture"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
@@ -40,7 +39,7 @@ func (b *textSession) Complete() {
 	}
 	// Pass the live request context so completion.SubmitTask can hand off any
 	// CostHoldHandle before snapshotting correlation values onto a detached context.
-	b.support().Submission.SubmitImages(b.c.Request.Context(), b.result.ImageCount, task)
+	b.bindings.Support.Submission.SubmitImages(b.c.Request.Context(), b.result.ImageCount, task)
 }
 
 func (b *textSession) captureCompletion(capture gatewaycaptureadapter.OpenAICapture) *completion.Input {
@@ -48,14 +47,14 @@ func (b *textSession) captureCompletion(capture gatewaycaptureadapter.OpenAICapt
 	capture.UserAgent = b.c.GetHeader("User-Agent")
 	capture.IPAddress = clientip.GetClientIP(b.c)
 	capture.InboundEndpoint = gatewayhttp.GetInboundEndpoint(b.c)
-	capture.UpstreamEndpoint = attemptsupport.ResolveOpenAIUpstreamEndpoint(b.c, b.provider, capture.Result)
+	capture.UpstreamEndpoint = gatewayhttp.ResolveOpenAIUpstreamEndpoint(b.c, b.provider, capture.Result)
 	capture.ClientSessionID = gatewayhttp.ExtractClientSessionID(b.c)
 	capture.APIKey = b.apiKey
 	capture.User = b.apiKey.User
 	capture.Provider = gatewaycapture.ExecutionCompletionRecord(b.provider)
 	capture.Subscription = b.subscription
 	capture.RequestBody = b.body
-	capture.APIKeyService = b.support().Quota
+	capture.APIKeyService = b.bindings.Support.Quota
 	capture.CyberBlocked = b.cyberPolicyHandled
 	return gatewaycaptureadapter.CaptureOpenAI(gatewayhttp.CompletionContext(b.c), &capture)
 }

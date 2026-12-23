@@ -12,7 +12,6 @@ import (
 
 	keyhttp "github.com/TokenFlux/TokenRouter/internal/apikey/httpapi"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/systemone"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
@@ -25,7 +24,7 @@ import (
 
 // Handler owns the HTTP entry and its selected provider exchanges.
 type Handler struct {
-	attemptsupport.Operation
+	gatewayhttp.Operation
 
 	ForwardSystemOne func(context.Context, *gin.Context, *gatewayadapter.ExecutionProvider, []byte) (upstream.AttemptResult, error)
 }
@@ -46,12 +45,12 @@ func (h *Handler) SystemOne(c *gin.Context) {
 	stream := false
 	access, ok := keyhttp.GetAPIKeyFromContext(c)
 	if !ok {
-		attemptsupport.WriteError(c, 401, "authentication_error", "Invalid API key")
+		writeDecisionError(c, 401, "authentication_error", "Invalid API key")
 		return
 	}
 	subject, ok := authctx.GetAuthSubjectFromContext(c)
 	if !ok {
-		attemptsupport.WriteError(c, 500, "api_error", "User context not found")
+		writeDecisionError(c, 500, "api_error", "User context not found")
 		return
 	}
 	log := gatewayhttp.RequestLogger(c, "handler.systemone", zap.Int64("user_id", subject.UserID), zap.Int64("api_key_id", access.ID))
@@ -59,7 +58,7 @@ func (h *Handler) SystemOne(c *gin.Context) {
 		return
 	}
 	h.BindErrors(c)
-	body, ok := attemptsupport.ReadBody(c)
+	body, ok := gatewayhttp.ReadOperationBody(c, writeDecisionError)
 	if !ok {
 		return
 	}
@@ -69,10 +68,10 @@ func (h *Handler) SystemOne(c *gin.Context) {
 		if errors.Is(err, wire.ErrPayloadTooLarge) {
 			status = http.StatusRequestEntityTooLarge
 		}
-		attemptsupport.WriteError(c, status, "invalid_request_error", err.Error())
+		writeDecisionError(c, status, "invalid_request_error", err.Error())
 		return
 	}
-	attemptsupport.ObserveRequest(c, request.Model, false, true)
+	gatewayhttp.ObserveOperationRequest(c, request.Model, false, true)
 	_, mapping := h.Plan(c, access, request.Model, true)
 	if h.moderate(c, log, request.Model, request.ModerationBody()) {
 		return
@@ -89,10 +88,14 @@ func (h *Handler) SystemOne(c *gin.Context) {
 		if failure.RetryAfter > 0 {
 			c.Header("Retry-After", strconv.Itoa(failure.RetryAfter))
 		}
-		attemptsupport.WriteError(c, failure.Status, failure.Code, failure.Message)
+		writeDecisionError(c, failure.Status, failure.Code, failure.Message)
 		return
 	}
 	subscription, _ := gatewayhttp.SubscriptionFromContext(c)
 	run := &systemOneRun{h: h, c: c, key: access, subscription: subscription, log: log, stream: &stream, input: requestInput{Model: request.Model, Body: body, Mapping: mapping}}
 	run.renderFailure(systemone.Run(c.Request.Context(), h.MaxSwitches, run))
+}
+
+func writeDecisionError(c *gin.Context, status int, kind, message string) {
+	gatewayhttp.WriteSystemOneError(c, status, kind, "", "", message)
 }

@@ -23,7 +23,6 @@ import (
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	gatewayws "github.com/TokenFlux/TokenRouter/internal/gateway/ws"
@@ -394,7 +393,7 @@ func TestPrepareCompletionKeepsTurnIdentity(t *testing.T) {
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Request = httptest.NewRequest(http.MethodGet, "/v1/responses", nil).WithContext(root)
 	target := &openAIWSEntryTarget{
-		root:     &openAIWSEntryAdapter{bindings: Bindings{Common: attemptsupport.Bindings{Support: &attemptsupport.Support{}}}, c: c, key: &apikey.APIKey{ID: 1, UserID: 2, User: &identity.User{ID: 2}}},
+		root:     &openAIWSEntryAdapter{bindings: Bindings{Resources: &gatewayhttp.AttemptResources{}}, c: c, key: &apikey.APIKey{ID: 1, UserID: 2, User: &identity.User{ID: 2}}},
 		provider: &gatewayprovider.ExecutionProvider{Record: provider.Record{ID: 3, Platform: "openai"}},
 	}
 	for _, id := range []string{"first-turn", "second-turn"} {
@@ -460,7 +459,7 @@ func TestFailoverPresentationAndEntryErrorPassthrough(t *testing.T) {
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Request = httptest.NewRequest(http.MethodGet, "/v1/responses", nil)
 	backend := openAIWSHTTPBackend{bindings: Bindings{
-		Common: attemptsupport.Bindings{Support: &attemptsupport.Support{Rules: rules}},
+		Resources: &gatewayhttp.AttemptResources{Rules: rules},
 	}}
 	_ = backend.Entry(c, ResponsesWSCall{})
 	require.Same(t, rules, gatewayhttp.BoundErrorPassthroughService(c))

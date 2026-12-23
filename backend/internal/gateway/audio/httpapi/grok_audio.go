@@ -40,7 +40,7 @@ type grokVoiceAdapter struct {
 // It saves the execution target and returns false for absent
 // selection/provider, with the error retained for Voice orchestration.
 func (p *grokVoiceAdapter) SelectVoice(ctx context.Context, excluded map[int64]struct{}) (providercore.ProviderSnapshot, bool, error) {
-	selected, _, err := p.h.Common.Selection.SelectProviderWithSchedulerForCapability(ctx, p.apiKey.GroupID, "", "", "grok-4.5", excluded, egress.OpenAIUpstreamTransportHTTPSSE, providercore.OpenAIEndpointCapabilityTextGeneration, false, false, capability.PlatformGrok)
+	selected, _, err := p.h.Selection.SelectProvider(ctx, p.apiKey.GroupID, "", "", "grok-4.5", excluded, egress.OpenAIUpstreamTransportHTTPSSE, providercore.OpenAIEndpointCapabilityTextGeneration, false, false, capability.PlatformGrok)
 	p.selection = selected
 	if selected == nil || selected.Provider == nil {
 		return providercore.ProviderSnapshot{}, false, err
@@ -53,7 +53,7 @@ func (p *grokVoiceAdapter) SelectVoice(ctx context.Context, excluded map[int64]s
 // arguments, so callers first complete successful SelectVoice execution.
 func (p *grokVoiceAdapter) AcquireVoice(_ context.Context, _ providercore.ProviderSnapshot) (func(), bool) {
 	var started bool
-	return p.h.Common.Support.AcquireResponsesProviderSlot(p.c, p.apiKey.GroupID, "", p.selection, false, &started, p.reqLog)
+	return p.h.Resources.AcquireOpenAIProviderSlot(p.c, p.apiKey.GroupID, "", p.selection, false, &started, p.reqLog, nil)
 }
 
 // ForwardVoice passes the original observation through to synchronous

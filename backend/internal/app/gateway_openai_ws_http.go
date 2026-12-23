@@ -9,13 +9,11 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/promptpolicy"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	wshttp "github.com/TokenFlux/TokenRouter/internal/gateway/ws/httpapi"
-	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
 
 // gateway_openai_ws_http.go constructs Responses WebSocket ingress with shared
@@ -33,7 +31,7 @@ func provideResponsesWSHTTP(
 	source *wshttp.OpenAIWebSocketExecutor, credentials *gatewayhttp.RequestCredentialExecutor,
 	funding *admission.FundingAdmission,
 	keys *apikey.APIKeyService,
-	common attemptsupport.Bindings,
+	common transportBindings,
 	prompt *promptpolicy.Service,
 	blocks *session.CyberBlocks,
 	cfg *config.Config,
@@ -79,9 +77,9 @@ func responsesWSOptions(cfg *config.Config) wshttp.ResponsesWSOptions {
 // credential and selection callbacks are bound, ResponseOwner returns untyped
 // nil when source.State is absent, and sticky TTL prefers source.Runtime's
 // snapshot over the selection default.
-func responsesWSBindings(source *wshttp.OpenAIWebSocketExecutor, credentials *gatewayhttp.RequestCredentialExecutor, funding *admission.FundingAdmission, keys *apikey.APIKeyService, common attemptsupport.Bindings, prompt *promptpolicy.Service, blocks *session.CyberBlocks, choices *selection.Compatible, planner *gatewayprovider.RoutePlanner, subscriptions admission.SubscriptionReader) wshttp.Bindings {
+func responsesWSBindings(source *wshttp.OpenAIWebSocketExecutor, credentials *gatewayhttp.RequestCredentialExecutor, funding *admission.FundingAdmission, keys *apikey.APIKeyService, common transportBindings, prompt *promptpolicy.Service, blocks *session.CyberBlocks, choices *selection.Compatible, planner *gatewayprovider.RoutePlanner, subscriptions admission.SubscriptionReader) wshttp.Bindings {
 	b := wshttp.Bindings{
-		Common:        common,
+		Resources: common.Support, Recorder: common.Recorder, Policy: common.Policy, UpdateCodexUsage: common.UpdateCodexUsage,
 		Subscriptions: subscriptions,
 		Prompt:        prompt,
 		Blocks:        blocks,
@@ -100,9 +98,7 @@ func responsesWSBindings(source *wshttp.OpenAIWebSocketExecutor, credentials *ga
 		b.CheckFunding = funding.CheckKey
 	}
 	if source != nil {
-		b.PlanRoute = func(ctx context.Context, key *apikey.APIKey, model string) routing.RoutePlan {
-			return planner.PlanKey(ctx, key, model)
-		}
+		b.PlanRoute = planner.PlanKey
 		b.Isolate = source.EnsureSessionIsolation
 		b.ResponseOwner = func() session.HTTPResponseOwnerReader {
 			if source.State == nil {
@@ -120,7 +116,9 @@ func responsesWSBindings(source *wshttp.OpenAIWebSocketExecutor, credentials *ga
 			}
 			return choices.BindStickySessionWithTTL(ctx, groupID, hash, id, ttl)
 		}
-		b.ReportSelection = common.Selection.ReportSelection
+		b.ReportSelection = choices.ReportOpenAIProviderScheduleResultForSelection
+		b.SelectProvider = choices.SelectProviderWithSchedulerForCapability
+		b.RecordSwitch = choices.RecordOpenAIProviderSwitchForSelection
 		b.Credential = credentials.Resolve
 		b.ResolveRouting = choices.ResolveOpenAIWSRoutingModelForProvider
 		b.BeginPreemption = source.BeginOpenAIWSIngressSessionPreemption

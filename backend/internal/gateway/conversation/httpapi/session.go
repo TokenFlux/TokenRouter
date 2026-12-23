@@ -11,7 +11,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
@@ -78,10 +77,10 @@ func (b *textSession) Context() context.Context { return b.c.Request.Context() }
 
 // CanAttempt reports whether the HTTP request remains available for provider
 // replay. It delegates cancellation/disconnection checks to
-// attemptsupport.OpenAIRequestAllowsFailoverReplay. The separate RetryReady operation owns
+// requestAllowsReplay. The separate RetryReady operation owns
 // output-size permission after a forwarding failure.
 func (b *textSession) CanAttempt() bool {
-	return attemptsupport.OpenAIRequestAllowsFailoverReplay(b.c)
+	return requestAllowsReplay(b.c)
 }
 
 func (b *textSession) payloadHash() string {

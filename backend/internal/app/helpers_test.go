@@ -54,7 +54,6 @@ import (
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	generationhttp "github.com/TokenFlux/TokenRouter/internal/gateway/generation/httpapi"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	httptestkit "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/testkit"
 	modelhttp "github.com/TokenFlux/TokenRouter/internal/gateway/modeldisplay/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/moderationflow"
@@ -292,7 +291,7 @@ type gatewayHTTPEndpointsFixture struct {
 	// openAIAttemptSupport rebuilds attempt bindings from retained inputs,
 	// including the current recorder choice used by direct error and
 	// warning assertions.
-	openAIAttemptSupport func() *attemptsupport.Support
+	openAIAttemptSupport func() *gatewayhttp.AttemptResources
 	// rejectIfCyberSessionBlocked copies the supplied key before delegating
 	// to the current cyber handler, exposing group-scoped session block
 	// decisions to tests.
@@ -1399,7 +1398,7 @@ func newGatewayHTTPEndpoints(input gatewayHTTPFixtureInput) *gatewayHTTPEndpoint
 			OpenAI: responses,
 		}
 	}
-	base := func() (attemptsupport.Bindings, *gatewayhttp.CyberHandler, *session.CyberBlocks) {
+	base := func() (transportBindings, *gatewayhttp.CyberHandler, *session.CyberBlocks) {
 		recorder := input.Recorder
 		var blocks *session.CyberBlocks
 		if input.Source != nil {
@@ -1443,7 +1442,7 @@ func newGatewayHTTPEndpoints(input gatewayHTTPFixtureInput) *gatewayHTTPEndpoint
 		slots := resources()
 		op := provideOperationAdmission(common, responses, input.Keys, input.Funding, slots, planner, input.Config, nil)
 		op.MaxSwitches = input.MaxSwitches
-		return provideGenerationHTTP(op, nil, nil, slots, nil, input.Config, input.Source.Grok, provideGrokVideoTasks(nil, input.Config), images, cache)
+		return provideGenerationHTTP(op, common, nil, nil, slots, nil, input.Config, input.Source.Grok, provideGrokVideoTasks(nil, input.Config), images, cache)
 	}
 	f.textHandler = text
 	f.Responses = func(c *gin.Context) { text().Responses(c) }
@@ -1454,7 +1453,7 @@ func newGatewayHTTPEndpoints(input gatewayHTTPFixtureInput) *gatewayHTTPEndpoint
 	f.GrokVideoGeneration = func(c *gin.Context) { media().GrokVideoGeneration(c) }
 	f.GrokVideoStatus = func(c *gin.Context) { media().GrokVideoStatus(c) }
 	f.httpResources = resources
-	f.openAIAttemptSupport = func() *attemptsupport.Support { common, _, _ := base(); return common.Support }
+	f.openAIAttemptSupport = func() *gatewayhttp.AttemptResources { common, _, _ := base(); return common.Support }
 	f.rejectIfCyberSessionBlocked = func(c *gin.Context, key *apikey.APIKey, body []byte, model string, format gatewayhttp.CyberBlockFormat) bool {
 		_, cyber, _ := base()
 		return cyber.RejectSession(c, apikey.CopyAPIKey(key), body, model, format)
@@ -3984,8 +3983,8 @@ func RegisterGatewayRoutes(
 		modelsHTTP = provideModelsHTTP(nil, nil, nil, nil)
 	}
 	op := provideOperationAdmission(commonOpenAI, nil, nil, nil, nil, nil, nil, activity)
-	generation := provideGenerationHTTP(op, nil, nil, nil, nil, nil, nil, nil, nil, nil)
-	operations := provideOperationHTTP(op, generation, nil, nil, nil, nil, nil, searchhttp.NewHandler(searchhttp.SearchPorts{}))
+	generation := provideGenerationHTTP(op, commonOpenAI, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	operations := provideOperationHTTP(op, commonOpenAI, generation, nil, nil, nil, nil, nil, searchhttp.NewHandler(searchhttp.SearchPorts{}))
 
 	publicUsage := usagehttp.NewPublicUsageHandler(nil, nil, nil, nil, usagehttp.PublicUsageContext{
 		Key: keyhttp.GetAPIKeyFromContext,
@@ -5797,9 +5796,9 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 		errorRules, nil, recorders, nil, availability, compatChoices, unified,
 	)
 	op := provideOperationAdmission(commonOpenAI, source.Responses, keys, funding, resources, planner, cfg, activity)
-	generation := provideGenerationHTTP(op, nil, nil, resources, nil, cfg, source.Grok, provideGrokVideoTasks(cache, cfg), provideOpenAIImages(source.Text, activity), cache)
+	generation := provideGenerationHTTP(op, commonOpenAI, nil, nil, resources, nil, cfg, source.Grok, provideGrokVideoTasks(cache, cfg), provideOpenAIImages(source.Text, activity), cache)
 	searchHTTP := ProvideGatewaySearchHTTP(&gatewaysearch.GrokSearchExecutor{Transport: transport}, compatChoices, funding, concurrency, keys, nil, nil, cfg, nil, activity, recorders)
-	operations := provideOperationHTTP(op, generation,
+	operations := provideOperationHTTP(op, commonOpenAI, generation,
 		provideSystemOneExecutor(cfg, transport, nil, health, prices, activity),
 		provideDeepSeekToolsExecutor(cfg, transport, nil, nil, health, activity),
 		source.Auxiliary, source.Grok, credentials, searchHTTP)

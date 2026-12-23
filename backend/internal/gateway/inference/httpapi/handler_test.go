@@ -18,7 +18,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
@@ -57,8 +56,8 @@ func TestInferenceRetryAndCompletion(t *testing.T) {
 			h := &Handler{}
 			h.Dependencies = gatewayhttp.OpenAIDependencies{Handler: true, Gateway: true, Keys: true, Funding: true, Concurrency: true}
 			h.MaxSwitches = 1
-			h.Common.Support = &attemptsupport.Support{Submission: gatewayhttp.NewCompletionSubmission(nil, true)}
-			h.Common.Recorder = testkit.NewRecording(logs, funds, nil, false).Core(nil)
+			h.Resources = &gatewayhttp.AttemptResources{Submission: gatewayhttp.NewCompletionSubmission(nil, true)}
+			h.Recorder = testkit.NewRecording(logs, funds, nil, false).Core(nil)
 			var events []string
 			h.AcquireUser = func(*gin.Context, int64, int, bool, *bool, *zap.Logger) (func(), bool) {
 				events = append(events, "user")
@@ -72,29 +71,29 @@ func TestInferenceRetryAndCompletion(t *testing.T) {
 				require.Equal(t, "alias", model)
 				return routing.Plan(routing.PlanInput{RequestedModel: model, GroupMapping: routing.GroupMappingResult{Mapped: true, MappedModel: "gpt-4o"}})
 			}
-			h.Common.Selection.SelectProviderWithSchedulerForCapability = func(_ context.Context, _ *int64, _, _, model string, excluded map[int64]struct{}, _ egress.OpenAIUpstreamTransport, capability provider.OpenAIEndpointCapability, _, _ bool, _ ...string) (*gatewayprovider.SelectionResult, scheduler.PlatformDecision, error) {
+			h.Selection.SelectProvider = func(_ context.Context, _ *int64, _, _, model string, excluded map[int64]struct{}, _ egress.OpenAIUpstreamTransport, capability provider.OpenAIEndpointCapability, _, _ bool, _ ...string) (*gatewayprovider.SelectionResult, scheduler.PlatformDecision, error) {
 				require.Equal(t, "alias", model)
 				require.Equal(t, tc.capability, capability)
 				id := int64(len(excluded) + 1)
 				target := gatewayprovider.NewExecutionProvider(&provider.Record{ID: id, Platform: "openai", Type: "apikey"})
 				return &gatewayprovider.SelectionResult{Provider: target, Acquired: true, ReleaseFunc: func() { events = append(events, "release") }}, scheduler.PlatformDecision{}, nil
 			}
-			h.Common.Selection.ReportSelection = func(_ *gatewayprovider.SelectionResult, _ int64, _ string, ok bool, _ *int) {
+			h.Selection.ReportSelection = func(_ *gatewayprovider.SelectionResult, _ int64, _ string, ok bool, _ *int) {
 				events = append(events, "feedback")
 			}
 			switches, rewrites := 0, 0
-			h.Common.Selection.RecordSwitch = func() { switches++ }
-			h.Common.Selection.RecordOpenAIProviderSwitchForSelection = func(*gatewayprovider.SelectionResult) { switches++ }
-			h.Common.Forward.ReplaceModelInBody = func(src []byte, model string) []byte {
+			h.RecordSwitch = func() { switches++ }
+			h.Selection.RecordOpenAIProviderSwitchForSelection = func(*gatewayprovider.SelectionResult) { switches++ }
+			h.ReplaceModelInBody = func(src []byte, model string) []byte {
 				require.Equal(t, body, string(src))
 				require.Equal(t, "gpt-4o", model)
 				rewrites++
 				return []byte(mapped)
 			}
-			h.Common.Forward.MatchOpenAITLSFingerprintRouterForRequest = func(*gin.Context, *gatewayprovider.ExecutionProvider) egress.TLSFingerprintRouterMatchResult {
+			h.Policy.MatchTLS = func(*gin.Context, *gatewayprovider.ExecutionProvider) egress.TLSFingerprintRouterMatchResult {
 				return egress.TLSFingerprintRouterMatchResult{}
 			}
-			h.Common.Forward.EnforceOpenAIClientPolicyForRequest = func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, []byte, egress.TLSFingerprintRouterMatchResult) error {
+			h.Policy.EnforceClient = func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, []byte, egress.TLSFingerprintRouterMatchResult) error {
 				return nil
 			}
 			forward := func(target *gatewayprovider.ExecutionProvider, raw []byte) (*execution.Observation, error) {

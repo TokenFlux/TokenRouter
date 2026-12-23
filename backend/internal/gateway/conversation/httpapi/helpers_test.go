@@ -16,8 +16,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
+	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/testkit"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
@@ -66,7 +65,7 @@ func testProviderAdmissionTiming(t *testing.T, path string, build func(textSessi
 		t.Run(scenario.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				router := gin.New()
-				router.Use(httpapi.TextRequestTiming())
+				router.Use(gatewayhttp.TextRequestTiming())
 				var stages *timing.Stages
 				router.POST(path, func(c *gin.Context) {
 					stages = timing.StagesFromContext(c.Request.Context())
@@ -90,9 +89,9 @@ func testProviderAdmissionTiming(t *testing.T, path string, build func(textSessi
 					// Stop after adapter cleanup so no owned slot keeps the scheduler's
 					// shutdown barrier waiting after this request has finished its assertions.
 					defer func() { require.NoError(t, concurrency.StopContext(context.Background())) }()
-					helper := httpapi.NewConcurrencyHelper(concurrency, httpapi.SSEPingFormatNone, 0)
+					helper := gatewayhttp.NewConcurrencyHelper(concurrency, gatewayhttp.SSEPingFormatNone, 0)
 					runtime := testAttemptBindings(AttemptBindings{
-						Support: &attemptsupport.Support{
+						Support: &gatewayhttp.AttemptResources{
 							Concurrency: helper,
 							Sticky: stickyFunc(func(context.Context, *int64, string, int64) error {
 								before := stages.Snapshot()
@@ -228,7 +227,7 @@ func (f stickyFunc) BindStickySession(ctx context.Context, group *int64, hash st
 
 func testAttemptBindings(b AttemptBindings) AttemptBindings {
 	if b.Support == nil {
-		b.Support = &attemptsupport.Support{}
+		b.Support = &gatewayhttp.AttemptResources{}
 	}
 	return b
 }

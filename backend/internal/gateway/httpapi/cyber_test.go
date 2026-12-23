@@ -12,6 +12,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 )
 
+// cyber_test.go checks scope admission and session writes before deferred completion.
+
 type recordingCyberBlockCall struct {
 	scope string
 	keys  []string
@@ -21,11 +23,6 @@ type recordingCyberBlocks struct {
 	calls []recordingCyberBlockCall
 	next  *cyberTestPorts
 }
-
-// Cyber handling separates early session writes, warning scope, and deduplicated
-// completion dispatch. The recording fixture exposes callback order and delayed
-// Ops input so these cases can observe which effects occur before scope
-// rejection and which request values survive later caller mutation.
 
 // newCyberTest binds one recording fixture across cyber policy and runtime operations.
 func newCyberTest(p *cyberTestPorts) *CyberHandler {
@@ -48,7 +45,7 @@ func TestCyberPolicyScopeDedupAndBackgroundOrder(t *testing.T) {
 	blocks := &recordingCyberBlocks{next: p}
 	h := NewCyberHandler(p, p, p, moderationflow.Runtime{Tasks: p, Blocks: blocks, Ops: p})
 	c, _ := prefaceContext("body")
-	call := CyberPolicyCall{Key: prefaceKey(), Model: "model", Plan: moderationflow.BlockPlan{ScopeKey: "scope", Keys: []string{"key"}}, HasPlan: true}
+	call := CyberPolicyCall{Key: prefaceKey(), Model: "model", Plan: moderationflow.BlockPlan{ScopeKey: "scope", Keys: []string{"key"}}}
 	require.True(t, h.RecordPolicy(c, call))
 	require.Equal(t, []string{"scope", "block", "warning", "submit"}, p.events)
 	require.True(t, c.GetBool(CyberPolicyRecordedKey))
@@ -66,6 +63,30 @@ func TestCyberPolicyScopeDedupAndBackgroundOrder(t *testing.T) {
 	require.Len(t, blocks.calls, 1, "Dispatch must not write Plan.ScopeKey as an exact BlockKey")
 }
 
+// TestCyberPolicyExplicitSessionKey protects a standalone session identifier
+// without a transcript scope. Empty plans must not write anything.
+func TestCyberPolicyExplicitSessionKey(t *testing.T) {
+	for _, explicit := range []string{"session-key", ""} {
+		p := &cyberTestPorts{scope: true, mark: moderationflow.Mark{Message: "warning", UpstreamStatus: 403}}
+		blocks := &recordingCyberBlocks{next: p}
+		h := NewCyberHandler(p, p, p, moderationflow.Runtime{Tasks: p, Blocks: blocks, Ops: p})
+		c, _ := prefaceContext("body")
+		plan := moderationflow.BuildBlockPlan(explicit, nil, "unused")
+		call := CyberPolicyCall{Key: prefaceKey(), Provider: &moderationflow.Provider{ID: 4}, Model: "model", Plan: plan}
+		require.True(t, h.RecordPolicy(c, call))
+		require.True(t, h.RecordPolicy(c, call))
+		if explicit == "" {
+			require.Empty(t, blocks.calls)
+		} else {
+			require.Equal(t, []recordingCyberBlockCall{{keys: []string{explicit}}}, blocks.calls)
+		}
+		before := len(blocks.calls)
+		require.NotNil(t, p.task)
+		p.task()
+		require.Len(t, blocks.calls, before)
+	}
+}
+
 // TestCyberPolicyOutOfScopeSkipsSessionWrite supplies absent scope or a
 // scope-read error with a block plan. Both cases must skip MarkBeforeScope,
 // leave the handled flag false, and submit no task.
@@ -74,7 +95,7 @@ func TestCyberPolicyOutOfScopeSkipsSessionWrite(t *testing.T) {
 		p := &cyberTestPorts{scopeErr: scopeErr}
 		h := newCyberTest(p)
 		c, _ := prefaceContext("body")
-		require.False(t, h.RecordPolicy(c, CyberPolicyCall{Key: prefaceKey(), HasPlan: true, Plan: moderationflow.BlockPlan{ScopeKey: "scope", Keys: []string{"key"}}}))
+		require.False(t, h.RecordPolicy(c, CyberPolicyCall{Key: prefaceKey(), Plan: moderationflow.BlockPlan{ScopeKey: "scope", Keys: []string{"key"}}}))
 		require.Equal(t, []string{"scope"}, p.events)
 		require.False(t, c.GetBool(CyberPolicyRecordedKey))
 		require.Nil(t, p.task)

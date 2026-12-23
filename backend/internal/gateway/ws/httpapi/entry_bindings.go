@@ -22,7 +22,6 @@ import (
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/moderationflow"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider/capture"
@@ -34,6 +33,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/moderation"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	openaiwire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/usage"
@@ -59,12 +59,19 @@ import (
 // to services owned by app. The adapters retain the supplied callback and service
 // references for a connection; callers finish binding them before serving requests.
 type Bindings struct {
-	BindSticky   func(context.Context, *int64, string, int64) error // optional session provider binder
-	Pricing      *admission.ModelPricing                            // selected model price admission
-	CostGuard    *admission.APICostGuard                            // optional per-turn cost guard and hold
-	Common       attemptsupport.Bindings                            // shared attempt support services
-	Dependencies gatewayhttp.OpenAIDependencies                     // entry service availability checks
-	Prompt       gatewayhttp.MessagesPrompt                         // user prompt replacement dependency
+	BindSticky func(context.Context, *int64, string, int64) error // optional session provider binder
+	Pricing    *admission.ModelPricing                            // selected model price admission
+	CostGuard  *admission.APICostGuard                            // optional per-turn cost guard and hold
+
+	Resources        *gatewayhttp.AttemptResources
+	Recorder         *completion.Recorder
+	Policy           gatewayhttp.ClientPolicy
+	SelectProvider   gatewayhttp.SelectProvider
+	RecordSwitch     func(*gatewayprovider.SelectionResult)
+	UpdateCodexUsage func(context.Context, int64, http.Header)
+
+	Dependencies gatewayhttp.OpenAIDependencies // entry service availability checks
+	Prompt       gatewayhttp.MessagesPrompt     // user prompt replacement dependency
 	// Keys supplies current authentication and request allowance operations. Nil
 	// disables refreshed Fast reads and makes Key admission or reauthorization fail.
 	Keys interface {
@@ -133,10 +140,10 @@ type openAIWSEntryTarget struct {
 }
 
 // New constructs a Responses WS handler using the supplied entry bindings.
-// Common.Support.Concurrency must be available at construction; the handler
+// Resources.Concurrency must be available at construction; the handler
 // creates ingress leases and upgraded transports only when serving requests.
 func New(options ResponsesWSOptions, b Bindings) *ResponsesWSHandler {
-	return NewResponsesWSHandler(options, openAIWSHTTPBackend{bindings: b}, b.Common.Support.Concurrency)
+	return NewResponsesWSHandler(options, openAIWSHTTPBackend{bindings: b}, b.Resources.Concurrency)
 }
 
 // Access builds the connection's entry Key view from the
@@ -207,8 +214,8 @@ func (p openAIWSHTTPBackend) SummarizeRead(err error) (string, string) {
 // adapter retains their references and uses the call's logger for entry
 // diagnostics.
 func (p openAIWSHTTPBackend) Entry(c *gin.Context, call ResponsesWSCall) gatewayws.EntryPorts {
-	if p.bindings.Common.Support != nil && p.bindings.Common.Support.Rules != nil {
-		gatewayhttp.BindErrorPassthroughService(c, p.bindings.Common.Support.Rules)
+	if p.bindings.Resources != nil && p.bindings.Resources.Rules != nil {
+		gatewayhttp.BindErrorPassthroughService(c, p.bindings.Resources.Rules)
 	}
 	key, _ := keyhttp.GetAPIKeyFromContext(c)
 	subject, _ := authctx.GetAuthSubjectFromContext(c)
@@ -259,7 +266,7 @@ func (p *openAIWSEntryAdapter) CaptureCyber(body []byte) gatewayws.EntryCyberSna
 // adapter's logger, authenticated subject and moderation service supply the
 // request observations and decision.
 func (p *openAIWSEntryAdapter) Moderate(_ context.Context, model string, body []byte) *moderation.Decision {
-	return gatewayhttp.RunContentModeration(gatewayhttp.GatewayModerationEndpoints{}, p.c, p.log, p.bindings.Common.Support.Moderation, p.key, p.subject, moderation.ContentModerationProtocolOpenAIResponses, model, body)
+	return gatewayhttp.RunContentModeration(gatewayhttp.GatewayModerationEndpoints{}, p.c, p.log, p.bindings.Resources.Moderation, p.key, p.subject, moderation.ContentModerationProtocolOpenAIResponses, model, body)
 }
 
 // ModerationError writes the moderation decision as a Responses WS client
@@ -289,7 +296,7 @@ func (p *openAIWSEntryAdapter) BlockedMessage() string {
 
 // BlockedOps enqueues the model and matched session key for Cyber observation.
 func (p *openAIWSEntryAdapter) BlockedOps(model, key string) {
-	p.bindings.Common.Support.Cyber.EnqueueBlocked(p.c, p.key, model, key)
+	p.bindings.Resources.Cyber.EnqueueBlocked(p.c, p.key, model, key)
 }
 
 // Plan computes a Key and group route and returns its model mapping. The
@@ -303,7 +310,7 @@ func (p *openAIWSEntryAdapter) Plan(ctx context.Context, model string) (context.
 // ImageIntent checks the same group-mapped bytes used in routing.
 func (p *openAIWSEntryAdapter) ImageIntent(model string, body []byte, mapping routing.GroupMappingResult) ([]byte, bool) {
 	target := requeststate.GroupMappedModel(model, mapping)
-	payload := requeststate.ModelMappedBody(body, mapping.Mapped, target, p.bindings.Common.Forward.ReplaceModelInBody)
+	payload := requeststate.ModelMappedBody(body, mapping.Mapped, target, openaiwire.ReplaceModelInBody)
 	return payload, modelinput.ImageIntent().IsExplicitImageGenerationIntent("/v1/responses", target, payload)
 }
 
@@ -348,14 +355,14 @@ func (p *openAIWSEntryAdapter) AcquireKey(ctx context.Context) (context.Context,
 // Key. Its release callback belongs to the gateway turn lifecycle, which
 // returns the slot after that turn finishes or is rejected.
 func (p *openAIWSEntryAdapter) AcquireUser(ctx context.Context) (func(), bool, error) {
-	return p.bindings.Common.Support.Concurrency.TryAcquireUserSlotForAPIKey(ctx, p.subject.UserID, p.subject.Concurrency, p.key.ID)
+	return p.bindings.Resources.Concurrency.TryAcquireUserSlotForAPIKey(ctx, p.subject.UserID, p.subject.Concurrency, p.key.ID)
 }
 
 // AcquireProvider attempts the supplied provider's concurrent request slot
 // immediately. The entry loop owns its release callback and uses the acquired
 // flag to distinguish capacity rejection from a storage or lease error.
 func (p *openAIWSEntryAdapter) AcquireProvider(ctx context.Context, id int64, limit int) (func(), bool, error) {
-	return p.bindings.Common.Support.Concurrency.TryAcquireProviderSlot(ctx, id, limit)
+	return p.bindings.Resources.Concurrency.TryAcquireProviderSlot(ctx, id, limit)
 }
 
 // LoadSubscription retains the subscription already bound to the Gin request
@@ -487,7 +494,7 @@ func (p *openAIWSEntryAdapter) Select(ctx context.Context, previous, hash, model
 	if responses {
 		capability = provider.OpenAIEndpointCapabilityResponses
 	}
-	selection, decision, err := p.bindings.Common.Selection.SelectProviderWithSchedulerForCapability(ctx, p.key.GroupID, previous, hash, model, excluded, egress.OpenAIUpstreamTransportResponsesWebsocketV2Ingress, capability, false, move, platform)
+	selection, decision, err := p.bindings.SelectProvider(ctx, p.key.GroupID, previous, hash, model, excluded, egress.OpenAIUpstreamTransportResponsesWebsocketV2Ingress, capability, false, move, platform)
 	d := gatewayws.EntryDecision{Layer: decision.Layer, CandidateCount: decision.CandidateCount, StickyPreviousHit: decision.StickyPreviousHit}
 	if selection == nil {
 		return nil, d, err
@@ -518,7 +525,7 @@ func (p *openAIWSEntryAdapter) BindSticky(ctx context.Context, hash string, id i
 	if p.bindings.BindSticky != nil {
 		return p.bindings.BindSticky(ctx, p.key.GroupID, hash, id)
 	}
-	return p.bindings.Common.Support.Sticky.BindStickySession(ctx, p.key.GroupID, hash, id)
+	return p.bindings.Resources.Sticky.BindStickySession(ctx, p.key.GroupID, hash, id)
 }
 
 // RefreshFast loads current Key policy by its authenticated secret and returns
@@ -594,8 +601,8 @@ func (p *openAIWSEntryAdapter) ClearCyber() {
 
 // SubmitCompletion captures the recorder and logger, never the connection.
 func (p *openAIWSEntryAdapter) SubmitCompletion(source context.Context, input *completion.Input, images int) {
-	recorder, log := p.bindings.Common.Recorder, p.log
-	p.bindings.Common.Support.Submission.SubmitImages(source, images, func(ctx context.Context) {
+	recorder, log := p.bindings.Recorder, p.log
+	p.bindings.Resources.Submission.SubmitImages(source, images, func(ctx context.Context) {
 		if err := recorder.Record(ctx, input); err != nil {
 			log.Error("openai.websocket_record_usage_failed", zap.Int64("provider_id", input.Provider.ID), zap.String("request_id", input.Result.RequestID), zap.Error(err))
 		}
@@ -624,7 +631,7 @@ func (t *openAIWSEntryTarget) Report(model string, ok bool, first *int) {
 // Switched records this selection's provider replacement in the shared
 // scheduler statistics.
 func (t *openAIWSEntryTarget) Switched() {
-	t.root.bindings.Common.Selection.RecordOpenAIProviderSwitchForSelection(t.selection)
+	t.root.bindings.RecordSwitch(t.selection)
 }
 
 // Credential resolves request credentials for the selected provider and
@@ -642,8 +649,8 @@ func (t *openAIWSEntryTarget) Credential(ctx context.Context) error {
 // its request TLS-router match. It passes the first body and authenticated Gin
 // request to the shared forward helper before WS execution begins.
 func (t *openAIWSEntryTarget) EnforceClient(ctx context.Context, first []byte) error {
-	router := t.root.bindings.Common.Forward.MatchOpenAITLSFingerprintRouterForRequest(t.root.c, t.provider)
-	return t.root.bindings.Common.Forward.EnforceOpenAIClientPolicyForRequest(ctx, t.root.c, t.provider, first, router)
+	router := t.root.bindings.Policy.MatchTLS(t.root.c, t.provider)
+	return t.root.bindings.Policy.EnforceClient(ctx, t.root.c, t.provider, first, router)
 }
 
 // ResolveRouting rechecks the selected provider's model capability, verifies
@@ -699,7 +706,7 @@ func (t *openAIWSEntryTarget) ResolveRouting(ctx context.Context, model string, 
 // retained Gin request, Key and logger plus this target's provider identity.
 func (t *openAIWSEntryTarget) Warning(_ context.Context, model string, status int, body []byte, message string, snapshot gatewayws.EntryCyberSnapshot) {
 	p := t.root
-	p.bindings.Common.Support.RecordOpenAICyberWarningWithSnapshot(p.c, p.log, p.key, t.provider, model, status, body, message, snapshot.Excerpt, snapshot.Input)
+	p.bindings.Resources.RecordOpenAICyberWarningWithSnapshot(p.c, p.log, p.key, t.provider, model, status, body, message, snapshot.Excerpt, snapshot.Input)
 }
 
 // RecordMarked handles marked Cyber policy for this target and turn body using
@@ -709,12 +716,12 @@ func (t *openAIWSEntryTarget) Warning(_ context.Context, model string, status in
 func (t *openAIWSEntryTarget) RecordMarked(ctx context.Context, model string, failed bool, body []byte, mapping routing.PricingUsageFields, hash string) bool {
 	p := t.root
 	if ctx == nil || p.c == nil || p.c.Request == nil {
-		return p.bindings.Common.Support.RecordCyberPolicyIfMarked(p.c, p.key, t.provider, p.subscription, model, failed, body, mapping, hash)
+		return p.bindings.Resources.RecordCyberPolicyIfMarked(p.c, p.key, t.provider, p.subscription, model, failed, body, mapping, hash)
 	}
 	turnGin := p.c.Copy()
 	turnGin.Request = turnGin.Request.WithContext(ctx)
 	prior := maps.Clone(turnGin.Keys)
-	handled := p.bindings.Common.Support.RecordCyberPolicyIfMarked(turnGin, p.key, t.provider, p.subscription, model, failed, body, mapping, hash)
+	handled := p.bindings.Resources.RecordCyberPolicyIfMarked(turnGin, p.key, t.provider, p.subscription, model, failed, body, mapping, hash)
 	for k, v := range turnGin.Keys {
 		if prev, existed := prior[k]; !existed || !reflect.DeepEqual(prev, v) {
 			p.c.Set(k, v)
@@ -726,7 +733,7 @@ func (t *openAIWSEntryTarget) RecordMarked(ctx context.Context, model string, fa
 // UpdateUsage records Codex quota observations for this selected provider from
 // response headers.
 func (t *openAIWSEntryTarget) UpdateUsage(ctx context.Context, headers map[string][]string) {
-	t.root.bindings.Common.Selection.UpdateCodexUsageSnapshotFromHeaders(ctx, t.provider.Record.ID, headers)
+	t.root.bindings.UpdateCodexUsage(ctx, t.provider.Record.ID, headers)
 }
 
 // PrepareCompletion captures settlement input for the supplied completed turn
@@ -752,8 +759,8 @@ func (t *openAIWSEntryTarget) PrepareCompletion(ctx context.Context, result *gat
 	captureContext = telemetry.CopyRequestCapture(captureContext, ctx)
 	return gatewaycapture.CaptureOpenAI(captureContext, &gatewaycapture.OpenAICapture{
 		Result: result, APIKey: p.key, User: p.key.User, Provider: gatewayprovider.ExecutionCompletionRecord(t.provider), Subscription: p.subscription,
-		InboundEndpoint: gatewayhttp.GetInboundEndpoint(p.c), UpstreamEndpoint: attemptsupport.ResolveOpenAIUpstreamEndpoint(p.c, t.provider, result), UserAgent: p.call.UserAgent, IPAddress: p.call.ClientIP,
-		RequestPayloadHash: billing.HashUsageRequestPayload(body), RequestBody: append([]byte(nil), body...), PricingAt: capture.StartedAt, APIKeyService: p.bindings.Common.Support.Quota,
+		InboundEndpoint: gatewayhttp.GetInboundEndpoint(p.c), UpstreamEndpoint: gatewayhttp.ResolveOpenAIUpstreamEndpoint(p.c, t.provider, result), UserAgent: p.call.UserAgent, IPAddress: p.call.ClientIP,
+		RequestPayloadHash: billing.HashUsageRequestPayload(body), RequestBody: append([]byte(nil), body...), PricingAt: capture.StartedAt, APIKeyService: p.bindings.Resources.Quota,
 		ClientSessionID: gatewayhttp.ExtractClientSessionID(p.c), PricingUsageFields: mapping.ToUsageFields(model, result.UpstreamModel), CyberBlocked: cyber,
 	})
 }
@@ -812,7 +819,7 @@ func (t *openAIWSEntryTarget) Run(ctx context.Context, client gatewayws.ClientSo
 func (t *openAIWSEntryTarget) LogFailure(err error) {
 	status, reason := gatewayhttp.SummarizeWSCloseErrorForLog(err)
 	fields := []zap.Field{zap.Int64("provider_id", t.provider.Record.ID), zap.Error(err), zap.String("close_status", status), zap.String("close_reason", reason)}
-	fields = attemptsupport.AppendOpenAIProviderProxyLogFields(fields, t.provider)
+	fields = gatewayhttp.AppendOpenAIProviderProxyLogFields(fields, t.provider)
 	t.root.log.Warn("openai.websocket_proxy_failed", fields...)
 }
 

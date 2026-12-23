@@ -1681,7 +1681,7 @@ func TestOpenAIRecordCyberWarning_UsesExplicitPromptExcerpt(t *testing.T) {
 	apiKey := &apikey.APIKey{ID: 101, Name: "test-key", UserID: 1001, User: &identity.User{ID: 1001, Email: "user@example.com"}}
 	provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, ID: 2001, Name: "openai-1"}}
 
-	h.openAIAttemptSupport().RecordOpenAICyberWarningWithPromptExcerpt(
+	h.openAIAttemptSupport().RecordOpenAICyberWarningWithSnapshot(
 		c,
 		nil,
 		apiKey,
@@ -1690,7 +1690,7 @@ func TestOpenAIRecordCyberWarning_UsesExplicitPromptExcerpt(t *testing.T) {
 		400,
 		[]byte(`{"error":{"message":"This request may pose a cybersecurity risk."}}`),
 		"",
-		"first turn prompt",
+		"first turn prompt", gatewayhttp.CurrentOpenAICyberWarningSnapshot(c),
 	)
 
 	require.Len(t, repo.cyberWarnings, 1)
@@ -1793,7 +1793,7 @@ func TestOpenAIRecordCyberPolicyIfMarked_SkipsSideEffectsOutOfScope(t *testing.T
 	}
 	provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, ID: 2001, Name: "openai-1"}}
 
-	handled := h.openAIAttemptSupport().RecordCyberPolicyIfMarked(c, apiKey, provider, nil, "gpt-5.4", true, "cyber-session-key", routing.PricingUsageFields{}, "payload-hash")
+	handled := h.openAIAttemptSupport().RecordCyberPolicyIfMarked(c, apiKey, provider, nil, "gpt-5.4", true, []byte(`{"prompt_cache_key":"cyber-session-key"}`), routing.PricingUsageFields{}, "payload-hash")
 
 	require.False(t, handled)
 	require.Empty(t, repo.cyberWarnings)

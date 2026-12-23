@@ -13,7 +13,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
@@ -28,7 +27,7 @@ import (
 // pointer while keeping distinct state and preserving the first request’s
 // model after the second opens.
 func TestFixedMessagesOpenUsesBoundDependenciesAndExplicitState(t *testing.T) {
-	dependencies := &attemptsupport.Support{}
+	dependencies := &gatewayhttp.AttemptResources{}
 	handler := NewTextHandler(TextOptions{}, TextBindings{}, nil, AttemptBindings{Support: dependencies})
 	var previous *textSession
 	for _, model := range []string{"first", "second"} {

@@ -12,7 +12,6 @@ import (
 
 	keyhttp "github.com/TokenFlux/TokenRouter/internal/apikey/httpapi"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/realtime"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
@@ -23,7 +22,7 @@ import (
 
 // Handler owns the HTTP entry and its selected provider exchanges.
 type Handler struct {
-	attemptsupport.Operation
+	gatewayhttp.Operation
 
 	OpenRealtime  func(context.Context, *gatewayadapter.ExecutionProvider, string, string) (upstream.FrameConn, error)
 	RealtimeError func(context.Context, *gatewayadapter.ExecutionProvider, int, []byte)
@@ -39,18 +38,18 @@ func (h *Handler) GrokRealtime(c *gin.Context) {
 	defer done()
 
 	if c == nil || c.Request == nil || !gatewayhttp.IsResponsesWSUpgrade(c.Request) {
-		attemptsupport.WriteError(c, 426, "invalid_request_error", "WebSocket upgrade required (Upgrade: websocket)")
+		gatewayhttp.DefaultOpenAIErrorOutput().WriteError(c, 426, "invalid_request_error", "WebSocket upgrade required (Upgrade: websocket)")
 		return
 	}
 	admitStarted := time.Now()
 	access, ok := keyhttp.GetAPIKeyFromContext(c)
 	if !ok || access.Group == nil {
-		attemptsupport.WriteError(c, 404, "not_found_error", "Realtime API is not supported for this platform")
+		gatewayhttp.DefaultOpenAIErrorOutput().WriteError(c, 404, "not_found_error", "Realtime API is not supported for this platform")
 		return
 	}
 	subject, ok := authctx.GetAuthSubjectFromContext(c)
 	if !ok {
-		attemptsupport.WriteError(c, 500, "api_error", "User context not found")
+		gatewayhttp.DefaultOpenAIErrorOutput().WriteError(c, 500, "api_error", "User context not found")
 		return
 	}
 	log := gatewayhttp.RequestLogger(c, "handler.openai_gateway.grok_realtime", zap.Int64("user_id", subject.UserID), zap.Int64("api_key_id", access.ID), zap.Any("group_id", access.GroupID))
@@ -62,7 +61,7 @@ func (h *Handler) GrokRealtime(c *gin.Context) {
 		model = "grok-voice-latest"
 	}
 	log = log.With(zap.String("model", model))
-	attemptsupport.ObserveRequest(c, model, false, true)
+	gatewayhttp.ObserveOperationRequest(c, model, false, true)
 	_, mapping := h.Plan(c, access, model, true)
 	gatewayhttp.SetOpsLatencyMs(c, gatewayhttp.OpsAuthLatencyMsKey, time.Since(admitStarted).Milliseconds())
 	routingModel := strings.TrimSpace(mapping.MappedModel)
@@ -81,7 +80,7 @@ func (h *Handler) GrokRealtime(c *gin.Context) {
 		if f.RetryAfter > 0 {
 			c.Header("Retry-After", strconv.Itoa(f.RetryAfter))
 		}
-		attemptsupport.WriteError(c, f.Status, f.Code, f.Message)
+		gatewayhttp.DefaultOpenAIErrorOutput().WriteError(c, f.Status, f.Code, f.Message)
 		return
 	}
 	p := &grokRealtimeAdapter{h: h, c: c, apiKey: access, reqLog: log}
@@ -92,9 +91,9 @@ func (h *Handler) GrokRealtime(c *gin.Context) {
 	lease := admitted.Lease
 	if lease == nil {
 		if !admitted.CandidateSeen {
-			attemptsupport.WriteError(c, 503, "api_error", "No available Grok providers")
+			gatewayhttp.DefaultOpenAIErrorOutput().WriteError(c, 503, "api_error", "No available Grok providers")
 		} else {
-			attemptsupport.WriteError(c, 502, "upstream_error", "Grok realtime upstream unavailable")
+			gatewayhttp.DefaultOpenAIErrorOutput().WriteError(c, 502, "upstream_error", "Grok realtime upstream unavailable")
 		}
 		return
 	}

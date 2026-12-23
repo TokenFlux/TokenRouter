@@ -16,7 +16,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/inference"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
@@ -29,7 +28,12 @@ import (
 
 // Handler keeps independent exchanges for vectors and standalone Alpha search.
 type Handler struct {
-	attemptsupport.Operation
+	Policy             gatewayhttp.ClientPolicy
+	Diagnoser          routing.ModelAvailabilityDiagnoser
+	ReplaceModelInBody func([]byte, string) []byte
+	RecordSwitch       func()
+
+	gatewayhttp.Operation
 	ForwardEmbeddings  func(context.Context, *gin.Context, *gatewaycapture.ExecutionProvider, []byte, string) (*gatewayexecution.Observation, error)
 	ForwardAlphaSearch func(context.Context, *gin.Context, *gatewaycapture.ExecutionProvider, []byte, ...egress.TLSFingerprintRouterMatchResult) (*gatewayexecution.Observation, error)
 }
@@ -70,7 +74,7 @@ func (h *Handler) Embeddings(c *gin.Context) {
 	req.started = time.Now()
 	key, ok := keyhttp.GetAPIKeyFromContext(c)
 	if !ok {
-		attemptsupport.WriteError(c, 401, "authentication_error", "Invalid API key")
+		gatewayhttp.DefaultOpenAIErrorOutput().WriteError(c, 401, "authentication_error", "Invalid API key")
 		return
 	}
 	body, ok := req.prepare(key, false)
@@ -99,12 +103,12 @@ func (h *Handler) AlphaSearch(c *gin.Context) {
 	}
 	defer done()
 	req := &request{h: h, c: c, name: "alpha_search"}
-	defer attemptsupport.RecoverOutput(c, &req.streamStarted)
+	defer gatewayhttp.RecoverOutput(c, &req.streamStarted)
 	gatewayhttp.SetOpenAIClientTransport(c, gatewayhttp.OpenAIClientTransportHTTP)
 	req.started = time.Now()
 	key, ok := keyhttp.GetAPIKeyFromContext(c)
 	if !ok || key.Group == nil {
-		attemptsupport.WriteError(c, 401, "authentication_error", "Invalid API key")
+		gatewayhttp.DefaultOpenAIErrorOutput().WriteError(c, 401, "authentication_error", "Invalid API key")
 		return
 	}
 	body, ok := req.prepare(key, true)
@@ -114,7 +118,7 @@ func (h *Handler) AlphaSearch(c *gin.Context) {
 
 	forward := body
 	if req.groupMapping.Mapped {
-		forward = h.Common.Forward.ReplaceModelInBody(body, req.groupMapping.MappedModel)
+		forward = h.ReplaceModelInBody(body, req.groupMapping.MappedModel)
 	}
 	release, ok := req.acquireUser()
 	if !ok {
@@ -136,29 +140,29 @@ func (p *request) prepare(access *apikey.APIKey, trimModel bool) ([]byte, bool) 
 
 	subject, ok := authctx.GetAuthSubjectFromContext(c)
 	if !ok {
-		attemptsupport.WriteError(c, 500, "api_error", "User context not found")
+		gatewayhttp.DefaultOpenAIErrorOutput().WriteError(c, 500, "api_error", "User context not found")
 		return nil, false
 	}
 	log := gatewayhttp.RequestLogger(c, "handler.openai_gateway."+p.name, zap.Int64("user_id", subject.UserID), zap.Int64("api_key_id", access.ID), zap.Any("group_id", access.GroupID))
 	if !h.Dependencies.Ensure(c, log) {
 		return nil, false
 	}
-	body, ok := attemptsupport.ReadBody(c)
+	body, ok := gatewayhttp.ReadOperationBody(c, gatewayhttp.DefaultOpenAIErrorOutput().WriteError)
 	if !ok {
 		return nil, false
 	}
 	if err := wirejson.ValidateRequestObject(body); err != nil {
 		gatewayhttp.LogRequestBodyParseFailure(log, body, nil)
-		attemptsupport.WriteError(c, 400, "invalid_request_error", gatewayhttp.RequestBodyParseErrorMessage(err))
+		gatewayhttp.DefaultOpenAIErrorOutput().WriteError(c, 400, "invalid_request_error", gatewayhttp.RequestBodyParseErrorMessage(err))
 		return nil, false
 	}
 	model, ok := requeststate.RequiredModel(body, trimModel)
 	if !ok {
-		attemptsupport.WriteError(c, 400, "invalid_request_error", "model is required")
+		gatewayhttp.DefaultOpenAIErrorOutput().WriteError(c, 400, "invalid_request_error", "model is required")
 		return nil, false
 	}
 	log = log.With(zap.String("model", model))
-	attemptsupport.ObserveRequest(c, model, false, true)
+	gatewayhttp.ObserveOperationRequest(c, model, false, true)
 	_, mapping := h.Plan(c, access, model, true)
 
 	p.subscription, _ = gatewayhttp.SubscriptionFromContext(c)
@@ -184,7 +188,7 @@ func (p *request) funded() bool {
 		if f.RetryAfter > 0 {
 			c.Header("Retry-After", strconv.Itoa(f.RetryAfter))
 		}
-		attemptsupport.WriteError(c, f.Status, f.Code, f.Message)
+		gatewayhttp.DefaultOpenAIErrorOutput().WriteError(c, f.Status, f.Code, f.Message)
 		return false
 	}
 	return true

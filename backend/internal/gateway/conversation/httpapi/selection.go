@@ -10,7 +10,6 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
@@ -104,7 +103,7 @@ func (b *textSession) Select(excluded map[int64]struct{}, pin int64) (failover.S
 		picked.Skip = &failover.AttemptFailure{Cause: skipped, Policy: skipped.RetryFailure()}
 		return picked, nil
 	}
-	b.sessionHash = attemptsupport.EnsureOpenAIPoolModeSessionHash(b.sessionHash, b.provider)
+	b.sessionHash = gatewayhttp.EnsureOpenAIPoolModeSessionHash(b.sessionHash, b.provider)
 	b.reqLog.Debug("openai.provider_selected", zap.Int64("provider_id", b.provider.Record.ID), zap.String("provider_name", b.provider.Record.Name))
 	gatewayhttp.SetOpsSelectedProvider(b.c, b.provider.Record.RoutingSnapshot())
 
@@ -121,7 +120,7 @@ func (b *textSession) selectedView() failover.Selection {
 func (b *textSession) Switched(failure *failover.AttemptFailure, count, limit int) {
 	b.switchCount = count
 	fields := []zap.Field{zap.Int64("provider_id", b.provider.Record.ID), zap.Int("upstream_status", failure.Policy.StatusCode), zap.Int("switch_count", count), zap.Int("max_switches", limit)}
-	b.reqLog.Warn("openai.upstream_failover_switching", attemptsupport.AppendOpenAIProviderProxyLogFields(fields, b.provider)...)
+	b.reqLog.Warn("openai.upstream_failover_switching", gatewayhttp.AppendOpenAIProviderProxyLogFields(fields, b.provider)...)
 
 	if b.sessionAttempts != nil && b.provider != nil {
 		b.sessionAttempts.Abandon(b.provider.Record.ID)

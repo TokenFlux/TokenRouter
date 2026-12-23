@@ -24,7 +24,6 @@ import (
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewaygeneration "github.com/TokenFlux/TokenRouter/internal/gateway/generation"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/capture"
 	gatewayvideo "github.com/TokenFlux/TokenRouter/internal/gateway/video"
@@ -143,13 +142,11 @@ func TestCompleteGrokRecordsVideoTerminalState(t *testing.T) {
 			released := 0
 			target := gatewayadapter.NewExecutionProvider(&provider.Record{ID: 7, Platform: capability.PlatformGrok})
 			runtime := &Handler{
-				Operation: attemptsupport.Operation{Common: attemptsupport.Bindings{Support: &attemptsupport.Support{}, Selection: attemptsupport.SelectionPorts{
-					BoundVideo: func(_ context.Context, _ *int64, id int64) (*gatewayadapter.SelectionResult, error) {
-						require.EqualValues(t, 7, id)
-						return &gatewayadapter.SelectionResult{Provider: target, Acquired: true, ReleaseFunc: func() { released++ }}, nil
-					},
-					ReportOpenAIProviderScheduleResult: func(*gatewayadapter.ExecutionProvider, string, bool, *int, ...error) bool { return true },
-				}}},
+				Operation: gatewayhttp.Operation{Resources: &gatewayhttp.AttemptResources{}},
+				BoundVideo: func(_ context.Context, _ *int64, id int64) (*gatewayadapter.SelectionResult, error) {
+					require.EqualValues(t, 7, id)
+					return &gatewayadapter.SelectionResult{Provider: target, Acquired: true, ReleaseFunc: func() { released++ }}, nil
+				},
 				ForwardGrokMedia: func(_ context.Context, _ *gin.Context, got *gatewayadapter.ExecutionProvider, endpoint grok.GrokMediaEndpoint, id string, _ *upstream.ImageRequest, _ []byte, _ string) (*gatewayexecution.Observation, error) {
 					require.Same(t, target, got)
 					require.Equal(t, grok.GrokMediaEndpointVideoStatus, endpoint)
@@ -206,16 +203,14 @@ func TestGenerationCompletionKeepsDispatchThroughForwarding(t *testing.T) {
 			c, _ := gin.CreateTestContext(httptest.NewRecorder())
 			c.Request = httptest.NewRequestWithContext(root, http.MethodPost, "/v1/images/generations", strings.NewReader("{}"))
 			runtime := &Handler{
-				Operation: attemptsupport.Operation{Common: attemptsupport.Bindings{
-					Forward: attemptsupport.ForwardPorts{
-						MatchOpenAITLSFingerprintRouterForRequest: func(*gin.Context, *gatewayadapter.ExecutionProvider) egress.TLSFingerprintRouterMatchResult {
-							return egress.TLSFingerprintRouterMatchResult{}
-						},
-						EnforceOpenAIClientPolicyForRequest: func(context.Context, *gin.Context, *gatewayadapter.ExecutionProvider, []byte, egress.TLSFingerprintRouterMatchResult) error {
-							return nil
-						},
+				Policy: gatewayhttp.ClientPolicy{
+					MatchTLS: func(*gin.Context, *gatewayadapter.ExecutionProvider) egress.TLSFingerprintRouterMatchResult {
+						return egress.TLSFingerprintRouterMatchResult{}
 					},
-				}},
+					EnforceClient: func(context.Context, *gin.Context, *gatewayadapter.ExecutionProvider, []byte, egress.TLSFingerprintRouterMatchResult) error {
+						return nil
+					},
+				},
 				ForwardImages: func(context.Context, *gin.Context, *gatewayadapter.ExecutionProvider, []byte, *upstream.ImageRequest, ...egress.TLSFingerprintRouterMatchResult) (*gatewayexecution.Observation, error) {
 					return source, nil
 				},
@@ -264,12 +259,9 @@ func TestGenerationRequestAdapter_ReportGenerationSkipsClientCancel(t *testing.T
 	for _, platform := range []string{capability.PlatformGrok, capability.PlatformOpenAI} {
 		t.Run(platform, func(t *testing.T) {
 			reports := 0
-			runtime := &Handler{Operation: attemptsupport.Operation{Common: attemptsupport.Bindings{
-				Selection: attemptsupport.SelectionPorts{
-					ReportOpenAIProviderScheduleResult: func(*gatewayadapter.ExecutionProvider, string, bool, *int, ...error) bool {
-						reports++
-						return true
-					},
+			runtime := &Handler{Operation: gatewayhttp.Operation{Selection: gatewayhttp.OperationSelection{
+				ReportSelection: func(*gatewayadapter.SelectionResult, int64, string, bool, *int) {
+					reports++
 				},
 			}}}
 			c, _ := gin.CreateTestContext(httptest.NewRecorder())
@@ -320,7 +312,7 @@ func TestImageAdmissionReleasesSlotOnCap(t *testing.T) {
 	settings := billing.NewCostGuardSettingsRuntime(nil, nil)
 	settings.Publish(billing.APICostGuardSettings{Enabled: true, MaxRequestCost: 1, EstimateMultiplier: 1})
 	rt := &Handler{
-		Operation: attemptsupport.Operation{Common: attemptsupport.Bindings{Support: &attemptsupport.Support{}}},
+		Operation: gatewayhttp.Operation{Resources: &gatewayhttp.AttemptResources{}},
 		Prices:    prices,
 		CostGuard: admission.NewAPICostGuard(nil, settings),
 	}

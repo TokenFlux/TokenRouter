@@ -18,7 +18,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
@@ -106,7 +105,7 @@ func TestTextSession_CompleteHandsOffCostHoldBeforeHandlerExit(t *testing.T) {
 				source: protocol.ProtocolAnthropicMessages,
 				bindings: AttemptBindings{
 					Recorder: recorder,
-					Support: &attemptsupport.Support{
+					Support: &gatewayhttp.AttemptResources{
 						Submission: gatewayhttp.NewCompletionSubmission(pool, true),
 					},
 				},
@@ -192,7 +191,7 @@ func TestTextSession_NativeGeminiImageMandatoryAndChatPayloadHash(t *testing.T) 
 			action: "generateContent",
 			bindings: AttemptBindings{
 				Recorder: recorder,
-				Support:  &attemptsupport.Support{Submission: gatewayhttp.NewCompletionSubmission(pool, true)},
+				Support:  &gatewayhttp.AttemptResources{Submission: gatewayhttp.NewCompletionSubmission(pool, true)},
 				Forward: ForwardPorts{
 					Exchange: func(ctx context.Context, _ *gin.Context, target *gatewayprovider.ExecutionProvider, in gatewayhttp.TextExchange) (*gatewayexecution.Observation, error) {
 						require.NotNil(t, in.NativeGemini)
@@ -252,7 +251,7 @@ func TestTextSession_NativeGeminiImageMandatoryAndChatPayloadHash(t *testing.T) 
 			source: protocol.ProtocolOpenAIChatCompletions,
 			bindings: AttemptBindings{
 				Recorder: recorder,
-				Support:  &attemptsupport.Support{Submission: gatewayhttp.NewCompletionSubmission(nil, true)},
+				Support:  &gatewayhttp.AttemptResources{Submission: gatewayhttp.NewCompletionSubmission(nil, true)},
 			},
 			c:            c,
 			apiKey:       &apikey.APIKey{ID: 20, UserID: 30, User: &identity.User{ID: 30, Balance: 15}, GroupID: &groupID, Group: &routing.Group{ID: groupID, Status: routing.StatusActive, RateMultiplier: 1}},

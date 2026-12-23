@@ -14,7 +14,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
@@ -107,7 +106,7 @@ func TestMessagesAttemptBridge_FeedbackHygieneDedupAndStickyRebind(t *testing.T)
 		source: protocol.ProtocolAnthropicMessages,
 		bindings: AttemptBindings{
 			Selection: SelectionPorts{ReportSelection: func(_ *gatewayprovider.SelectionResult, _ int64, _ string, _ bool, _ *int) { scheduleReports++ }},
-			Support:   &attemptsupport.Support{Sticky: stickyFunc(func(_ context.Context, _ *int64, _ string, id int64) error { reboundProviderID = id; return nil })},
+			Support:   &gatewayhttp.AttemptResources{Sticky: stickyFunc(func(_ context.Context, _ *int64, _ string, id int64) error { reboundProviderID = id; return nil })},
 		},
 		c:           c,
 		reqLog:      zap.NewNop(),
@@ -119,8 +118,8 @@ func TestMessagesAttemptBridge_FeedbackHygieneDedupAndStickyRebind(t *testing.T)
 	}
 
 	report := func(err error) {
-		status, _ := attemptsupport.GetContextInt64(c, gatewayhttp.OpsUpstreamStatusCodeKey)
-		bridge.reportAttemptScheduleResult("", false, nil, int(status), err)
+		status, _ := gatewayhttp.GetOpsUpstreamStatusCode(c)
+		bridge.reportAttemptScheduleResult("", false, nil, status, err)
 	}
 	report(&anthropic.BetaBlockedError{Message: "beta blocked"})
 	c.Set(gatewayhttp.OpsUpstreamStatusCodeKey, int64(http.StatusBadRequest))

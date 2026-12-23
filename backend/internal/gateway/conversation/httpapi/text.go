@@ -10,7 +10,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
@@ -54,7 +53,7 @@ type TextHandler struct {
 // the request writer and owns a distinct set of active attempt resources.
 func NewTextHandler(options TextOptions, bindings TextBindings, prompt gatewayhttp.MessagesPrompt, attempts AttemptBindings) *TextHandler {
 	if attempts.Support == nil {
-		attempts.Support = &attemptsupport.Support{}
+		attempts.Support = &gatewayhttp.AttemptResources{}
 	}
 	loop := conversation.Options{MaxSwitches: options.MaxSwitches, Observe: options.Observe}
 	return &TextHandler{options: options, bindings: bindings, prompt: prompt, attempts: attempts, run: func(s *textSession) {

@@ -17,7 +17,6 @@ import (
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewaygeneration "github.com/TokenFlux/TokenRouter/internal/gateway/generation"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	gatewayvideo "github.com/TokenFlux/TokenRouter/internal/gateway/video"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
@@ -267,7 +266,7 @@ func TestResolveCompositeGrokVideoAPIKeyUsesPersistedOwnerAfterMappingRemoval(t 
 	// Use the persisted task owner even when the key no longer has the group mapping.
 	tasks := gatewayvideo.NewVideoTasks(cache, nil, gatewayvideo.VideoOptions{})
 	handler := &Handler{
-		Operation:  attemptsupport.Operation{Dependencies: gatewayhttp.OpenAIDependencies{Gateway: true}},
+		Operation:  gatewayhttp.Operation{Dependencies: gatewayhttp.OpenAIDependencies{Gateway: true}},
 		VideoTasks: tasks,
 	}
 
@@ -298,7 +297,7 @@ func TestResolveCompositeGrokVideoAPIKeyRestoresBoundGroup(t *testing.T) {
 	// Resolve the task against the key's composite groups.
 	tasks := gatewayvideo.NewVideoTasks(cache, nil, gatewayvideo.VideoOptions{})
 	handler := &Handler{
-		Operation:  attemptsupport.Operation{Dependencies: gatewayhttp.OpenAIDependencies{Gateway: true}},
+		Operation:  gatewayhttp.Operation{Dependencies: gatewayhttp.OpenAIDependencies{Gateway: true}},
 		VideoTasks: tasks,
 	}
 

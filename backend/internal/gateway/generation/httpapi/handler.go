@@ -20,7 +20,6 @@ import (
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewaygeneration "github.com/TokenFlux/TokenRouter/internal/gateway/generation"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	gatewaygrok "github.com/TokenFlux/TokenRouter/internal/gateway/provider/grok"
@@ -40,7 +39,13 @@ import (
 
 // Handler owns the HTTP entry and its selected provider exchanges.
 type Handler struct {
-	attemptsupport.Operation
+	Policy           gatewayhttp.ClientPolicy
+	Diagnoser        routing.ModelAvailabilityDiagnoser
+	ImageConversion  *gatewayhttp.ImageConversion
+	BoundVideo       func(context.Context, *int64, int64) (*gatewayadapter.SelectionResult, error)
+	UpdateCodexUsage func(context.Context, int64, http.Header)
+
+	gatewayhttp.Operation
 	CostGuard         *admission.APICostGuard
 	Prices            *billing.PriceResolver
 	VideoTasks        *gatewayvideo.VideoTasks
@@ -81,34 +86,34 @@ func (h *Handler) Images(c *gin.Context) {
 	defer done()
 
 	streamStarted := false
-	defer attemptsupport.RecoverOutput(c, &streamStarted)
+	defer gatewayhttp.RecoverOutput(c, &streamStarted)
 	started := time.Now()
 	access, ok := keyhttp.GetAPIKeyFromContext(c)
 	if !ok {
-		attemptsupport.WriteError(c, 401, "authentication_error", "Invalid API key")
+		gatewayhttp.DefaultOpenAIErrorOutput().WriteError(c, 401, "authentication_error", "Invalid API key")
 		return
 	}
 	subject, ok := authctx.GetAuthSubjectFromContext(c)
 	if !ok {
-		attemptsupport.WriteError(c, 500, "api_error", "User context not found")
+		gatewayhttp.DefaultOpenAIErrorOutput().WriteError(c, 500, "api_error", "User context not found")
 		return
 	}
 	log := gatewayhttp.RequestLogger(c, "handler.openai_gateway.images", zap.Int64("user_id", subject.UserID), zap.Int64("api_key_id", access.ID), zap.Any("group_id", access.GroupID))
 	if !h.Dependencies.Ensure(c, log) {
 		return
 	}
-	body, ok := attemptsupport.ReadBody(c)
+	body, ok := gatewayhttp.ReadOperationBody(c, gatewayhttp.DefaultOpenAIErrorOutput().WriteError)
 	if !ok {
 		return
 	}
-	attemptsupport.ObserveRequest(c, "", false, false)
+	gatewayhttp.ObserveOperationRequest(c, "", false, false)
 	parsed, err := upstream.ParseImageRequest(c.Request.URL.Path, c.GetHeader("Content-Type"), body)
 	if err != nil {
 		status := http.StatusBadRequest
 		if errors.Is(err, upstream.ErrImagePartTooLarge) {
 			status = http.StatusRequestEntityTooLarge
 		}
-		attemptsupport.WriteError(c, status, "invalid_request_error", err.Error())
+		gatewayhttp.DefaultOpenAIErrorOutput().WriteError(c, status, "invalid_request_error", err.Error())
 		return
 	}
 	if parsed.Model == "" {
@@ -131,7 +136,7 @@ func (h *Handler) Images(c *gin.Context) {
 	log = log.With(zap.String("model", requestModel), zap.Bool("stream", parsed.Stream), zap.Bool("multipart", parsed.Multipart), zap.String("img_quality", parsed.Image.Quality), zap.String("img_size", parsed.Image.Size))
 	if !access.Group.AllowsImageGeneration() {
 		gatewayhttp.MarkOpsClientBusinessLimited(c, gatewayhttp.OpsClientBusinessLimitedReasonLocalFeatureGate)
-		attemptsupport.WriteError(c, 403, "permission_error", gatewayimage.ImageGenerationPermissionMessage)
+		gatewayhttp.DefaultOpenAIErrorOutput().WriteError(c, 403, "permission_error", gatewayimage.ImageGenerationPermissionMessage)
 		return
 	}
 	review := parsed.ModerationBody()
@@ -146,7 +151,7 @@ func (h *Handler) Images(c *gin.Context) {
 	if release != nil {
 		defer release()
 	}
-	attemptsupport.ObserveRequest(c, requestModel, parsed.Stream, true)
+	gatewayhttp.ObserveOperationRequest(c, requestModel, parsed.Stream, true)
 	h.BindErrors(c)
 	gatewayhttp.SetOpsLatencyMs(c, gatewayhttp.OpsAuthLatencyMsKey, time.Since(started).Milliseconds())
 	routingStarted := time.Now()
@@ -217,16 +222,16 @@ func (h *Handler) GrokMedia(c *gin.Context, endpoint, requestID string) {
 	defer done()
 
 	streamStarted := false
-	defer attemptsupport.RecoverOutput(c, &streamStarted)
+	defer gatewayhttp.RecoverOutput(c, &streamStarted)
 	started := time.Now()
 	access, ok := keyhttp.GetAPIKeyFromContext(c)
 	if !ok {
-		attemptsupport.WriteError(c, 401, "authentication_error", "Invalid API key")
+		gatewayhttp.DefaultOpenAIErrorOutput().WriteError(c, 401, "authentication_error", "Invalid API key")
 		return
 	}
 	subject, ok := authctx.GetAuthSubjectFromContext(c)
 	if !ok {
-		attemptsupport.WriteError(c, 500, "api_error", "User context not found")
+		gatewayhttp.DefaultOpenAIErrorOutput().WriteError(c, 500, "api_error", "User context not found")
 		return
 	}
 	log := gatewayhttp.RequestLogger(c, "handler.openai_gateway.grok_media", zap.Int64("user_id", subject.UserID), zap.Int64("api_key_id", access.ID), zap.Any("group_id", access.GroupID), zap.String("endpoint", endpoint))
@@ -239,34 +244,34 @@ func (h *Handler) GrokMedia(c *gin.Context, endpoint, requestID string) {
 	var body []byte
 	contentType := c.GetHeader("Content-Type")
 	if !lookup {
-		body, ok = attemptsupport.ReadBody(c)
+		body, ok = gatewayhttp.ReadOperationBody(c, gatewayhttp.DefaultOpenAIErrorOutput().WriteError)
 		if !ok {
 			return
 		}
 		if err := grok.ValidateGrokMediaRequest(contentType, body); err != nil {
-			attemptsupport.WriteError(c, 400, "invalid_request_error", gatewayhttp.RequestBodyParseErrorMessage(err))
+			gatewayhttp.DefaultOpenAIErrorOutput().WriteError(c, 400, "invalid_request_error", gatewayhttp.RequestBodyParseErrorMessage(err))
 			return
 		}
 	}
 	parsed := parseGrok(contentType, body)
 	if operation.Lifecycle() == capability.JobLifecycle {
 		if err := pricing.ValidateVideoBillingResolution(parsed.VideoResolution); err != nil {
-			attemptsupport.WriteError(c, 400, "invalid_request_error", err.Error())
+			gatewayhttp.DefaultOpenAIErrorOutput().WriteError(c, 400, "invalid_request_error", err.Error())
 			return
 		}
 	}
 	requestModel := parsed.Model
 	routingModel := strings.TrimSpace(requestModel)
 	if generation && strings.TrimSpace(requestModel) == "" {
-		attemptsupport.WriteError(c, 400, "invalid_request_error", "model is required")
+		gatewayhttp.DefaultOpenAIErrorOutput().WriteError(c, 400, "invalid_request_error", "model is required")
 		return
 	}
 	if lookup && strings.TrimSpace(requestID) == "" {
-		attemptsupport.WriteError(c, 400, "invalid_request_error", "request_id is required")
+		gatewayhttp.DefaultOpenAIErrorOutput().WriteError(c, 400, "invalid_request_error", "request_id is required")
 		return
 	}
 	log = log.With(zap.String("model", requestModel))
-	attemptsupport.ObserveRequest(c, requestModel, false, true)
+	gatewayhttp.ObserveOperationRequest(c, requestModel, false, true)
 	bound := int64(0)
 	compositeLookup := lookup && access.IsComposite && access.GroupID == nil
 	// A model-free composite lookup restores the original video owner
@@ -277,14 +282,14 @@ func (h *Handler) GrokMedia(c *gin.Context, endpoint, requestID string) {
 		access, bound, err = h.resolveVideoOwner(c, access, requestID, subject.UserID)
 		if err != nil || access == nil || bound <= 0 {
 			log.Info("grok_media.video_lookup_owner_binding_missing", zap.Error(err))
-			attemptsupport.WriteError(c, 404, "not_found_error", "Video request not found")
+			gatewayhttp.DefaultOpenAIErrorOutput().WriteError(c, 404, "not_found_error", "Video request not found")
 			return
 		}
 		log = log.With(zap.Any("resolved_group_id", access.GroupID))
 	}
 	if generation {
 		if !access.Group.AllowsImageGeneration() {
-			attemptsupport.WriteError(c, 403, "permission_error", gatewayimage.ImageGenerationPermissionMessage)
+			gatewayhttp.DefaultOpenAIErrorOutput().WriteError(c, 403, "permission_error", gatewayimage.ImageGenerationPermissionMessage)
 			return
 		}
 		if len(parsed.ModerationBody) > 0 && h.moderateImage(c, log, access, subject, requestModel, parsed.ModerationBody) {
@@ -316,7 +321,7 @@ func (h *Handler) GrokMedia(c *gin.Context, endpoint, requestID string) {
 			if failure.RetryAfter > 0 {
 				c.Header("Retry-After", strconv.Itoa(failure.RetryAfter))
 			}
-			attemptsupport.WriteError(c, failure.Status, failure.Code, failure.Message)
+			gatewayhttp.DefaultOpenAIErrorOutput().WriteError(c, failure.Status, failure.Code, failure.Message)
 			return
 		}
 	}
@@ -326,7 +331,7 @@ func (h *Handler) GrokMedia(c *gin.Context, endpoint, requestID string) {
 			bound, err = h.VideoTasks.ResolveGrokMediaVideoRequestProvider(c.Request.Context(), access.GroupID, requestID, subject.UserID, access.ID)
 			if err != nil || bound <= 0 {
 				log.Info("grok_media.video_lookup_owner_binding_missing", zap.Error(err))
-				attemptsupport.WriteError(c, 404, "not_found_error", "Video request not found")
+				gatewayhttp.DefaultOpenAIErrorOutput().WriteError(c, 404, "not_found_error", "Video request not found")
 				return
 			}
 		}
@@ -337,7 +342,7 @@ func (h *Handler) GrokMedia(c *gin.Context, endpoint, requestID string) {
 	ctx, mapping := h.Plan(c, access, routingModel, false)
 	forwardBody, forwardType, err := gatewaygeneration.RewriteMappedMediaBody(body, contentType, mapping.Mapped, mapping.MappedModel)
 	if err != nil {
-		attemptsupport.WriteError(c, 400, "invalid_request_error", "Failed to rewrite request model")
+		gatewayhttp.DefaultOpenAIErrorOutput().WriteError(c, 400, "invalid_request_error", "Failed to rewrite request model")
 		return
 	}
 	created := ""

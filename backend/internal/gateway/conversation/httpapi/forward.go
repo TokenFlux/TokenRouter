@@ -12,7 +12,6 @@ import (
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
@@ -55,10 +54,7 @@ func (b *textSession) Forward() conversation.Outcome {
 		return out
 	}
 	elapsed := time.Since(started).Milliseconds()
-	if upstreamMS, _ := attemptsupport.GetContextInt64(b.c, gatewayhttp.OpsUpstreamLatencyMsKey); upstreamMS > 0 && elapsed > upstreamMS {
-		elapsed -= upstreamMS
-	}
-	gatewayhttp.SetOpsLatencyMs(b.c, gatewayhttp.OpsResponseLatencyMsKey, elapsed)
+	gatewayhttp.RecordResponseLatency(b.c, elapsed)
 	if retry, ok := errors.AsType[*failover.UpstreamFailoverError](out.Err); ok {
 		snapshot := *retry
 		snapshot.Platform = b.provider.Record.Platform
@@ -87,11 +83,11 @@ func (b *textSession) forwardConversation(ctx context.Context) conversation.Outc
 	switch b.source {
 	case protocol.ProtocolAnthropicMessages, protocol.ProtocolOpenAIChatCompletions:
 		var tls egress.TLSFingerprintRouterMatchResult
-		if f.MatchOpenAITLSFingerprintRouterForRequest != nil {
-			tls = f.MatchOpenAITLSFingerprintRouterForRequest(b.c, b.provider)
+		if f.Policy.MatchTLS != nil {
+			tls = f.Policy.MatchTLS(b.c, b.provider)
 		}
-		if f.EnforceOpenAIClientPolicyForRequest != nil {
-			if err := f.EnforceOpenAIClientPolicyForRequest(ctx, b.c, b.provider, b.forwardBody, tls); err != nil {
+		if f.Policy.EnforceClient != nil {
+			if err := f.Policy.EnforceClient(ctx, b.c, b.provider, b.forwardBody, tls); err != nil {
 				return conversation.Outcome{Stop: true, Err: err}
 			}
 		}
@@ -121,7 +117,7 @@ func (b *textSession) observeResult(result *gatewayexecution.Observation, err er
 		if b.sessionHashBody != nil {
 			input = b.sessionHashBody
 		}
-		b.cyberPolicyHandled = b.support().RecordCyberPolicyIfMarked(b.c, b.apiKey, b.provider, b.subscription, b.reqModel, err != nil, input, gatewayhttp.ClientRequestedUsageFields(b.c, b.groupMapping, b.reqModel, ""), b.payloadHash(), b.nativeCompactionV2)
+		b.cyberPolicyHandled = b.bindings.Support.RecordCyberPolicyIfMarked(b.c, b.apiKey, b.provider, b.subscription, b.reqModel, err != nil, input, gatewayhttp.ClientRequestedUsageFields(b.c, b.groupMapping, b.reqModel, ""), b.payloadHash(), b.nativeCompactionV2)
 	}
 	attempt := result.Snapshot(err)
 	var completion conversation.Completion

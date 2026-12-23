@@ -17,7 +17,6 @@ import (
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/moderation"
@@ -28,7 +27,7 @@ import (
 
 // Handler owns the HTTP entry and its selected provider exchanges.
 type Handler struct {
-	attemptsupport.Operation
+	gatewayhttp.Operation
 
 	Voice func(context.Context, *gin.Context, *gatewayadapter.ExecutionProvider, string, []byte, string) (*gatewayexecution.Observation, error)
 }
@@ -42,7 +41,7 @@ func (h *Handler) GrokVoice(c *gin.Context, endpoint string) {
 
 	access, ok := keyhttp.GetAPIKeyFromContext(c)
 	if !ok || access.Group == nil {
-		attemptsupport.WriteError(c, http.StatusNotFound, "not_found_error", "Voice API is not supported for this platform")
+		gatewayhttp.DefaultOpenAIErrorOutput().WriteError(c, http.StatusNotFound, "not_found_error", "Voice API is not supported for this platform")
 		return
 	}
 	if !h.Dependencies.Ensure(c, nil) {
@@ -52,19 +51,19 @@ func (h *Handler) GrokVoice(c *gin.Context, endpoint string) {
 		if f.RetryAfter > 0 {
 			c.Header("Retry-After", strconv.Itoa(f.RetryAfter))
 		}
-		attemptsupport.WriteError(c, f.Status, f.Code, f.Message)
+		gatewayhttp.DefaultOpenAIErrorOutput().WriteError(c, f.Status, f.Code, f.Message)
 		return
 	}
 	body, err := ReadGrokVoiceBody(c)
 	if err != nil {
-		attemptsupport.WriteError(c, 400, "invalid_request_error", err.Error())
+		gatewayhttp.DefaultOpenAIErrorOutput().WriteError(c, 400, "invalid_request_error", err.Error())
 		return
 	}
 	contentType := c.GetHeader("Content-Type")
 	trimmedType := strings.ToLower(strings.TrimSpace(contentType))
 	if len(body) > 0 && (endpoint == "tts" || trimmedType == "" || strings.HasPrefix(trimmedType, "application/json")) {
 		if err := wirejson.ValidateRequestObject(body); err != nil {
-			attemptsupport.WriteError(c, 400, "invalid_request_error", gatewayhttp.RequestBodyParseErrorMessage(err))
+			gatewayhttp.DefaultOpenAIErrorOutput().WriteError(c, 400, "invalid_request_error", gatewayhttp.RequestBodyParseErrorMessage(err))
 			return
 		}
 	}
@@ -94,9 +93,9 @@ func (h *Handler) GrokVoice(c *gin.Context, endpoint string) {
 	request := gatewayaudio.VoiceRequest{Endpoint: endpoint, Body: body, ContentType: contentType}
 	if f := gatewayaudio.RunVoice(c.Request.Context(), request, p); f != nil {
 		if last, ok := errors.AsType[*failover.UpstreamFailoverError](f.Last); ok {
-			h.Common.Support.HandleFailoverExhausted(c, last, false)
+			h.Resources.HandleFailoverExhausted(c, last, false)
 		} else if f.NoProviders {
-			attemptsupport.WriteError(c, 503, "api_error", "No available Grok providers")
+			gatewayhttp.DefaultOpenAIErrorOutput().WriteError(c, 503, "api_error", "No available Grok providers")
 		}
 	}
 }

@@ -12,7 +12,6 @@ import (
 
 	keyhttp "github.com/TokenFlux/TokenRouter/internal/apikey/httpapi"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -25,7 +24,7 @@ const deepSeekUploadBodyLimit = 104 << 20
 
 // Handler owns the HTTP entry and its selected provider exchanges.
 type Handler struct {
-	attemptsupport.Operation
+	gatewayhttp.Operation
 
 	DeepSeekTools func(context.Context, *gin.Context, *gatewayadapter.ExecutionProvider, deepseek.ToolKind, deepseek.PreparedToolRequest) (deepseek.ToolResult, error)
 }
@@ -74,16 +73,16 @@ func (h *Handler) handleDeepSeekTool(c *gin.Context, kind deepseek.ToolKind) {
 	defer done()
 
 	stream := false
-	defer attemptsupport.RecoverOutput(c, &stream)
+	defer gatewayhttp.RecoverOutput(c, &stream)
 	started := time.Now()
 	access, ok := keyhttp.GetAPIKeyFromContext(c)
 	if !ok || access.Group == nil {
-		attemptsupport.WriteError(c, http.StatusUnauthorized, "authentication_error", "Invalid API key")
+		gatewayhttp.DefaultOpenAIErrorOutput().WriteError(c, http.StatusUnauthorized, "authentication_error", "Invalid API key")
 		return
 	}
 	subject, ok := authctx.GetAuthSubjectFromContext(c)
 	if !ok {
-		attemptsupport.WriteError(c, http.StatusInternalServerError, "api_error", "User context not found")
+		gatewayhttp.DefaultOpenAIErrorOutput().WriteError(c, http.StatusInternalServerError, "api_error", "User context not found")
 		return
 	}
 	logicalModel := kind.LogicalModel()
@@ -91,7 +90,7 @@ func (h *Handler) handleDeepSeekTool(c *gin.Context, kind deepseek.ToolKind) {
 	if !h.Dependencies.Ensure(c, log) {
 		return
 	}
-	attemptsupport.ObserveRequest(c, logicalModel, false, true)
+	gatewayhttp.ObserveOperationRequest(c, logicalModel, false, true)
 	h.BindErrors(c)
 	gatewayhttp.SetOpsLatencyMs(c, gatewayhttp.OpsAuthLatencyMsKey, time.Since(started).Milliseconds())
 	// Acquire user concurrency and recheck post-wait funding before reading the
@@ -107,7 +106,7 @@ func (h *Handler) handleDeepSeekTool(c *gin.Context, kind deepseek.ToolKind) {
 		if failure.RetryAfter > 0 {
 			c.Header("Retry-After", strconv.Itoa(failure.RetryAfter))
 		}
-		attemptsupport.WriteError(c, failure.Status, failure.Code, failure.Message)
+		gatewayhttp.DefaultOpenAIErrorOutput().WriteError(c, failure.Status, failure.Code, failure.Message)
 		return
 	}
 	multipart := deepSeekToolIsMultipart(kind.ProtocolID())
@@ -116,7 +115,7 @@ func (h *Handler) handleDeepSeekTool(c *gin.Context, kind deepseek.ToolKind) {
 	if multipart && c.Request != nil && c.Request.Body != nil {
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, deepSeekUploadBodyLimit)
 	}
-	body, ok := attemptsupport.ReadBody(c)
+	body, ok := gatewayhttp.ReadOperationBody(c, gatewayhttp.DefaultOpenAIErrorOutput().WriteError)
 	if !ok {
 		return
 	}
@@ -131,7 +130,7 @@ func (h *Handler) handleDeepSeekTool(c *gin.Context, kind deepseek.ToolKind) {
 		if validationErr, isValidation := errors.AsType[*deepseek.RequestValidationError](err); isValidation {
 			errMsg = validationErr.Error()
 		}
-		attemptsupport.WriteError(c, http.StatusBadRequest, "invalid_request_error", errMsg)
+		gatewayhttp.DefaultOpenAIErrorOutput().WriteError(c, http.StatusBadRequest, "invalid_request_error", errMsg)
 		return
 	}
 	// Binary multipart uploads for OCR and ASR carry no extractable prompt string,

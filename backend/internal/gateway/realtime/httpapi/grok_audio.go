@@ -75,7 +75,7 @@ func (p *grokRealtimeAdapter) SelectRealtime(ctx context.Context, excluded map[i
 			model = planned
 		}
 	}
-	selected, _, err := p.h.Common.Selection.SelectProviderWithSchedulerForCapability(ctx, p.apiKey.GroupID, "", "", model, excluded, egress.OpenAIUpstreamTransportHTTPSSE, providercore.OpenAIEndpointCapabilityTextGeneration, false, false, capability.PlatformGrok)
+	selected, _, err := p.h.Selection.SelectProvider(ctx, p.apiKey.GroupID, "", "", model, excluded, egress.OpenAIUpstreamTransportHTTPSSE, providercore.OpenAIEndpointCapabilityTextGeneration, false, false, capability.PlatformGrok)
 	p.selection = selected
 	if selected == nil || selected.Provider == nil {
 		return providercore.ProviderSnapshot{}, false, err
@@ -89,7 +89,7 @@ func (p *grokRealtimeAdapter) SelectRealtime(ctx context.Context, excluded map[i
 // provider.
 func (p *grokRealtimeAdapter) AcquireRealtime(_ context.Context, _ providercore.ProviderSnapshot) (func(), bool) {
 	var started bool
-	return p.h.Common.Support.AcquireResponsesProviderSlot(p.c, p.apiKey.GroupID, "", p.selection, false, &started, p.reqLog)
+	return p.h.Resources.AcquireOpenAIProviderSlot(p.c, p.apiKey.GroupID, "", p.selection, false, &started, p.reqLog, nil)
 }
 
 // RealtimeCredential resolves credentials for the provider saved by successful

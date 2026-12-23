@@ -17,7 +17,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewaygeneration "github.com/TokenFlux/TokenRouter/internal/gateway/generation"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/capture"
 	gatewayvideo "github.com/TokenFlux/TokenRouter/internal/gateway/video"
@@ -120,7 +119,7 @@ func (p *generationRequestAdapter) SelectGeneration(ctx context.Context, exclude
 		}
 		p.selection, p.decision, err = p.h.SelectImages(ctx, p.apiKey.GroupID, p.sessionHash, p.requestModel, excluded)
 	} else {
-		p.selection, p.decision, err = p.h.Common.Selection.SelectProviderWithSchedulerForCapability(ctx, p.apiKey.GroupID, "", p.sessionHash, p.routingModel, excluded, egress.OpenAIUpstreamTransportHTTPSSE, grokMediaRequiredCapability(p.endpoint), false, false, capability.PlatformGrok)
+		p.selection, p.decision, err = p.h.Selection.SelectProvider(ctx, p.apiKey.GroupID, "", p.sessionHash, p.routingModel, excluded, egress.OpenAIUpstreamTransportHTTPSSE, grokMediaRequiredCapability(p.endpoint), false, false, capability.PlatformGrok)
 	}
 	if p.selection == nil || p.selection.Provider == nil {
 		return gatewaygeneration.GenerationSelection{}, false, err
@@ -143,7 +142,7 @@ func (p *generationRequestAdapter) ActivateGeneration(_ gatewaygeneration.Genera
 	if !p.usesGrok() {
 		p.logSchedule()
 	}
-	p.sessionHash = attemptsupport.EnsureOpenAIPoolModeSessionHash(p.sessionHash, provider)
+	p.sessionHash = gatewayhttp.EnsureOpenAIPoolModeSessionHash(p.sessionHash, provider)
 	if !p.usesGrok() {
 		p.reqLog.Debug("openai.images.provider_selected", zap.Int64("provider_id", provider.Record.ID), zap.String("provider_name", provider.Record.Name))
 	}
@@ -173,7 +172,7 @@ func (p *generationRequestAdapter) AcquireGeneration(ctx context.Context, _ gate
 	if p.parsed != nil {
 		stream = p.parsed.Stream
 	}
-	release, ok := p.h.Common.Support.AcquireResponsesProviderSlot(p.c, p.apiKey.GroupID, p.sessionHash, p.selection, stream, p.streamStarted, p.reqLog)
+	release, ok := p.h.Resources.AcquireOpenAIProviderSlot(p.c, p.apiKey.GroupID, p.sessionHash, p.selection, stream, p.streamStarted, p.reqLog, nil)
 	if ok && p.h.CostGuard != nil && (p.parsed != nil || p.endpoint == upstreamgrok.GrokMediaEndpointImagesGenerations || p.endpoint == upstreamgrok.GrokMediaEndpointImagesEdits) {
 		if err := p.checkImageCost(ctx); err != nil {
 			if release != nil {
@@ -215,12 +214,12 @@ func (p *generationRequestAdapter) ForwardGeneration(ctx context.Context, _ gate
 	// Exclude both formats so those bytes do not close the provider retry window.
 	p.writerBefore = gatewayhttp.HeartbeatAdjustedWrittenSize(p.c)
 	if provider.Record.Platform == capability.PlatformGemini && p.parsed != nil {
-		result, err = p.h.Common.Forward.Images.FromImages(ctx, p.c, provider, p.parsed)
+		result, err = p.h.ImageConversion.FromImages(ctx, p.c, provider, p.parsed)
 	} else if p.usesGrok() {
 		result, err = p.h.ForwardGrokMedia(ctx, p.c, provider, p.endpoint, p.requestID, p.parsed, body, p.contentType)
 	} else {
-		match := p.h.Common.Forward.MatchOpenAITLSFingerprintRouterForRequest(p.c, provider)
-		err = p.h.Common.Forward.EnforceOpenAIClientPolicyForRequest(ctx, p.c, provider, body, match)
+		match := p.h.Policy.MatchTLS(p.c, provider)
+		err = p.h.Policy.EnforceClient(ctx, p.c, provider, body, match)
 		if err == nil {
 			result, err = p.h.ForwardImages(ctx, p.c, provider, body, p.parsed, match)
 		}
@@ -257,21 +256,17 @@ func (p *generationRequestAdapter) ReportGeneration(ctx context.Context, _ gatew
 		return
 	}
 	provider := p.selection.Provider
-	model := attemptsupport.OpenAIProviderScheduleModel(p.c, provider, p.requestModel, false, result)
+	model := gatewayhttp.OpenAIProviderScheduleModel(p.c, provider, p.requestModel, false, result)
 	if p.usesGrok() {
 		model = grokMediaScheduleModel(provider, p.routingModel, result)
 	}
-	if success {
-		attemptsupport.ReportScheduleResult(ctx, p.h.Common.Selection, p.selection, provider, model, true, nil)
-		return
-	}
-	attemptsupport.ReportScheduleResult(ctx, p.h.Common.Selection, p.selection, provider, model, false, nil, err)
+	p.h.Selection.ReportScheduleResult(ctx, p.selection, provider, model, success, nil, err)
 }
 
 // SwitchGeneration records provider-transition feedback for the retained
 // current selection.
 func (p *generationRequestAdapter) SwitchGeneration(gatewaygeneration.GenerationSelection) {
-	p.h.Common.Selection.RecordOpenAIProviderSwitchForSelection(p.selection)
+	p.h.Selection.RecordOpenAIProviderSwitchForSelection(p.selection)
 }
 
 // GenerationClientGone reports shared HTTP failure handling's observed client
@@ -328,14 +323,7 @@ func (p *generationRequestAdapter) ObserveGeneration(e gatewaygeneration.Generat
 		// Ops latency fields store the loop's elapsed duration in whole milliseconds.
 		gatewayhttp.SetOpsLatencyMs(p.c, gatewayhttp.OpsRoutingLatencyMsKey, e.Elapsed.Milliseconds())
 	case "response":
-		elapsed := e.Elapsed.Milliseconds()
-		upstream, _ := attemptsupport.GetContextInt64(p.c, gatewayhttp.OpsUpstreamLatencyMsKey)
-		// Separate upstream wait from HTTP response handling when both timings are
-		// observed; retain the total when subtraction would exhaust the measured interval.
-		if upstream > 0 && elapsed > upstream {
-			elapsed -= upstream
-		}
-		gatewayhttp.SetOpsLatencyMs(p.c, gatewayhttp.OpsResponseLatencyMsKey, elapsed)
+		gatewayhttp.RecordResponseLatency(p.c, e.Elapsed.Milliseconds())
 
 	case "partial":
 		p.reqLog.Warn(name+".forward_partial_error_with_image_result", zap.Int64("provider_id", e.Selection.Provider.ID), zap.Int("image_count", e.Outcome.Result.ImageCount), zap.Error(e.Outcome.Err))
@@ -415,11 +403,11 @@ func (p *generationRequestAdapter) completeImages(result *gatewayexecution.Obser
 	var ttftMs *int
 	if result != nil {
 		if provider.Record.Platform == capability.PlatformOpenAI && provider.Record.Type == capability.ProviderTypeOAuth {
-			h.Common.Selection.UpdateCodexUsageSnapshotFromHeaders(c.Request.Context(), provider.Record.ID, result.ResponseHeaders)
+			h.UpdateCodexUsage(c.Request.Context(), provider.Record.ID, result.ResponseHeaders)
 		}
 		ttftMs = result.Timings.TTFTMs()
 	}
-	attemptsupport.ReportScheduleResult(c.Request.Context(), h.Common.Selection, p.selection, provider, attemptsupport.OpenAIProviderScheduleModel(c, provider, requestModel, false, result), true, ttftMs)
+	h.Selection.ReportScheduleResult(c.Request.Context(), p.selection, provider, gatewayhttp.OpenAIProviderScheduleModel(c, provider, requestModel, false, result), true, ttftMs, nil)
 
 	userAgent := c.GetHeader("User-Agent")
 	clientIP := clientip.GetClientIP(c)
@@ -454,12 +442,12 @@ func (p *generationRequestAdapter) completeImages(result *gatewayexecution.Obser
 		IPAddress:          clientIP,
 		RequestPayloadHash: requestPayloadHash,
 		RequestBody:        body,
-		APIKeyService:      h.Quota,
+		APIKeyService:      h.Resources.Quota,
 
 		ClientSessionID:    clientSessionID,
 		PricingUsageFields: groupMapping.ToUsageFields(requestModel, upstreamModel),
 	})
-	completionRecorder := h.Common.Recorder
+	completionRecorder := h.Recorder
 	completionLog := logging.L().With(
 		zap.String("component", "handler.openai_gateway.images"),
 		zap.Int64("user_id", subject.UserID),
@@ -470,7 +458,7 @@ func (p *generationRequestAdapter) completeImages(result *gatewayexecution.Obser
 	)
 	// Capture finishes before submission, keeping Gin reads on the request and
 	// letting mandatory recording use independent completion data after HTTP exit.
-	h.Common.Support.Submission.SubmitMandatory(c, func(ctx context.Context) {
+	h.Resources.Submission.SubmitMandatory(c, func(ctx context.Context) {
 		if err := completionRecorder.Record(ctx, completionInput); err != nil {
 			completionLog.Error("openai.images.record_usage_failed", zap.Error(err))
 		}
@@ -514,7 +502,7 @@ func (p *generationRequestAdapter) MediaClassify() MediaNoProvider {
 		platform = capability.PlatformGrok
 		routing = p.routingModel
 	}
-	result := attemptsupport.ClassifyNoProviderErrorFromGin(p.c, p.h.Common.Diagnoser, p.apiKey, p.requestModel, routing, platform)
+	result := gatewayhttp.DiagnoseRequestSelection(p.c, p.h.Diagnoser, p.apiKey, p.requestModel, routing, platform)
 	return MediaNoProvider{ModelNotFound: result.ModelNotFound, Status: result.Status, Type: result.ErrType, Message: result.Message}
 }
 
@@ -553,22 +541,23 @@ func (p *generationRequestAdapter) MediaError(status int, typ, message string, s
 // presentation.
 func (p *generationRequestAdapter) MediaFailover(err error, stream bool) {
 	if value, ok := errors.AsType[*failover.UpstreamFailoverError](err); ok {
-		p.h.Common.Support.HandleFailoverExhausted(p.c, value, stream)
+		p.h.Resources.HandleFailoverExhausted(p.c, value, stream)
 	}
 }
 
 // MediaSimpleExhausted presents generic image exhaustion with the shared
 // stream startup state.
 func (p *generationRequestAdapter) MediaSimpleExhausted() {
-	p.h.Common.Support.HandleFailoverExhaustedSimple(p.c, 502, *p.streamStarted)
+	status, typ, msg := gatewayhttp.MapOpenAIUpstreamError(502)
+	gatewayhttp.SetOpsUpstreamError(p.c, 502, msg, "")
+	gatewayhttp.DefaultOpenAIErrorOutput().StreamError(p.c, status, typ, msg, *p.streamStarted)
 }
 
 // mediaStatus reads upstream status from Ops context and returns zero when
-// absent. GetContextInt64 handles compatible stored integer forms; this
-// helper converts that observation to the HTTP status type.
+// absent.
 func (p *generationRequestAdapter) mediaStatus() int {
-	status, _ := attemptsupport.GetContextInt64(p.c, gatewayhttp.OpsUpstreamStatusCodeKey)
-	return int(status)
+	status, _ := gatewayhttp.GetOpsUpstreamStatusCode(p.c)
+	return status
 }
 
 // MediaForwardCyber records warning evidence carried by the forward error
@@ -576,7 +565,7 @@ func (p *generationRequestAdapter) mediaStatus() int {
 // value, even when the underlying optional moderation recorder performs no
 // write.
 func (p *generationRequestAdapter) MediaForwardCyber(err error) bool {
-	return p.h.Common.Support.RecordOpenAIForwardErrorCyberWarning(p.c, p.reqLog, p.apiKey, p.selection.Provider, p.requestModel, p.mediaStatus(), err)
+	return p.h.Resources.RecordOpenAIForwardErrorCyberWarning(p.c, p.reqLog, p.apiKey, p.selection.Provider, p.requestModel, p.mediaStatus(), err)
 }
 
 // MediaCyber records terminal error text with retained image request and
@@ -584,7 +573,7 @@ func (p *generationRequestAdapter) MediaForwardCyber(err error) bool {
 // underlying warning recording determines whether the text qualifies as Cyber
 // evidence.
 func (p *generationRequestAdapter) MediaCyber(err error) {
-	p.h.Common.Support.RecordOpenAICyberWarning(p.c, p.reqLog, p.apiKey, p.selection.Provider, p.requestModel, p.mediaStatus(), nil, err.Error())
+	p.h.Resources.RecordOpenAICyberWarning(p.c, p.reqLog, p.apiKey, p.selection.Provider, p.requestModel, p.mediaStatus(), nil, err.Error())
 }
 
 // MediaReportUnexpected reports the current target's failed scheduling result

@@ -119,7 +119,7 @@ func (p *deepSeekToolRun) Execute(ctx context.Context, maxSwitches int) error {
 }
 
 func (p *deepSeekToolRun) SelectRequest(ctx context.Context, excluded map[int64]struct{}, pin int64) (failover.Attempt[*gatewayprovider.SelectionResult], error) {
-	selected, _, err := p.h.Common.Selection.SelectProviderWithSchedulerForCapability(
+	selected, _, err := p.h.Selection.SelectProvider(
 		scheduler.WithRetryProvider(ctx, pin), p.key.GroupID, "", "", "", excluded, egress.OpenAIUpstreamTransportHTTPSSE,
 		deepSeekEndpointCapability(p.kind), false, false, capability.PlatformDeepseek)
 	if err != nil || selected == nil || selected.Provider == nil {
@@ -139,7 +139,7 @@ func (p *deepSeekToolRun) SelectRequest(ctx context.Context, excluded map[int64]
 }
 
 func (p *deepSeekToolRun) AcquireRequest(_ context.Context, selected *gatewayprovider.SelectionResult) (func(), bool) {
-	return p.h.Common.Support.AcquireResponsesProviderSlot(p.c, p.key.GroupID, "", selected, false, p.stream, p.log)
+	return p.h.Resources.AcquireOpenAIProviderSlot(p.c, p.key.GroupID, "", selected, false, p.stream, p.log, nil)
 }
 
 func (p *deepSeekToolRun) ExchangeRequest(ctx context.Context, selected *gatewayprovider.SelectionResult) toolOutcome {
@@ -190,7 +190,7 @@ func (p *deepSeekToolRun) FinishRequest(ctx context.Context, selected *gatewaypr
 }
 
 func (p *deepSeekToolRun) RequestSwitch() {
-	p.h.Common.Selection.RecordOpenAIProviderSwitchForSelection(p.selection)
+	p.h.Selection.RecordOpenAIProviderSwitchForSelection(p.selection)
 }
 
 func (p *deepSeekToolRun) RequestRetried(id int64, status, limit int, retry failover.RetryWindow) {
@@ -208,10 +208,7 @@ func (p *deepSeekToolRun) RequestSwitched(id int64, status, count, limit int) {
 // retries against the same provider record at most one negative runtime sample
 // per request while still observing each API-key health failure.
 //
-// When ReportSelection is bound, failed attempts invoke
-// ObserveOpenAIProviderHealthFailure before forwarding the selection's group
-// EWMA alphas and clearing successful model cooldowns. Isolated unit fixtures
-// without ReportSelection fall back to ReportOpenAIProviderScheduleResult.
+// Provider health is observed before filtering duplicate scheduler samples.
 func (p *deepSeekToolRun) reportToolScheduleResult(
 	ctx context.Context,
 	selected *gatewayprovider.SelectionResult,
@@ -221,7 +218,7 @@ func (p *deepSeekToolRun) reportToolScheduleResult(
 	observedErr error,
 	reportedFailures map[int64]struct{},
 ) {
-	selectionPorts := p.h.Common.Selection
+	selectionPorts := p.h.Selection
 	if !success {
 		if errors.Is(observedErr, context.Canceled) {
 			return
@@ -238,23 +235,11 @@ func (p *deepSeekToolRun) reportToolScheduleResult(
 			return
 		}
 		reportedFailures[providerID] = struct{}{}
-		if selectionPorts.ReportSelection != nil {
-			selectionPorts.ReportSelection(selected, providerID, model, false, nil)
-			return
-		}
-		if selectionPorts.ReportOpenAIProviderScheduleResult != nil && selected != nil {
-			selectionPorts.ReportOpenAIProviderScheduleResult(selected.Provider, model, false, nil, observedErr)
-		}
-		return
+	} else {
+		delete(reportedFailures, providerID)
 	}
-
-	delete(reportedFailures, providerID)
 	if selectionPorts.ReportSelection != nil {
-		selectionPorts.ReportSelection(selected, providerID, model, true, nil)
-		return
-	}
-	if selectionPorts.ReportOpenAIProviderScheduleResult != nil && selected != nil {
-		selectionPorts.ReportOpenAIProviderScheduleResult(selected.Provider, model, true, nil)
+		selectionPorts.ReportSelection(selected, providerID, model, success, nil)
 	}
 }
 
@@ -318,10 +303,10 @@ func (p *deepSeekToolRun) complete(execProvider *gatewayprovider.ExecutionProvid
 		UserAgent:          userAgent,
 		IPAddress:          clientIP,
 		RequestPayloadHash: requestPayloadHash,
-		APIKeyService:      p.h.Quota,
+		APIKeyService:      p.h.Resources.Quota,
 		ClientSessionID:    sessionID,
 	})
-	recorder := p.h.Common.Recorder
+	recorder := p.h.Recorder
 	completionLog := logging.L().With(
 		zap.String("component", "handler.deepseek_tools."+string(p.kind)),
 		zap.Int64("user_id", p.userID),
@@ -330,7 +315,7 @@ func (p *deepSeekToolRun) complete(execProvider *gatewayprovider.ExecutionProvid
 		zap.String("model", p.kind.LogicalModel()),
 		zap.Int64("provider_id", execProvider.Record.ID),
 	)
-	p.h.Common.Support.Submission.SubmitMandatory(p.c, func(ctx context.Context) {
+	p.h.Resources.Submission.SubmitMandatory(p.c, func(ctx context.Context) {
 		if recorder == nil {
 			return
 		}
@@ -355,7 +340,7 @@ func (p *deepSeekToolRun) renderFailure(err error) {
 		writeFailoverExhausted(p.c, failure)
 		return
 	}
-	if p.h.Common.Support.HandleOpenAISelectionBusinessError(p.c, err, false) {
+	if gatewayhttp.HandleOpenAISelectionBusinessError(p.c, err, false) {
 		return
 	}
 	status := http.StatusBadGateway

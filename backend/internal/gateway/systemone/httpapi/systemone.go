@@ -15,7 +15,6 @@ import (
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/capture"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/systemone"
@@ -82,7 +81,7 @@ func (h *Handler) moderate(c *gin.Context, log *zap.Logger, model string, body [
 // exclusions. An absent selection/provider yields a zero snapshot with its
 // error; a valid candidate updates request Ops identity before returning.
 func (p *systemOneRun) Select(ctx context.Context, excluded map[int64]struct{}) (provider.ProviderSnapshot, error) {
-	selection, _, err := p.h.Common.Selection.SelectProviderWithSchedulerForCapability(ctx, p.key.GroupID, "", "", p.input.Model, excluded, egress.OpenAIUpstreamTransportHTTPSSE, "", false, false, "")
+	selection, _, err := p.h.Selection.SelectProvider(ctx, p.key.GroupID, "", "", p.input.Model, excluded, egress.OpenAIUpstreamTransportHTTPSSE, "", false, false, "")
 	p.selection = selection
 	if selection == nil || selection.Provider == nil {
 		return provider.ProviderSnapshot{}, err
@@ -97,7 +96,7 @@ func (p *systemOneRun) Select(ctx context.Context, excluded map[int64]struct{}) 
 // calls this after Select and releases the returned callback after completion
 // capture.
 func (p *systemOneRun) Acquire(_ context.Context) (func(), bool) {
-	return p.h.Common.Support.AcquireResponsesProviderSlot(p.c, p.key.GroupID, "", p.selection, false, p.stream, p.log)
+	return p.h.Resources.AcquireOpenAIProviderSlot(p.c, p.key.GroupID, "", p.selection, false, p.stream, p.log, nil)
 }
 
 // Forward rechecks captured request funding with RPM accumulation skipped
@@ -165,7 +164,7 @@ func (p *systemOneRun) Report(ctx context.Context, outcome systemone.Outcome) {
 		}
 		model = gatewayprovider.ExecutionModelPolicy(p.selection.Provider).Mapped(model)
 	}
-	attemptsupport.ReportScheduleResult(ctx, p.h.Common.Selection, p.selection, p.selection.Provider, model, outcome.Result.Served, nil, outcome.Err)
+	p.h.Selection.ReportScheduleResult(ctx, p.selection, p.selection.Provider, model, outcome.Result.Served, nil, outcome.Err)
 }
 
 // Complete captures served decision usage, caller funding and model identities
@@ -189,9 +188,9 @@ func (p *systemOneRun) Complete(ctx context.Context, result upstream.AttemptResu
 	}
 	// Capture request and funding values before submitting work, so completion
 	// can finish after the selected provider lease and HTTP request are released.
-	input := capture.CaptureOpenAI(ctx, &capture.OpenAICapture{RequestPayloadHash: billing.HashUsageRequestPayload(p.input.Body), Result: value, APIKey: p.key, User: p.key.User, Provider: gatewayprovider.ExecutionCompletionRecord(p.selection.Provider), Subscription: p.subscription, InboundEndpoint: gatewayhttp.EndpointSystemOne, UpstreamEndpoint: gatewayhttp.EndpointSystemOne, UserAgent: p.c.GetHeader("User-Agent"), IPAddress: clientip.GetClientIP(p.c), APIKeyService: p.h.Quota, PricingUsageFields: p.input.Mapping.ToUsageFields(p.input.Model, result.UpstreamModel)})
-	recorder, log := p.h.Common.Recorder, p.log
-	p.h.Common.Support.Submission.Submit(p.c, func(completionContext context.Context) {
+	input := capture.CaptureOpenAI(ctx, &capture.OpenAICapture{RequestPayloadHash: billing.HashUsageRequestPayload(p.input.Body), Result: value, APIKey: p.key, User: p.key.User, Provider: gatewayprovider.ExecutionCompletionRecord(p.selection.Provider), Subscription: p.subscription, InboundEndpoint: gatewayhttp.EndpointSystemOne, UpstreamEndpoint: gatewayhttp.EndpointSystemOne, UserAgent: p.c.GetHeader("User-Agent"), IPAddress: clientip.GetClientIP(p.c), APIKeyService: p.h.Resources.Quota, PricingUsageFields: p.input.Mapping.ToUsageFields(p.input.Model, result.UpstreamModel)})
+	recorder, log := p.h.Recorder, p.log
+	p.h.Resources.Submission.Submit(p.c, func(completionContext context.Context) {
 		if err := recorder.Record(completionContext, input); err != nil {
 			log.Error("systemone.record_usage_failed", zap.Error(err))
 		}
@@ -219,7 +218,7 @@ func (p *systemOneRun) MissingUsage(_ context.Context, result upstream.AttemptRe
 // Switch records a permitted provider replacement for the current decision
 // selection.
 func (p *systemOneRun) Switch() {
-	p.h.Common.Selection.RecordOpenAIProviderSwitchForSelection(p.selection)
+	p.h.Selection.RecordOpenAIProviderSwitchForSelection(p.selection)
 }
 
 // renderFailure presents a final error only while the request is active and response
@@ -241,7 +240,7 @@ func (p *systemOneRun) renderFailure(err error) {
 		writeFailoverExhausted(p.c, failure)
 		return
 	}
-	if p.h.Common.Support.HandleOpenAISelectionBusinessError(p.c, err, false) {
+	if gatewayhttp.HandleOpenAISelectionBusinessError(p.c, err, false) {
 		return
 	}
 	status := http.StatusBadGateway

@@ -21,7 +21,6 @@ import (
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
@@ -79,7 +78,7 @@ func TestRecoveryMessagesHonorsFailedProviderRule(t *testing.T) {
 		rec := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(rec)
 		c.Request = httptest.NewRequest(http.MethodPost, path, nil)
-		s := &textSession{bindings: AttemptBindings{Support: &attemptsupport.Support{Rules: svc}}, source: protocol.ProtocolAnthropicMessages, c: c, reqLog: zap.NewNop(), streamStarted: new(bool)}
+		s := &textSession{bindings: AttemptBindings{Support: &gatewayhttp.AttemptResources{Rules: svc}}, source: protocol.ProtocolAnthropicMessages, c: c, reqLog: zap.NewNop(), streamStarted: new(bool)}
 		s.Exhausted(&failover.AttemptFailure{Cause: failure, Policy: failure.RetryFailure()})
 		require.Equal(t, 429, rec.Code)
 		require.Contains(t, rec.Body.String(), "custom-review")

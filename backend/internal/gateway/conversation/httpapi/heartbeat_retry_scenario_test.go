@@ -19,7 +19,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/moderation"
@@ -61,7 +60,7 @@ type stickyRebindStub struct {
 }
 
 // moderationWarningSpy counts upstream Cyber warning recording attempts made
-// through attemptsupport.Support.Moderation.
+// through gatewayhttp.AttemptResources.Moderation.
 type moderationWarningSpy struct {
 	warnings int // observed RecordCyberWarning invocations
 }
@@ -543,7 +542,7 @@ func TestResponsesSession_FeedbackHygieneDedupFastSwitchAndStickyRebind(t *testi
 				lastReportedSuccess = success
 			},
 		},
-		Support: &attemptsupport.Support{Sticky: sticky},
+		Support: &gatewayhttp.AttemptResources{Sticky: sticky},
 	})
 	bridge := &textSession{
 		c:            c,
@@ -650,7 +649,7 @@ func TestTextSession_HandleAnthropicBetaBlockedErrorLocally(t *testing.T) {
 				Selection: SelectionPorts{
 					ReportSelection: func(*gatewayprovider.SelectionResult, int64, string, bool, *int) { scheduleReports++ },
 				},
-				Support: &attemptsupport.Support{Moderation: moderationSpy},
+				Support: &gatewayhttp.AttemptResources{Moderation: moderationSpy},
 			})
 
 			started := false

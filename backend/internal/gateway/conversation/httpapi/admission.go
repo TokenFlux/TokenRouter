@@ -7,7 +7,6 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 )
 
 // admission.go binds attempt capacity and checks replay safety against delivered output.
@@ -20,7 +19,7 @@ func (b *textSession) Acquire() bool {
 		}
 		return true
 	}
-	resources := *b.support()
+	resources := *b.bindings.Support
 	if b.geminiConcurrency != nil {
 		resources.Concurrency = b.geminiConcurrency
 	} else if resources.Concurrency != nil {
@@ -46,11 +45,11 @@ func (b *textSession) RetryReady(failure *failover.AttemptFailure) bool {
 		)
 		return false
 	}
-	b.support().RecordOpenAICyberWarning(b.c, b.reqLog, b.apiKey, b.provider, b.reqModel, failoverErr.StatusCode, failoverErr.ResponseBody, err.Error())
+	b.bindings.Support.RecordOpenAICyberWarning(b.c, b.reqLog, b.apiKey, b.provider, b.reqModel, failoverErr.StatusCode, failoverErr.ResponseBody, err.Error())
 	if failoverErr.ShouldReportProviderScheduleFailure() {
-		b.reportAttemptScheduleResult(attemptsupport.OpenAIProviderScheduleModel(b.c, b.provider, b.forwardModel, b.requireCompact, nil), false, nil, failoverErr.StatusCode, err)
+		b.reportAttemptScheduleResult(gatewayhttp.OpenAIProviderScheduleModel(b.c, b.provider, b.forwardModel, b.requireCompact, nil), false, nil, failoverErr.StatusCode, err)
 	}
-	if gatewayhttp.IsResponseCommitted(b.c) || gatewayhttp.TerminalSSEDelivered(b.c) || !attemptsupport.OpenAIForwardMayFailover(b.c, b.writerSizeBeforeForward, failoverErr) {
+	if gatewayhttp.IsResponseCommitted(b.c) || gatewayhttp.TerminalSSEDelivered(b.c) || !mayFailoverAfterWrite(b.c, b.writerSizeBeforeForward, failoverErr) {
 		if !failoverErr.ShouldReportProviderScheduleFailure() && b.bindings.Selection.ObserveOpenAIProviderHealthFailure != nil {
 			b.bindings.Selection.ObserveOpenAIProviderHealthFailure(b.Context(), b.provider, err)
 		}
