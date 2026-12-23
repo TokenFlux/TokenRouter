@@ -176,7 +176,7 @@ func (b *textSession) forwardGemini(requestCtx context.Context) conversation.Out
 			}
 			err = b.bindings.Forward.ForwardGeminiCountTokens(requestCtx, b.c, attemptProvider, b.forwardBody, b.reqModel, b.forwardModel)
 		}
-		return conversation.Outcome{Err: err, Attempt: upstream.AttemptResult{Served: err == nil, Cancelled: errors.Is(err, context.Canceled)}}
+		return conversation.Outcome{Err: err, Attempt: gatewayexecution.TextAttempt{Served: err == nil, Cancelled: errors.Is(err, context.Canceled)}}
 	}
 	if b.action != "generateContent" && b.action != "streamGenerateContent" {
 		// Native platforms own their action vocabulary. Converted actions must
@@ -198,7 +198,7 @@ func (b *textSession) forwardGemini(requestCtx context.Context) conversation.Out
 		// Retain disconnect detection while leaving b.result nil so failed
 		// native Gemini attempts are not billed.
 		b.nativeClientDisconnect = result != nil && result.ClientDisconnect
-		return conversation.Outcome{Attempt: observedAttempt(result, err), Err: err}
+		return conversation.Outcome{Attempt: result.Snapshot(err), Err: err}
 	}
 	return b.observeResult(result, err)
 }

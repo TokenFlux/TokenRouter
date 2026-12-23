@@ -126,44 +126,47 @@ func Run(options Options, p Ports) (result execution.ExecutionResult, err error)
 		if out.Stop || errors.Is(out.Err, admission.ErrModelPricingRejected) || admission.IsAPICostRejected(out.Err) {
 			return result, rejected(out.Err)
 		}
-		if out.Err == nil || out.Images && !out.NativePartial {
-			served = out.Attempt.Served || out.HasResult
+		if out.Err == nil && out.Completion == NoCompletion {
+			// Counting, local interceptions and empty diagnostics provide no generation receipt.
+			served = out.Attempt.Served
+			return result, nil
+		}
+		if out.Completion == Completed {
+			served = out.Attempt.Served || out.Completion == Completed
 			p.Success()
 			p.Complete()
 			p.Completed(state.SwitchCount)
 			return result, out.Err
 		}
-		if !out.NativePartial {
-			if failure := out.Failure; failure != nil {
-				if !p.RetryReady(failure) {
-					return result, out.Err
+		if failure := out.Failure; failure != nil && (out.Completion != Partial || !out.Attempt.Served) {
+			if !p.RetryReady(failure) {
+				return result, out.Err
+			}
+			decision := state.Recover(p.Context(), p, failover.Recovery{ProviderID: selected.Provider.ID, RetryLimit: selected.RetryLimit, FirstOutput: out.FirstOutputRecovery}, failure)
+			switch decision.Action {
+			case failover.RetrySameProvider:
+				pin = decision.ProviderID
+				if !failover.SleepWithContext(p.Context(), decision.Delay) {
+					p.CanAttempt()
+					return result, rejected(p.Context().Err())
 				}
-				decision := state.Recover(p.Context(), p, failover.Recovery{ProviderID: selected.Provider.ID, RetryLimit: selected.RetryLimit, FirstOutput: out.FirstOutputRecovery}, failure)
-				switch decision.Action {
-				case failover.RetrySameProvider:
-					pin = decision.ProviderID
-					if !failover.SleepWithContext(p.Context(), decision.Delay) {
-						p.CanAttempt()
-						return result, rejected(p.Context().Err())
-					}
-					continue
-				case failover.SwitchProvider:
-					p.Switched(failure, state.SwitchCount, state.MaxSwitches)
-					continue
-				default:
-					if !p.CanAttempt() {
-						return result, rejected(p.Context().Err())
-					}
-					p.Exhausted(failure)
-					return result, out.Err
+				continue
+			case failover.SwitchProvider:
+				p.Switched(failure, state.SwitchCount, state.MaxSwitches)
+				continue
+			default:
+				if !p.CanAttempt() {
+					return result, rejected(p.Context().Err())
 				}
+				p.Exhausted(failure)
+				return result, out.Err
 			}
 		}
 		p.OtherFailure(out.Err)
 		// A reader can return a diagnostic result for a rejected first frame.
 		// Only observed work (including an explicit zero-usage receipt) is
 		// eligible for partial completion.
-		if out.HasResult && (out.Attempt.Served || out.Attempt.HasUsage) {
+		if out.Completion == Partial {
 			served = true
 			p.Complete()
 		}

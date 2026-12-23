@@ -93,7 +93,7 @@ func (r *fixedResponseRuntime) Open(context.Context, execution.Request, upstream
 // completion.
 func TestFixedResponsesCapturesOnlyProvidedCandidate(t *testing.T) {
 	for _, provided := range []bool{false, true} {
-		runtime := &fixedResponseRuntime{outcome: Outcome{HasResult: true, Attempt: upstream.AttemptResult{Model: "observed"}}}
+		runtime := &fixedResponseRuntime{outcome: Outcome{Completion: Completed, Attempt: execution.TextAttempt{Model: "observed"}}}
 		if provided {
 			runtime.plan = &routing.CandidatePlan{ProviderID: 1, GroupID: 7}
 		}
@@ -118,7 +118,7 @@ func TestFixedResponsesCapturesOnlyProvidedCandidate(t *testing.T) {
 // switching providers.
 func TestFixedResponsesRetainsPartialFailureAcrossIndependentRequests(t *testing.T) {
 	cause := errors.New("partial image")
-	runtime := &fixedResponseRuntime{outcome: Outcome{Images: true, Err: cause, HasResult: true, Attempt: upstream.AttemptResult{ObservedImages: 1}}}
+	runtime := &fixedResponseRuntime{outcome: Outcome{Err: cause, Completion: Completed, Attempt: execution.TextAttempt{ObservedImages: 1}}}
 	executor := NewExecutor(runtime, Options{})
 	for range 2 {
 		result, err := executor.Execute(context.Background(), execution.Request{Text: execution.TextState{Protocol: protocol.ProtocolOpenAIResponses}}, nil)
@@ -178,13 +178,13 @@ func TestPricingRejectionStopsTextAttempts(t *testing.T) {
 // observation callbacks.
 func TestUsagePricingFailureKeepsCompletion(t *testing.T) {
 	runtime := &fixedResponseRuntime{outcome: Outcome{
-		NativePartial: true, Err: pricing.ErrModelPricingUnavailable, HasResult: true,
-		Attempt: upstream.AttemptResult{HasUsage: true, Usage: protocol.TokenUsage{OutputTokens: 2}},
+		Err: pricing.ErrModelPricingUnavailable, Completion: Partial,
+		Attempt: execution.TextAttempt{Usage: protocol.UsageEvidence{State: protocol.UsageValid, Tokens: protocol.TokenUsage{OutputTokens: 2}}},
 	}}
 	executor := NewExecutor(runtime, Options{})
 	result, err := executor.Execute(context.Background(), execution.Request{}, nil)
 	require.ErrorIs(t, err, pricing.ErrModelPricingUnavailable)
-	require.Equal(t, 2, result.Attempt.Usage.OutputTokens)
+	require.Equal(t, 2, result.Attempt.Usage.Tokens.OutputTokens)
 	require.Equal(t, 1, runtime.sessions[0].completed)
 	require.Equal(t, 1, runtime.sessions[0].failures)
 }
@@ -227,7 +227,7 @@ func TestResponsesExecutorForwardsLifecycle(t *testing.T) {
 			outcomes: []Outcome{
 				retryOutcome,
 				retryOutcome,
-				{HasResult: true, Attempt: upstream.AttemptResult{Served: true, Model: "gpt-5"}},
+				{Completion: Completed, Attempt: execution.TextAttempt{Served: true, Model: "gpt-5"}},
 			},
 		},
 	}

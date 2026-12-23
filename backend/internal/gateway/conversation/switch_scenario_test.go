@@ -24,7 +24,7 @@ func TestTextSwitchAndCompletion(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			cause := errors.New("upstream unavailable")
 			fail := Outcome{Err: cause, Failure: &failover.AttemptFailure{Cause: cause, Policy: &failover.FailureInfo{StatusCode: 502, RetryNext: tc.allow}}}
-			success := Outcome{HasResult: true}
+			success := Outcome{Completion: Completed}
 			r := &responseFixture{outcomes: []Outcome{fail, success}}
 			_, err := Run(Options{MaxSwitches: tc.budget}, r)
 			require.Equal(t, tc.completed == 1, err == nil)

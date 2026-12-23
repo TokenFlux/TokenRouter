@@ -17,15 +17,12 @@ import (
 // and optional TTFT latency drive feedback independently of completion
 // recording.
 func (b *textSession) Success() {
-	if b.isCountTokens() {
+	if b.isCountTokens() || b.result == nil {
 		return
 	}
-	var ttft *int
-	if b.result != nil {
-		ttft = b.result.Timings.TTFTMs()
-		if b.provider.View().IsOpenAI() && b.provider.Record.Type == capability.ProviderTypeOAuth && b.bindings.Selection.UpdateCodexUsageSnapshotFromHeaders != nil {
-			b.bindings.Selection.UpdateCodexUsageSnapshotFromHeaders(b.Context(), b.provider.Record.ID, b.result.ResponseHeaders)
-		}
+	ttft := b.result.Timings.TTFTMs()
+	if b.provider.View().IsOpenAI() && b.provider.Record.Type == capability.ProviderTypeOAuth && b.bindings.Selection.UpdateCodexUsageSnapshotFromHeaders != nil {
+		b.bindings.Selection.UpdateCodexUsageSnapshotFromHeaders(b.Context(), b.provider.Record.ID, b.result.ResponseHeaders)
 	}
 	succeeded := b.result.SucceededForScheduling()
 	b.reportAttemptScheduleResult(attemptsupport.OpenAIProviderScheduleModel(b.c, b.provider, b.forwardModel, b.requireCompact, b.result), succeeded, ttft, 0)

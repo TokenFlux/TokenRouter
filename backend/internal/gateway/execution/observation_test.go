@@ -16,7 +16,7 @@ func TestOpenAIForwardResultSucceededForScheduling_TerminalEvents(t *testing.T) 
 		result   *Observation // supplied forwarding result
 		expected bool         // expected scheduling success
 	}{
-		{name: "nil legacy result", result: nil, expected: true},
+		{name: "nil legacy result", result: nil, expected: false},
 		{name: "non websocket zero value", result: &Observation{}, expected: true},
 		{name: "websocket legacy empty terminal", result: &Observation{ConversationResult: ConversationResult{OpenAIWSMode: true}}, expected: true},
 		{name: "completed", result: &Observation{ConversationResult: ConversationResult{OpenAIWSMode: true, UpstreamTerminalEvent: "response.completed"}}, expected: true},
@@ -57,7 +57,7 @@ func TestOpenAIResultReplayStaysOutsideJSON(t *testing.T) {
 // nil, ordinary, completed, and failed results. The helper returns the result
 // method's scheduling classification for each supplied outcome.
 func TestOpenAIForwardSucceededForScheduling(t *testing.T) {
-	require.True(t, schedulingSucceeded(nil))
+	require.False(t, schedulingSucceeded(nil))
 	require.True(t, schedulingSucceeded(&Observation{}))
 	require.True(t, schedulingSucceeded(&Observation{
 		ConversationResult: ConversationResult{OpenAIWSMode: true, UpstreamTerminalEvent: "response.completed"},

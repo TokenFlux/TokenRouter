@@ -15,6 +15,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
@@ -223,8 +224,8 @@ func TestTextSession_NativeGeminiImageMandatoryAndChatPayloadHash(t *testing.T) 
 
 		outcome := session.forwardGemini(c.Request.Context())
 		require.NoError(t, outcome.Err)
-		require.True(t, outcome.HasResult)
-		require.True(t, outcome.Images)
+		require.True(t, outcome.Completion != conversation.NoCompletion)
+		require.True(t, outcome.Attempt.ObservedImages > 0)
 
 		// Pool is full with drop policy; because ImageCount == 2, SubmitImages
 		// runs the mandatory inline fallback synchronously before returning.

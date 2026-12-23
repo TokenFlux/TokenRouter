@@ -578,6 +578,7 @@ func RunPassthrough(ctx context.Context, in PassthroughInput, p PassthroughPorts
 	// allowing completion to use media pricing for the returned generated-image
 	// count.
 	if imageCount > 0 {
+		forwardResult.ImageReceipt = true
 		forwardResult.ImageCount = imageCount
 		forwardResult.ImageFrameCount = imageFrameCount
 		forwardResult.ImageSize = imageSizeTier

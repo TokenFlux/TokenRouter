@@ -293,6 +293,7 @@ func Forward(ctx context.Context, p Ports, o Options, in Input) (*gatewayexecuti
 		result.SearchCount = searchCount
 	}
 	if imageCount > 0 {
+		result.ImageReceipt = true
 		result.ImageCount = imageCount
 		result.ImageOutputSizes = imageOutputSizes
 	}

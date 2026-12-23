@@ -21,7 +21,7 @@ import (
 // WebSocket turns also need replay history and terminal outcome classification.
 // Replay slices remain private to the Go result and are stored by reference;
 // the explicit input-presence flag distinguishes an empty supplied input from
-// an absent input. Scheduling treats completed and legacy-empty results as
+// an absent input. Scheduling treats completed and legacy-empty turns as
 // successful, while local warmups and declared unsuccessful WebSocket terminals
 // remain distinct from a billable upstream exchange.
 
@@ -118,6 +118,8 @@ type ConversationResult struct {
 
 // ImageResult distinguishes completed images from previews and GIF frames.
 type ImageResult struct {
+	// ImageReceipt confirms actual completed output even if delivery subsequently failed.
+	ImageReceipt       bool   `json:"-"`
 	ImageOperation     string // generation or edit for resolution-based billing
 	ImageQuality       string // requested image quality
 	ServedImageQuality string // independently reported output quality
@@ -183,24 +185,13 @@ type ToolResult struct {
 	DeepSeekToolStandalone bool // true for standalone DeepSeek tool or Alpha Search calls
 }
 
-// SucceededForScheduling classifies this result for upstream scheduling
-// feedback. Nil results, ordinary non-WebSocket results, and WebSocket results
-// with no terminal declaration follow the legacy success path. A local warmup
-// returns false even when its terminal event otherwise indicates completion.
-//
-// A declared WebSocket terminal succeeds for response.completed or response.done
-// and fails for every other string. These observations determine scheduling
-// feedback, rather than proving that usage is billable or that the downstream
-// client consumed the response; those decisions belong to their respective
-// completion and transport callers.
+// SucceededForScheduling requires a result. HTTP completion is decided by
+// the operation, while WebSocket feedback follows its terminal declaration.
 func (r *Observation) SucceededForScheduling() bool {
-	if r != nil && r.LocalWarmup {
+	if r == nil || r.LocalWarmup {
 		return false
 	}
-	// Ordinary HTTP results do not carry WebSocket terminal state. Keep their
-	// legacy scheduling classification available even though turn-specific
-	// terminal failures need the stricter event check below.
-	if r == nil || !r.OpenAIWSMode || r.UpstreamTerminalEvent == "" {
+	if !r.OpenAIWSMode || r.UpstreamTerminalEvent == "" {
 		return true
 	}
 	switch r.UpstreamTerminalEvent {

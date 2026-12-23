@@ -11,6 +11,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
@@ -132,6 +133,9 @@ func TestMessagesAttemptBridge_FeedbackHygieneDedupAndStickyRebind(t *testing.T)
 	report(failover502)
 	require.Equal(t, 1, scheduleReports)
 
+	bridge.Success()
+	require.Zero(t, reboundProviderID)
+	bridge.result = &execution.Observation{}
 	bridge.Success()
 	require.Equal(t, int64(7702), reboundProviderID)
 }

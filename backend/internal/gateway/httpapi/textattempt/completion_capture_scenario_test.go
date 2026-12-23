@@ -450,10 +450,10 @@ func TestAttemptForwardSkipsAndSharesCyberPayloadHash(t *testing.T) {
 // convert an unserved attempt into billable partial work.
 func TestExplicitZeroDoesNotCloseRecovery(t *testing.T) {
 	result := &gatewayexecution.Observation{Accounting: protocol.InputDisjoint, UsageState: protocol.UsageValid}
-	attempt := observedAttempt(result, errors.New("before content"))
-	require.True(t, attempt.HasUsage)
+	attempt := result.Snapshot(errors.New("before content"))
+	require.True(t, attempt.HasReceipt())
 	require.False(t, attempt.Served)
-	require.Equal(t, protocol.UsageValid, attempt.UsageState)
+	require.Equal(t, protocol.UsageValid, attempt.Usage.State)
 	result.UsageState = protocol.UsageMissing
-	require.False(t, observedAttempt(result, nil).HasUsage)
+	require.False(t, result.Snapshot(errors.New("rejected")).HasReceipt())
 }

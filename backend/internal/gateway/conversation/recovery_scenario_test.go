@@ -69,7 +69,7 @@ func TestRetryWindowExpiresInQueue(t *testing.T) {
 			initial := time.Now()
 			e := errors.New("throttled")
 			f := &failover.AttemptFailure{Cause: e, Policy: &failover.FailureInfo{StatusCode: 429, RetryNext: true, RetryableOnSameProvider: true, SameProviderRetryDelay: time.Millisecond * 500, SameProviderRetryDeadline: initial.Add(time.Second)}}
-			ports := &delayedAcquire{&responseFixture{outcomes: []Outcome{{Err: e, Failure: f}, {HasResult: true}}}}
+			ports := &delayedAcquire{&responseFixture{outcomes: []Outcome{{Err: e, Failure: f}, {Completion: Completed}}}}
 			out, err := Run(Options{MaxSwitches: budget}, ports)
 			require.Equal(t, 1, ports.released)
 			require.Equal(t, 1+budget, out.Attempts)

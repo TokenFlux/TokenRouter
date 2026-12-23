@@ -286,6 +286,7 @@ func readHTTPAttemptResponse(ctx context.Context, resp *http.Response, body []by
 	// Observed generated images switch billing to the image identity and carry
 	// size evidence, while text-only results retain the text billing model.
 	if imageCount > 0 {
+		result.ImageReceipt = true
 		result.ImageCount = imageCount
 		result.ImageFrameCount = imageFrameCount
 		result.ImageSize = input.ImageSizeTier

@@ -98,7 +98,7 @@ type ExecutionResult struct {
 	// PlanProvided reports whether Plan carries adapter-obtained candidate evidence.
 	PlanProvided bool
 
-	Attempt  upstream.AttemptResult    // final executed attempt observations
+	Attempt  TextAttempt               // final executed attempt observations
 	Provider provider.ProviderSnapshot // final selected provider snapshot
 	Plan     routing.CandidatePlan     // final selected candidate route plan
 	Attempts int                       // number of executed upstream attempts

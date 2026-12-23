@@ -8,9 +8,10 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
-	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
 // responseFixture supplies serial Responses outcomes and records retries,
@@ -124,7 +125,7 @@ func (*responseFixture) Completed(int) {}
 // exclude that candidate without spending a zero switch allowance or forwarding
 // it.
 func TestResponsesUnsupportedContinuationSkipsWithoutSwitchBudget(t *testing.T) {
-	p := &responseFixture{skipFirst: true, outcomes: []Outcome{{HasResult: true}}}
+	p := &responseFixture{skipFirst: true, outcomes: []Outcome{{Completion: Completed}}}
 	_, runErr := Run(Options{MaxSwitches: 0}, p)
 	require.NoError(t, runErr)
 	require.Equal(t, []int64{1, 2}, p.providers)
@@ -139,7 +140,7 @@ func TestResponsesUnsupportedContinuationSkipsWithoutSwitchBudget(t *testing.T) 
 func TestResponsesSameProviderBudgetThenSingleCompletion(t *testing.T) {
 	cause := errors.New("temporary failure")
 	failed := Outcome{Err: cause, Failure: &failover.AttemptFailure{Cause: cause, Policy: &failover.FailureInfo{StatusCode: 503, RetryNext: true, RetryableOnSameProvider: true, SameProviderRetryMax: 1, SameProviderRetryDelay: time.Millisecond}}}
-	p := &responseFixture{outcomes: []Outcome{failed, failed, {HasResult: true}}}
+	p := &responseFixture{outcomes: []Outcome{failed, failed, {Completion: Completed}}}
 	_, runErr := Run(Options{MaxSwitches: 1}, p)
 	require.NoError(t, runErr)
 	require.Equal(t, []int64{1, 1, 2}, p.providers)
@@ -153,7 +154,7 @@ func TestResponsesSameProviderBudgetThenSingleCompletion(t *testing.T) {
 // partial error and complete once while keeping switch count zero.
 func TestResponsesPartialImagesDoNotRetry(t *testing.T) {
 	cause := errors.New("stream interrupted")
-	p := &responseFixture{outcomes: []Outcome{{Images: true, Err: cause, HasResult: true, Failure: &failover.AttemptFailure{Cause: cause, Policy: &failover.FailureInfo{RetryNext: true}}}}}
+	p := &responseFixture{outcomes: []Outcome{{Err: cause, Completion: Completed, Failure: &failover.AttemptFailure{Cause: cause, Policy: &failover.FailureInfo{RetryNext: true}}}}}
 	_, runErr := Run(Options{MaxSwitches: 3}, p)
 	require.Error(t, runErr)
 	require.Equal(t, 1, p.forwarded)
@@ -222,20 +223,29 @@ func (*responseFixture) TempUnscheduleRetryableError(context.Context, int64, *fa
 func TestResponsesFailedTurnCompletion(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
-		attempt     upstream.AttemptResult
+		attempt     execution.TextAttempt
 		completions int
 	}{
-		{"rejection", upstream.AttemptResult{}, 0},
-		{"partial", upstream.AttemptResult{Served: true}, 1},
-		{"usage receipt", upstream.AttemptResult{HasUsage: true}, 1},
+		{"rejection", execution.TextAttempt{}, 0},
+		{"partial", execution.TextAttempt{Served: true}, 1},
+		{"usage receipt", execution.TextAttempt{Usage: protocol.UsageEvidence{State: protocol.UsageValid}}, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			failure := errors.New("failed turn")
-			p := &responseFixture{outcomes: []Outcome{{HasResult: true, Attempt: tc.attempt, Err: failure}}}
+			p := &responseFixture{outcomes: []Outcome{{Completion: InterruptedCompletion(tc.attempt), Attempt: tc.attempt, Err: failure}}}
 			_, err := Run(Options{MaxSwitches: 2}, p)
 			require.ErrorIs(t, err, failure)
 			require.Equal(t, tc.completions, p.completed)
 			require.Equal(t, 1, p.forwarded)
 		})
 	}
+}
+
+// A nil Go error without an execution receipt cannot authorize completion.
+func TestEmptyOutcomeDoesNotSettle(t *testing.T) {
+	p := &responseFixture{outcomes: []Outcome{{}}}
+	_, err := Run(Options{}, p)
+	require.NoError(t, err)
+	require.Zero(t, p.successes)
+	require.Zero(t, p.completed)
 }

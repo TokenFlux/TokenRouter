@@ -16,6 +16,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
@@ -141,7 +142,7 @@ func (p *heartbeatRetryPorts) Forward() conversation.Outcome {
 	}
 	_, err := p.c.Writer.Write([]byte("data: second provider\n\n"))
 	require.NoError(p.t, err)
-	return conversation.Outcome{}
+	return conversation.Outcome{Completion: conversation.Completed}
 }
 
 // Switched leaves scheduling feedback outside this output-boundary test fixture.
@@ -570,6 +571,9 @@ func TestResponsesSession_FeedbackHygieneDedupFastSwitchAndStickyRebind(t *testi
 	require.False(t, lastReportedSuccess)
 
 	// Successful completion reports success and rebinds the escaped sticky session.
+	bridge.Success()
+	require.Zero(t, sticky.boundProviderID)
+	bridge.result = &execution.Observation{}
 	bridge.Success()
 	require.Equal(t, 2, selectionReports)
 	require.True(t, lastReportedSuccess)

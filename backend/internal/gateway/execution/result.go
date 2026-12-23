@@ -1,6 +1,10 @@
 package execution
 
 import (
+	"context"
+	"errors"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
@@ -68,6 +72,22 @@ type NativeResult struct {
 	AudioUsage *protocol.AudioUsage
 }
 
+// TextAttempt freezes the caller-visible evidence of a conversation. It
+// never reconstitutes an upstream result from a client-compatible projection.
+// The operation keeps its own full observation for scheduling and completion.
+type TextAttempt struct {
+	Model            string
+	Usage            protocol.UsageEvidence
+	ObservedImages   int
+	ImageOutputSizes []string
+	Timings          *timing.Performance
+	UpstreamHeaders  map[string][]string
+	HTTPCommitted    bool
+	RetryCommitted   bool
+	Cancelled        bool
+	Served           bool
+}
+
 // FromAttempt creates a NativeResult from a platform attempt's model,
 // token usage, timing, and disconnect observations. Callers add media,
 // and policy metadata separately; Timings retains the attempt's pointer
@@ -86,4 +106,29 @@ func FromAttempt(result upstream.AttemptResult) *NativeResult {
 		Timings:            result.Timings,
 		ProtocolConversion: result.ProtocolConversion,
 	}
+}
+
+// HasReceipt includes an explicit zero even when no delivery closed replay.
+func (a TextAttempt) HasReceipt() bool {
+	return a.Served || a.Usage.State == protocol.UsageValid
+}
+
+// Snapshot copies the small subset retained after releasing the provider.
+// Estimated images alone never confirm that a failed exchange was served.
+func (r *Observation) Snapshot(err error) TextAttempt {
+	a := TextAttempt{Cancelled: errors.Is(err, context.Canceled)}
+	if r == nil {
+		return a
+	}
+	a.Model = r.Model
+	a.Usage = r.TokenEvidence()
+	a.ObservedImages = r.ImageCount
+	a.ImageOutputSizes = slices.Clone(r.ImageOutputSizes)
+	a.Timings = r.Timings.Clone()
+	a.UpstreamHeaders = maps.Clone(r.UpstreamHeaders)
+	for key, values := range a.UpstreamHeaders {
+		a.UpstreamHeaders[key] = slices.Clone(values)
+	}
+	a.Served = err == nil || a.Usage.Tokens.HasObservedTokens() || r.ImageReceipt || r.SearchCount > 0 || r.WebSearchCalls > 0 || r.AudioUsage != nil
+	return a
 }

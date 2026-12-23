@@ -60,15 +60,15 @@ func TestFixedMessagesOpenUsesBoundDependenciesAndExplicitState(t *testing.T) {
 func TestMessageObservedAttemptRetainsPartialUsageAndCopiesMetadata(t *testing.T) {
 	first := 12
 	result := &execution.NativeResult{Model: "model", Usage: protocol.TokenUsage{OutputTokens: 2}, UpstreamHeaders: http.Header{"X-Request-Id": []string{"upstream"}}, Timings: &timing.Performance{Stream: true, Values: map[string]int64{"upstream_started_ms": 0, "upstream_first_output_ms": int64(first)}}, ImageOutputSizes: []string{"1K"}}
-	observed := observedAttempt(gatewayhttp.NativeTextResult(result, "/v1/messages"), context.Canceled)
+	observed := gatewayhttp.NativeTextResult(result, "/v1/messages").Snapshot(context.Canceled)
 	result.Timings.Values["upstream_first_output_ms"] = 99
 	http.Header(result.UpstreamHeaders).Set("X-Request-Id", "changed")
 	result.ImageOutputSizes[0] = "4K"
 	require.True(t, observed.Cancelled)
-	require.True(t, observed.HasUsage)
+	require.True(t, observed.HasReceipt())
 	require.True(t, observed.Served)
-	require.Equal(t, 2, observed.Usage.OutputTokens)
+	require.Equal(t, 2, observed.Usage.Tokens.OutputTokens)
 	require.Equal(t, 12, *observed.Timings.TTFTMs())
-	require.Equal(t, "upstream", observed.UpstreamHeaders.Get("X-Request-Id"))
+	require.Equal(t, "upstream", http.Header(observed.UpstreamHeaders).Get("X-Request-Id"))
 	require.Equal(t, []string{"1K"}, observed.ImageOutputSizes)
 }
