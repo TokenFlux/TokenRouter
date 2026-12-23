@@ -172,11 +172,7 @@ func TestCreativeGIFActualFramesSettlement(t *testing.T) {
 			require.Equal(t, test.actual, output.FrameCount)
 			if test.unitPrice > 0 && test.balanceRate == 0 {
 				// A zero wallet rate remains free even with extra frames.
-				// Reload their persisted snapshot: PostgreSQL stores microseconds, while
-				// the creation timestamp can retain nanoseconds in the caller's copy.
-				loadedRun, err := repo.GetCreativeRunByRunID(ctx, run.RunID)
-				require.NoError(t, err)
-				initial, err := creative.BuildHoldCommand(loadedRun, creative.CreativeCaptureRequestID(run.RunID), float64(test.actual)*test.unitPrice)
+				initial, err := creative.BuildHoldCommand(run, creative.CreativeCaptureRequestID(run.RunID), float64(test.actual)*test.unitPrice)
 				require.NoError(t, err)
 				_, err = funding.Store.Capture(ctx, initial)
 				require.NoError(t, err)

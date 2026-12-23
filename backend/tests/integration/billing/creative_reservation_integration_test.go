@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/ent/creativerun"
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	billingpg "github.com/TokenFlux/TokenRouter/internal/billing/postgres"
@@ -83,8 +84,16 @@ func (s *reservationFixture) checkWallet(available, frozen float64) {
 	require.Equal(s.t, frozen, user.FrozenBalance)
 }
 
-// TestCreativeReservationRoundTrip checks that half-way quotes remain releasable after a database read.
+// TestCreativeReservationRoundTrip checks that timestamp and price precision
+// do not change the reservation identity after a database read.
 func TestCreativeReservationRoundTrip(t *testing.T) {
+	// Force a sub-microsecond value that PostgreSQL rounds up even on hosts
+	// whose wall clock only reports whole microseconds.
+	defaultCreatedAt := creativerun.DefaultCreatedAt
+	t.Cleanup(func() { creativerun.DefaultCreatedAt = defaultCreatedAt })
+	creativerun.DefaultCreatedAt = func() time.Time {
+		return time.Now().Truncate(time.Microsecond).Add(900 * time.Nanosecond)
+	}
 	s := newReservationFixture(t, 10, 0, 1)
 	for _, base := range []float64{0.12345678905, 0.12345678915, 0.00100000005, 0.12345678895, 0.00004363005, 0.00000435785, 0.00543578915, 0.12345678945} {
 		run, err := s.reserve(base)
@@ -93,6 +102,7 @@ func TestCreativeReservationRoundTrip(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, s.repo.TransitionCreativeRunStatus(s.ctx, saved.RunID, creative.CreativeRunStatusReleasePending, creative.CreativeRunTransitionOptions{ReleaseTargetStatus: creative.CreativeRunStatusFailed}))
 		require.Equal(t, run.EstimatedBaseAmountUSD, saved.EstimatedBaseAmountUSD)
+		require.Equal(t, run.CreatedAt.UTC(), saved.CreatedAt.UTC())
 		require.NoError(t, s.f.Release(s.ctx, saved), "release after reload of %g", base)
 		s.checkWallet(10, 0)
 	}

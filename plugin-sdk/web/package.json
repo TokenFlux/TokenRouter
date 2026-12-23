@@ -4,7 +4,7 @@
   "description": "TokenRouter plugin frontend contracts and build preset",
   "license": "MIT",
   "type": "module",
-  "packageManager": "pnpm@12.9.1",
+  "packageManager": "pnpm@12.30.1",
   "files": [
     "dist",
     "LICENSE",
@@ -38,7 +38,7 @@
   "dependencies": {
     "css-tree": "3.2.1",
     "postcss": "8.5.29",
-    "postcss-selector-parser": "7.1.6"
+    "postcss-selector-parser": "7.1.8"
   },
   "devDependencies": {
     "@types/css-tree": "3.2.0",

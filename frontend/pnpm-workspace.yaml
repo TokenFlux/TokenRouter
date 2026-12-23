@@ -42,3 +42,5 @@ overrides:
   # Fabric declares jsdom as an optional dependency, pulling ws into the lockfile.
   # Require the release that bounds queued automatic pong responses (GHSA-37g9-w4hg-h9qr).
   'ws@<8.23.0': '>=8.23.0'
+  # Both Fabric's optional jsdom and the test DOM must use the patched parser.
+  'parse5@>=7.0.0 <8.1.1': '8.1.1'
