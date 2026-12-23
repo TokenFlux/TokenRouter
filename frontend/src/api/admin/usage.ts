@@ -136,13 +136,14 @@ export interface AdminUsageQueryParams extends UsageQueryParams {
   sort_order?: 'asc' | 'desc' // Requested ordering direction.
   /**
    * Error-list filters share the usage view's filter object, while error_phase,
-   * error_category, status_code, and upstream_status_code are consumed by the
+   * error_category, status_code, upstream_status_code and upstream_event_status_codes use the
    * error request endpoint.
    */
   error_phase?: string | null // Requested error phase.
   error_category?: string | null // Requested error category.
   status_code?: number | null // Client HTTP status code.
   upstream_status_code?: number | null // Upstream HTTP status code.
+  upstream_event_status_codes?: string // Event error filter for the administrator error list.
   native_compaction_v2?: boolean | null // Native compaction v2.
 }
 

@@ -74,6 +74,19 @@
               >{{ detail.upstream_status_code ?? '—' }}</span
             >
           </div>
+          <div class="flex items-center gap-2">
+            <span class="text-gray-500 dark:text-dark-400">{{
+              t('admin.ops.errorLog.upstreamEventStatus')
+            }}</span>
+            <span
+              class="rounded-compact px-2 py-1 font-mono font-semibold"
+              :class="statusBadgeClass(detail.upstream_event_status_code)"
+              >{{ detail.upstream_event_status_code ?? '—' }}</span
+            >
+          </div>
+          <span v-if="detail.attempt_number" class="text-gray-500 dark:text-dark-400"
+            >{{ t('admin.ops.errorLog.attemptNumber') }} #{{ detail.attempt_number }}</span
+          >
         </div>
         <p
           v-if="showsLegacyStreamStatus(detail)"
@@ -138,6 +151,11 @@
           <h4 :id="`${panelId}-attempts`" class="detail-heading">
             {{ t('admin.ops.errorDetail.upstreamAttempts') }}
           </h4>
+          <UpstreamEventStatusFilter
+            :model-value="eventStatusCodes"
+            class="w-full sm:w-60"
+            @update:model-value="filterAttempts"
+          />
           <span
             v-if="upstreamErrors.length"
             class="text-xs tabular-nums text-gray-500 dark:text-dark-400"
@@ -164,23 +182,40 @@
         </p>
         <ol v-if="upstreamErrors.length" class="mt-4 divide-y divide-gray-200 dark:divide-dark-700">
           <li
-            v-for="(attempt, index) in upstreamAttempts"
+            v-for="attempt in upstreamAttempts"
             :key="attempt.detail.id"
             class="min-w-0 py-4 first:pt-0 last:pb-0"
           >
             <div class="flex min-w-0 flex-wrap items-center gap-2">
-              <span class="text-xs tabular-nums text-gray-500 dark:text-dark-400"
-                >#{{ index + 1 }}</span
+              <span
+                v-if="attempt.detail.attempt_number"
+                class="text-xs tabular-nums text-gray-500 dark:text-dark-400"
+                :title="t('admin.ops.errorLog.attemptNumber')"
+                >#{{ attempt.detail.attempt_number }}</span
               >
               <span
                 class="min-w-0 max-w-prose break-all text-sm font-medium text-gray-900 dark:text-dark-100"
                 >{{ attempt.detail.provider_name || attempt.detail.provider_id || '—' }}</span
               >
+              <span class="text-xs text-gray-500 dark:text-dark-400">{{
+                t('admin.ops.errorDetail.upstreamStatus')
+              }}</span>
               <span
                 class="rounded-compact px-2 py-1 font-mono text-xs font-semibold"
                 :class="statusBadgeClass(attempt.detail.upstream_status_code)"
                 >{{ attempt.detail.upstream_status_code ?? '—' }}</span
               >
+              <span
+                v-if="attempt.detail.upstream_event_status_code != null"
+                class="text-xs text-gray-500 dark:text-dark-400"
+              >
+                {{ t('admin.ops.errorLog.upstreamEventStatus') }}
+                <span
+                  class="rounded-compact px-2 py-1 font-mono font-semibold"
+                  :class="statusBadgeClass(attempt.detail.upstream_event_status_code)"
+                  >{{ attempt.detail.upstream_event_status_code }}</span
+                >
+              </span>
               <time class="text-xs text-gray-500 dark:text-dark-400 sm:ml-auto">{{
                 formatDateTime(attempt.detail.created_at)
               }}</time>
@@ -364,6 +399,7 @@ import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import ContentSkeleton from '@/components/common/ContentSkeleton.vue'
+import UpstreamEventStatusFilter from './UpstreamEventStatusFilter.vue'
 import Collapse from '@/components/common/Collapse.vue'
 import RequestIdLink from '@/components/common/RequestIdLink.vue'
 import Icon from '@/components/icons/Icon.vue'
@@ -445,6 +481,9 @@ const copiedKey = ref('')
 // loadGeneration invalidates detail, attempt, and per-payload copy completions
 // when visibility, selected identity, category, or component lifetime changes.
 let loadGeneration = 0
+// Refine the attempt history without invalidating the request detail.
+let attemptGeneration = 0
+const eventStatusCodes = ref('')
 
 // Derived display values preserve the selected record's stored model mapping and
 // identity while placing optional metadata below the primary error message.
@@ -594,6 +633,26 @@ async function loadDetail(): Promise<void> {
   }
 }
 
+// Reset the independent page cursor and discard stale reads, including
+// failures still in flight when another filter becomes active.
+function resetAttempts(codes: string) {
+  attemptGeneration++
+  eventStatusCodes.value = codes
+  upstreamErrors.value = []
+  upstreamFailed.value = false
+  upstreamLoading.value = false
+  upstreamTotal.value = 0
+  upstreamPage.value = 0
+  upstreamPages.value = 0
+  expandedAttempts.value = new Set()
+}
+
+// Requery the persisted attempt rows. The server assigns their original ordinals.
+function filterAttempts(codes: string) {
+  resetAttempts(codes)
+  void loadUpstreamErrors()
+}
+
 /** loadUpstreamErrors appends the next chronological page for the selected request.
  * The successful page cursor advances after data arrives, so a failed page can
  * be retried while earlier attempts remain readable. Selection generations
@@ -604,19 +663,26 @@ async function loadDetail(): Promise<void> {
 async function loadUpstreamErrors(): Promise<void> {
   const id = props.errorId
   if (!props.show || !id || props.errorType !== 'request' || upstreamLoading.value) return
-  const generation = loadGeneration
+  const generation = attemptGeneration
   const page = upstreamPage.value + 1
   upstreamLoading.value = true
   upstreamFailed.value = false
   try {
     const result = await opsAPI.listRequestErrorUpstreamErrors(
       id,
-      { page, page_size: 100, view: 'all', sort_by: 'created_at', sort_order: 'asc' },
+      {
+        page,
+        page_size: 100,
+        view: 'all',
+        sort_by: 'created_at',
+        sort_order: 'asc',
+        upstream_event_status_codes: eventStatusCodes.value || undefined,
+      },
       { include_detail: true },
     )
     // A page can arrive after selection changes; reject it before appending attempts
     // or advancing the cursor for the newly selected error.
-    if (generation !== loadGeneration) return
+    if (generation !== attemptGeneration) return
     upstreamErrors.value = [...upstreamErrors.value, ...(result.items || [])]
     upstreamTotal.value = result.total ?? upstreamErrors.value.length
     // Detail expansion can omit unavailable records, so pagination follows the
@@ -626,9 +692,9 @@ async function loadUpstreamErrors(): Promise<void> {
   } catch {
     // Preserve loaded attempts when a later page fails, and expose a local retry
     // action instead of treating a transport failure as an empty history.
-    if (generation === loadGeneration) upstreamFailed.value = true
+    if (generation === attemptGeneration) upstreamFailed.value = true
   } finally {
-    if (generation === loadGeneration) upstreamLoading.value = false
+    if (generation === attemptGeneration) upstreamLoading.value = false
   }
 }
 
@@ -655,13 +721,7 @@ watch(
     detail.value = null
     detailFailed.value = false
     loading.value = false
-    upstreamErrors.value = []
-    upstreamFailed.value = false
-    upstreamLoading.value = false
-    upstreamTotal.value = 0
-    upstreamPage.value = 0
-    upstreamPages.value = 0
-    expandedAttempts.value = new Set()
+    resetAttempts('')
     expandedPayloads.value = new Set()
     copiedKey.value = ''
     if (show && typeof id === 'number' && id > 0) {
@@ -676,6 +736,7 @@ watch(
 // visibility was never changed before the component's lifecycle ended.
 onBeforeUnmount(() => {
   loadGeneration += 1
+  attemptGeneration++
 })
 </script>
 

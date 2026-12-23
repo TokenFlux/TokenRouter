@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import Icon from '@/components/icons/Icon.vue'
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Select from '@/components/common/Select.vue'
 import IpGeoBatchToolbar from '@/components/common/IpGeoBatchToolbar.vue'
+import UpstreamEventStatusFilter from '@/components/ops/UpstreamEventStatusFilter.vue'
 import OpsErrorLogTable from '@/components/ops/OpsErrorLogTable.vue'
 import { opsAPI } from '@/api/admin/ops'
 import type { OpsErrorLog } from '@/api/admin/ops.types'
@@ -18,9 +19,8 @@ import { buildOpsErrorTimeParams } from '../utils/opsErrorParams'
 //
 // A fresh opening resets local filters, while returning from a single error can
 // retain the prior page and selection. Free-text search uses a delayed request;
-// categorical and pagination changes load directly. Requests are guarded by
-// dialog visibility but do not carry a generation check, so completion order
-// determines which response is displayed.
+// categorical and pagination changes load directly. Only the latest query
+// can publish rows after a filter, selection or visibility change.
 
 // Props defines the dashboard query context and whether reopening restores local
 // list state.
@@ -60,6 +60,7 @@ const { t } = useI18n()
 
 // List state tracks the current page, total matching rows, and retrieval
 // progress for the selected error category.
+let loadGeneration = 0
 const loading = ref(false)
 const rows = ref<OpsErrorLog[]>([])
 const total = ref(0)
@@ -75,13 +76,14 @@ const requestId = ref('')
 const appliedRequestId = ref('')
 const clientStatusCode = ref<number | 'other' | null>(null)
 const upstreamStatusCode = ref<number | 'other' | null>(null)
+const eventStatusCodes = ref('')
 const phase = ref<string>('')
 const errorOwner = ref<string>('')
 const viewMode = ref<'errors' | 'excluded' | 'all'>('errors')
 
 // commonStatusCodes lists standard HTTP error statuses shared by the client and
 // upstream filter menus.
-const commonStatusCodes = [400, 401, 403, 404, 409, 422, 429, 500, 502, 503, 504, 529]
+const commonStatusCodes = [400, 401, 403, 404, 409, 413, 422, 429, 500, 502, 503, 504, 529]
 
 // Translated selector choices preserve API filter values for error ownership,
 // phase, client and upstream status codes, and inclusion mode.
@@ -101,7 +103,7 @@ const clientStatusSelectOptions = computed(() => {
 })
 
 const upstreamStatusSelectOptions = computed(() => {
-  const codes = [0, ...commonStatusCodes]
+  const codes = [0, 200, ...commonStatusCodes]
   return [
     { value: null, label: t('admin.ops.errorDetails.allUpstreamStatuses') },
     ...codes.map((c) => ({ value: c, label: String(c) })),
@@ -170,11 +172,11 @@ function onSort(nextSortBy: string, nextSortOrder: 'asc' | 'desc') {
 // Custom ranges require both timestamps; an incomplete range uses one hour. An
 // applied request ID removes all time parameters so retained matching records
 // can be found, while other filters continue to constrain the request. The
-// function publishes each completion directly, so callers can trigger
-// overlapping reads whose last completion determines the visible page.
+// newest request retains control of the page and its loading state.
 async function fetchErrorLogs() {
   if (!props.show) return
 
+  const generation = ++loadGeneration
   loading.value = true
   try {
     const params: Record<string, any> = {
@@ -222,26 +224,30 @@ async function fetchErrorLogs() {
     else if (typeof upstreamStatusCode.value === 'number')
       params.upstream_status_codes = String(upstreamStatusCode.value)
 
-    const phaseVal = String(phase.value || '').trim()
-    if (phaseVal) params.phase = phaseVal
+    if (eventStatusCodes.value) params.upstream_event_status_codes = eventStatusCodes.value
 
-    const ownerVal = String(errorOwner.value || '').trim()
-    if (ownerVal) params.error_owner = ownerVal
+    // The upstream endpoint determines its own provider phases and owner.
+    if (props.errorType === 'request') {
+      if (phase.value) params.phase = phase.value
+      if (errorOwner.value) params.error_owner = errorOwner.value
+    }
 
     const res =
       props.errorType === 'upstream'
         ? await opsAPI.listUpstreamErrors(params)
         : await opsAPI.listRequestErrors(params)
+    if (generation !== loadGeneration) return
     rows.value = res.items || []
     total.value = res.total || 0
   } catch (err) {
+    if (generation !== loadGeneration) return
     // Clear rows and total after a failed list query so records from the earlier
     // filter selection do not remain presented as matching results.
     console.error('[OpsErrorDetailsModal] Failed to fetch error logs', err)
     rows.value = []
     total.value = 0
   } finally {
-    loading.value = false
+    if (generation === loadGeneration) loading.value = false
   }
 }
 
@@ -256,15 +262,15 @@ function searchRequests() {
 }
 
 // resetFilters clears local search and status choices and returns to page one.
-// Upstream lists start with the upstream phase, and the function immediately
-// requests rows for the reset selection.
+// The upstream endpoint supplies its own phase and owner constraints.
 function resetFilters() {
   q.value = ''
   requestId.value = ''
   appliedRequestId.value = ''
   clientStatusCode.value = null
   upstreamStatusCode.value = null
-  phase.value = props.errorType === 'upstream' ? 'upstream' : ''
+  eventStatusCodes.value = ''
+  phase.value = ''
   errorOwner.value = ''
   viewMode.value = 'errors'
   page.value = 1
@@ -274,10 +280,15 @@ function resetFilters() {
 // Opening from ordinary navigation resets filters and pagination; returning from a
 // single error skips that reset through resumeState.
 watch(
-  () => props.show,
-  (open) => {
-    if (!open) return
-    if (props.resumeState) return
+  () => [props.show, props.errorType] as const,
+  ([open, category], [, previousCategory]) => {
+    if (!open) {
+      loadGeneration++
+      loading.value = false
+      if (searchTimeout) window.clearTimeout(searchTimeout)
+      return
+    }
+    if (props.resumeState && category === previousCategory) return
     page.value = 1
     pageSize.value = 10
     resetFilters()
@@ -292,7 +303,6 @@ watch(
       props.customEndTime,
       props.platform,
       props.groupId,
-      props.errorType,
     ] as const,
   () => {
     if (!props.show) return
@@ -331,6 +341,7 @@ watch(
     [
       clientStatusCode.value,
       upstreamStatusCode.value,
+      eventStatusCodes.value,
       phase.value,
       errorOwner.value,
       viewMode.value,
@@ -341,6 +352,10 @@ watch(
     fetchErrorLogs()
   },
 )
+onBeforeUnmount(() => {
+  loadGeneration++
+  if (searchTimeout) window.clearTimeout(searchTimeout)
+})
 </script>
 
 <template>
@@ -348,7 +363,7 @@ watch(
     <div class="flex h-full min-h-0 flex-col">
       <!-- Filters -->
       <div class="mb-4 flex-shrink-0 border-b border-gray-200 pb-4 dark:border-dark-700">
-        <div class="grid grid-cols-2 gap-2 md:grid-cols-6 xl:grid-cols-12">
+        <div class="grid grid-cols-2 gap-2 md:grid-cols-6 xl:grid-cols-10">
           <div class="col-span-2 compact-select">
             <div class="relative">
               <div class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3">
@@ -414,7 +429,13 @@ watch(
             </Select>
           </div>
 
-          <div class="compact-select">
+          <UpstreamEventStatusFilter
+            :key="errorType"
+            v-model="eventStatusCodes"
+            class="col-span-2"
+          />
+
+          <div v-if="errorType === 'request'" class="compact-select xl:col-span-2">
             <Select
               :model-value="phase"
               :options="phaseSelectOptions"
@@ -423,7 +444,7 @@ watch(
             />
           </div>
 
-          <div class="compact-select">
+          <div v-if="errorType === 'request'" class="compact-select xl:col-span-2">
             <Select
               :model-value="errorOwner"
               :options="ownerSelectOptions"
@@ -432,7 +453,7 @@ watch(
             />
           </div>
 
-          <div class="compact-select">
+          <div class="compact-select xl:col-span-2">
             <Select
               :model-value="viewMode"
               :options="viewModeSelectOptions"
@@ -442,7 +463,8 @@ watch(
           </div>
 
           <div
-            class="col-span-1 flex items-center justify-start gap-1 md:col-span-3 md:justify-end xl:col-span-1"
+            class="flex items-center justify-start gap-1 md:justify-end"
+            :class="errorType === 'request' ? 'xl:col-span-4' : 'md:col-span-3 xl:col-span-8'"
           >
             <button
               type="button"

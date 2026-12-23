@@ -68,6 +68,32 @@ function detail(): RequestDetail {
 }
 
 describe('RequestDetailCard identifiers', () => {
+  // The request inspector keeps stream event codes distinct from the HTTP
+  // and logical error fields, without inferring missing historical codes.
+  it('shows recorded event codes on attempts and errors only', () => {
+    const wrapper = renderDetail({
+      ...detail(),
+      attempts: [
+        { number: 1, status_code: 200, upstream_event_status_code: 413 },
+        { number: 2, status_code: 413, upstream_event_status_code: null },
+      ],
+      errors: [
+        {
+          id: 11,
+          status_code: 200,
+          logical_status_code: 422,
+          upstream_event_status_code: 413,
+          phase: 'upstream',
+        },
+        { id: 12, status_code: 413, phase: 'upstream' },
+      ],
+    })
+    expect(wrapper.text().match(/admin\.ops\.errorLog\.upstreamEventStatus/g)).toHaveLength(2)
+    expect(wrapper.get('ol li').text()).toContain('413')
+    expect(wrapper.text()).toContain('422')
+    wrapper.unmount()
+  })
+
   // Identifiers include matched attempt ownership and unmatched aliases with source
   // metadata. The test protects placement under the owning attempt, with the configured
   // provider names displayed on both the attempt and the unmatched identifier.

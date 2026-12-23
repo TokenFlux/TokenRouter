@@ -885,6 +885,8 @@ export interface OpsErrorLog {
   client_status_code?: number | null // Recorded wire HTTP status code.
   logical_status_code?: number // Logical SLA classification status code.
   upstream_status_code?: number | null // Upstream HTTP status code.
+  upstream_event_status_code?: number | null // Failure reported inside the original upstream event.
+  attempt_number?: number // Assigned dispatch ordinal, when known.
   platform: string // Provider platform identifier.
   model: string // Model identifier value.
 
@@ -998,6 +1000,7 @@ export type OpsErrorListQueryParams = {
   status_codes?: string // Client HTTP status codes.
   status_codes_other?: string // Exclude common client statuses.
   upstream_status_codes?: string // Upstream HTTP status codes.
+  upstream_event_status_codes?: string // Comma-separated event error codes, independent of HTTP.
   upstream_status_codes_other?: string // Exclude common upstream statuses.
 
   /**

@@ -70,6 +70,7 @@ describe('OpsErrorDetailsModal status filters', () => {
     await flushPromises()
     const clientOptions = Array.from(document.body.querySelectorAll('[role="option"]'))
     expect(clientOptions.some((el) => el.textContent?.trim() === '200')).toBe(true)
+    expect(clientOptions.some((el) => el.textContent?.trim() === '413')).toBe(true)
     const client429 = clientOptions.find((el) => el.textContent?.trim() === '429') as HTMLElement
     expect(client429).toBeTruthy()
     client429.click()
@@ -78,6 +79,8 @@ describe('OpsErrorDetailsModal status filters', () => {
     await upstreamTrigger.trigger('click')
     await flushPromises()
     const upstreamOptions = Array.from(document.body.querySelectorAll('[role="option"]'))
+    expect(upstreamOptions.some((el) => el.textContent?.trim() === '200')).toBe(true)
+    expect(upstreamOptions.some((el) => el.textContent?.trim() === '413')).toBe(true)
     const upstream429 = upstreamOptions.find(
       (el) => el.textContent?.trim() === '429',
     ) as HTMLElement
@@ -87,13 +90,49 @@ describe('OpsErrorDetailsModal status filters', () => {
 
     expect(clientTrigger.text()).toContain('客户端状态码：429')
     expect(upstreamTrigger.text()).toContain('上游状态码：429')
+    const eventFilter = wrapper.get('input[aria-label="上游事件码"]')
+    await eventFilter.setValue('413， 429,413')
+    await flushPromises()
     expect(mocks.listRequestErrors).toHaveBeenLastCalledWith(
       expect.objectContaining({
         status_codes: '429',
         upstream_status_codes: '429',
+        upstream_event_status_codes: '413,429',
       }),
     )
 
+    // An incomplete edit or invalid code never replaces a valid server filter.
+    mocks.listRequestErrors.mockClear()
+    await eventFilter.setValue('413,4')
+    expect(eventFilter.attributes('aria-invalid')).toBe('false')
+    for (const invalid of ['200', '600', '600,4']) {
+      await eventFilter.setValue(invalid)
+      expect(eventFilter.attributes('aria-invalid')).toBe('true')
+    }
+    expect(mocks.listRequestErrors).not.toHaveBeenCalled()
+    await eventFilter.trigger('blur')
+    expect((eventFilter.element as HTMLInputElement).value).toBe('413,429')
+
+    // Switching lists starts from a fresh selection. Clearing only the event
+    // predicate must also remove it from the next upstream query.
+    expect(wrapper.find('button[aria-label="阶段"]').exists()).toBe(true)
+    expect(wrapper.find('button[aria-label="归属方"]').exists()).toBe(true)
+    await wrapper.setProps({ errorType: 'upstream' })
+    await flushPromises()
+    const upstreamFilter = wrapper.get('input[aria-label="上游事件码"]')
+    expect((upstreamFilter.element as HTMLInputElement).value).toBe('')
+    expect(wrapper.find('button[aria-label="阶段"]').exists()).toBe(false)
+    expect(wrapper.find('button[aria-label="归属方"]').exists()).toBe(false)
+    expect(mocks.listUpstreamErrors.mock.lastCall?.[0].view).toBe('errors')
+    expect(mocks.listUpstreamErrors.mock.lastCall?.[0].phase).toBeUndefined()
+    expect(mocks.listUpstreamErrors.mock.lastCall?.[0].error_owner).toBeUndefined()
+    expect(mocks.listUpstreamErrors.mock.lastCall?.[0].upstream_event_status_codes).toBeUndefined()
+    await upstreamFilter.setValue('422')
+    await flushPromises()
+    expect(mocks.listUpstreamErrors.mock.lastCall?.[0].upstream_event_status_codes).toBe('422')
+    await upstreamFilter.setValue('')
+    await flushPromises()
+    expect(mocks.listUpstreamErrors.mock.lastCall?.[0].upstream_event_status_codes).toBeUndefined()
     wrapper.unmount()
   })
 })

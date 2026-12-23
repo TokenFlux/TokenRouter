@@ -53,6 +53,7 @@ export interface RequestDetail {
     upstream_request_id?: string // Upstream request ID.
     upstream_request_id_header?: string // Upstream request ID header.
     status_code?: number // HTTP status code.
+    upstream_event_status_code?: number | null // Upstream failure event for this dispatch.
     duration_ms?: number | null // Duration in milliseconds.
     outcome?: string // Recorded attempt outcome.
     stage?: string // Recorded attempt stage.
@@ -83,6 +84,7 @@ export interface RequestDetail {
         id: number // Record identifier value.
         status_code: number // Effective client HTTP status.
         logical_status_code?: number // Error classification for this observation.
+        upstream_event_status_code?: number | null // Provider event code before any response rule.
         phase: string // Recorded lifecycle phase.
       }[]
     | null // Recorded failure details.

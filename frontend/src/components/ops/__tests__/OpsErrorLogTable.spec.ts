@@ -106,6 +106,8 @@ describe('OpsErrorLogTable user/api-key/provider columns', () => {
             severity: 'error',
             status_code: 502,
             upstream_status_code: 403,
+            upstream_event_status_code: 413,
+            attempt_number: 7,
             platform: 'openai',
             model: 'gpt-5',
             resolved: false,
@@ -148,6 +150,9 @@ describe('OpsErrorLogTable user/api-key/provider columns', () => {
     const text = wrapper.text()
     expect(text).toContain('admin.ops.errorLog.status')
     expect(text).toContain('admin.ops.errorLog.upstreamStatus')
+    expect(text).toContain('admin.ops.errorLog.upstreamEventStatus')
+    expect(text).toContain('413')
+    expect(text).toContain('#7')
     expect(text).toContain('502')
     expect(text).toContain('403')
     expect(text).toContain('503')
@@ -185,6 +190,10 @@ describe('OpsErrorLogTable i18n keys exist in the errorLog namespace', () => {
       expect(errorLog?.keyDeletedBadge).toBeTruthy()
       expect(errorLog?.status).toBeTruthy()
       expect(errorLog?.upstreamStatus).toBeTruthy()
+      expect(errorLog?.upstreamEventStatus).toBeTruthy()
+      expect(errorLog?.attemptNumber).toBeTruthy()
+      expect(msgs.admin.ops.errorDetails.eventStatusPlaceholder).toBeTruthy()
+      expect(msgs.admin.ops.errorDetails.eventStatusHint).toBeTruthy()
     })
   }
 })

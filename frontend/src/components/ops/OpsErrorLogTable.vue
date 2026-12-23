@@ -28,6 +28,12 @@
 
         <template #cell-request_id="{ row }">
           <RequestIdLink :value="row.request_id || row.client_request_id" />
+          <span
+            v-if="row.attempt_number > 0"
+            class="ml-1 text-xs tabular-nums text-gray-500 dark:text-dark-400"
+            :title="t('admin.ops.errorLog.attemptNumber')"
+            >#{{ row.attempt_number }}</span
+          >
         </template>
 
         <template #cell-type="{ row }">
@@ -177,6 +183,16 @@
           <span v-else class="text-sm text-gray-400 dark:text-gray-500">-</span>
         </template>
 
+        <template #cell-upstream_event_status="{ row }">
+          <span
+            v-if="row.upstream_event_status_code != null"
+            class="inline-flex items-center rounded-compact px-2 py-0.5 text-xs font-medium"
+            :class="getStatusClass(row.upstream_event_status_code)"
+            >{{ row.upstream_event_status_code }}</span
+          >
+          <span v-else class="text-sm text-gray-400 dark:text-gray-500">—</span>
+        </template>
+
         <template #cell-message="{ row }">
           <span
             v-if="row.message"
@@ -280,6 +296,7 @@ const allColumns = computed<Column[]>(() => [
   { key: 'category', label: t('usage.errors.category') },
   { key: 'status', label: t('admin.ops.errorLog.status'), sortable: true },
   { key: 'upstream_status', label: t('admin.ops.errorLog.upstreamStatus'), sortable: true },
+  { key: 'upstream_event_status', label: t('admin.ops.errorLog.upstreamEventStatus') },
   { key: 'message', label: t('admin.ops.errorLog.message') },
   { key: 'created_at', label: t('admin.ops.errorLog.time'), sortable: true },
   { key: 'request_id', label: t('requests.id') },

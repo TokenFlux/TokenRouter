@@ -238,7 +238,7 @@
     mode="admin"
     :start-date="startDate"
     :end-date="endDate"
-    :filters="filters"
+    :filters="usageFilters"
     :filter-labels="exportFilterLabels"
     @close="showExportDialog = false"
     @tasks-changed="handleDialogTasksChanged"
@@ -246,7 +246,7 @@
   />
   <UsageCleanupDialog
     :show="cleanupDialogVisible"
-    :filters="filters"
+    :filters="usageFilters"
     :start-date="startDate"
     :end-date="endDate"
     :filter-labels="cleanupFilterLabels"
@@ -618,6 +618,17 @@ const onDateRangeChange = (range: {
   applyFilters()
 }
 
+// Exclude Ops-only predicates from usage records, statistics and exports.
+const usageFilters = computed(() => {
+  const current = { ...filters.value }
+  delete current.error_phase
+  delete current.error_category
+  delete current.status_code
+  delete current.upstream_status_code
+  delete current.upstream_event_status_codes
+  return current
+})
+
 // buildUsageListParams combines paging, filters, sort, and the requested total-count mode.
 // Request-ID filtering removes dates, while canonical request type controls compatible
 // legacy stream values sent to the usage API.
@@ -634,7 +645,7 @@ const buildUsageListParams = (
     page,
     page_size: pageSize,
     exact_total: exactTotal,
-    ...filters.value,
+    ...usageFilters.value,
     ...requestDateParams(),
     stream: legacyStream === null ? undefined : legacyStream,
     sort_by: sortState.sort_by,
@@ -680,7 +691,7 @@ const statsParams = (source: EndpointSource, force: boolean) => {
   const requestType = filters.value.request_type
   const legacyStream = requestType ? requestTypeToLegacyStream(requestType) : filters.value.stream
   return {
-    ...filters.value,
+    ...usageFilters.value,
     ...requestDateParams(),
     stream: legacyStream === null ? undefined : legacyStream,
     endpoint_source: source,
@@ -947,7 +958,10 @@ const applyFilters = () => {
   if (activeTab.value === 'errors') {
     loadAdminErrors()
   } else {
+    errReqSeq++
+    errLoading.value = false
     errRows.value = []
+    errTotal.value = 0
   }
 }
 // refreshData resamples any active rolling range, then refreshes usage sections and forces
@@ -1123,6 +1137,7 @@ const errAllColumns = computed(() => [
   { key: 'category', label: t('usage.errors.category') },
   { key: 'status', label: t('admin.ops.errorLog.status') },
   { key: 'upstream_status', label: t('admin.ops.errorLog.upstreamStatus') },
+  { key: 'upstream_event_status', label: t('admin.ops.errorLog.upstreamEventStatus') },
   { key: 'message', label: t('admin.ops.errorLog.message') },
   { key: 'created_at', label: t('admin.ops.errorLog.time') },
   { key: 'user_agent', label: t('usage.userAgent') },
@@ -1258,6 +1273,8 @@ const switchTab = (tab: DetailTab) => {
 // detail dialog independently of usage rows.
 const errRows = ref<OpsErrorLog[]>([])
 const errLoading = ref(false)
+// Discard late results after a change to the error filters or selected page.
+let errReqSeq = 0
 const errPage = ref(1)
 const errPageSize = ref(20)
 const errTotal = ref(0)
@@ -1271,6 +1288,7 @@ const selectedErrorId = ref<number | null>(null)
 // to local day boundaries while timestamp bounds convert directly to RFC3339, failures
 // retain earlier rows and report an error, and loading clears after settlement.
 const loadAdminErrors = async () => {
+  const seq = ++errReqSeq
   errLoading.value = true
   try {
     const resp = await listErrorLogs({
@@ -1293,6 +1311,7 @@ const loadAdminErrors = async () => {
       category: filters.value.error_category || undefined,
       status_codes:
         filters.value.status_code != null ? String(filters.value.status_code) : undefined,
+      upstream_event_status_codes: filters.value.upstream_event_status_codes || undefined,
       upstream_status_codes:
         filters.value.upstream_status_code != null
           ? String(filters.value.upstream_status_code)
@@ -1300,15 +1319,17 @@ const loadAdminErrors = async () => {
       sort_by: errSortBy.value,
       sort_order: errSortOrder.value,
     })
+    if (seq !== errReqSeq) return
     errRows.value = resp.items
     errTotal.value = resp.total
   } catch (error) {
     // Keep the earlier error page after retrieval fails and notify the administrator; the
     // finalizer still releases its loading indicator.
+    if (seq !== errReqSeq) return
     console.error('Failed to load admin errors:', error)
     appStore.showError(t('usage.errors.failedToLoad'))
   } finally {
-    errLoading.value = false
+    if (seq === errReqSeq) errLoading.value = false
   }
 }
 
@@ -1381,6 +1402,7 @@ onUnmounted(() => {
   performanceController?.abort()
   statsReqSeq += 1
   endpointReqSeq += 1
+  errReqSeq += 1
   statsAbortController?.abort()
   endpointAbortController?.abort()
   abortController?.abort()

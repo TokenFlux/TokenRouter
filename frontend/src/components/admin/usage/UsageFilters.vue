@@ -219,6 +219,18 @@
             />
           </FilterField>
 
+          <FilterField
+            v-if="mode === 'errors'"
+            :label="t('admin.ops.errorLog.upstreamEventStatus')"
+            :value-text="filters.upstream_event_status_codes"
+            icon="exclamationCircle"
+          >
+            <UpstreamEventStatusFilter
+              :model-value="filters.upstream_event_status_codes"
+              @update:model-value="applyEventCodes"
+            />
+          </FilterField>
+
           <!-- Group filter -->
           <FilterField :label="t('admin.usage.group')" icon="folder">
             <FilterOptions
@@ -290,6 +302,7 @@
 </template>
 
 <script setup lang="ts">
+import UpstreamEventStatusFilter from '@/components/ops/UpstreamEventStatusFilter.vue'
 import RequestIdFilterField from '@/components/common/RequestIdFilterField.vue'
 import { ref, onMounted, onUnmounted, toRef, watch, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -445,8 +458,13 @@ const activeFilterCount = computed(
           (props.mode === 'errors' || props.mode === 'cleanup')
         ) &&
         !(
-          ['error_phase', 'error_category', 'status_code', 'upstream_status_code'].includes(key) &&
-          props.mode !== 'errors'
+          [
+            'error_phase',
+            'error_category',
+            'status_code',
+            'upstream_status_code',
+            'upstream_event_status_codes',
+          ].includes(key) && props.mode !== 'errors'
         ) &&
         value !== null &&
         value !== undefined &&
@@ -544,6 +562,7 @@ const statusCodeOptions = computed<SelectOption[]>(() => [
 const upstreamStatusCodeOptions = computed<SelectOption[]>(() => [
   { value: null, label: t('usage.errors.allUpstreamStatuses') },
   { value: 0, label: '0' },
+  { value: 200, label: '200' },
   ...COMMON_ERROR_STATUS_CODES.map((c) => ({ value: c, label: String(c) })),
 ])
 
@@ -577,6 +596,12 @@ const compactionOptions = computed<SelectOption[]>(() =>
 
 // emitChange notifies the parent that shared filter values need reloading.
 const emitChange = () => emit('change')
+
+// Publish only applied codes so partial input never issues a dashboard query.
+function applyEventCodes(codes: string) {
+  filters.value.upstream_event_status_codes = codes || undefined
+  emitChange()
+}
 
 // clearPendingUserSearch cancels the pending user debounce and advances its response
 // revision. Already running requests continue, but their captured revisions become stale

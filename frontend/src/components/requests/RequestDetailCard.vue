@@ -399,6 +399,13 @@ function shouldShowUsageConversion(usage: UsageEntry): boolean {
                 >HTTP {{ attempt.status_code }}</span
               >
               <span
+                v-if="attempt.upstream_event_status_code != null"
+                class="text-xs tabular-nums"
+                :class="statusClass(attempt.upstream_event_status_code)"
+                >{{ t('admin.ops.errorLog.upstreamEventStatus') }}
+                {{ attempt.upstream_event_status_code }}</span
+              >
+              <span
                 v-if="attempt.provider_id"
                 class="min-w-0 whitespace-normal break-words text-xs text-gray-500 dark:text-dark-300"
                 >{{ providerLabel(attempt.provider_id) }}</span
@@ -653,7 +660,7 @@ function shouldShowUsageConversion(usage: UsageEntry): boolean {
           <li v-for="failure in errorRows" :key="failure.id">
             <button
               type="button"
-              class="flex w-full items-center gap-4 px-4 py-3 text-left text-sm transition-colors hover:bg-surface-hover"
+              class="flex w-full flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 text-left text-sm transition-colors hover:bg-surface-hover"
               @click="emit('openError', failure.id)"
             >
               <span
@@ -668,6 +675,13 @@ function shouldShowUsageConversion(usage: UsageEntry): boolean {
                 class="text-xs text-gray-500 dark:text-dark-400"
                 >{{ t('admin.ops.errorDetail.logicalStatus') }}
                 {{ failure.logical_status_code }}</span
+              >
+              <span
+                v-if="failure.upstream_event_status_code != null"
+                class="text-xs tabular-nums"
+                :class="statusClass(failure.upstream_event_status_code)"
+                >{{ t('admin.ops.errorLog.upstreamEventStatus') }}
+                {{ failure.upstream_event_status_code }}</span
               >
               <span class="text-gray-700 dark:text-dark-100">{{ phaseLabel(failure.phase) }}</span>
               <span class="font-mono text-xs text-gray-400 dark:text-dark-400"

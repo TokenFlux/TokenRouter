@@ -395,6 +395,34 @@ describe('UsageFilters — model options come from prop (no dup request)', () =>
   })
 })
 
+describe('UsageFilters — error status filters', () => {
+  // Only the errors tab exposes the event predicate. Resetting the shared
+  // filter panel removes it without changing its independent HTTP choices.
+  it('exposes upstream HTTP 200 and clears the event filter on panel reset', async () => {
+    const wrapper = mountFilters()
+    const selector = 'input[aria-label="Upstream event code"]'
+    expect(wrapper.find(selector).exists()).toBe(false)
+    await wrapper.setProps({ mode: 'errors' })
+    const upstreamOptions = filterOptionsList(wrapper)
+      .map((list) => list.props('options') as { value: number | null }[])
+      .find(
+        (options) =>
+          options.some((option) => option.value === 0) &&
+          options.some((option) => option.value === 429),
+      )
+    expect(upstreamOptions?.some((option) => option.value === 200)).toBe(true)
+    await wrapper.get(selector).setValue('413,422')
+    expect(wrapper.props('modelValue').upstream_event_status_codes).toBe('413,422')
+    wrapper.vm.resetPanelFilters()
+    await flushPromises()
+    expect(wrapper.props('modelValue').upstream_event_status_codes).toBeUndefined()
+    expect((wrapper.get(selector).element as HTMLInputElement).value).toBe('')
+    await wrapper.setProps({ mode: 'usage' })
+    expect(wrapper.find(selector).exists()).toBe(false)
+    wrapper.unmount()
+  })
+})
+
 describe('UsageFilters — team options', () => {
   // Team options arrive through the administrator team API during mounting. The test
   // protects their numeric values and labels in the team filter options.

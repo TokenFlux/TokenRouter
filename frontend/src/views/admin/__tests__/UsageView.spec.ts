@@ -1094,9 +1094,16 @@ describe('admin UsageView errors tab filter forwarding', () => {
     vm.filters.group_id = 3
     vm.filters.status_code = 502
     vm.filters.upstream_status_code = 429
+    vm.filters.upstream_event_status_codes = '413,422'
     await flushPromises()
 
     // Opening the second tab triggers its error loader using the current shared filter values.
+    let finishOldQuery!: (result: unknown) => void
+    listErrorLogs.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishOldQuery = resolve
+      }),
+    )
     const tabs = wrapper.findAll('[data-testid="usage-detail-tab"]')
     await tabs[1].trigger('click')
     await flushPromises()
@@ -1109,10 +1116,20 @@ describe('admin UsageView errors tab filter forwarding', () => {
         group_id: 3,
         status_codes: '502',
         upstream_status_codes: '429',
+        upstream_event_status_codes: '413,422',
       }),
     )
     expect(vm.errVisibleColumnKeys).toContain('status')
     expect(vm.errVisibleColumnKeys).toContain('upstream_status')
+    expect(vm.errVisibleColumnKeys).toContain('upstream_event_status')
+    expect(vm.usageFilters).not.toHaveProperty('upstream_event_status_codes')
+    vm.resetFilters()
+    await flushPromises()
+    expect(listErrorLogs.mock.lastCall?.[0]?.upstream_event_status_codes).toBeUndefined()
+    finishOldQuery({ items: [{ id: 12 }], total: 1, pages: 1 })
+    await flushPromises()
+    expect(vm.errRows).toEqual([])
+    wrapper.unmount()
   })
 })
 
