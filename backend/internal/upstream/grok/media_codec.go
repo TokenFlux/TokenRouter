@@ -16,6 +16,7 @@ import (
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
@@ -716,7 +717,7 @@ func HasVoiceReceipt(body []byte) bool {
 
 // resourceID accepts only usable scalar identifiers from a complete success.
 func resourceID(body []byte, paths ...string) string {
-	if !gjson.ValidBytes(body) || upstream.HasErrorValue(gjson.GetBytes(body, "error")) || gjson.GetBytes(body, "status").String() == "failed" {
+	if !gjson.ValidBytes(body) || protocol.HasErrorValue(gjson.GetBytes(body, "error")) || gjson.GetBytes(body, "status").String() == "failed" {
 		return ""
 	}
 	// The ownership path depends on a stable identifier selection. Keep request_id

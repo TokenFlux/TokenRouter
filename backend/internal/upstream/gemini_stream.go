@@ -18,6 +18,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	geminiwire "github.com/TokenFlux/TokenRouter/internal/protocol/gemini"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/sse"
 )
@@ -298,7 +299,7 @@ func (s *geminiStreamState) accept(frame geminiStreamFrame) (GeminiStreamEvent, 
 		return GeminiStreamEvent{}, false, newGeminiStreamError("stream_invalid_json", "Upstream stream contained invalid JSON", nil)
 	}
 	outerError := gjson.GetBytes(data, "error")
-	if s.options.Unwrap != nil && !HasErrorValue(outerError) {
+	if s.options.Unwrap != nil && !protocol.HasErrorValue(outerError) {
 		var err error
 		data, err = s.options.Unwrap(data)
 		if err != nil || !json.Valid(data) {
@@ -321,7 +322,7 @@ func (s *geminiStreamState) accept(frame geminiStreamFrame) (GeminiStreamEvent, 
 		return GeminiStreamEvent{}, false, newGeminiStreamError("stream_invalid_json", "Invalid upstream candidate list", nil)
 	}
 	errorValue := root.Get("error")
-	if frame.event == "error" || HasErrorValue(errorValue) {
+	if frame.event == "error" || protocol.HasErrorValue(errorValue) {
 		return GeminiStreamEvent{}, false, GeminiResponseError(data)
 	}
 	observed := geminiwire.ObservePayload(data)
@@ -370,7 +371,7 @@ func (s *geminiStreamState) accept(frame geminiStreamFrame) (GeminiStreamEvent, 
 // GeminiResponseError preserves numeric error codes for both unary and
 // streaming responses. The caller has already identified a failure.
 func GeminiResponseError(data []byte) *GeminiStreamError {
-	status := int(gjson.GetBytes(data, "error.code").Int())
+	status := protocol.ExplicitFailureStatus(data)
 	if status < 400 || status > 599 {
 		status = http.StatusBadGateway
 	}

@@ -225,7 +225,7 @@ func ReplaceModelInResponseBody(body []byte, fromModel, toModel string) []byte {
 // bufferedMessageFailure handles a unary error or the first non-heartbeat
 // frame of a compatible endpoint that streams despite a buffered request.
 func bufferedMessageFailure(body []byte) *StreamErrorEventError {
-	if upstream.HasErrorObject(body) && gjson.GetBytes(body, "type").String() == "error" {
+	if protocol.HasErrorObject(body) && gjson.GetBytes(body, "type").String() == "error" {
 		return &StreamErrorEventError{RawData: string(body)}
 	}
 	trimmed := bytes.TrimSpace(body)

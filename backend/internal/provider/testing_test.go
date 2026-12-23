@@ -98,12 +98,12 @@ func TestDecisionTestingRequiresSystemOne(t *testing.T) {
 			called := false
 			kind := ProviderTestTypeDecision
 			request := TestRequest{Model: "decision-model", Type: &kind, SystemOne: []byte(`{"state":["ready"],"questions":{"x":{"type":"noul","instructions":"Ready?"}}}`)}
-			loader := &testLoaderStub{target: testTargetStub{info: TestTargetInfo{ProviderSnapshot: ProviderSnapshot{Platform: platform, Type: capability.ProviderTypeAPIKey}}, run: func(_ context.Context, got PreparedTestRequest, _ TestEventSink) error {
+			loader := &testLoaderStub{target: testTargetStub{info: TestTargetInfo{ProviderSnapshot: ProviderSnapshot{Platform: platform, Type: capability.ProviderTypeAPIKey}}, run: func(ctx context.Context, got PreparedTestRequest, sink TestEventSink) error {
 				called = true
 				require.Equal(t, TestRouteDefault, got.Route)
 				require.Equal(t, kind, got.TestType)
 				require.Equal(t, request.SystemOne, got.SystemOne)
-				return nil
+				return sink.Emit(ctx, TestEvent{Type: "test_complete", Success: true})
 			}}}
 			err := NewTestService(loader, TestOptions{}).Test(context.Background(), request, &testSinkStub{})
 			if platform != capability.PlatformOpenAI {
@@ -204,7 +204,10 @@ func TestTestingValidatesBeforeLoadAndPreservesMissingProvider(t *testing.T) {
 // default prepared mode, and the explicit-kind flag.
 func TestTestingDispatchesExplicitImageWithoutDuplicateLoad(t *testing.T) {
 	var got PreparedTestRequest
-	loader := &testLoaderStub{target: testTargetStub{info: TestTargetInfo{ProviderSnapshot: ProviderSnapshot{Platform: capability.PlatformGemini, Type: capability.ProviderTypeAPIKey}}, run: func(_ context.Context, req PreparedTestRequest, _ TestEventSink) error { got = req; return nil }}}
+	loader := &testLoaderStub{target: testTargetStub{info: TestTargetInfo{ProviderSnapshot: ProviderSnapshot{Platform: capability.PlatformGemini, Type: capability.ProviderTypeAPIKey}}, run: func(ctx context.Context, req PreparedTestRequest, sink TestEventSink) error {
+		got = req
+		return sink.Emit(ctx, TestEvent{Type: "test_complete", Success: true})
+	}}}
 	svc := NewTestService(loader, TestOptions{})
 	kind := ProviderTestTypeImage
 	require.NoError(t, svc.Test(context.Background(), TestRequest{ProviderID: 9, Model: "explicit", Mode: ProviderTestModeCompact, Type: &kind}, &testSinkStub{}))
@@ -235,7 +238,7 @@ func TestTestingCancelsExecutionOnFirstWriteFailure(t *testing.T) {
 
 // TestTestingBackgroundPreservesWireTextAndClock emits invalid UTF-8,
 // unencodable content data, an image, and an error followed by empty error text.
-// It verifies normalized retained text, successful final status, half-second
+// It verifies normalized retained text, retained failure, half-second
 // latency, and automatic/user-agent forwarding.
 func TestTestingBackgroundPreservesWireTextAndClock(t *testing.T) {
 	start := time.Date(2026, 9, 13, 0, 0, 0, 0, time.UTC)
@@ -264,9 +267,9 @@ func TestTestingBackgroundPreservesWireTextAndClock(t *testing.T) {
 	}})
 	result, err := svc.RunTestBackgroundRequest(context.Background(), TestRequest{ProviderID: 1, GroupID: 59, Model: "model", Prompt: "prompt", UserAgent: "probe/1.0"})
 	require.NoError(t, err)
-	require.Equal(t, "success", result.Status)
+	require.Equal(t, "failed", result.Status)
 	require.Equal(t, "a\ufffd", result.ResponseText)
-	require.Empty(t, result.ErrorMessage)
+	require.Equal(t, "earlier", result.ErrorMessage)
 	require.Equal(t, int64(500), result.LatencyMs)
 	require.Equal(t, start, result.StartedAt)
 	require.True(t, loader.request.Automatic)
@@ -295,9 +298,9 @@ func TestTestingRejectsProtocolOutsideProviderCapability(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			executed := false
-			loader := &testLoaderStub{target: testTargetStub{info: TestTargetInfo{ProviderSnapshot: tc.snapshot}, run: func(context.Context, PreparedTestRequest, TestEventSink) error {
+			loader := &testLoaderStub{target: testTargetStub{info: TestTargetInfo{ProviderSnapshot: tc.snapshot}, run: func(ctx context.Context, _ PreparedTestRequest, sink TestEventSink) error {
 				executed = true
-				return nil
+				return sink.Emit(ctx, TestEvent{Type: "test_complete", Success: true})
 			}}}
 			err := NewTestService(loader, TestOptions{}).Test(context.Background(), TestRequest{ProviderID: 1, Model: "chosen", Protocol: tc.protocol}, &testSinkStub{})
 			require.Equal(t, tc.allowed, err == nil)
@@ -306,7 +309,9 @@ func TestTestingRejectsProtocolOutsideProviderCapability(t *testing.T) {
 	}
 
 	kind := ProviderTestTypeImage
-	loader := &testLoaderStub{target: testTargetStub{info: TestTargetInfo{ProviderSnapshot: ProviderSnapshot{Platform: capability.PlatformGemini, Type: capability.ProviderTypeAPIKey}}, run: func(context.Context, PreparedTestRequest, TestEventSink) error { return nil }}}
+	loader := &testLoaderStub{target: testTargetStub{info: TestTargetInfo{ProviderSnapshot: ProviderSnapshot{Platform: capability.PlatformGemini, Type: capability.ProviderTypeAPIKey}}, run: func(ctx context.Context, _ PreparedTestRequest, sink TestEventSink) error {
+		return sink.Emit(ctx, TestEvent{Type: "test_complete", Success: true})
+	}}}
 	require.NoError(t, NewTestService(loader, TestOptions{}).Test(context.Background(), TestRequest{ProviderID: 1, Model: "chosen", Type: &kind, Protocol: APIProtocolResponses}, &testSinkStub{}))
 }
 
@@ -316,5 +321,45 @@ func TestScheduledPlanModelRequired(t *testing.T) {
 	for _, write := range []func(context.Context, *ScheduledTestPlan) (*ScheduledTestPlan, error){svc.CreatePlan, svc.UpdatePlan} {
 		_, err := write(t.Context(), &ScheduledTestPlan{ModelID: "  ", Enabled: true})
 		require.ErrorContains(t, err, "model_id")
+	}
+}
+
+// TestProbeCompletionRequired exercises the shared manual and background
+// success gate. Content is retained even when no completion can be proven.
+func TestProbeCompletionRequired(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		events  []TestEvent
+		success bool
+	}{
+		{"missing", nil, false},
+		{"unsuccessful", []TestEvent{{Type: "test_complete"}}, false},
+		{"failed before completion", []TestEvent{{Type: "error", Error: "denied"}, {Type: "test_complete", Success: true}}, false},
+		{"complete", []TestEvent{{Type: "test_complete", Success: true}}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			loader := &testLoaderStub{target: testTargetStub{run: func(ctx context.Context, _ PreparedTestRequest, sink TestEventSink) error {
+				if err := sink.Emit(ctx, TestEvent{Type: "content", Text: "preview"}); err != nil {
+					return err
+				}
+				for _, event := range tc.events {
+					if err := sink.Emit(ctx, event); err != nil {
+						return err
+					}
+				}
+				return nil
+			}}}
+			svc := NewTestService(loader, TestOptions{Now: time.Now})
+			sink := &testSinkStub{}
+			err := svc.Test(t.Context(), TestRequest{ProviderID: 1, Model: "chosen"}, sink)
+			require.Equal(t, tc.success, err == nil)
+			require.Len(t, sink.emitted, 2)
+			require.Equal(t, tc.success, sink.emitted[1].Success)
+			result, err := svc.RunTestBackgroundRequest(t.Context(), TestRequest{ProviderID: 1, Model: "chosen", RequestSource: "group_probe"})
+			require.NoError(t, err)
+			require.Equal(t, "preview", result.ResponseText)
+			require.Equal(t, tc.success, result.Status == "success")
+			require.Equal(t, tc.success, result.ErrorMessage == "")
+		})
 	}
 }

@@ -176,11 +176,7 @@ func (s *NativeProtocolTest) exchange(run *TestRun, value *provider.Record, prob
 	}
 	switch probe.route.Protocol {
 	case protocol.ProtocolAnthropicMessages:
-		if err := output.AdaptiveAnthropic(run, resp.Body); err != nil {
-			return err
-		}
-		output.SendEvent(run, provider.TestEvent{Type: "test_complete", Success: true})
-		return nil
+		return output.Anthropic(run, resp.Body)
 	case protocol.ProtocolOpenAIResponses:
 		return output.Responses(run, resp.Body)
 	case protocol.ProtocolOpenAIChatCompletions:

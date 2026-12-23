@@ -45,11 +45,11 @@ func TestGroupProbeProtocolRoutes(t *testing.T) {
 			route := TestProtocolRoute{ClientProtocol: tc.client, UpstreamProtocol: tc.upstream}
 			require.Equal(t, tc.allowed, route.SupportsProvider(snapshot, ""))
 			executed := false
-			loader := &testLoaderStub{target: testTargetStub{info: TestTargetInfo{ProviderSnapshot: snapshot}, run: func(ctx context.Context, request PreparedTestRequest, _ TestEventSink) error {
+			loader := &testLoaderStub{target: testTargetStub{info: TestTargetInfo{ProviderSnapshot: snapshot}, run: func(ctx context.Context, request PreparedTestRequest, sink TestEventSink) error {
 				executed = true
 				require.Equal(t, route, TestProtocolRouteFromContext(ctx))
 				require.Equal(t, route, request.ProtocolRoute)
-				return nil
+				return sink.Emit(ctx, TestEvent{Type: "test_complete", Success: true})
 			}}}
 			err := NewTestService(loader, TestOptions{}).Test(t.Context(), TestRequest{Model: "chosen", ProtocolRoute: route}, &testSinkStub{})
 			require.Equal(t, tc.allowed, err == nil)
@@ -86,10 +86,10 @@ func TestGroupProbeOpenCodeRoutesFollowModelProtocol(t *testing.T) {
 			route := TestProtocolRoute{ClientProtocol: tc.client, UpstreamProtocol: tc.upstream}
 			require.Equal(t, tc.allowed, route.SupportsProvider(snapshot, tc.model))
 			executed := false
-			loader := &testLoaderStub{target: testTargetStub{info: TestTargetInfo{ProviderSnapshot: snapshot}, run: func(_ context.Context, request PreparedTestRequest, _ TestEventSink) error {
+			loader := &testLoaderStub{target: testTargetStub{info: TestTargetInfo{ProviderSnapshot: snapshot}, run: func(ctx context.Context, request PreparedTestRequest, sink TestEventSink) error {
 				executed = true
 				require.Equal(t, TestRouteDefault, request.Route)
-				return nil
+				return sink.Emit(ctx, TestEvent{Type: "test_complete", Success: true})
 			}}}
 			err := NewTestService(loader, TestOptions{}).Test(t.Context(), TestRequest{Model: tc.model, ProtocolRoute: route}, &testSinkStub{})
 			require.Equal(t, tc.allowed, err == nil)

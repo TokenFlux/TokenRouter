@@ -510,7 +510,7 @@ func ReadPassthroughNonStreaming(ctx context.Context, resp *http.Response, sink 
 		options.NonStream.ObserveSSE(string(body))
 		return ReadPassthroughSSEAsJSON(resp, sink, options, body, originalModel, mappedModel)
 	}
-	if upstream.HasErrorObject(body) {
+	if protocol.HasErrorObject(body) {
 		return nil, options.NonStream.FailedTerminal(resp, "response.failed", body, ExtractOpenAISSEErrorMessage(body), mappedModel)
 	}
 	options.NonStream.ObserveTier(body)

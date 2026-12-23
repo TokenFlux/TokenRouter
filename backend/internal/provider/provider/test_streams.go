@@ -1,14 +1,11 @@
 package provider
 
 import (
-	"bufio"
 	"bytes"
-	"encoding/json"
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"fmt"
 	"io"
-	"regexp"
 	"strings"
 
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
@@ -20,23 +17,10 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
-// test_streams.go converts platform test streams into content, error, and
-// completion events. Provider test streams expose platform content through one
-// typed event sink, but their completion rules differ. Gemini and ordinary
-// Anthropic accept EOF as success, Qoder accepts EOF after a parsed event, and
-// Responses requires a terminal response event.
-//
-// Chat tracks both parsed JSON and finish reasons so a stream ending after a
-// finish reason can succeed while unfinished JSON fails. Gemini emits a frame's
-// text and images before recognizing its finish reason, preserving content
-// carried by the terminating frame. Completion suppression lets adaptive probes
-// share these parsers without publishing intermediate whole-test success. Sink
-// failures are logged here and retained by TestRun, which cancels execution and
-// combines them with the executor's final result.
-
-// sseDataPrefix recognizes data fields with optional following whitespace for
-// parsers that accept both compact and spaced SSE framing.
-var sseDataPrefix = regexp.MustCompile(`^data:\s*`)
+// test_streams.go presents protocol events as provider-test previews.
+// Preview content is emitted immediately. Only completion evidence for the
+// selected protocol authorizes test success. A transport EOF alone cannot
+// restore an unavailable provider.
 
 // TestStreamOutput converts platform stream data into synchronous provider test
 // events.
@@ -59,161 +43,129 @@ type wireQoderProbeChatChunk struct {
 	Choices []wireQoderProbeChatChoice `json:"choices,omitzero"` // converted Chat choices array
 }
 
-// Gemini reads newline-delimited SSE data and emits content from the first
-// candidate. EOF, DONE, or a nonempty finish reason emits successful
-// completion; malformed JSON frames are skipped, and other read failures or
-// error objects emit failures.
-//
-// AI Studio candidates can appear at the root, while CLI responses wrap them in
-// response. After unwrapping, text and inline image parts are emitted before
-// checking the candidate's finish reason, so content in a terminal frame
-// reaches the sink. The caller owns the reader's response-body cleanup. Only
-// newline-terminated data is parsed; an EOF fragment is discarded.
+// Gemini previews the first candidate, including its final text or image.
 func (s TestStreamOutput) Gemini(c *TestRun, body io.Reader) error {
-	reader := bufio.NewReader(body)
-
-	for {
-		line, err := reader.ReadString('\n')
-		// Handle EOF before parsing returned bytes: an unterminated final fragment is
-		// discarded, and Gemini completes through its separate EOF rule.
-		if err != nil {
-			if err == io.EOF {
-				s.SendEvent(c, providercore.TestEvent{Type: "test_complete", Success: true})
-				return nil
-			}
-			return s.Error(c, fmt.Sprintf("Stream read error: %s", err.Error()))
-		}
-
-		line = strings.TrimSpace(line)
-		if line == "" || !strings.HasPrefix(line, "data: ") {
-			continue
-		}
-
-		jsonStr := strings.TrimPrefix(line, "data: ")
-		if jsonStr == "[DONE]" {
-			s.SendEvent(c, providercore.TestEvent{Type: "test_complete", Success: true})
-			return nil
-		}
-
-		var data map[string]any
-		// Ignore malformed frame data and continue looking for a usable platform
-		// event. Completion still follows this parser's separate terminal or EOF rule.
-		if err := json.Unmarshal([]byte(jsonStr), &data); err != nil {
-			continue
-		}
-
-		// AI Studio places candidates at the root; Gemini CLI wraps the same
-		// candidate structure in response. Unwrap once so both forms share content
-		// and termination handling.
-		if resp, ok := data["response"].(map[string]any); ok && resp != nil {
-			data = resp
-		}
-		if candidates, ok := data["candidates"].([]any); ok && len(candidates) > 0 {
-			if candidate, ok := candidates[0].(map[string]any); ok {
-				// A terminating candidate can also carry its final text or image parts.
-				// Emit those parts before finishReason returns so the preview retains that content.
-				if content, ok := candidate["content"].(map[string]any); ok {
-					if parts, ok := content["parts"].([]any); ok {
-						for _, part := range parts {
-							if partMap, ok := part.(map[string]any); ok {
-								if text, ok := partMap["text"].(string); ok && text != "" {
-									s.SendEvent(c, providercore.TestEvent{Type: "content", Text: text})
-								}
-								if inlineData, ok := partMap["inlineData"].(map[string]any); ok {
-									mimeType, _ := inlineData["mimeType"].(string)
-									data, _ := inlineData["data"].(string)
-									if strings.HasPrefix(strings.ToLower(mimeType), "image/") && data != "" {
-										s.SendEvent(c, providercore.TestEvent{
-											Type:     "image",
-											ImageURL: fmt.Sprintf("data:%s;base64,%s", mimeType, data),
-											MimeType: mimeType,
-										})
-									}
-								}
-							}
-						}
-					}
-				}
-
-				if finishReason, ok := candidate["finishReason"].(string); ok && finishReason != "" {
-					s.SendEvent(c, providercore.TestEvent{Type: "test_complete", Success: true})
-					return nil
-				}
-			}
-		}
-
-		if errData, ok := data["error"].(map[string]any); ok {
-			// An error event can omit usable message details. Keep the event-specific
-			// diagnostic until a string message is available from the expected platform shape.
-			errorMsg := "Unknown error"
-			if msg, ok := errData["message"].(string); ok {
-				errorMsg = msg
-			}
-			return s.Error(c, errorMsg)
-		}
-	}
+	return s.preview(c, body, protocol.ProtocolGeminiGenerateContent)
 }
 
-// Anthropic emits text deltas from newline-delimited Claude SSE data. EOF,
-// DONE, and message_stop emit completion, malformed JSON frames are skipped,
-// and upstream or read errors emit failure; the caller closes the response
-// body. Only newline-terminated data is parsed; an EOF fragment is discarded.
+// Anthropic requires the Messages terminal even on a clean EOF.
 func (s TestStreamOutput) Anthropic(c *TestRun, body io.Reader) error {
-	reader := bufio.NewReader(body)
+	return s.preview(c, body, protocol.ProtocolAnthropicMessages)
+}
 
-	for {
-		line, err := reader.ReadString('\n')
-		// Handle EOF before parsing returned bytes: an unterminated final fragment is
-		// discarded, and ordinary Anthropic completes through its separate EOF rule.
-		if err != nil {
-			if err == io.EOF {
-				s.SendEvent(c, providercore.TestEvent{Type: "test_complete", Success: true})
-				return nil
+// ChatCompletions accepts finish_reason when a relay omits [DONE].
+func (s TestStreamOutput) ChatCompletions(c *TestRun, body io.Reader) error {
+	return s.preview(c, body, protocol.ProtocolOpenAIChatCompletions)
+}
+
+// Responses requires a completed response before the SSE transport ends.
+func (s TestStreamOutput) Responses(c *TestRun, body io.Reader) error {
+	return s.preview(c, body, protocol.ProtocolOpenAIResponses)
+}
+
+// preview uses a bounded SSE reader, including a valid last frame at EOF.
+// An explicit failure takes precedence over a finish marker on the same frame.
+func (s TestStreamOutput) preview(c *TestRun, body io.Reader, proto protocol.ProtocolID) error {
+	reader := sse.NewReaderWithOptions(body, sse.ReaderOptions{MaxFrameBytes: upstream.DefaultSSELineLimit, EmitEmptyErrorEvent: true})
+	seenJSON, complete := false, false
+	for reader.Scan() {
+		if err := c.Context.Err(); err != nil {
+			return err
+		}
+		frame := reader.Frame()
+		if bytes.Equal(bytes.TrimSpace(frame.Data), []byte("[DONE]")) && frame.Event != "error" {
+			complete = proto != protocol.ProtocolOpenAIResponses
+			break
+		}
+		data, facts, ok := protocol.ParseEvent(proto, frame.Event, frame.Data)
+		if !ok {
+			if proto == protocol.ProtocolOpenAIChatCompletions {
+				return s.Error(c, "Invalid Chat Completions response from /v1/chat/completions: expected JSON data")
 			}
-			return s.Error(c, fmt.Sprintf("Stream read error: %s", err.Error()))
+			return s.Error(c, "Invalid upstream event")
 		}
-
-		line = strings.TrimSpace(line)
-		if line == "" || !sseDataPrefix.MatchString(line) {
-			continue
-		}
-
-		jsonStr := sseDataPrefix.ReplaceAllString(line, "")
-		if jsonStr == "[DONE]" {
-			s.SendEvent(c, providercore.TestEvent{Type: "test_complete", Success: true})
-			return nil
-		}
-
-		var data map[string]any
-		// Ignore malformed frame data and continue looking for a usable platform
-		// event. Completion still follows this parser's separate terminal or EOF rule.
-		if err := json.Unmarshal([]byte(jsonStr), &data); err != nil {
-			continue
-		}
-
-		eventType, _ := data["type"].(string)
-
-		switch eventType {
-		case "content_block_delta":
-			if delta, ok := data["delta"].(map[string]any); ok {
-				if text, ok := delta["text"].(string); ok {
-					s.SendEvent(c, providercore.TestEvent{Type: "content", Text: text})
+		seenJSON = true
+		if facts.Failed || facts.Incomplete {
+			msg := strings.TrimSpace(facts.Error.Get("message").String())
+			if msg == "" {
+				msg = "Upstream probe failed"
+			}
+			switch proto {
+			case protocol.ProtocolOpenAIChatCompletions:
+				msg = "Chat Completions API (/v1/chat/completions) error: " + msg
+			case protocol.ProtocolAnthropicMessages:
+				if c.SuppressCompletion() {
+					msg = "Adaptive Anthropic endpoint error: " + msg
 				}
 			}
-		case "message_stop":
-			s.SendEvent(c, providercore.TestEvent{Type: "test_complete", Success: true})
-			return nil
-		case "error":
-			// An error event can omit usable message details. Keep the event-specific
-			// diagnostic until a string message is available from the expected platform shape.
-			errorMsg := "Unknown error"
-			if errData, ok := data["error"].(map[string]any); ok {
-				if msg, ok := errData["message"].(string); ok {
-					errorMsg = msg
+			return s.Error(c, msg)
+		}
+		switch proto {
+		case protocol.ProtocolGeminiGenerateContent:
+			if wrapped := data.Get("response"); wrapped.IsObject() {
+				data = wrapped
+			}
+			for _, part := range data.Get("candidates.0.content.parts").Array() {
+				s.content(c, part.Get("text").String())
+				mimeType := part.Get("inlineData.mimeType").String()
+				if image := part.Get("inlineData.data").String(); image != "" && strings.HasPrefix(strings.ToLower(mimeType), "image/") {
+					s.SendEvent(c, providercore.TestEvent{Type: "image", ImageURL: "data:" + mimeType + ";base64," + image, MimeType: mimeType})
 				}
 			}
-			return s.Error(c, errorMsg)
+		case protocol.ProtocolAnthropicMessages:
+			if facts.Type == "content_block_delta" {
+				s.content(c, data.Get("delta.text").String())
+			}
+		case protocol.ProtocolOpenAIChatCompletions:
+			for _, choice := range data.Get("choices").Array() {
+				s.content(c, choice.Get("delta.content").String())
+				s.content(c, choice.Get("message.content").String())
+			}
+		case protocol.ProtocolOpenAIResponses:
+			if facts.Type == "response.output_text.delta" {
+				s.content(c, data.Get("delta").String())
+			}
 		}
+		if facts.Completed {
+			complete = true
+			// Chat can carry additional choices or usage up to [DONE].
+			if proto != protocol.ProtocolOpenAIChatCompletions {
+				break
+			}
+		}
+	}
+	if err := reader.Err(); err != nil {
+		return s.Error(c, fmt.Sprintf("Stream read error: %s", err))
+	}
+	if !complete {
+		switch proto {
+		case protocol.ProtocolOpenAIChatCompletions:
+			if !seenJSON {
+				return s.Error(c, "Invalid Chat Completions response from /v1/chat/completions: expected SSE JSON data")
+			}
+			return s.Error(c, "Chat Completions stream from /v1/chat/completions ended before [DONE]")
+		case protocol.ProtocolOpenAIResponses:
+			return s.Error(c, "Stream ended before response.completed")
+		case protocol.ProtocolAnthropicMessages:
+			if c.SuppressCompletion() {
+				return s.Error(c, "Adaptive Anthropic stream ended before message_stop")
+			}
+			return s.Error(c, "Anthropic stream ended before message_stop")
+		default:
+			return s.Error(c, "Gemini stream ended before finishReason")
+		}
+	}
+	if proto == protocol.ProtocolOpenAIChatCompletions {
+		s.SendEvent(c, providercore.TestEvent{Type: "status", Text: "Verified through /v1/chat/completions"})
+	}
+	s.SendEvent(c, providercore.TestEvent{Type: "test_complete", Success: true})
+	return nil
+}
+
+// content forwards nonempty text without buffering the response.
+func (s TestStreamOutput) content(c *TestRun, text string) {
+	if text != "" {
+		s.SendEvent(c, providercore.TestEvent{Type: "content", Text: text})
 	}
 }
 
@@ -309,165 +261,6 @@ func (s TestStreamOutput) Qoder(c *TestRun, body io.ReadCloser) error {
 		return nil
 	}
 	return s.Error(c, "Qoder stream ended before any response")
-}
-
-// ChatCompletions converts OpenAI-compatible SSE chunks into probe content and
-// completion. A DONE marker succeeds immediately, and malformed data JSON or
-// explicit error objects produce a failure; callers close the supplied response
-// body.
-//
-// The parser separately records parsed JSON and nonempty finish reasons. EOF
-// after a finish reason is accepted, but EOF after unfinished JSON reports a
-// missing terminal marker, and EOF without JSON reports an invalid response.
-// Content is read from both delta and message forms before finish state is
-// recorded. Only newline-terminated data is parsed; an EOF fragment is
-// discarded.
-func (s TestStreamOutput) ChatCompletions(c *TestRun, body io.Reader) error {
-	reader := bufio.NewReader(body)
-	seenJSON := false
-	seenFinish := false
-
-	for {
-		line, err := reader.ReadString('\n')
-		// A read error takes precedence over returned fragments. EOF can complete
-		// only from a finish reason recorded on an earlier newline-terminated chunk.
-		if err != nil {
-			if err == io.EOF {
-				if seenFinish {
-					s.SendEvent(c, providercore.TestEvent{Type: "status", Text: "Verified through /v1/chat/completions"})
-					s.SendEvent(c, providercore.TestEvent{Type: "test_complete", Success: true})
-					return nil
-				}
-				if seenJSON {
-					return s.Error(c, "Chat Completions stream from /v1/chat/completions ended before [DONE]")
-				}
-				return s.Error(c, "Invalid Chat Completions response from /v1/chat/completions: expected SSE JSON data")
-			}
-			return s.Error(c, fmt.Sprintf("Chat Completions stream read error from /v1/chat/completions: %s", err.Error()))
-		}
-
-		line = strings.TrimSpace(line)
-		if line == "" || !sseDataPrefix.MatchString(line) {
-			continue
-		}
-
-		jsonStr := sseDataPrefix.ReplaceAllString(line, "")
-		if jsonStr == "[DONE]" {
-			s.SendEvent(c, providercore.TestEvent{Type: "status", Text: "Verified through /v1/chat/completions"})
-			s.SendEvent(c, providercore.TestEvent{Type: "test_complete", Success: true})
-			return nil
-		}
-
-		var data map[string]any
-		if err := json.Unmarshal([]byte(jsonStr), &data); err != nil {
-			return s.Error(c, "Invalid Chat Completions response from /v1/chat/completions: expected JSON data")
-		}
-		seenJSON = true
-
-		if errData, ok := data["error"].(map[string]any); ok {
-			errorMsg := "Chat Completions API (/v1/chat/completions) returned an error"
-			if msg, ok := errData["message"].(string); ok && msg != "" {
-				errorMsg = msg
-			}
-			return s.Error(c, fmt.Sprintf("Chat Completions API (/v1/chat/completions) error: %s", errorMsg))
-		}
-
-		choices, ok := data["choices"].([]any)
-		if !ok {
-			continue
-		}
-		for _, choiceValue := range choices {
-			choice, ok := choiceValue.(map[string]any)
-			if !ok {
-				continue
-			}
-			if delta, ok := choice["delta"].(map[string]any); ok {
-				if text, ok := delta["content"].(string); ok && text != "" {
-					s.SendEvent(c, providercore.TestEvent{Type: "content", Text: text})
-				}
-			}
-			if message, ok := choice["message"].(map[string]any); ok {
-				if text, ok := message["content"].(string); ok && text != "" {
-					s.SendEvent(c, providercore.TestEvent{Type: "content", Text: text})
-				}
-			}
-			if finishReason, ok := choice["finish_reason"].(string); ok && finishReason != "" {
-				seenFinish = true
-			}
-		}
-	}
-}
-
-// Responses emits output-text deltas and requires response.completed or
-// response.done for success. EOF and DONE before those events fail, malformed
-// JSON frames are skipped, and error or response.failed events emit a failure;
-// callers close the reader. Only newline-terminated data is parsed; an EOF
-// fragment is discarded.
-func (s TestStreamOutput) Responses(c *TestRun, body io.Reader) error {
-	reader := bufio.NewReader(body)
-	for {
-		line, err := reader.ReadString('\n')
-		// An EOF fragment is discarded before parsing. Success therefore requires a
-		// completed or done event from an earlier newline-terminated frame; otherwise
-		// this call fails.
-		if err != nil {
-			if err == io.EOF {
-				return s.Error(c, "Stream ended before response.completed")
-			}
-			return s.Error(c, fmt.Sprintf("Stream read error: %s", err.Error()))
-		}
-
-		line = strings.TrimSpace(line)
-		if line == "" || !sseDataPrefix.MatchString(line) {
-			continue
-		}
-
-		jsonStr := sseDataPrefix.ReplaceAllString(line, "")
-		if jsonStr == "[DONE]" {
-			return s.Error(c, "Stream ended before response.completed")
-		}
-
-		var data map[string]any
-		// Ignore malformed frame data and continue looking for a usable platform
-		// event. Completion still follows this parser's separate terminal or EOF rule.
-		if err := json.Unmarshal([]byte(jsonStr), &data); err != nil {
-			continue
-		}
-
-		eventType, _ := data["type"].(string)
-
-		switch eventType {
-		case "response.output_text.delta":
-			if delta, ok := data["delta"].(string); ok && delta != "" {
-				s.SendEvent(c, providercore.TestEvent{Type: "content", Text: delta})
-			}
-		case "response.completed", "response.done":
-			s.SendEvent(c, providercore.TestEvent{Type: "test_complete", Success: true})
-			return nil
-		case "response.failed":
-			// An error event can omit usable message details. Keep the event-specific
-			// diagnostic until a string message is available from the expected platform shape.
-			errorMsg := "OpenAI response failed"
-			if responseData, ok := data["response"].(map[string]any); ok {
-				if errData, ok := responseData["error"].(map[string]any); ok {
-					if msg, ok := errData["message"].(string); ok && msg != "" {
-						errorMsg = msg
-					}
-				}
-			}
-			return s.Error(c, errorMsg)
-		case "error":
-			// An error event can omit usable message details. Keep the event-specific
-			// diagnostic until a string message is available from the expected platform shape.
-			errorMsg := "Unknown error"
-			if errData, ok := data["error"].(map[string]any); ok {
-				if msg, ok := errData["message"].(string); ok {
-					errorMsg = msg
-				}
-			}
-			return s.Error(c, errorMsg)
-		}
-	}
 }
 
 // SendEvent emits a typed event unless an intermediate completion is

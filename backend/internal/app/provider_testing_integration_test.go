@@ -124,7 +124,7 @@ func TestProviderTestAssemblyUsesGroupAttributes(t *testing.T) {
 				if platform == capability.PlatformOpenAI || platform == capability.PlatformGrok {
 					transport.body = `{"data":[{"b64_json":"QUJD"}]}`
 				} else {
-					transport.body = "data: {\"candidates\":[{\"content\":{\"parts\":[{\"inlineData\":{\"mimeType\":\"image/png\",\"data\":\"QUJD\"}}]}}]}\n\n"
+					transport.body = "data: " + `{"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"image/png","data":"QUJD"}}]},"finishReason":"STOP"}]}` + "\n\n"
 				}
 				request := provider.TestRequest{ProviderID: row.ID, GroupID: groupID, Model: "alias", Prompt: "draw"}
 				success := false

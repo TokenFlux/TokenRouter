@@ -192,7 +192,7 @@ func (s *ResponseAdapter) nativeJSON(c *upstream.OutputContext, resp *http.Respo
 			respBody = unwrappedBody
 		}
 	}
-	if upstream.HasErrorObject(respBody) {
+	if protocol.HasErrorObject(respBody) {
 		return nil, upstream.GeminiResponseError(respBody)
 	}
 	s.observeRaw(respBody)

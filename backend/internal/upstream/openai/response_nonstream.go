@@ -119,7 +119,7 @@ func ReadNonStreamingResponse(ctx context.Context, resp *http.Response, c *upstr
 		options.ObserveSSE(string(body))
 		return ReadSSEAsJSON(ctx, resp, c, options, body, originalModel, mappedModel)
 	}
-	if upstream.HasErrorObject(body) {
+	if protocol.HasErrorObject(body) {
 		return nil, options.FailedTerminal(resp, "response.failed", body, ExtractOpenAISSEErrorMessage(body), mappedModel)
 	}
 	if options.GrokCompact {

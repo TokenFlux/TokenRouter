@@ -405,7 +405,7 @@ func (s *ScheduledTestRunnerService) runOnePlan(ctx context.Context, plan *Sched
 
 	// Use the test status to decide recovery even after a result-storage failure.
 	// Recovery does not depend on the history entry having been retained.
-	if result.Status == "success" && plan.AutoRecover {
+	if result.Status == "success" && plan.AutoRecover && ctx.Err() == nil {
 		s.tryRecoverProvider(ctx, plan.ProviderID, plan.ID)
 	}
 

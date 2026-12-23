@@ -13,6 +13,7 @@ import (
 	egressprovider "github.com/TokenFlux/TokenRouter/internal/egress/provider"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -374,15 +375,19 @@ func (s *AnthropicProviderTest) ExecuteBedrock(c *TestRun, ctx context.Context, 
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	// The available response prefix is parsed even if its read fails. Status
-	// errors use that prefix for diagnostics; successful replies proceed through
-	// JSON decoding.
-	body, _ := io.ReadAll(resp.Body)
+	// A partial body cannot establish Bedrock completion even on HTTP 200.
+	body, readErr := io.ReadAll(resp.Body)
 
 	if resp.StatusCode != http.StatusOK {
 		return (TestStreamOutput{}).Error(c, fmt.Sprintf("API returned %d: %s", resp.StatusCode, string(body)))
 	}
 
+	if readErr != nil {
+		return (TestStreamOutput{}).Error(c, "Incomplete Bedrock response")
+	}
+	if _, facts, ok := protocol.ParseEvent(protocol.ProtocolAnthropicMessages, "", body); ok && facts.Failed {
+		return (TestStreamOutput{}).Error(c, "Bedrock returned a protocol error")
+	}
 	// Convert the first nonstreaming content block into one test event. Additional
 	// blocks remain outside this preview, and an absent first text receives the
 	// empty-response label below.
@@ -397,10 +402,10 @@ func (s *AnthropicProviderTest) ExecuteBedrock(c *TestRun, ctx context.Context, 
 		return (TestStreamOutput{}).Error(c, fmt.Sprintf("Failed to parse response: %s", err.Error()))
 	}
 
-	text := ""
-	if len(result.Content) > 0 {
-		text = result.Content[0].Text
+	if len(result.Content) == 0 {
+		return (TestStreamOutput{}).Error(c, "Bedrock returned no content")
 	}
+	text := result.Content[0].Text
 	// A successful invocation can have no first text block. Supply a visible
 	// placeholder while keeping the success event tied to the accepted HTTP
 	// response.

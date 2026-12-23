@@ -37,9 +37,11 @@ import (
 type systemUsageObserver struct {
 	buffer        []byte              // incomplete transient frame bytes
 	sse           bool                // response uses SSE framing
-	messages      bool                // request uses Messages semantics
+	wire          protocol.ProtocolID // upstream envelope, independent of selected provider
+	event         string              // SSE label for the current data block
+	qoderObserved bool                // valid COSY content or usage before a clean EOF
+	identified    bool                // inspected the first nonblank response byte
 	discarding    bool                // current frame exceeded limit
-	platform      string              // provider parsing family
 	image         bool                // dedicated image generation endpoint
 	ended         bool                // original reader reached EOF or error
 	terminal      bool                // protocol completion was observed
@@ -86,6 +88,14 @@ func (o *systemUsageObserver) consume(data []byte) {
 		o.responseBytes += len(data)
 		return
 	}
+	// Some compatibility endpoints send JSON to streaming callers, or
+	// label a live SSE response as JSON. Inspect the actual first field.
+	if !o.identified && o.deepSeekTool == "" {
+		if start := bytes.TrimSpace(data); len(start) > 0 {
+			o.identified = true
+			o.sse = start[0] != '{' && start[0] != '['
+		}
+	}
 	if !o.sse {
 		if o.discarding {
 			return
@@ -121,7 +131,7 @@ func (o *systemUsageObserver) consume(data []byte) {
 			return
 		}
 		if !o.discarding {
-			o.frame(systemDataPayload(o.buffer))
+			o.line(o.buffer)
 		}
 		o.buffer = o.buffer[:0]
 		o.discarding = false
@@ -161,16 +171,36 @@ func (o *systemUsageObserver) finish(err error) {
 	}
 	if errors.Is(err, io.EOF) && !o.discarding && len(bytes.TrimSpace(o.buffer)) > 0 {
 		if o.sse {
-			o.frame(systemDataPayload(o.buffer))
+			o.line(o.buffer)
 		} else {
 			o.frame(o.buffer)
 			if gjson.ValidBytes(o.buffer) {
 				data := gjson.ParseBytes(o.buffer)
-				o.terminal = data.Get("choices").IsArray() || data.Get("content").IsArray() || data.Get("output").IsArray() || data.Get("candidates").IsArray() || data.Get("answers").IsObject() || data.Get("error").IsObject() || (o.image && o.imageCount > 0)
+				o.terminal = o.terminal || data.Get("choices").IsArray() || data.Get("content").IsArray() || data.Get("output").IsArray() || data.Get("candidates").IsArray() || data.Get("answers").IsObject() || o.failed || (o.image && o.imageCount > 0)
 			}
 		}
 	}
+	if errors.Is(err, io.EOF) && o.qoderObserved {
+		o.terminal = true
+	}
 	o.buffer = nil
+}
+
+// line associates a named SSE error with its own data even when the JSON
+// payload does not repeat the event name.
+func (o *systemUsageObserver) line(raw []byte) {
+	line := bytes.TrimSpace(raw)
+	switch {
+	case len(line) == 0:
+		o.event = ""
+	case bytes.HasPrefix(line, []byte("event:")):
+		o.event = string(bytes.TrimSpace(line[len("event:"):]))
+		if o.event == "error" {
+			o.failed = true
+		}
+	default:
+		o.frame(systemDataPayload(line))
+	}
 }
 
 // frame extracts terminal evidence, model identity, and cumulative usage.
@@ -186,21 +216,19 @@ func (o *systemUsageObserver) frame(raw []byte) {
 		return
 	}
 	if bytes.Equal(raw, []byte("[DONE]")) {
-		o.terminal = true
+		if o.wire != protocol.ProtocolOpenAIResponses {
+			o.terminal = true
+		}
 		return
 	}
-	if !gjson.ValidBytes(raw) {
+	data, facts, valid := protocol.ParseEvent(o.wire, o.event, raw)
+	if !valid {
 		o.truncated = true
 		return
 	}
-	data := gjson.ParseBytes(raw)
-	typeName := data.Get("type").String()
-	if data.Get("error").IsObject() || data.Get("response.error").IsObject() || typeName == "error" || typeName == "response.failed" || typeName == "response.incomplete" {
-		o.failed = true
-	}
-	if typeName == "response.completed" || typeName == "message_stop" || typeName == "image_generation.completed" || typeName == "response.failed" || typeName == "response.incomplete" {
-		o.terminal = true
-	}
+	typeName := facts.Type
+	o.failed = o.failed || facts.Failed || facts.Incomplete
+	o.terminal = o.terminal || facts.Completed || facts.Failed || facts.Incomplete || typeName == "image_generation.completed"
 	// The storage field permits sixteen characters. Restricting protocol tier
 	// labels to sixteen bytes also fits that bound without storing malformed objects.
 	for _, path := range []string{"response.service_tier", "service_tier"} {
@@ -217,8 +245,9 @@ func (o *systemUsageObserver) frame(raw []byte) {
 			break
 		}
 	}
-	if o.platform == "qoder" {
+	if o.wire == protocol.ProtocolQoderChat {
 		if events, err := qoder.ParseSSELine("data: " + string(raw)); err == nil {
+			o.qoderObserved = o.qoderObserved || len(events) > 0
 			for _, event := range events {
 				if event.HasUsage {
 					qoder.MergeQoderUsageEvent(&o.tokens, event)
@@ -227,6 +256,8 @@ func (o *systemUsageObserver) frame(raw []byte) {
 				}
 				o.terminal = o.terminal || event.IsDone
 			}
+		} else {
+			o.failed = true
 		}
 		return
 	}
@@ -241,9 +272,6 @@ func (o *systemUsageObserver) frame(raw []byte) {
 		o.seenOutput = data.Get("usageMetadata.candidatesTokenCount").Exists()
 	}
 	data.Get("candidates").ForEach(func(_, candidate gjson.Result) bool {
-		if candidate.Get("finishReason").String() != "" {
-			o.terminal = true
-		}
 		candidate.Get("content.parts").ForEach(func(_, part gjson.Result) bool {
 			if strings.HasPrefix(part.Get("inlineData.mimeType").String(), "image/") && part.Get("inlineData.data").String() != "" {
 				o.imageCount++
@@ -252,7 +280,7 @@ func (o *systemUsageObserver) frame(raw []byte) {
 		})
 		return true
 	})
-	if o.messages || typeName == "message_start" || typeName == "message_delta" || typeName == "message" {
+	if o.wire == protocol.ProtocolAnthropicMessages || typeName == "message_start" || typeName == "message_delta" || typeName == "message" {
 		value := data.Get("usage")
 		if typeName == "message_start" {
 			value = data.Get("message.usage")
@@ -283,12 +311,6 @@ func (o *systemUsageObserver) frame(raw []byte) {
 			}
 		}
 	}
-	data.Get("choices").ForEach(func(_, choice gjson.Result) bool {
-		if choice.Get("finish_reason").String() != "" {
-			o.terminal = true
-		}
-		return true
-	})
 	if o.image {
 		// Complete hosted-image usage replaces the carrier model observation as
 		// one unit, matching normal image forwarding without mixing token records.
@@ -364,7 +386,7 @@ func (o *systemUsageObserver) observeDeepSeekToolJSON(raw []byte) {
 	}
 	data := gjson.ParseBytes(raw)
 	errField := data.Get("error")
-	if !data.IsObject() || errField.IsObject() || (errField.Type == gjson.String && strings.TrimSpace(errField.String()) != "") {
+	if !data.IsObject() || protocol.HasErrorValue(errField) {
 		o.failed = true
 		return
 	}
@@ -452,7 +474,9 @@ func (o *systemUsageObserver) apply(row *usage.UsageLog, canceled error) {
 	}
 	if o.seenUsage {
 		row.SystemUsage.UsageState = "partial"
-		if o.terminal && !o.truncated && o.seenInput && o.seenOutput {
+		// A full JSON document can carry complete cost evidence without
+		// proving that the requested operation succeeded.
+		if (o.terminal || !o.sse && o.ended) && !o.truncated && o.seenInput && o.seenOutput {
 			row.SystemUsage.UsageState = "complete"
 		}
 	}

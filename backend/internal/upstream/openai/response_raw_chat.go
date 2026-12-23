@@ -1258,7 +1258,7 @@ func scanRawChatChoicesFinishReason(rawArray jsontext.Value) bool {
 // hasError so upstream error frames never slip past failure classification.
 func parseRawChatErrorValue(rawErr jsontext.Value, info *rawChatPayloadInfo) {
 	trimmed := bytes.TrimSpace(rawErr)
-	if !upstream.HasErrorValue(gjson.ParseBytes(trimmed)) {
+	if !protocol.HasErrorValue(gjson.ParseBytes(trimmed)) {
 		return
 	}
 	info.hasError = true
@@ -1431,7 +1431,7 @@ func LogCCStreamMissingDoneSentinel(logPrefix, requestID string) {
 // chatRejection detects an explicit failure before committing a Chat
 // response or handing an empty result to completion.
 func chatRejection(body []byte) *upstream.InBandError {
-	if !upstream.HasErrorObject(body) {
+	if !protocol.HasErrorObject(body) {
 		return nil
 	}
 	return &upstream.InBandError{Status: OpenAIStreamFailureStatus(body, ExtractOpenAISSEErrorMessage(body)), Body: body}

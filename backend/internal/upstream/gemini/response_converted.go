@@ -542,7 +542,7 @@ func extractInlineGeminiStreamError(body []byte) *upstream.GeminiStreamError {
 		if vErr != nil {
 			return nil
 		}
-		if key != "error" || !upstream.HasErrorValue(gjson.ParseBytes(val)) {
+		if key != "error" || !protocol.HasErrorValue(gjson.ParseBytes(val)) {
 			continue
 		}
 		foundError = true

@@ -19,6 +19,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/grok"
 	"github.com/TokenFlux/TokenRouter/internal/usage"
@@ -207,12 +208,22 @@ func (t *SystemUsageTransport) exchange(req *http.Request, id int64, send func(*
 	} else if strings.Contains(contentType, "json") {
 		body.observer.sse = false
 	}
-	body.observer.platform = value.Platform
+
 	// Cache fields also occur in OpenAI-compatible replies. Action-suffix and
 	// terminal-segment matching identify Messages endpoints without misreading
 	// cloud resource names such as GCP projects named "messages-prod".
-	body.observer.messages = isSystemMessagesPath(rawPath) ||
-		req.Header.Get("anthropic-version") != ""
+	switch {
+	case value.Platform == "qoder":
+		body.observer.wire = protocol.ProtocolQoderChat
+	case endpoint == "/v1/messages" || req.Header.Get("anthropic-version") != "":
+		body.observer.wire = protocol.ProtocolAnthropicMessages
+	case endpoint == "/v1/chat/completions":
+		body.observer.wire = protocol.ProtocolOpenAIChatCompletions
+	case endpoint == "/v1beta/models" || endpoint == "/v1internal:streamGenerateContent":
+		body.observer.wire = protocol.ProtocolGeminiGenerateContent
+	case endpoint == "/v1/responses" || endpoint == "/v1/responses/compact":
+		body.observer.wire = protocol.ProtocolOpenAIResponses
+	}
 	body.observer.image = strings.Contains(rawPath, "/images/") || imageModel != ""
 	body.observer.deepSeekTool = dims.deepSeekTool
 	if dims.deepSeekTool != "" {

@@ -82,6 +82,12 @@ type scheduledBlockedStop struct {
 	done    chan struct{} // late stop completion signal
 }
 
+// probeResultStore captures the runner's result independently of recovery.
+type probeResultStore struct {
+	ScheduledTestResultRepository
+	saved *ScheduledTestResult
+}
+
 // Start counts registration, invokes the optional launch hook, and returns the
 // injected error. The hook runs before that error is reported, so a
 // partial-start test can leave a callback requiring cleanup.
@@ -319,4 +325,37 @@ func TestScheduledRunnerCleansPartialStart(t *testing.T) {
 	}
 	require.Zero(t, plans.reads.Load())
 	require.Equal(t, int32(1), schedule.stops.Load())
+}
+
+func (s *probeResultStore) Create(_ context.Context, r *ScheduledTestResult) (*ScheduledTestResult, error) {
+	s.saved = r
+	return r, nil
+}
+func (*probeResultStore) PruneOldResults(context.Context, int64, int) error { return nil }
+
+// TestScheduledProbeRecoveryRequiresCompletion feeds the real background
+// collector and verifies that partial previews cannot reactivate a provider.
+func TestScheduledProbeRecoveryRequiresCompletion(t *testing.T) {
+	for _, complete := range []bool{false, true} {
+		results := &probeResultStore{}
+		plans := &scheduledPlansStub{}
+		options := scheduledRunnerOptions(&scheduledScheduleStub{}, 0)
+		recovered := 0
+		options.Recover = func(context.Context, int64) (*SuccessfulTestRecovery, error) { recovered++; return nil, nil }
+		tests := NewTestService(&testLoaderStub{target: testTargetStub{run: func(ctx context.Context, _ PreparedTestRequest, sink TestEventSink) error {
+			if err := sink.Emit(ctx, TestEvent{Type: "content", Text: "partial"}); err != nil {
+				return err
+			}
+			if complete {
+				return sink.Emit(ctx, TestEvent{Type: "test_complete", Success: true})
+			}
+			return nil
+		}}}, TestOptions{Now: time.Now})
+		runner := NewScheduledTestRunnerService(plans, NewScheduledTestService(plans, results, ScheduledTestOptions{}), tests, options)
+		runner.runOnePlan(t.Context(), &ScheduledTestPlan{ID: 8, ProviderID: 7, ModelID: "test", AutoRecover: true})
+		require.NotNil(t, results.saved)
+		require.Equal(t, "partial", results.saved.ResponseText)
+		require.Equal(t, complete, results.saved.Status == "success")
+		require.Equal(t, complete, recovered == 1)
+	}
 }
