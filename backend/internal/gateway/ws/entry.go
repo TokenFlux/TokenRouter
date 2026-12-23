@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/tidwall/gjson"
+	"go.uber.org/zap"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
@@ -17,7 +18,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
-	"github.com/TokenFlux/TokenRouter/internal/moderation"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/requestcontext"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
@@ -67,7 +67,10 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 	defer abortSession()
 	requestRecords := newEntryRequestRecords(ctx)
 	defer requestRecords.close()
-	apiKey, subject, reqLog := in.Key, in.Subject, p.Logger()
+	apiKey, subject, reqLog := in.Key, in.Subject, in.Logger
+	if reqLog == nil {
+		reqLog = zap.NewNop()
+	}
 	clientLifecycleCtx, firstTurnStartedAt := in.ClientLifecycleContext, in.FirstTurnStartedAt
 	var err error
 	if err = wirejson.ValidateRequestObject(firstMessage); err != nil {
@@ -84,16 +87,16 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 	if normalizedFirst, normRes := requeststate.NormalizeCodexBootstrapsForClient(firstMessage, in.Codex); normRes.Changed() {
 		firstMessage = normalizedFirst
 		if normRes.AutomationChanged {
-			reqLog.Info("openai.codex_automation_bootstrap_normalized", EntryString("normalization", "call_output_to_user_message"))
+			reqLog.Info("openai.codex_automation_bootstrap_normalized", zap.String("normalization", "call_output_to_user_message"))
 		}
 		if normRes.DelegationChanged {
-			reqLog.Info("openai.codex_delegation_bootstrap_normalized", EntryString("normalization", "call_output_to_user_message"))
+			reqLog.Info("openai.codex_delegation_bootstrap_normalized", zap.String("normalization", "call_output_to_user_message"))
 		}
 		if normRes.StandaloneChanged {
 			reqLog.Info("openai.codex_standalone_output_normalized",
-				EntryInt("rewritten_count", normRes.RewrittenCount),
-				EntryInt("dropped_count", normRes.DroppedCount),
-				EntryString("item_labels", strings.Join(normRes.ItemLabels, ",")),
+				zap.Int("rewritten_count", normRes.RewrittenCount),
+				zap.Int("dropped_count", normRes.DroppedCount),
+				zap.String("item_labels", strings.Join(normRes.ItemLabels, ",")),
 			)
 		}
 	}
@@ -125,7 +128,7 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 	ctx, reqModel = p.Redirect(ctx, clientReqModel)
 	p.BindContext(ctx)
 	previousResponseID := strings.TrimSpace(gjson.GetBytes(firstMessage, "previous_response_id").String())
-	previousResponseIDKind := p.ClassifyPrevious(previousResponseID)
+	previousResponseIDKind := wire.ClassifyOpenAIPreviousResponseIDKind(previousResponseID)
 	if previousResponseID != "" && previousResponseIDKind == "message_id" {
 		p.Close(1008, "previous_response_id must be a response.id (resp_*), not a message id")
 		return
@@ -136,46 +139,38 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 	firstMessageToolCoverage := wire.AnalyzeToolCallOutputContextCoverageBytes(firstMessage)
 	previousResponseCanMove := !firstMessageToolCoverage.HasFunctionCallOutput || firstMessageToolCoverage.ContextCoversAllCallIDs
 	reqLog = reqLog.With(
-		EntryBool("ws_ingress", true),
-		EntryString("model", clientReqModel),
-		EntryBool("has_previous_response_id", previousResponseID != ""),
-		EntryString("previous_response_id_kind", previousResponseIDKind),
+		zap.Bool("ws_ingress", true),
+		zap.String("model", clientReqModel),
+		zap.Bool("has_previous_response_id", previousResponseID != ""),
+		zap.String("previous_response_id_kind", previousResponseIDKind),
 	)
-	p.SetLogger(reqLog)
-	p.ObserveFirst(clientReqModel)
+	p.ObserveFirst(clientReqModel, reqLog)
 	firstCyber := p.CaptureCyber(firstMessage)
 	// Client-frame and upstream-event callbacks can run concurrently. Keep each
 	// turn's excerpt and moderation input under one lock so warning capture reads
 	// its selected turn's stored evidence.
-	cyberPromptExcerptByTurn := map[int]string{}
-	cyberSnapshotByTurn := map[int]moderation.ContentModerationInput{}
-	var cyberPromptExcerptMu sync.RWMutex
-	setCyberPromptExcerpt := func(turn int, promptExcerpt string, snapshot moderation.ContentModerationInput) {
-		if turn <= 0 {
+	cyberByTurn := make(map[int]EntryCyberSnapshot)
+	var cyberMu sync.RWMutex
+	storeCyber := func(turn int, snapshot EntryCyberSnapshot) {
+		if turn < 1 {
 			return
 		}
-		cyberPromptExcerptMu.Lock()
-		cyberPromptExcerptByTurn[turn] = strings.TrimSpace(promptExcerpt)
-		cyberSnapshotByTurn[turn] = snapshot
-		cyberPromptExcerptMu.Unlock()
+		snapshot.Excerpt = strings.TrimSpace(snapshot.Excerpt)
+		cyberMu.Lock()
+		cyberByTurn[turn] = snapshot
+		cyberMu.Unlock()
 	}
-	getCyberSnapshot := func(turn int) moderation.ContentModerationInput {
-		cyberPromptExcerptMu.RLock()
-		defer cyberPromptExcerptMu.RUnlock()
-		return cyberSnapshotByTurn[turn]
+	loadCyber := func(turn int) EntryCyberSnapshot {
+		cyberMu.RLock()
+		defer cyberMu.RUnlock()
+		return cyberByTurn[turn]
 	}
-	getCyberPromptExcerpt := func(turn int) string {
-		cyberPromptExcerptMu.RLock()
-		defer cyberPromptExcerptMu.RUnlock()
-		return cyberPromptExcerptByTurn[turn]
+	clearCyber := func(turn int) {
+		cyberMu.Lock()
+		delete(cyberByTurn, turn)
+		cyberMu.Unlock()
 	}
-	clearCyberPromptExcerpt := func(turn int) {
-		cyberPromptExcerptMu.Lock()
-		delete(cyberPromptExcerptByTurn, turn)
-		delete(cyberSnapshotByTurn, turn)
-		cyberPromptExcerptMu.Unlock()
-	}
-	setCyberPromptExcerpt(1, firstCyber.Excerpt, firstCyber.Input)
+	storeCyber(1, firstCyber)
 
 	if decision := p.Moderate(ctx, reqModel, firstMessage); decision != nil && decision.Blocked {
 		p.ModerationError(ctx, decision)
@@ -203,18 +198,18 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 		p.Close(1008, policyErr.Error())
 		return
 	}
-	mappedFirstMessage, routingModelWS, _ := p.ImageIntent(reqModel, firstMessage, groupMappingWS)
-	imageIntent := p.ExplicitImage(routingModelWS, mappedFirstMessage)
+	_, imageIntent := p.ImageIntent(reqModel, firstMessage, groupMappingWS)
+
 	initialSchedulingCtx := ctx
 	if imageIntent {
 		// Attach the image admission scope before provider selection, so explicit
 		// first-turn image intent participates in model-level rate-limit eligibility
 		// for that selection.
-		initialSchedulingCtx = p.ImageContext(initialSchedulingCtx)
+		initialSchedulingCtx = requeststate.WithOpenAIImageGenerationIntent(initialSchedulingCtx)
 	}
-	if imageIntent && !p.ImagesAllowed() {
+	if imageIntent && apiKey.Group != nil && !apiKey.Group.ImagesAllowed {
 		p.FeatureDenied()
-		p.Close(1008, p.ImageDeniedMessage())
+		p.Close(1008, gatewayimage.ImageGenerationPermissionMessage)
 		return
 	}
 
@@ -240,7 +235,7 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 
 	userReleaseFunc, userAcquired, err := p.AcquireUser(ctx)
 	if err != nil {
-		reqLog.Warn("openai.websocket_user_slot_acquire_failed", EntryError(err))
+		reqLog.Warn("openai.websocket_user_slot_acquire_failed", zap.Error(err))
 		p.Close(1011, "failed to acquire user concurrency slot")
 		return
 	}
@@ -248,14 +243,14 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 		p.Close(1013, "too many concurrent requests, please retry later")
 		return
 	}
-	currentUserRelease = p.WrapRelease(ctx, userReleaseFunc)
+	currentUserRelease = scheduler.WrapRelease(ctx, scheduler.ReleaseOnCancel, userReleaseFunc)
 	ensureUserSlotHeld := func() bool {
 		if currentUserRelease != nil {
 			return true
 		}
 		userReleaseFunc, userAcquired, err := p.AcquireUser(ctx)
 		if err != nil {
-			reqLog.Warn("openai.websocket_user_slot_reacquire_failed", EntryError(err))
+			reqLog.Warn("openai.websocket_user_slot_reacquire_failed", zap.Error(err))
 			p.Close(1011, "failed to acquire user concurrency slot")
 			return false
 		}
@@ -263,14 +258,14 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 			p.Close(1013, "too many concurrent requests, please retry later")
 			return false
 		}
-		currentUserRelease = p.WrapRelease(ctx, userReleaseFunc)
+		currentUserRelease = scheduler.WrapRelease(ctx, scheduler.ReleaseOnCancel, userReleaseFunc)
 		return true
 	}
 
 	p.LoadSubscription()
 	requestPlatform := p.Platform()
 	if err := p.Eligibility(ctx); err != nil {
-		reqLog.Info("openai.websocket_billing_eligibility_check_failed", EntryError(err))
+		reqLog.Info("openai.websocket_billing_eligibility_check_failed", zap.Error(err))
 		p.Close(1008, "billing check failed")
 		return
 	}
@@ -342,10 +337,10 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 		}
 		owned, ownershipErr := p.ValidateOwner(ctx, previousResponseID)
 		if ownershipErr != nil {
-			reqLog.Warn("openai.websocket_previous_response_owner_lookup_failed", EntryError(ownershipErr))
+			reqLog.Warn("openai.websocket_previous_response_owner_lookup_failed", zap.Error(ownershipErr))
 		}
 		if !owned {
-			reqLog.Warn("openai.websocket_request_validation_failed", EntryString("reason", "previous_response_owner_mismatch"))
+			reqLog.Warn("openai.websocket_request_validation_failed", zap.String("reason", "previous_response_owner_mismatch"))
 			p.Close(1008, "previous_response_id is not available for this user")
 			return
 		}
@@ -374,10 +369,10 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 		}
 		selection.Target.Switched()
 		reqLog.Warn("openai.websocket_upstream_failover_switching",
-			EntryInt64("provider_id", provider.ID),
-			EntryInt("upstream_status", failoverErr.StatusCode),
-			EntryInt("switch_count", failoverState.SwitchCount),
-			EntryInt("max_switches", failoverState.MaxSwitches),
+			zap.Int64("provider_id", provider.ID),
+			zap.Int("upstream_status", failoverErr.StatusCode),
+			zap.Int("switch_count", failoverState.SwitchCount),
+			zap.Int("max_switches", failoverState.MaxSwitches),
 		)
 		if ctx.Err() != nil {
 			return false
@@ -394,7 +389,7 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 		if ctx.Err() != nil {
 			return
 		}
-		reqLog.Debug("openai.websocket_provider_selecting", EntryInt("excluded_provider_count", len(failoverState.FailedProviderIDs)))
+		reqLog.Debug("openai.websocket_provider_selecting", zap.Int("excluded_provider_count", len(failoverState.FailedProviderIDs)))
 		// Selection and forwarding belong to the same logical turn. Reuse its
 		// attribute session before inspecting candidates, including after provider failover.
 		attemptRecords := requestRecords.attempt()
@@ -403,8 +398,8 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 		selection, scheduleDecision, err := p.Select(selectionCtx, previousResponseID, sessionHash, selectionModel, failoverState.FailedProviderIDs, requiredCapability, previousResponseCanMove, requestPlatform)
 		if err != nil {
 			reqLog.Warn("openai.websocket_provider_select_failed",
-				EntryError(p.SelectionLogError(err, requestPlatform)),
-				EntryInt("excluded_provider_count", len(failoverState.FailedProviderIDs)),
+				zap.Error(p.SelectionLogError(err, requestPlatform)),
+				zap.Int("excluded_provider_count", len(failoverState.FailedProviderIDs)),
 			)
 			if local := EntryModelAttributeClose(err); local.Present {
 				p.PolicyDenied()
@@ -444,7 +439,7 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 				selection.WaitPlan.MaxConcurrency,
 			)
 			if err != nil {
-				reqLog.Warn("openai.websocket_provider_slot_acquire_failed", EntryInt64("provider_id", provider.ID), EntryError(err))
+				reqLog.Warn("openai.websocket_provider_slot_acquire_failed", zap.Int64("provider_id", provider.ID), zap.Error(err))
 				p.Close(1011, "failed to acquire provider concurrency slot")
 				return
 			}
@@ -454,17 +449,17 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 			}
 			providerReleaseFunc = fastReleaseFunc
 		}
-		currentProviderRelease = p.WrapRelease(ctx, providerReleaseFunc)
+		currentProviderRelease = scheduler.WrapRelease(ctx, scheduler.ReleaseOnCancel, providerReleaseFunc)
 		// Affinity persistence is advisory for future requests: record its failure
 		// while continuing the already admitted selection and its acquired provider
 		// slot.
 		if err := p.BindSticky(ctx, sessionHash, provider.ID); err != nil {
-			reqLog.Warn("openai.websocket_bind_sticky_session_failed", EntryInt64("provider_id", provider.ID), EntryError(err))
+			reqLog.Warn("openai.websocket_bind_sticky_session_failed", zap.Int64("provider_id", provider.ID), zap.Error(err))
 		}
 
 		err = selection.Target.Credential(ctx)
 		if err != nil {
-			reqLog.Warn("openai.websocket_get_access_token_failed", EntryInt64("provider_id", provider.ID), EntryError(err))
+			reqLog.Warn("openai.websocket_get_access_token_failed", zap.Int64("provider_id", provider.ID), zap.Error(err))
 			if ctx.Err() != nil {
 				return
 			}
@@ -478,16 +473,16 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 			return
 		}
 		if err := selection.Target.EnforceClient(ctx, firstMessage); err != nil {
-			reqLog.Warn("openai.websocket_client_policy_rejected", EntryInt64("provider_id", provider.ID), EntryError(err))
+			reqLog.Warn("openai.websocket_client_policy_rejected", zap.Int64("provider_id", provider.ID), zap.Error(err))
 			p.Close(1008, "client is not allowed")
 			return
 		}
 
 		reqLog.Debug("openai.websocket_provider_selected",
-			EntryInt64("provider_id", provider.ID),
-			EntryString("provider_name", provider.Name),
-			EntryString("schedule_layer", scheduleDecision.Layer),
-			EntryInt("candidate_count", scheduleDecision.CandidateCount),
+			zap.Int64("provider_id", provider.ID),
+			zap.String("provider_name", provider.Name),
+			zap.String("schedule_layer", scheduleDecision.Layer),
+			zap.Int("candidate_count", scheduleDecision.CandidateCount),
 		)
 
 		// Retain first-request bytes for completion when a turn capture omits its
@@ -551,15 +546,15 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 				// selected-provider eligibility use the current group model while the
 				// client identifier remains separate.
 				turnCtx, turnMapping := p.Plan(turnCtx, redirectedModel)
-				mappedPayload, turnRoutingModel, _ := p.ImageIntent(redirectedModel, payload, turnMapping)
-				turnImageIntent := p.ExplicitImage(turnRoutingModel, mappedPayload)
+				mappedPayload, turnImageIntent := p.ImageIntent(redirectedModel, payload, turnMapping)
+
 				turnCtx = gatewayimage.WithResponsesImageSelection(turnCtx, mappedPayload, in.Codex)
 
-				if turnImageIntent && !p.ImagesAllowed() {
+				if turnImageIntent && apiKey.Group != nil && !apiKey.Group.ImagesAllowed {
 					p.FeatureDenied()
 					return "", p.CloseError(
 						1008,
-						p.ImageDeniedMessage(),
+						gatewayimage.ImageGenerationPermissionMessage,
 						nil,
 					)
 				}
@@ -567,7 +562,7 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 					// Attach this turn's explicit image scope before rechecking the already
 					// selected provider, so model-level image admission follows its current
 					// payload intent.
-					turnCtx = p.ImageContext(turnCtx)
+					turnCtx = requeststate.WithOpenAIImageGenerationIntent(turnCtx)
 				}
 				turnCapability := turnImageIntent && requestPlatform == "openai"
 				routingModel, resolveErr := selection.Target.ResolveRouting(turnCtx, redirectedModel, turnCapability, mappedPayload)
@@ -609,13 +604,13 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 				}
 				_, model = p.Redirect(ctx, model)
 				snapshot := p.CaptureCyber(payload)
-				setCyberPromptExcerpt(turn, snapshot.Excerpt, snapshot.Input)
+				storeCyber(turn, snapshot)
 				if decision := p.Moderate(ctx, model, payload); decision != nil && decision.Blocked {
 					p.ModerationError(ctx, decision)
 					return payload, p.CloseError(1008, decision.Message, nil)
 				}
 				if payloadPreviousResponseID != "" {
-					if p.ClassifyPrevious(payloadPreviousResponseID) == "message_id" {
+					if wire.ClassifyOpenAIPreviousResponseIDKind(payloadPreviousResponseID) == "message_id" {
 						return payload, p.CloseError(1008, "previous_response_id must be a response.id (resp_*), not a message id", nil)
 					}
 					previousResponseHash := scheduler.DeriveSessionHash(payloadPreviousResponseID)
@@ -628,10 +623,10 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 					if !chain.Owns(payloadPreviousResponseID) {
 						owned, ownershipErr := p.ValidateOwner(ctx, payloadPreviousResponseID)
 						if ownershipErr != nil {
-							reqLog.Warn("openai.websocket_previous_response_owner_lookup_failed", EntryError(ownershipErr))
+							reqLog.Warn("openai.websocket_previous_response_owner_lookup_failed", zap.Error(ownershipErr))
 						}
 						if !owned {
-							reqLog.Warn("openai.websocket_request_validation_failed", EntryString("reason", "previous_response_owner_mismatch"))
+							reqLog.Warn("openai.websocket_request_validation_failed", zap.String("reason", "previous_response_owner_mismatch"))
 							return payload, p.CloseError(1008, "previous_response_id is not available for this user", nil)
 						}
 					}
@@ -699,8 +694,8 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 					}
 					return p.CloseError(1013, "provider is busy, please retry later", nil)
 				}
-				currentUserRelease = p.WrapRelease(ctx, userReleaseFunc)
-				currentProviderRelease = p.WrapRelease(ctx, providerReleaseFunc)
+				currentUserRelease = scheduler.WrapRelease(ctx, scheduler.ReleaseOnCancel, userReleaseFunc)
+				currentProviderRelease = scheduler.WrapRelease(ctx, scheduler.ReleaseOnCancel, providerReleaseFunc)
 				return nil
 			},
 			OnUpstreamError: func(turn int, originalModel string, statusCode int, responseBody []byte, warningText string) {
@@ -708,7 +703,7 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 				if model == "" {
 					model = clientReqModel
 				}
-				selection.Target.Warning(ctx, model, statusCode, responseBody, warningText, EntryCyberSnapshot{Excerpt: getCyberPromptExcerpt(turn), Input: getCyberSnapshot(turn)})
+				selection.Target.Warning(ctx, model, statusCode, responseBody, warningText, loadCyber(turn))
 			},
 			AfterTurn: func(capture TurnCapture) {
 				turn := capture.Turn
@@ -759,7 +754,7 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 				if cyberPolicyHandled {
 					cyberBlockedThisConn.Store(true)
 				}
-				defer clearCyberPromptExcerpt(turn)
+				defer clearCyber(turn)
 				if turnErr != nil {
 					if result == nil || result.ImageCount <= 0 {
 						return
@@ -768,9 +763,9 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 						return
 					}
 					reqLog.Warn("openai.websocket_partial_error_with_image_result",
-						EntryInt64("provider_id", provider.ID),
-						EntryInt("image_count", result.ImageCount),
-						EntryError(turnErr),
+						zap.Int64("provider_id", provider.ID),
+						zap.Int("image_count", result.ImageCount),
+						zap.Error(turnErr),
 					)
 				}
 				// A local warmup supplies no billable upstream exchange. After releasing
@@ -805,16 +800,9 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 				if len(turnRequestBody) == 0 {
 					turnRequestBody = wsFirstMessageForUsageFallback
 				}
-				// Prepare HTTP-backed completion data and capture the recorder and error
-				// observer before submission, so background work uses this logical turn's
-				// identity and accounting inputs.
+				// Capture under the turn identity before crossing the asynchronous boundary.
 				completionInput := selection.Target.PrepareCompletion(turnCtx, result, capture, turnModel, turnGroupMapping, turnRequestBody, cyberPolicyHandled)
-				recorder, report := p.CompletionRecorder(), p.CompletionObserver()
-				p.SubmitCompletion(timing.WithPerformance(turnCtx, result.Timings), result, func(taskCtx context.Context) {
-					if err := recorder.Record(taskCtx, completionInput); err != nil {
-						report(completionInput.Provider.ID, completionInput.Result.RequestID, err)
-					}
-				})
+				p.SubmitCompletion(timing.WithPerformance(turnCtx, result.Timings), completionInput, result.ImageCount)
 			},
 		}
 
@@ -826,10 +814,10 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 		// Strip its anchor when tool context permits moving the first request, so
 		// the selected provider receives a request it can execute independently.
 		if previousResponseID != "" && !scheduleDecision.StickyPreviousHit && previousResponseCanMove {
-			wsFirstMessage = p.RemovePrevious(wsFirstMessage)
+			wsFirstMessage = wire.RemovePreviousResponseIDFromBody(wsFirstMessage)
 			reqLog.Debug("openai.websocket_previous_response_id_stripped_cross_group",
-				EntryInt64("provider_id", provider.ID),
-				EntryString("schedule_layer", scheduleDecision.Layer),
+				zap.Int64("provider_id", provider.ID),
+				zap.String("schedule_layer", scheduleDecision.Layer),
 			)
 		}
 
@@ -839,7 +827,7 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 		}
 
 		if err := selection.Target.Run(contextForAttempt(), client, wsFirstMessage, hooks); err != nil {
-			if p.SessionPreempted(err) {
+			if IsSessionPreemptedError(err) {
 				return
 			}
 			if failoverErr, ok := p.Failover(err); ok {
@@ -878,9 +866,9 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 					}
 					previousResponseID = ""
 					reqLog.Warn("openai.websocket_current_turn_failover_retry",
-						EntryInt64("provider_id", provider.ID),
-						EntryInt("upstream_status", failoverErr.StatusCode),
-						EntryInt("retry_payload_bytes", len(retryPayload)),
+						zap.Int64("provider_id", provider.ID),
+						zap.Int("upstream_status", failoverErr.StatusCode),
+						zap.Int("retry_payload_bytes", len(retryPayload)),
 					)
 				}
 				if handleWSFailover(selection, provider, failoverErr) {
@@ -891,8 +879,8 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 
 			if errors.Is(context.Cause(ctx), scheduler.ErrOpenAIWSIngressLeaseLost) {
 				reqLog.Warn("openai.websocket_ingress_lease_lost",
-					EntryInt64("provider_id", provider.ID),
-					EntryError(err),
+					zap.Int64("provider_id", provider.ID),
+					zap.Error(err),
 				)
 				p.Close(1013, "websocket ingress capacity lease lost; please reconnect")
 				return
@@ -905,16 +893,16 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 			}
 			closeErr := p.CloseInfo(err)
 			hasClientCloseErr := closeErr.Present
-			if p.LocalPolicyError(err) {
+			if _, limited := errors.AsType[*routing.ReasoningEffortOverLimitError](err); limited {
 				p.PolicyDenied()
 			}
 
-			if p.EndedByClient(err) {
-				closedFields := []EntryField{EntryInt64("provider_id", provider.ID)}
+			if closeErr.ClientEnded {
+				closedFields := []zap.Field{zap.Int64("provider_id", provider.ID)}
 				if hasClientCloseErr {
-					closedFields = append(closedFields, EntryString("reason", closeErr.Reason))
+					closedFields = append(closedFields, zap.String("reason", closeErr.Reason))
 				} else {
-					closedFields = append(closedFields, EntryError(err))
+					closedFields = append(closedFields, zap.Error(err))
 				}
 				reqLog.Info("openai.websocket_ingress_closed_normally", closedFields...)
 				// A clean untyped client exit has no gateway-selected close instruction;
@@ -928,7 +916,7 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 				return
 			}
 
-			if p.ReportFailure(err) {
+			if closeErr.ProviderFault {
 				selection.Target.Report(selection.Target.MappedModel(initialSchedulingCtx, groupMappingWS.MappedModel), false, nil)
 			}
 			selection.Target.LogFailure(err)
@@ -939,7 +927,7 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 			p.Close(1011, "upstream websocket proxy failed")
 			return
 		}
-		reqLog.Info("openai.websocket_ingress_closed", EntryInt64("provider_id", provider.ID))
+		reqLog.Info("openai.websocket_ingress_closed", zap.Int64("provider_id", provider.ID))
 		return
 	}
 }

@@ -23,7 +23,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
-	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/moderationflow"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
@@ -33,10 +32,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/moderation"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
-	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
-	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 	"github.com/TokenFlux/TokenRouter/internal/usage"
 )
 
@@ -133,11 +130,6 @@ type openAIWSEntryTarget struct {
 	token string // last successfully resolved credential
 }
 
-// wsEntryLogger holds a logger so background completion callbacks do not retain the HTTP request.
-type wsEntryLogger struct {
-	log *zap.Logger /* retained structured session logger */
-}
-
 // New constructs a Responses WS handler using the supplied entry bindings.
 // Common.Support.Concurrency must be available at construction; the handler
 // creates ingress leases and upgraded transports only when serving requests.
@@ -221,30 +213,6 @@ func (p openAIWSHTTPBackend) Entry(c *gin.Context, call ResponsesWSCall) gateway
 	return &openAIWSEntryAdapter{bindings: p.bindings, c: c, call: call, key: key, subject: subject, log: call.Logger}
 }
 
-// Logger returns the entry's current structured logger through the gateway
-// interface.
-func (p *openAIWSEntryAdapter) Logger() gatewayws.EntryLogger { return wsEntryLogger{p.log} }
-
-// SetLogger replaces the entry logger with a wsEntryLogger returned by its
-// logger adapter. Other implementations panic because this internal path needs
-// the concrete retained zap logger for HTTP callbacks and completion error
-// capture.
-func (p *openAIWSEntryAdapter) SetLogger(log gatewayws.EntryLogger) {
-	// Entry's With method returns the concrete logger needed by HTTP callbacks;
-	// reject another implementation before replacing that retained diagnostic state.
-	typed, ok := log.(wsEntryLogger)
-	if !ok {
-		panic("unexpected websocket entry logger type")
-	}
-	p.log = typed.log
-}
-
-// ClassifyPrevious labels the supplied continuation identifier using OpenAI
-// protocol spelling rules.
-func (p *openAIWSEntryAdapter) ClassifyPrevious(id string) string {
-	return openai.ClassifyOpenAIPreviousResponseIDKind(id)
-}
-
 // Platform resolves the compatible request platform from the connection's
 // original Key.
 func (p *openAIWSEntryAdapter) Platform() string {
@@ -270,7 +238,8 @@ func (p *openAIWSEntryAdapter) BindContext(ctx context.Context) {
 
 // ObserveFirst records the initial model, streaming mode and WS request type
 // for Ops.
-func (p *openAIWSEntryAdapter) ObserveFirst(model string) {
+func (p *openAIWSEntryAdapter) ObserveFirst(model string, log *zap.Logger) {
+	p.log = log
 	gatewayhttp.SetOpsRequestContext(p.c, model, true)
 	gatewayhttp.SetOpsEndpointContext(p.c, "", int16(usage.RequestTypeWSV2))
 }
@@ -329,37 +298,11 @@ func (p *openAIWSEntryAdapter) Plan(ctx context.Context, model string) (context.
 	return requeststate.WithRoutePlan(ctx, plan), plan.Mapping()
 }
 
-// ImageIntent derives the group-mapped inspection body, model and broad image
-// intent. It passes the request platform and bound model replacement operation
-// to the shared HTTP helper so image checks use the group mapping
-// consistently.
-func (p *openAIWSEntryAdapter) ImageIntent(model string, body []byte, mapping routing.GroupMappingResult) ([]byte, string, bool) {
-	return gatewayhttp.GroupMappedImageIntent("/v1/responses", model, body, mapping, p.Platform(), p.bindings.Common.Forward.ReplaceModelInBody)
-}
-
-// ExplicitImage reports explicit image generation intent in the supplied model
-// and body.
-func (p *openAIWSEntryAdapter) ExplicitImage(model string, body []byte) bool {
-	return gatewayprovider.ImageIntent().IsExplicitImageGenerationIntent("/v1/responses", model, body)
-}
-
-// ImageContext marks broad OpenAI image generation intent on the request
-// context.
-func (p *openAIWSEntryAdapter) ImageContext(ctx context.Context) context.Context {
-	return requeststate.WithOpenAIImageGenerationIntent(ctx)
-}
-
-// ImagesAllowed reports the connection group's Responses image gate. A nil
-// group returns true; otherwise the shared helper accepts a nonempty
-// ResponsesImagePolicy or the legacy AllowImageGeneration flag.
-func (p *openAIWSEntryAdapter) ImagesAllowed() bool {
-	return routing.GroupAllowsResponsesImages(p.key.Group)
-}
-
-// ImageDeniedMessage returns the standard explanation for denied image
-// generation permission.
-func (p *openAIWSEntryAdapter) ImageDeniedMessage() string {
-	return gatewayimage.ImageGenerationPermissionMessage
+// ImageIntent checks the same group-mapped bytes used in routing.
+func (p *openAIWSEntryAdapter) ImageIntent(model string, body []byte, mapping routing.GroupMappingResult) ([]byte, bool) {
+	target := requeststate.GroupMappedModel(model, mapping)
+	payload := requeststate.ModelMappedBody(body, mapping.Mapped, target, p.bindings.Common.Forward.ReplaceModelInBody)
+	return payload, gatewayprovider.ImageIntent().IsExplicitImageGenerationIntent("/v1/responses", target, payload)
 }
 
 // PolicyDenied marks a local policy refusal in the Gin request's Ops
@@ -411,13 +354,6 @@ func (p *openAIWSEntryAdapter) AcquireUser(ctx context.Context) (func(), bool, e
 // flag to distinguish capacity rejection from a storage or lease error.
 func (p *openAIWSEntryAdapter) AcquireProvider(ctx context.Context, id int64, limit int) (func(), bool, error) {
 	return p.bindings.Common.Support.Concurrency.TryAcquireProviderSlot(ctx, id, limit)
-}
-
-// WrapRelease makes a slot callback release on control-context cancellation as
-// well as explicit cleanup. The scheduler wrapper coordinates repeated calls
-// so entry's normal turn release and cancellation can use the same callback.
-func (p *openAIWSEntryAdapter) WrapRelease(ctx context.Context, release func()) func() {
-	return scheduler.WrapRelease(ctx, scheduler.ReleaseOnCancel, release)
 }
 
 // LoadSubscription retains the subscription already bound to the Gin request
@@ -639,43 +575,13 @@ func (p *openAIWSEntryAdapter) CloseError(status int, reason string, err error) 
 	return gatewayhttp.NewOpenAIWSClientCloseError(coderws.StatusCode(status), reason, err)
 }
 
-// CloseInfo extracts the HTTP adapter's recognized close status and reason for
-// entry.
+// CloseInfo inspects the error chain once for the client close instruction.
+// Only abnormal provider exits can affect provider health.
 func (p *openAIWSEntryAdapter) CloseInfo(err error) gatewayws.EntryClose {
-	return gatewayhttp.ResponsesWSCloseInfo(err)
-}
-
-// SessionPreempted recognizes the gateway's scoped session replacement error
-// through its chain.
-func (p *openAIWSEntryAdapter) SessionPreempted(err error) bool {
-	return gatewayws.IsSessionPreemptedError(err)
-}
-
-// RemovePrevious returns request bytes with the continuation response ID
-// removed. The protocol helper determines whether mutation succeeds; callers
-// use this for movable first-frame continuation before selecting a replacement
-// provider.
-func (p *openAIWSEntryAdapter) RemovePrevious(body []byte) []byte {
-	return openai.RemovePreviousResponseIDFromBody(body)
-}
-
-// LocalPolicyError recognizes reasoning ceiling and model capability rejections
-// in the supplied error chain, including failures returned before upstream execution.
-func (p *openAIWSEntryAdapter) LocalPolicyError(err error) bool {
-	var policy *routing.ReasoningEffortOverLimitError
-	return routing.IsModelAttributeError(err) || errors.As(err, &policy)
-}
-
-// ReportFailure reports whether gateway entry treats the error as provider
-// scheduling failure.
-func (p *openAIWSEntryAdapter) ReportFailure(err error) bool {
-	return gatewayws.EntryShouldReportFailure(err)
-}
-
-// EndedByClient classifies this error and its recognized close instruction as
-// client termination.
-func (p *openAIWSEntryAdapter) EndedByClient(err error) bool {
-	return gatewayhttp.ResponsesWSEndedByClient(err, p.CloseInfo(err))
+	close := gatewayhttp.ResponsesWSCloseInfo(err)
+	close.ClientEnded = gatewayhttp.ResponsesWSEndedByClient(err, close)
+	close.ProviderFault = !close.ClientEnded && gatewayws.EntryShouldReportFailure(err)
+	return close
 }
 
 // ClearCyber clears the completed turn's Cyber observations on the shared Gin
@@ -684,32 +590,14 @@ func (p *openAIWSEntryAdapter) ClearCyber() {
 	gatewayhttp.ClearCyberTurnState(p.c, gatewayhttp.ClearOpsCyberPolicy)
 }
 
-// CompletionRecorder returns the shared recorder used to settle accepted turn
-// snapshots.
-func (p *openAIWSEntryAdapter) CompletionRecorder() gatewayws.EntryCompletion {
-	return p.bindings.Common.Recorder
-}
-
-// CompletionObserver captures the current zap logger for background completion
-// failures. The returned callback records provider and request identity with
-// its error, so later Gin request mutations are not needed by that diagnostic.
-func (p *openAIWSEntryAdapter) CompletionObserver() func(int64, string, error) {
-	log := p.log // current session diagnostic logger
-	return func(id int64, requestID string, err error) {
-		log.Error("openai.websocket_record_usage_failed", zap.Int64("provider_id", id), zap.String("request_id", requestID), zap.Error(err))
-	}
-}
-
-// SubmitCompletion queues the supplied turn task through the shared
-// image-aware submission service. A nil result supplies zero images; nonnil
-// results supply ImageCount, while the service owns its background or overflow
-// execution policy.
-func (p *openAIWSEntryAdapter) SubmitCompletion(source context.Context, result *gatewayexecution.Observation, task func(context.Context)) {
-	images := 0
-	if result != nil {
-		images = result.ImageCount
-	}
-	p.bindings.Common.Support.Submission.SubmitImages(source, images, task)
+// SubmitCompletion captures the recorder and logger, never the connection.
+func (p *openAIWSEntryAdapter) SubmitCompletion(source context.Context, input *completion.Input, images int) {
+	recorder, log := p.bindings.Common.Recorder, p.log
+	p.bindings.Common.Support.Submission.SubmitImages(source, images, func(ctx context.Context) {
+		if err := recorder.Record(ctx, input); err != nil {
+			log.Error("openai.websocket_record_usage_failed", zap.Int64("provider_id", input.Provider.ID), zap.String("request_id", input.Result.RequestID), zap.Error(err))
+		}
+	})
 }
 
 // MappedModel resolves the selected provider's effort-aware mapped model for
@@ -924,54 +812,6 @@ func (t *openAIWSEntryTarget) LogFailure(err error) {
 	fields := []zap.Field{zap.Int64("provider_id", t.provider.Record.ID), zap.Error(err), zap.String("close_status", status), zap.String("close_reason", reason)}
 	fields = attemptsupport.AppendOpenAIProviderProxyLogFields(fields, t.provider)
 	t.root.log.Warn("openai.websocket_proxy_failed", fields...)
-}
-
-// wsEntryLogFields converts gateway entry fields to their zap equivalents for
-// the logger adapter. Kind values one through four represent string, int64,
-// bool and error; unknown kinds are omitted from the returned slice.
-func wsEntryLogFields(fields []gatewayws.EntryField) []zap.Field {
-	out := make([]zap.Field, 0, len(fields))
-	for _, f := range fields {
-		switch f.Kind {
-		case 1:
-			out = append(out, zap.String(f.Key, f.Text))
-		case 2:
-			out = append(out, zap.Int64(f.Key, f.Integer))
-		case 3:
-			out = append(out, zap.Bool(f.Key, f.Flag))
-		case 4:
-			out = append(out, zap.Error(f.Err))
-		}
-	}
-	return out
-}
-
-// With returns a wsEntryLogger with the supplied gateway fields attached.
-func (l wsEntryLogger) With(fields ...gatewayws.EntryField) gatewayws.EntryLogger {
-	return wsEntryLogger{l.log.With(wsEntryLogFields(fields)...)}
-}
-
-// Info writes an informational entry message with converted structured gateway
-// fields.
-func (l wsEntryLogger) Info(message string, fields ...gatewayws.EntryField) {
-	l.log.Info(message, wsEntryLogFields(fields)...)
-}
-
-// Warn writes a warning entry message with converted structured gateway
-// fields.
-func (l wsEntryLogger) Warn(message string, fields ...gatewayws.EntryField) {
-	l.log.Warn(message, wsEntryLogFields(fields)...)
-}
-
-// Error writes an error entry message with converted structured gateway
-// fields.
-func (l wsEntryLogger) Error(message string, fields ...gatewayws.EntryField) {
-	l.log.Error(message, wsEntryLogFields(fields)...)
-}
-
-// Debug writes a debug entry message with converted structured gateway fields.
-func (l wsEntryLogger) Debug(message string, fields ...gatewayws.EntryField) {
-	l.log.Debug(message, wsEntryLogFields(fields)...)
 }
 
 // FailoverPresentation returns the display fields needed by the WS failure

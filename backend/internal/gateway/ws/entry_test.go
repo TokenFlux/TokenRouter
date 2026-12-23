@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
@@ -53,10 +54,6 @@ type keyLimitEntry struct {
 	target      *keyLimitTarget    // fixture provider execution target
 	abortLease  context.CancelFunc // current Key lease abort callback
 }
-
-// quietEntryLog discards structured diagnostics while tests observe admission
-// counters and callbacks.
-type quietEntryLog struct{}
 
 // keyLimitTarget drives the turn callbacks and scripted errors for its entry
 // fixture.
@@ -115,33 +112,6 @@ type currentTurnRetryTarget struct {
 	entry *currentTurnRetryEntry
 }
 
-// With discards supplied diagnostic fields and returns the fixture's quiet
-// logger.
-func (quietEntryLog) With(...EntryField) EntryLogger { return quietEntryLog{} }
-
-// Info discards entry messages so admission counters remain the fixture
-// observation source.
-func (quietEntryLog) Info(string, ...EntryField) {}
-
-// Warn discards warning diagnostics while the entry test observes chosen
-// resource outcomes.
-func (quietEntryLog) Warn(string, ...EntryField) {}
-
-// Debug discards selection diagnostics while the fixture drives controlled
-// provider execution.
-func (quietEntryLog) Debug(string, ...EntryField) {}
-
-// Error discards failure diagnostics while assertions inspect callback and slot
-// state.
-func (quietEntryLog) Error(string, ...EntryField) {}
-
-// Logger returns the quiet structured logger used by this admission fixture.
-func (p *keyLimitEntry) Logger() EntryLogger { return quietEntryLog{} }
-
-// SetLogger discards the derived logger while this fixture tracks resources
-// through counters.
-func (p *keyLimitEntry) SetLogger(EntryLogger) {}
-
 // Prompt returns the supplied fixture bytes for first-frame model parsing.
 // The slice remains shared and receives no prompt substitution here; entry's
 // later rewriting uses the test's ordinary protocol path.
@@ -157,13 +127,9 @@ func (p *keyLimitEntry) Redirect(ctx context.Context, m string) (context.Context
 // request.
 func (p *keyLimitEntry) BindContext(context.Context) {}
 
-// ClassifyPrevious supplies an empty label because these requests carry no
-// continuation identity.
-func (p *keyLimitEntry) ClassifyPrevious(string) string { return "" }
-
 // ObserveFirst skips Ops writes while the fixture observes the first turn
 // through Key admission.
-func (p *keyLimitEntry) ObserveFirst(string) {}
+func (p *keyLimitEntry) ObserveFirst(string, *zap.Logger) {}
 
 // CaptureCyber supplies empty risk evidence for the fixture's ordinary
 // admission requests.
@@ -186,12 +152,9 @@ func (p *keyLimitEntry) Plan(ctx context.Context, _ string) (context.Context, ro
 
 // ImageIntent keeps request and model unchanged while reporting no image
 // intent.
-func (p *keyLimitEntry) ImageIntent(m string, b []byte, _ routing.GroupMappingResult) ([]byte, string, bool) {
-	return b, m, false
+func (p *keyLimitEntry) ImageIntent(_ string, b []byte, _ routing.GroupMappingResult) ([]byte, bool) {
+	return b, false
 }
-
-// ExplicitImage reports ordinary text intent for all fixture request payloads.
-func (p *keyLimitEntry) ExplicitImage(string, []byte) bool { return false }
 
 // AcquireUser returns successful user admission with a no-op release callback.
 // Entry can invoke that cleanup through its normal resource paths; this fixture
@@ -206,11 +169,6 @@ func (p *keyLimitEntry) AcquireUser(context.Context) (func(), bool, error) {
 func (p *keyLimitEntry) AcquireProvider(context.Context, int64, int) (func(), bool, error) {
 	return func() {}, true, nil
 }
-
-// WrapRelease returns the supplied release callback for direct entry cleanup.
-// The context adds no cancellation callback in this fixture, so the scripted
-// path observes cleanup through entry's own release calls.
-func (p *keyLimitEntry) WrapRelease(_ context.Context, f func()) func() { return f }
 
 // LoadSubscription performs no funding setup because the fixture supplies
 // unconditional eligibility.
@@ -287,22 +245,6 @@ func (p *keyLimitEntry) Close(status int, reason string) {
 func (p *keyLimitEntry) CloseError(status int, reason string, err error) error {
 	return fixtureCloseError{status: status, reason: reason, cause: err}
 }
-
-// SessionPreempted excludes replacement-session handling from these scripted
-// Key admission scenarios.
-func (p *keyLimitEntry) SessionPreempted(error) bool { return false }
-
-// LocalPolicyError excludes reasoning policy classification from these scripted
-// Key admission scenarios.
-func (p *keyLimitEntry) LocalPolicyError(error) bool { return false }
-
-// EndedByClient leaves scripted execution failures for the fixture's explicit
-// failover classification.
-func (p *keyLimitEntry) EndedByClient(error) bool { return false }
-
-// ReportFailure disables provider health callbacks so assertions isolate Key
-// reservation behavior.
-func (p *keyLimitEntry) ReportFailure(error) bool { return false }
 
 // CloseInfo extracts close instructions produced by CloseError or recognizes
 // the fixture's Key RPM failure as a 1013 close instruction.
