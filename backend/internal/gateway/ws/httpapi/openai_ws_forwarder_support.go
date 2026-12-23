@@ -187,6 +187,19 @@ func markOpenAIWSClientVisibleFailure(c *gin.Context, eventType string, payload 
 	gatewayhttp.ObserveWebSocketDelivery(c, eventType, payload, upstreamStatus)
 }
 
+// openAIWSProviderWideFailure identifies provider effects shared by a bare
+// error and a paired response.failed terminal.
+func openAIWSProviderWideFailure(status int, message string, payload []byte) bool {
+	switch status {
+	case http.StatusUnauthorized, http.StatusTooManyRequests, 529:
+		return true
+	case http.StatusForbidden:
+		return upstreamopenai.OpenAIStream403ProviderFailure(payload, message)
+	default:
+		return false
+	}
+}
+
 // handleOpenAIWSFailureProviderSideEffects applies health effects and reports
 // whether a recognized provider failure was handled. Authentication, rate-
 // limit, overload, and structured provider 403 failures use terminal effects;
@@ -195,16 +208,12 @@ func markOpenAIWSClientVisibleFailure(c *gin.Context, eventType string, payload 
 func (s *OpenAIWebSocketExecutor) handleOpenAIWSFailureProviderSideEffects(ctx context.Context, provider *gatewayprovider.ExecutionProvider, canonicalModel string, headers http.Header, payload []byte) bool {
 	message := upstreamopenai.ExtractOpenAISSEErrorMessage(payload)
 	status := upstreamopenai.ClassifyStreamFailure(payload, message).Status
-	switch status {
-	case http.StatusUnauthorized, http.StatusTooManyRequests, 529:
+	if openAIWSProviderWideFailure(status, message, payload) {
 		s.Output.TerminalProviderEffects(nil, provider, payload, message, headers, canonicalModel)
 		return true
-	case http.StatusForbidden:
-		if !upstreamopenai.OpenAIStream403ProviderFailure(payload, message) {
-			return false
-		}
-		s.Output.TerminalProviderEffects(nil, provider, payload, message, headers, canonicalModel)
-		return true
+	}
+	if status == http.StatusForbidden {
+		return false
 	}
 	// Terminal-specific provider effects did not apply; classify a model-transient
 	// observation while preserving explicit nontransient statuses from the event.
