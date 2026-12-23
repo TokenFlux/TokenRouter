@@ -1019,7 +1019,7 @@ func TestOpenAINativeFirstOutputScannerAllowsLargeEventAfterSemanticBoundary(t *
 // It checks eventual recovery and comment output without delivered
 // created/in-progress frames.
 func TestOpenAINativeFirstOutputTimeoutDisabledKeepsPreamblePrivateAcrossKeepalive(t *testing.T) {
-	httptestkit.RunStream(t, "/v1/responses", protocol.ProtocolOpenAIResponses, "", true, gatewayhttp.TextRequestTiming(), gatewayhttp.DownstreamSSEKeepalive(time.Second, 0), func(t *testing.T, c *gin.Context, rec *httptest.ResponseRecorder) {
+	httptestkit.RunStream(t, "/v1/responses", protocol.ProtocolOpenAIResponses, "", true, gatewayhttp.TextRequestTiming(), gatewayhttp.DownstreamSSEKeepalive(time.Second, 0), func(t *testing.T, c *gin.Context, rec *httptestkit.StreamRecorder) {
 		svc := newResponsesFixture(responsesFixtureInputs{options: &responsesFixtureOptions{Response: OpenAIResponseOptions{MaxLineSize: gatewayhttp.OpenAIResponseDefaultMaxLineSize}}})
 		pr, pw := io.Pipe()
 		// Hold EOF while metadata stays private, allowing heartbeat opportunities
@@ -1041,9 +1041,9 @@ func TestOpenAINativeFirstOutputTimeoutDisabledKeepsPreamblePrivateAcrossKeepali
 		synctest.Wait()
 		var failoverErr *failover.UpstreamFailoverError
 		require.ErrorAs(t, err, &failoverErr)
-		require.Contains(t, rec.Body.String(), ": keepalive\n\n")
-		require.NotContains(t, rec.Body.String(), "response.created")
-		require.NotContains(t, rec.Body.String(), "response.in_progress")
+		require.Contains(t, rec.Text(), ": keepalive\n\n")
+		require.NotContains(t, rec.Text(), "response.created")
+		require.NotContains(t, rec.Text(), "response.in_progress")
 	})
 }
 
@@ -1052,7 +1052,7 @@ func TestOpenAINativeFirstOutputTimeoutDisabledKeepsPreamblePrivateAcrossKeepali
 // checks comment-only first output, delivered second terminal, absent
 // committed attempt headers and first writer exit.
 func TestOpenAINativeFirstOutputFailoverKeepsAttemptHeadersPrivateAfterKeepaliveCommit(t *testing.T) {
-	httptestkit.RunStream(t, "/v1/responses", protocol.ProtocolOpenAIResponses, "", true, gatewayhttp.TextRequestTiming(), gatewayhttp.DownstreamSSEKeepalive(time.Second, 0), func(t *testing.T, c *gin.Context, rec *httptest.ResponseRecorder) {
+	httptestkit.RunStream(t, "/v1/responses", protocol.ProtocolOpenAIResponses, "", true, gatewayhttp.TextRequestTiming(), gatewayhttp.DownstreamSSEKeepalive(time.Second, 0), func(t *testing.T, c *gin.Context, rec *httptestkit.StreamRecorder) {
 		// Outlast the one-second heartbeat with a two-second first-output budget so
 		// this attempt can commit an idle comment before recovery.
 		cfg := &responsesFixtureOptions{Response: OpenAIResponseOptions{OpenAIFirstOutputTimeoutSeconds: 2, MaxLineSize: gatewayhttp.OpenAIResponseDefaultMaxLineSize}}
@@ -1090,8 +1090,8 @@ func TestOpenAINativeFirstOutputFailoverKeepsAttemptHeadersPrivateAfterKeepalive
 		synctest.Wait()
 		var failoverErr *failover.UpstreamFailoverError
 		require.ErrorAs(t, firstErr, &failoverErr)
-		require.Contains(t, rec.Body.String(), ": keepalive\n\n", "first attempt should have committed only a stable keepalive")
-		require.NotContains(t, rec.Body.String(), "resp_first")
+		require.Contains(t, rec.Text(), ": keepalive\n\n", "first attempt should have committed only a stable keepalive")
+		require.NotContains(t, rec.Text(), "resp_first")
 
 		secondResp := &http.Response{
 			StatusCode: http.StatusOK,
@@ -1111,7 +1111,7 @@ func TestOpenAINativeFirstOutputFailoverKeepsAttemptHeadersPrivateAfterKeepalive
 
 		require.NoError(t, secondErr)
 		require.NotNil(t, result)
-		require.Contains(t, rec.Body.String(), "resp_second")
+		require.Contains(t, rec.Text(), "resp_second")
 		wireHeaders := rec.Result().Header
 		require.Empty(t, wireHeaders.Values("X-Request-Id"))
 		require.Empty(t, wireHeaders.Values("X-Ratelimit-Remaining-Requests"))
@@ -3850,7 +3850,7 @@ func selectionDiagnosticForStreamTest(t *testing.T, source *OpenAIResponsesExecu
 // between the reader's Written check and actual header application. Provider
 // turn-state ownership must remain unknown when heartbeat headers won that race.
 func TestStreamSinkDoesNotClaimOwnershipAfterRacingHeartbeat(t *testing.T) {
-	httptestkit.RunStream(t, "/v1/messages", protocol.ProtocolOpenAIResponses, "", true, gatewayhttp.TextRequestTiming(), gatewayhttp.DownstreamSSEKeepalive(10*time.Millisecond, 0), func(t *testing.T, c *gin.Context, rec *httptest.ResponseRecorder) {
+	httptestkit.RunStream(t, "/v1/messages", protocol.ProtocolOpenAIResponses, "", true, gatewayhttp.TextRequestTiming(), gatewayhttp.DownstreamSSEKeepalive(10*time.Millisecond, 0), func(t *testing.T, c *gin.Context, rec *httptestkit.StreamRecorder) {
 		c.Request.Header.Set("session-id", "staged-race")
 		c.Set("api_key", &apikey.APIKey{ID: 7})
 		origins := session.NewCodexTurnOrigins(time.Now)
@@ -3877,7 +3877,7 @@ func TestStreamSinkDoesNotClaimOwnershipAfterRacingHeartbeat(t *testing.T) {
 // any waiting heartbeat commits HTTP. The actual header and remembered owner
 // must agree, so provider switching can later reject foreign echoed turn state.
 func TestStreamSinkRecordsAppliedHeaderOwnership(t *testing.T) {
-	httptestkit.RunStream(t, "/v1/messages", protocol.ProtocolOpenAIResponses, "", true, gatewayhttp.TextRequestTiming(), gatewayhttp.DownstreamSSEKeepalive(10*time.Millisecond, 0), func(t *testing.T, c *gin.Context, rec *httptest.ResponseRecorder) {
+	httptestkit.RunStream(t, "/v1/messages", protocol.ProtocolOpenAIResponses, "", true, gatewayhttp.TextRequestTiming(), gatewayhttp.DownstreamSSEKeepalive(10*time.Millisecond, 0), func(t *testing.T, c *gin.Context, rec *httptestkit.StreamRecorder) {
 		c.Request.Header.Set("session-id", "applied-header")
 		c.Set("api_key", &apikey.APIKey{ID: 7})
 		origins := session.NewCodexTurnOrigins(time.Now)

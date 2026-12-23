@@ -56,7 +56,7 @@ func TestDownstreamSSEKeepaliveFraming(t *testing.T) {
 		{"truncated terminal", protocol.ProtocolOpenAIResponses, []string{"event: response.completed\ndata: {\"text\":\"" + strings.Repeat("x", 5000) + "\"}\n\n"}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			httptestkit.RunStream(t, "/v1/messages", tc.protocol, "", true, TextRequestTiming(), DownstreamSSEKeepalive(10*time.Millisecond, 0), func(t *testing.T, c *gin.Context, rec *httptest.ResponseRecorder) {
+			httptestkit.RunStream(t, "/v1/messages", tc.protocol, "", true, TextRequestTiming(), DownstreamSSEKeepalive(10*time.Millisecond, 0), func(t *testing.T, c *gin.Context, rec *httptestkit.StreamRecorder) {
 				c.Header("Content-Type", "text/event-stream")
 				for _, piece := range tc.pieces {
 					_, err := c.Writer.WriteString(piece)
@@ -64,7 +64,7 @@ func TestDownstreamSSEKeepaliveFraming(t *testing.T) {
 				}
 				time.Sleep(25 * time.Millisecond)
 				synctest.Wait()
-				suffix := strings.TrimPrefix(readKeepaliveBody(t, c, rec), strings.Join(tc.pieces, ""))
+				suffix := strings.TrimPrefix(rec.Text(), strings.Join(tc.pieces, ""))
 				if tc.want == "" {
 					require.Empty(t, suffix)
 				} else {
@@ -80,20 +80,20 @@ func TestDownstreamSSEKeepaliveFraming(t *testing.T) {
 // idle and then closes it. The worker must emit empty tool-input deltas only
 // while that block remains open and return to ping after its stop event.
 func TestDownstreamSSEKeepaliveClaudeToolDelta(t *testing.T) {
-	httptestkit.RunStream(t, "/v1/messages", protocol.ProtocolAnthropicMessages, "claude-cli/2.1.193 (external, cli)", true, TextRequestTiming(), DownstreamSSEKeepalive(10*time.Millisecond, 0), func(t *testing.T, c *gin.Context, rec *httptest.ResponseRecorder) {
+	httptestkit.RunStream(t, "/v1/messages", protocol.ProtocolAnthropicMessages, "claude-cli/2.1.193 (external, cli)", true, TextRequestTiming(), DownstreamSSEKeepalive(10*time.Millisecond, 0), func(t *testing.T, c *gin.Context, rec *httptestkit.StreamRecorder) {
 		c.Header("Content-Type", "text/event-stream")
 		_, err := c.Writer.WriteString("event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":3,\"content_block\":{\"type\":\"tool_use\"}}\n\n")
 		require.NoError(t, err)
 		time.Sleep(15 * time.Millisecond)
 		synctest.Wait()
-		require.Contains(t, readKeepaliveBody(t, c, rec), `"type":"input_json_delta","partial_json":""`)
-		require.Contains(t, readKeepaliveBody(t, c, rec), `"index":3`)
+		require.Contains(t, rec.Text(), `"type":"input_json_delta","partial_json":""`)
+		require.Contains(t, rec.Text(), `"index":3`)
 		_, err = c.Writer.WriteString("event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":3}\n\n")
 		require.NoError(t, err)
-		before := len(readKeepaliveBody(t, c, rec))
+		before := len(rec.Text())
 		time.Sleep(15 * time.Millisecond)
 		synctest.Wait()
-		require.Equal(t, "event: ping\ndata: {\"type\": \"ping\"}\n\n", readKeepaliveBody(t, c, rec)[before:])
+		require.Equal(t, "event: ping\ndata: {\"type\": \"ping\"}\n\n", rec.Text()[before:])
 	})
 }
 
@@ -103,7 +103,7 @@ func TestDownstreamSSEKeepaliveClaudeToolDelta(t *testing.T) {
 func TestDownstreamSSEKeepaliveHeaderWait(t *testing.T) {
 	for _, mode := range []string{"stream", "buffered", "status", "header access", "json"} {
 		t.Run(mode, func(t *testing.T) {
-			httptestkit.RunStream(t, "/v1/messages", protocol.ProtocolOpenAIResponses, "", mode != "buffered", TextRequestTiming(), DownstreamSSEKeepalive(10*time.Millisecond, 0), func(t *testing.T, c *gin.Context, rec *httptest.ResponseRecorder) {
+			httptestkit.RunStream(t, "/v1/messages", protocol.ProtocolOpenAIResponses, "", mode != "buffered", TextRequestTiming(), DownstreamSSEKeepalive(10*time.Millisecond, 0), func(t *testing.T, c *gin.Context, rec *httptestkit.StreamRecorder) {
 				if mode == "status" {
 					c.Writer.WriteHeader(http.StatusTooManyRequests)
 				}
@@ -125,13 +125,13 @@ func TestDownstreamSSEKeepaliveHeaderWait(t *testing.T) {
 				synctest.Wait()
 				if mode != "stream" {
 					require.False(t, c.Writer.Written())
-					require.Empty(t, readKeepaliveBody(t, c, rec))
+					require.Empty(t, rec.Text())
 					return
 				}
 				require.True(t, c.Writer.Written())
 				require.Equal(t, http.StatusOK, rec.Code)
 				require.Equal(t, "text/event-stream", rec.Header().Get("Content-Type"))
-				require.Equal(t, strings.Repeat(": keepalive\n\n", 2), readKeepaliveBody(t, c, rec))
+				require.Equal(t, strings.Repeat(": keepalive\n\n", 2), rec.Text())
 				require.Equal(t, -1, HeartbeatAdjustedWrittenSize(c))
 			})
 		})
@@ -142,7 +142,7 @@ func TestDownstreamSSEKeepaliveHeaderWait(t *testing.T) {
 // budget. Only beats before the cutoff may reach the client; observing another
 // upstream byte renews activity and permits downstream heartbeats again.
 func TestDownstreamSSEKeepaliveStallLimit(t *testing.T) {
-	httptestkit.RunStream(t, "/v1/messages", protocol.ProtocolOpenAIResponses, "", true, TextRequestTiming(), DownstreamSSEKeepalive(10*time.Millisecond, 25*time.Millisecond), func(t *testing.T, c *gin.Context, rec *httptest.ResponseRecorder) {
+	httptestkit.RunStream(t, "/v1/messages", protocol.ProtocolOpenAIResponses, "", true, TextRequestTiming(), DownstreamSSEKeepalive(10*time.Millisecond, 25*time.Millisecond), func(t *testing.T, c *gin.Context, rec *httptestkit.StreamRecorder) {
 		w, ok := c.Writer.(*sseKeepaliveWriter)
 		require.True(t, ok)
 		c.Header("Content-Type", "text/event-stream")
@@ -150,7 +150,7 @@ func TestDownstreamSSEKeepaliveStallLimit(t *testing.T) {
 		require.NoError(t, err)
 		time.Sleep(80 * time.Millisecond)
 		synctest.Wait()
-		require.Equal(t, "data: {}\n\n"+strings.Repeat(": keepalive\n\n", 2), readKeepaliveBody(t, c, rec))
+		require.Equal(t, "data: {}\n\n"+strings.Repeat(": keepalive\n\n", 2), rec.Text())
 		w.stages.ObserveUpstreamActivity(time.Now())
 		time.Sleep(15 * time.Millisecond)
 		synctest.Wait()
@@ -163,7 +163,7 @@ func TestDownstreamSSEKeepaliveStallLimit(t *testing.T) {
 // waiting heartbeats until the codec begins actual output or handler metadata.
 func TestDownstreamSSEKeepaliveInitialOutputPreservesWait(t *testing.T) {
 	for _, deferred := range []bool{false, true} {
-		httptestkit.RunStream(t, "/v1/messages", protocol.ProtocolOpenAIResponses, "", true, TextRequestTiming(), DownstreamSSEKeepalive(10*time.Millisecond, 0), func(t *testing.T, c *gin.Context, rec *httptest.ResponseRecorder) {
+		httptestkit.RunStream(t, "/v1/messages", protocol.ProtocolOpenAIResponses, "", true, TextRequestTiming(), DownstreamSSEKeepalive(10*time.Millisecond, 0), func(t *testing.T, c *gin.Context, rec *httptestkit.StreamRecorder) {
 			w, ok := c.Writer.(*sseKeepaliveWriter)
 			require.True(t, ok)
 			w.openHeaderWait(c.Request.Context())
@@ -177,7 +177,7 @@ func TestDownstreamSSEKeepaliveInitialOutputPreservesWait(t *testing.T) {
 			out.Writer.Header().Set("X-Upstream", "pending")
 			time.Sleep(25 * time.Millisecond)
 			synctest.Wait()
-			require.Equal(t, strings.Repeat(": keepalive\n\n", 2), readKeepaliveBody(t, c, rec))
+			require.Equal(t, strings.Repeat(": keepalive\n\n", 2), rec.Text())
 			require.True(t, out.Writer.Written())
 			require.False(t, out.Writer.ContentWritten())
 			_, err := out.Writer.Write([]byte("data: {\"type\":\"response.completed\"}\n\n"))
@@ -191,7 +191,7 @@ func TestDownstreamSSEKeepaliveInitialOutputPreservesWait(t *testing.T) {
 // while timer writes remain possible. Returned header copies must prevent data
 // races without changing the committed wire headers or interleaving partial frames.
 func TestDownstreamSSEKeepaliveConcurrentHeaders(t *testing.T) {
-	httptestkit.RunStream(t, "/v1/messages", protocol.ProtocolOpenAIChatCompletions, "", true, TextRequestTiming(), DownstreamSSEKeepalive(10*time.Millisecond, 0), func(t *testing.T, c *gin.Context, rec *httptest.ResponseRecorder) {
+	httptestkit.RunStream(t, "/v1/messages", protocol.ProtocolOpenAIChatCompletions, "", true, TextRequestTiming(), DownstreamSSEKeepalive(10*time.Millisecond, 0), func(t *testing.T, c *gin.Context, rec *httptestkit.StreamRecorder) {
 		w, ok := c.Writer.(*sseKeepaliveWriter)
 		require.True(t, ok)
 		w.openHeaderWait(c.Request.Context())
@@ -223,19 +223,6 @@ func TestDownstreamSSEKeepaliveSkipsUntimedRequests(t *testing.T) {
 		engine.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodPost, path, nil))
 		require.Equal(t, "plain", rec.Body.String())
 	}
-}
-
-// readKeepaliveBody copies recorder output under the production writer mutex.
-// Tests use it while the handler is active so future timer writes have the
-// same synchronization boundary as the recorder read being asserted.
-func readKeepaliveBody(t *testing.T, c *gin.Context, rec *httptest.ResponseRecorder) string {
-	t.Helper()
-	value, _ := c.Get(sseKeepaliveWriterKey)
-	w, ok := value.(*sseKeepaliveWriter)
-	require.True(t, ok)
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return rec.Body.String()
 }
 
 // TestDownstreamSSEKeepaliveHTTPFailover exercises real network header waiting
@@ -332,11 +319,11 @@ func TestDownstreamSSEKeepaliveHTTPFailover(t *testing.T) {
 // several body inactivity budgets. Heartbeats must continue after their own
 // HTTP commitment, then respect a fresh body budget when upstream headers arrive.
 func TestDownstreamSSEKeepaliveLongHeaderWait(t *testing.T) {
-	httptestkit.RunStream(t, "/v1/messages", protocol.ProtocolOpenAIResponses, "", true, TextRequestTiming(), DownstreamSSEKeepalive(10*time.Millisecond, 25*time.Millisecond), func(t *testing.T, c *gin.Context, rec *httptest.ResponseRecorder) {
+	httptestkit.RunStream(t, "/v1/messages", protocol.ProtocolOpenAIResponses, "", true, TextRequestTiming(), DownstreamSSEKeepalive(10*time.Millisecond, 25*time.Millisecond), func(t *testing.T, c *gin.Context, rec *httptestkit.StreamRecorder) {
 		client := &http.Client{Transport: httptestkit.RoundTripFunc(func(*http.Request) (*http.Response, error) {
 			time.Sleep(85 * time.Millisecond)
 			synctest.Wait()
-			require.GreaterOrEqual(t, strings.Count(readKeepaliveBody(t, c, rec), ": keepalive"), 8)
+			require.GreaterOrEqual(t, strings.Count(rec.Text(), ": keepalive"), 8)
 			return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(""))}, nil
 		})}
 		req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodPost, "https://upstream.test", nil)
@@ -346,7 +333,7 @@ func TestDownstreamSSEKeepaliveLongHeaderWait(t *testing.T) {
 		require.NoError(t, resp.Body.Close())
 		time.Sleep(20 * time.Millisecond)
 		synctest.Wait()
-		require.Equal(t, 10, strings.Count(readKeepaliveBody(t, c, rec), ": keepalive"))
+		require.Equal(t, 10, strings.Count(rec.Text(), ": keepalive"))
 		before := StreamHeartbeatBytes(c)
 		time.Sleep(60 * time.Millisecond)
 		synctest.Wait()
@@ -358,7 +345,7 @@ func TestDownstreamSSEKeepaliveLongHeaderWait(t *testing.T) {
 // transport observations. Accepted handler bytes must renew the body budget,
 // while subsequent timer heartbeats cannot keep a silent response alive forever.
 func TestDownstreamSSEKeepaliveHandlerActivity(t *testing.T) {
-	httptestkit.RunStream(t, "/v1/messages", protocol.ProtocolOpenAIResponses, "", true, TextRequestTiming(), DownstreamSSEKeepalive(10*time.Millisecond, 25*time.Millisecond), func(t *testing.T, c *gin.Context, rec *httptest.ResponseRecorder) {
+	httptestkit.RunStream(t, "/v1/messages", protocol.ProtocolOpenAIResponses, "", true, TextRequestTiming(), DownstreamSSEKeepalive(10*time.Millisecond, 25*time.Millisecond), func(t *testing.T, c *gin.Context, rec *httptestkit.StreamRecorder) {
 		stages := timing.StagesFromContext(c.Request.Context())
 		stages.ObserveUpstreamActivity(time.Now().Add(-time.Hour))
 		c.Header("Content-Type", "text/event-stream")
@@ -376,7 +363,7 @@ func TestDownstreamSSEKeepaliveHandlerActivity(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 		synctest.Wait()
 		require.Equal(t, before, StreamHeartbeatBytes(c))
-		require.Equal(t, 3, strings.Count(readKeepaliveBody(t, c, rec), `"active"`))
+		require.Equal(t, 3, strings.Count(rec.Text(), `"active"`))
 	})
 }
 
@@ -458,7 +445,7 @@ func TestDownstreamSSEKeepaliveHeaderWaitErrorStopsBeats(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			httptestkit.RunStream(t, tc.path, tc.proto, "", true, TextRequestTiming(), DownstreamSSEKeepalive(10*time.Millisecond, 0), func(t *testing.T, c *gin.Context, rec *httptest.ResponseRecorder) {
+			httptestkit.RunStream(t, tc.path, tc.proto, "", true, TextRequestTiming(), DownstreamSSEKeepalive(10*time.Millisecond, 0), func(t *testing.T, c *gin.Context, rec *httptestkit.StreamRecorder) {
 				commitHeaderWaitHeartbeat(t, c)
 				tc.emit(c)
 
@@ -468,7 +455,7 @@ func TestDownstreamSSEKeepaliveHeaderWaitErrorStopsBeats(t *testing.T) {
 				synctest.Wait()
 				require.Equal(t, beatsAfterTerminal, StreamHeartbeatBytes(c), "terminal SSE error must stop subsequent keepalives")
 
-				body := readKeepaliveBody(t, c, rec)
+				body := rec.Text()
 				require.Equal(t, http.StatusOK, rec.Code)
 				require.Contains(t, body, tc.wantToken)
 				httptestkit.AssertSSEBody(t, body)

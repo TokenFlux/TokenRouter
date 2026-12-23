@@ -32,6 +32,7 @@ import (
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	httptestkit "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/testkit"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/capture"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
@@ -195,7 +196,7 @@ func TestForwardImagesJSONBodyKeepalive(t *testing.T) {
 							requested = 3
 						}
 						body := []byte(fmt.Sprintf(`{"model":"gpt-image-2","prompt":"edit jewelry","stream":true,"n":%d,"images":[{"image_url":"https://example.invalid/reference.png"}]}`, requested))
-						rec := httptest.NewRecorder()
+						rec := httptestkit.NewStreamRecorder()
 						c, _ := gin.CreateTestContext(rec)
 						ctx, cancel := context.WithCancel(t.Context())
 						defer cancel()
@@ -233,11 +234,10 @@ func TestForwardImagesJSONBodyKeepalive(t *testing.T) {
 						var result *gatewayexecution.Observation
 						var forwardErr error
 						finished := make(chan struct{})
-						// Wait for the writer and timer goroutines to block before reading
-						// the recorder. No new heartbeat is due until virtual time advances.
+						// Drain ready ticks, then take a snapshot serialized with future writes.
 						snapshot := func() (string, bool) {
 							synctest.Wait()
-							return rec.Body.String(), rec.Flushed
+							return rec.Snapshot()
 						}
 						go func() {
 							result, forwardErr = svc.ForwardImages(imagePlan(ctx, parsed), c, provider, body, parsed)
@@ -3376,7 +3376,7 @@ func TestForwardImagesURLConversionKeepsWaitingAlive(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			var pngBytes bytes.Buffer
 			require.NoError(t, png.Encode(&pngBytes, image.NewRGBA(image.Rect(0, 0, 1, 1))))
-			rec := httptest.NewRecorder()
+			rec := httptestkit.NewStreamRecorder()
 			c, _ := gin.CreateTestContext(rec)
 			body := []byte(`{"model":"gpt-image-2","prompt":"draw","stream":true}`)
 			c.Request = httptest.NewRequest(http.MethodPost, "/v1/images/generations", bytes.NewReader(body))
@@ -3392,8 +3392,8 @@ func TestForwardImagesURLConversionKeepsWaitingAlive(t *testing.T) {
 					time.Sleep(2 * time.Second)
 					// Observe all beats due at this virtual instant, before completing the download.
 					synctest.Wait()
-					received := rec.Body.String()
-					require.True(t, rec.Flushed)
+					received, flushed := rec.Snapshot()
+					require.True(t, flushed)
 					require.Contains(t, received, ": keepalive")
 					require.NotContains(t, received, ".completed")
 					return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"image/png"}}, Body: io.NopCloser(bytes.NewReader(pngBytes.Bytes()))}, nil

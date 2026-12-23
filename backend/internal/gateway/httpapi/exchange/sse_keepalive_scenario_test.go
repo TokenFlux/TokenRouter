@@ -3,7 +3,6 @@ package exchange
 import (
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -47,7 +46,7 @@ func TestDownstreamSSEKeepaliveThinkingWait(t *testing.T) {
 	for _, name := range []string{"responses", "grok", "anthropic conversion"} {
 		conversion := name == "anthropic conversion"
 		t.Run(name, func(t *testing.T) {
-			httptestkit.RunStream(t, "/v1/messages", protocol.ProtocolOpenAIResponses, "", true, gatewayhttp.TextRequestTiming(), gatewayhttp.DownstreamSSEKeepalive(10*time.Millisecond, 0), func(t *testing.T, c *gin.Context, rec *httptest.ResponseRecorder) {
+			httptestkit.RunStream(t, "/v1/messages", protocol.ProtocolOpenAIResponses, "", true, gatewayhttp.TextRequestTiming(), gatewayhttp.DownstreamSSEKeepalive(10*time.Millisecond, 0), func(t *testing.T, c *gin.Context, rec *httptestkit.StreamRecorder) {
 				payload := "data: {\"type\":\"response.output_text.delta\",\"delta\":\"hello\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_test\",\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}}\n\n"
 				if conversion {
 					payload = "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_test\",\"role\":\"assistant\",\"model\":\"model\",\"content\":[],\"usage\":{\"input_tokens\":1}}}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":1}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
@@ -56,7 +55,7 @@ func TestDownstreamSSEKeepaliveThinkingWait(t *testing.T) {
 					body := &keepaliveDelayedBody{Reader: strings.NewReader(payload), beforeRead: func() {
 						time.Sleep(25 * time.Millisecond)
 						synctest.Wait()
-						if !strings.Contains(rec.Body.String(), ": keepalive\n\n") {
+						if !strings.Contains(rec.Text(), ": keepalive\n\n") {
 							t.Error("downstream heartbeat missing before the first upstream event")
 						}
 					}}
@@ -111,7 +110,7 @@ func TestDownstreamSSEKeepaliveThinkingWait(t *testing.T) {
 // more frequently than downstream beats. Those reads renew the stall clock,
 // while clients still receive local heartbeats before the first business event.
 func TestDownstreamSSEKeepaliveIgnoresUpstreamHeartbeatCadence(t *testing.T) {
-	httptestkit.RunStream(t, "/v1/messages", protocol.ProtocolOpenAIResponses, "", true, gatewayhttp.TextRequestTiming(), gatewayhttp.DownstreamSSEKeepalive(10*time.Millisecond, 12*time.Millisecond), func(t *testing.T, c *gin.Context, rec *httptest.ResponseRecorder) {
+	httptestkit.RunStream(t, "/v1/messages", protocol.ProtocolOpenAIResponses, "", true, gatewayhttp.TextRequestTiming(), gatewayhttp.DownstreamSSEKeepalive(10*time.Millisecond, 12*time.Millisecond), func(t *testing.T, c *gin.Context, rec *httptestkit.StreamRecorder) {
 		reader, writer := io.Pipe()
 		defer func() { require.NoError(t, reader.Close()) }()
 		go func() {
@@ -134,7 +133,7 @@ func TestDownstreamSSEKeepaliveIgnoresUpstreamHeartbeatCadence(t *testing.T) {
 		_, err = fixture.Output.ReadStreamObservation(req.Context(), resp, c, &gatewayprovider.ExecutionProvider{Record: providercore.Record{Platform: capability.PlatformOpenAI}}, time.Now(), "model", "model", "")
 		require.NoError(t, err)
 		synctest.Wait()
-		body := rec.Body.String()
+		body := rec.Text()
 		require.NotContains(t, body, "upstream-only-marker")
 		require.GreaterOrEqual(t, strings.Count(body, ": keepalive\n\n"), 2)
 		require.Less(t, strings.Index(body, ": keepalive"), strings.Index(body, "response.output_text.delta"))
@@ -465,7 +464,7 @@ func TestDownstreamSSEKeepaliveHeaderWaitDirectHTTPErrorsEmitSSE(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			httptestkit.RunStream(t, tc.path, tc.proto, "", true, gatewayhttp.TextRequestTiming(), gatewayhttp.DownstreamSSEKeepalive(10*time.Millisecond, 0), func(t *testing.T, c *gin.Context, rec *httptest.ResponseRecorder) {
+			httptestkit.RunStream(t, tc.path, tc.proto, "", true, gatewayhttp.TextRequestTiming(), gatewayhttp.DownstreamSSEKeepalive(10*time.Millisecond, 0), func(t *testing.T, c *gin.Context, rec *httptestkit.StreamRecorder) {
 				require.False(t, gatewayhttp.CommittedSSE(c))
 				require.False(t, gatewayhttp.TerminalSSEDelivered(c))
 				openResponseDispatch(t, c)
@@ -474,17 +473,17 @@ func TestDownstreamSSEKeepaliveHeaderWaitDirectHTTPErrorsEmitSSE(t *testing.T) {
 				require.True(t, gatewayhttp.CommittedSSE(c))
 				require.False(t, gatewayhttp.TerminalSSEDelivered(c))
 				require.Equal(t, -1, gatewayhttp.HeartbeatAdjustedWrittenSize(c))
-				require.Positive(t, rec.Body.Len())
+				require.Positive(t, len(rec.Text()))
 				tc.emit(c)
 
 				require.True(t, gatewayhttp.TerminalSSEDelivered(c))
 				synctest.Wait()
-				bytesAfterTerminal := rec.Body.Len()
+				bytesAfterTerminal := len(rec.Text())
 				time.Sleep(40 * time.Millisecond)
 				synctest.Wait()
-				require.Equal(t, bytesAfterTerminal, rec.Body.Len())
+				require.Equal(t, bytesAfterTerminal, len(rec.Text()))
 
-				body := rec.Body.String()
+				body := rec.Text()
 				require.Equal(t, http.StatusOK, rec.Code)
 				require.Contains(t, body, tc.wantToken)
 				httptestkit.AssertSSEBody(t, body)
