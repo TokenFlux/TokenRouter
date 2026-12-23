@@ -308,3 +308,23 @@ func Classify(wire, explicit, inferred int) Failure {
 func MessagesFailure(payload []byte, kind string) Failure {
 	return Classify(0, protocol.ExplicitFailureStatus(payload), MessagesEventStatus(kind))
 }
+
+// ConvertedMessagesFields projects a Messages error type into a client
+// category and code. Keep specific reasons only when they agree with the
+// explicit status. An inferred status cannot contradict its source type.
+func (f Failure) ConvertedMessagesFields(rawType, defaultType string) (kind, code string) {
+	if f.EventStatus != 0 && !CodeCompatible(f.Status, rawType, rawType) {
+		kind = ClientType(f.Status)
+		return kind, kind
+	}
+	if RequestRejection(f.Status) {
+		return ClientType(f.Status), rawType
+	}
+	if rawType == "" {
+		if f.Status < 500 {
+			return ClientType(f.Status), ""
+		}
+		return defaultType, ""
+	}
+	return rawType, rawType
+}

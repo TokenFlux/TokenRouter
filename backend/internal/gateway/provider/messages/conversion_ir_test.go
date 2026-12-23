@@ -208,6 +208,34 @@ func buildTestSigV4BedrockProvider(region string) *gatewayprovider.ExecutionProv
 	}
 }
 
+// TestConvertedStreamErrorCode checks the metadata shared by buffered and
+// streaming clients. A specific compatible reason must survive conversion.
+func TestConvertedStreamErrorCode(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		started  bool
+		status   int
+		upstream string
+		wantType string
+		wantCode string
+	}{
+		{"before_output", false, 413, "rate_limit_error", "invalid_request_error", "invalid_request_error"},
+		{"after_output", true, 413, "rate_limit_error", "invalid_request_error", "invalid_request_error"},
+		{"compatible", true, 413, "request_too_large", "invalid_request_error", "request_too_large"},
+		{"quota", true, 429, "request_too_large", "rate_limit_error", "rate_limit_error"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := &convertedAttempt{s: &Runtime{}, provider: &gatewayprovider.ExecutionProvider{}}
+			frame := fmt.Appendf(nil, `{"type":"error","error":{"status":%d,"type":%q,"message":"rejected"}}`, tc.status, tc.upstream)
+			failure := a.classifyStreamFailure(t.Context(), frame, "rejected", "model", tc.started)
+			require.NoError(t, failure.Failover)
+			require.Equal(t, tc.status, failure.Status)
+			require.Equal(t, tc.wantType, failure.Type)
+			require.Equal(t, tc.wantCode, failure.Code)
+		})
+	}
+}
+
 // TestRuntimeConverted_BedrockSigV4AndAPIKeyEventStream verifies that Runtime
 // Chat and Responses delegate to Bedrock regional routing, SigV4 or bearer
 // signing, and AWS EventStream decoding. It also confirms

@@ -13,9 +13,11 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	gatewaymessages "github.com/TokenFlux/TokenRouter/internal/gateway/provider/messages"
+	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
@@ -155,6 +157,27 @@ func (*anthropicHealthRecordStub) SetRateLimited(_ context.Context, _ int64, _ t
 	return nil
 }
 
+// TestConvertedMessagesRule uses raw event evidence to match a rule and
+// checks that its status controls both public error identifiers.
+func TestConvertedMessagesRule(t *testing.T) {
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	rules := gatewaytestkit.ErrorRules([]*errorpolicy.ErrorPassthroughRule{
+		gatewaytestkit.NonFailoverRule(413, "source_marker", 429, "Try later"),
+	})
+	t.Cleanup(rules.Stop)
+	BindErrorPassthroughService(c, rules)
+	target := &gatewayprovider.ExecutionProvider{Record: provider.Record{ID: 301, Platform: "deepseek", Type: "apikey"}}
+	opts := (&OpenAIResponseOutput{}).ConvertedAnthropicOptions(c, target, nil, protocol.ProtocolOpenAIChatCompletions, "model", "", "model", 0)
+	frame := []byte(`{"type":"error","error":{"status":413,"type":"request_too_large","message":"too large","detail":"source_marker"}}`)
+	failure := opts.StreamFailure(t.Context(), frame, "too large", false)
+	require.NoError(t, failure.Failover)
+	opts.WriteError(failure.Status, failure.Type, failure.Code, failure.Message)
+	require.Equal(t, http.StatusTooManyRequests, rec.Code)
+	require.JSONEq(t, `{"error":{"type":"rate_limit_error","code":"rate_limit_error","message":"Try later"}}`, rec.Body.String())
+}
+
 // TestConvertedAnthropicOptions_StreamFailureClassifiesAnthropicErrorTypes
 // supplies standard Anthropic overloaded_error, permission_error, not_found_error,
 // and invalid_request_error SSE payloads to ConvertedAnthropicOptions.StreamFailure.
@@ -226,6 +249,16 @@ func TestConvertedAnthropicOptions_StreamFailureClassifiesAnthropicErrorTypes(t 
 	assert.Equal(t, http.StatusBadRequest, fBadReq.Status)
 	assert.Equal(t, "invalid_request_error", fBadReq.Type)
 	assert.Equal(t, "invalid_request_error", fBadReq.Code)
+
+	// A compatibility endpoint may attach a quota label to a size rejection.
+	conflict := []byte(`{"type":"error","error":{"status":413,"type":"rate_limit_error","message":"too large"}}`)
+	for _, started := range []bool{false, true} {
+		failure := newOpts().StreamFailure(t.Context(), conflict, "too large", started)
+		require.NoError(t, failure.Failover)
+		require.Equal(t, http.StatusRequestEntityTooLarge, failure.Status)
+		require.Equal(t, "invalid_request_error", failure.Type)
+		require.Equal(t, "invalid_request_error", failure.Code)
+	}
 
 	// 5. Post-semantic overloaded_error (started=true) skips health persistence and declines failover.
 	beforeOverloads := store.overloadedCalls

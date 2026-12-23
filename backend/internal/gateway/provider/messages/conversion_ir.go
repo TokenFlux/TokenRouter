@@ -721,7 +721,8 @@ func (a *convertedAttempt) classifyStreamFailure(
 	clientOutputStarted bool,
 ) anthropic.ConvertedFailure {
 	rawErrType := extractAnthropicErrorTypeBytes(payload)
-	semanticStatus := errorpolicy.MessagesFailure(payload, rawErrType).Status
+	failure := errorpolicy.MessagesFailure(payload, rawErrType)
+	semanticStatus := failure.Status
 	cleanMsg := logredact.SanitizeUpstreamQueries(strings.TrimSpace(message))
 	if cleanMsg == "" {
 		cleanMsg = "Upstream stream error"
@@ -780,11 +781,8 @@ func (a *convertedAttempt) classifyStreamFailure(
 		}
 	}
 
-	out := errorpolicy.Response{Status: errorpolicy.GatewayStatus(semanticStatus), Type: rawErrType, Message: cleanMsg}
-	if out.Type == "" || errorpolicy.RequestRejection(semanticStatus) {
-		out.Type = errorpolicy.ClientType(semanticStatus)
-	}
-	code := rawErrType
+	kind, code := failure.ConvertedMessagesFields(rawErrType, errorpolicy.ClientType(semanticStatus))
+	out := errorpolicy.Response{Status: errorpolicy.GatewayStatus(semanticStatus), Type: kind, Message: cleanMsg}
 	if a.c != nil && a.provider != nil && len(payload) > 0 {
 		if rule := a.c.MatchRule(a.provider.Record.Platform, semanticStatus, payload); rule != nil {
 			out = rule.Resolve(semanticStatus, cleanMsg, out)
