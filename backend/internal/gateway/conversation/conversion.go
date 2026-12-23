@@ -48,25 +48,43 @@ type MessagesConversion struct {
 	StartedAt                  time.Time
 }
 
-// MessagesTarget owns credentials, request construction and the current
-// response. The exchange owns response closure, including the first rejection.
-type MessagesTarget interface {
-	ConversionRuntime() ir.Runtime
-	WriteClientError(int, string, string)
-	Open(context.Context, MessagesConversion, bool) error
-	Mimic(context.Context, []byte, json.RawMessage, string) []byte
-	Prepare(context.Context, []byte, string, bool) ([]byte, error)
-	Send(context.Context) (Response, error)
-	ReadRejection() ([]byte, string)
-	IsSignatureError(context.Context, []byte) bool
-	ObserveSignatureRetry(int, []byte, string)
-	Reject(context.Context, int, string, []byte, string) error
-	ClientEffort([]byte, bool, string, string) *string
-	ThinkingFallback(*string, []byte, string) *string
-	ReadConverted(context.Context, *convert.Exchange, bool, string, string, *string, time.Time) (*gatewayexecution.NativeResult, error)
-}
+// platformMessages orders native authentication, prompt caching and recovery
+// using the same exchange lifecycle as compatible Messages endpoints.
+type platformMessages struct{ NativeMessages }
 
-type platformMessages struct{ ConvertedMessagesPorts }
+// InspectMessagesInput normalizes only Responses legacy input. Gemini URL
+// routing overrides an embedded model, while other protocols prefer the body.
+func InspectMessagesInput(source protocolcore.ProtocolID, body []byte, clientModel string, normalize func([]byte) ([]byte, bool, error), write func(int, string, string)) ([]byte, requeststate.ConvertedClientBodyInfo, error) {
+	reject := func(message string, cause error) ([]byte, requeststate.ConvertedClientBodyInfo, error) {
+		write(400, "invalid_request_error", message)
+		err := apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", message)
+		if cause != nil {
+			err = err.WithCause(cause)
+		}
+		return nil, requeststate.ConvertedClientBodyInfo{}, err
+	}
+	if source == protocolcore.ProtocolOpenAIResponses {
+		normalized, changed, err := normalize(body)
+		if err != nil {
+			return reject("Failed to parse request body", err)
+		}
+		if changed {
+			body = normalized
+		}
+	}
+	info, ok := requeststate.InspectConvertedClientBody(body)
+	if !ok {
+		return reject("Failed to parse request body", fmt.Errorf("parse %s request: invalid JSON object", source))
+	}
+	hint := strings.TrimSpace(clientModel)
+	if strings.TrimSpace(info.Model) == "" || source == protocolcore.ProtocolGeminiGenerateContent && hint != "" {
+		info.Model = hint
+	}
+	if strings.TrimSpace(info.Model) == "" {
+		return reject("model is required", nil)
+	}
+	return body, info, nil
+}
 
 // AsConverted executes one IR-based OpenAI Responses, Chat, or Gemini
 // GenerateContent attempt against an Anthropic, Vertex, or Bedrock Messages
@@ -85,7 +103,7 @@ type platformMessages struct{ ConvertedMessagesPorts }
 func AsConverted(
 	ctx context.Context,
 	source protocolcore.ProtocolID,
-	p ConvertedMessagesPorts,
+	p NativeMessages,
 	in ConversionInput,
 	body []byte,
 ) (*gatewayexecution.NativeResult, error) {
@@ -96,36 +114,11 @@ func AsConverted(
 	}
 	startTime := time.Now()
 
-	if source == protocolcore.ProtocolOpenAIResponses {
-		normalizedBody, normalized, err := p.NormalizeResponses(body)
-		if err != nil {
-			p.WriteClientError(400, "invalid_request_error", "Failed to parse request body")
-			return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "Failed to parse request body").WithCause(err)
-		}
-		if normalized {
-			body = normalizedBody
-		}
+	body, info, err := InspectMessagesInput(source, body, in.ClientModel, p.NormalizeResponses, p.WriteClientError)
+	if err != nil {
+		return nil, err
 	}
-
-	info, ok := requeststate.InspectConvertedClientBody(body)
 	originalModel := info.Model
-	if !ok {
-		p.WriteClientError(400, "invalid_request_error", "Failed to parse request body")
-		parseErr := fmt.Errorf("parse %s request: invalid JSON object", source)
-		return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "Failed to parse request body").WithCause(parseErr)
-	}
-	if source == protocolcore.ProtocolGeminiGenerateContent {
-		if trimmedClient := strings.TrimSpace(in.ClientModel); trimmedClient != "" {
-			originalModel = trimmedClient
-		}
-	} else if strings.TrimSpace(originalModel) == "" {
-		originalModel = strings.TrimSpace(in.ClientModel)
-	}
-	if strings.TrimSpace(originalModel) == "" {
-		p.WriteClientError(400, "invalid_request_error", "model is required")
-		return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "model is required")
-	}
-
 	resolveTarget := originalModel
 	if strings.TrimSpace(in.MappedModel) != "" {
 		resolveTarget = strings.TrimSpace(in.MappedModel)
@@ -345,15 +338,6 @@ func (p platformMessages) Prepare(ctx context.Context, body []byte, model string
 	return p.Build(ctx, p.CachePolicy(ctx, body, model), model, true, mimic)
 }
 
-func (p platformMessages) ClientEffort(body []byte, chat bool, upstreamModel, originalModel string) *string {
-	return p.Effort(body, chat, upstreamModel, originalModel)
-}
-
-func (p platformMessages) ReadRejection() ([]byte, string) {
-	body, _ := p.ReadErrorBody()
-	return body, p.ErrorMessage(body)
-}
-
 func (p platformMessages) Reject(ctx context.Context, status int, mappedModel string, respBody []byte, upstreamMsg string) error {
 	decision := p.Health(ctx, status, respBody, mappedModel)
 
@@ -363,8 +347,7 @@ func (p platformMessages) Reject(ctx context.Context, status int, mappedModel st
 	}
 
 	if decision.Failover {
-		p.FailoverNotice(status, upstreamMsg, respBody)
-		return p.FailoverError(status, respBody, decision.RetrySameProvider)
+		return p.Failover(status, upstreamMsg, respBody, decision.RetrySameProvider)
 	}
 
 	p.WriteRejection(status, respBody, upstreamMsg)

@@ -160,44 +160,16 @@ func ForwardConvertedAnthropic(
 	profile := p.Profile()
 	startTime := time.Now()
 
-	if source == protocol.ProtocolOpenAIResponses {
-		normalizedBody, normalized, err := compat.NormalizeOpenAIResponsesLegacyIngress(body)
-		if err != nil {
-			p.SourceError(source, http.StatusBadRequest, "invalid_request_error", "Failed to parse request body")
-			return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "Failed to parse request body").WithCause(err)
-		}
-		if normalized {
-			body = normalizedBody
-		}
+	body, clientInfo, err := conversation.InspectMessagesInput(source, body, requeststate.ClientModelFromContext(ctx), compat.NormalizeOpenAIResponsesLegacyIngress, func(status int, kind, message string) {
+		p.SourceError(source, status, kind, message)
+	})
+	if err != nil {
+		return nil, err
 	}
-
-	clientInfo, ok := requeststate.InspectConvertedClientBody(body)
-	if !ok {
-		p.SourceError(source, http.StatusBadRequest, "invalid_request_error", "Failed to parse request body")
-		parseErr := fmt.Errorf("parse %s request: invalid JSON object", source)
-		return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "Failed to parse request body").WithCause(parseErr)
-	}
-
 	originalModel := clientInfo.Model
-	if source == protocol.ProtocolGeminiGenerateContent {
-		if ctxModel := requeststate.ClientModelFromContext(ctx); ctxModel != "" {
-			originalModel = ctxModel
-		}
-	} else if strings.TrimSpace(originalModel) == "" {
-		originalModel = requeststate.ClientModelFromContext(ctx)
-	}
-	if strings.TrimSpace(originalModel) == "" {
-		p.SourceError(source, http.StatusBadRequest, "invalid_request_error", "model is required")
-		return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "model is required")
-	}
-
 	var clientStreamPtr *bool
-	if source == protocol.ProtocolGeminiGenerateContent {
-		if hinted, hasHint := requeststate.ClientStreamFromContext(ctx); hasHint {
-			clientStreamPtr = &hinted
-		}
-	} else if !clientInfo.HasStream {
-		if hinted, hasHint := requeststate.ClientStreamFromContext(ctx); hasHint {
+	if source == protocol.ProtocolGeminiGenerateContent || !clientInfo.HasStream {
+		if hinted, ok := requeststate.ClientStreamFromContext(ctx); ok {
 			clientStreamPtr = &hinted
 		}
 	}

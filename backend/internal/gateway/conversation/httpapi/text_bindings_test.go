@@ -123,7 +123,8 @@ func TestOpenAITextHTTPWaitAndSnapshot(t *testing.T) {
 			require.Equal(t, 200, w.Code)
 			require.NotNil(t, p.call)
 			assertOpenAITextEventBefore(t, p.events, "user-slot", "eligibility")
-			assertOpenAITextEventBefore(t, p.events, "eligibility", "execution")
+			assertOpenAITextEventBefore(t, p.events, "eligibility", "cyber-check")
+			assertOpenAITextEventBefore(t, p.events, "cyber-check", "execution")
 			assertOpenAITextEventBefore(t, p.events, "execution", "user-release")
 			if entry == "chat" {
 				assertOpenAITextEventBefore(t, p.events, "plan", "moderate")

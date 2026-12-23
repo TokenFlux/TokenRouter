@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -665,4 +666,32 @@ func TestRuntimeConverted_VertexAndOAuthToolRestoration(t *testing.T) {
 		assert.Equal(t, "session_exec", respObj.Output[0].Name)
 		assert.Equal(t, "ls -la", respObj.Output[0].Input)
 	})
+}
+
+// TestConvertedPartialRejectionAndFailover preserves the partial bytes for
+// both policy and observation while the response remains owned by the runner.
+func TestConvertedPartialRejectionAndFailover(t *testing.T) {
+	const body = `{"error":{"message":"try later"}}`
+	boundary := newConvertedBoundaryFixture(t, httptest.NewRecorder(), "/v1/responses")
+	response := &http.Response{
+		StatusCode: 503, Header: http.Header{"X-Request-Id": {"attempt"}, "Retry-After": {"4"}},
+		Body: io.NopCloser(io.MultiReader(strings.NewReader(body), iotest.ErrReader(io.ErrUnexpectedEOF))),
+	}
+	attempt := &convertedAttempt{s: &Runtime{}, c: boundary, provider: gatewayprovider.NewExecutionProvider(&providercore.Record{ID: 7, Platform: capability.PlatformAnthropic}), response: response}
+	raw, message := attempt.ReadRejection()
+	require.Equal(t, body, string(raw))
+	require.Equal(t, "try later", message)
+	replayed, err := io.ReadAll(response.Body)
+	require.NoError(t, err)
+	require.NoError(t, response.Body.Close())
+	require.Equal(t, raw, replayed)
+	var failure *failover.UpstreamFailoverError
+	require.ErrorAs(t, attempt.Failover(response.StatusCode, message, raw, true), &failure)
+	response.Header.Set("Retry-After", "99")
+	require.Equal(t, "4", http.Header(failure.ResponseHeaders).Get("Retry-After"))
+	require.True(t, failure.RetryableOnSameProvider)
+	require.Equal(t, raw, failure.ResponseBody)
+	require.Len(t, boundary.notices, 1)
+	require.Equal(t, raw, boundary.notices[0].RuleBody)
+	require.Equal(t, "attempt", boundary.notices[0].UpstreamRequestID)
 }

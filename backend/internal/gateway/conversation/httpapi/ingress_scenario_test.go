@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -17,7 +18,9 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	httptestkit "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/testkit"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/moderationflow"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/moderation"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -97,16 +100,25 @@ func newOpenAITextEntryProbe(t *testing.T, body string) (*openAITextEntryProbe, 
 		}
 		return true, nil
 	}
+	blocks := session.NewCyberBlocks(nil, func(context.Context) (bool, time.Duration) {
+		p.events = append(p.events, "cyber-check")
+		return false, 0
+	}, nil)
 	h := NewTextHandler(TextOptions{MaxBodyBytes: 1 << 20, MaxSwitches: 2}, TextBindings{
 		Dependencies: gatewayhttp.OpenAIDependencies{Handler: true, Gateway: true, Keys: true, Funding: true, Concurrency: true},
 		Resources:    &gatewayhttp.OpenAIHTTPResources{Concurrency: gatewayhttp.NewConcurrencyHelper(scheduler.NewConcurrencyService(p), gatewayhttp.SSEPingFormatNone, 0)},
-		Funding:      p, Moderation: p,
+		Funding:      p,
+		Moderation:   p,
+		Cyber:        gatewayhttp.NewBoundCyberHandler(blocks, p, moderationflow.Runtime{}),
 		PlanRoute: func(context.Context, *apikey.APIKey, string) routing.RoutePlan {
 			p.events = append(p.events, "plan")
 			return routing.RoutePlan{}
 		},
 	}, p, AttemptBindings{})
-	h.run = func(s *textSession) { p.events = append(p.events, "execution"); p.call = s }
+	h.run = func(s *textSession) {
+		p.events = append(p.events, "execution")
+		p.call = s
+	}
 	return p, h, c, w, reader
 }
 

@@ -1,11 +1,13 @@
 package conversation
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -22,21 +24,22 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
-// asConvertedTestPorts implements ConvertedMessagesPorts to record phase order,
+// asConvertedTestPorts implements NativeMessages to record phase order,
 // built request bodies, signature-retry telemetry, and response cleanup across
 // AsConverted test scenarios.
 type asConvertedTestPorts struct {
+	retry       bool
 	mappedModel string                 // resolved target model returned by ResolveModel
 	resolveErr  error                  // optional ResolveModel error simulating Bedrock route rejection
 	dialect     ir.Dialect             // target IR dialect returned by ResolveDialect
 	passback    bool                   // whether passback signature stripping applies
 	wireSpeed   string                 // optional speed field injected during Build
 	statuses    []int                  // HTTP statuses returned sequentially by Send
-	errBody     []byte                 // error response payload returned by ReadErrorBody
-	readErr     error                  // optional error returned alongside errBody by ReadErrorBody
+	errBody     []byte                 // error response payload returned by ReadRejection
+	readErr     error                  // optional error returned after errBody during the diagnostic read
 	sigMatch    bool                   // whether IsSignatureError matches errBody
 	decision    failover.ErrorDecision // provider health decision for HTTP >= 400
-	failoverErr error                  // failover sentinel returned by FailoverError
+	failoverErr error                  // failover sentinel returned by Failover
 
 	// events, builtBodies, closeCount, sigRetryCount, readEffort, clientStatus,
 	// and clientMsg record callback order, request bodies, closed responses, and
@@ -319,6 +322,7 @@ func TestAsConverted_HTTPErrorDecisions(t *testing.T) {
 					require.Equal(t, 1, ports.closeCount)
 					if tc.wantFailover {
 						require.ErrorIs(t, err, failoverSentinel)
+						require.Equal(t, tc.decision.RetrySameProvider, ports.retry)
 						require.Zero(t, ports.clientStatus)
 					} else {
 						require.EqualError(t, err, tc.errText)
@@ -370,9 +374,9 @@ func (*asConvertedTestPorts) ConversionRuntime() ir.Runtime {
 	return ir.DefaultRuntime()
 }
 
-// Effort extracts normalized OpenAI effort from client bytes using capability rules.
-func (*asConvertedTestPorts) Effort(body []byte, chat bool, models ...string) *string {
-	return ExtractEffort(body, chat, capability.NormalizeRecordedOpenAIEffortForModel, models...)
+// ClientEffort extracts normalized OpenAI effort from client bytes using capability rules.
+func (*asConvertedTestPorts) ClientEffort(body []byte, chat bool, upstreamModel, originalModel string) *string {
+	return ExtractEffort(body, chat, capability.NormalizeRecordedOpenAIEffortForModel, upstreamModel, originalModel)
 }
 
 // ThinkingFallback returns the supplied effort pointer unchanged in unit fixtures.
@@ -431,15 +435,15 @@ func (p *asConvertedTestPorts) Send(context.Context) (Response, error) {
 	}, nil
 }
 
-// ReadErrorBody returns the configured error payload and optional read error.
-func (p *asConvertedTestPorts) ReadErrorBody() ([]byte, error) {
+// ReadRejection returns the captured bytes even when the transport reports
+// an error after the last byte. The runner must validate their completeness.
+func (p *asConvertedTestPorts) ReadRejection() ([]byte, string) {
 	p.events = append(p.events, "read_error_body")
-	return p.errBody, p.readErr
-}
-
-// ErrorMessage returns a fixed summary extracted from the error payload.
-func (p *asConvertedTestPorts) ErrorMessage([]byte) string {
-	return "invalid signature in thinking block"
+	body := p.errBody
+	if p.readErr != nil {
+		body, _ = io.ReadAll(io.MultiReader(bytes.NewReader(p.errBody), iotest.ErrReader(p.readErr)))
+	}
+	return body, "invalid signature in thinking block"
 }
 
 // IsSignatureError reports whether the fixture marks the HTTP 400 body as a signature failure.
@@ -459,14 +463,10 @@ func (p *asConvertedTestPorts) Health(context.Context, int, []byte, string) fail
 	return p.decision
 }
 
-// FailoverNotice appends failover_notice to p.events for provider switch telemetry checks.
-func (p *asConvertedTestPorts) FailoverNotice(int, string, []byte) {
-	p.events = append(p.events, "failover_notice")
-}
-
-// FailoverError records failover_error and returns the configured failover sentinel error.
-func (p *asConvertedTestPorts) FailoverError(int, []byte, bool) error {
-	p.events = append(p.events, "failover_error")
+// Failover records the selected retry decision and the error payload.
+func (p *asConvertedTestPorts) Failover(status int, message string, body []byte, retry bool) error {
+	p.events = append(p.events, "failover")
+	p.retry = retry
 	return p.failoverErr
 }
 

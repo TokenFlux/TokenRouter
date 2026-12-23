@@ -43,7 +43,7 @@ import (
 // conversion_ir.go executes IR-based OpenAI Responses, Chat Completions, and
 // Gemini GenerateContent conversion across Anthropic (OAuth, Setup Token, API
 // Key), Google Vertex service accounts, and AWS Bedrock. All five provider
-// variants share forward.AsConverted and the merged anthropic response
+// variants share conversation.AsConverted and the merged anthropic response
 // readers so request preparation, signature recovery, and leading-frame
 // failover staging behave identically across transports.
 //
@@ -73,7 +73,7 @@ type ConvertedHTTPBoundary interface {
 	WriteRawTerminalSSE(data []byte) bool
 }
 
-// convertedAttempt implements forward.ConvertedMessagesPorts for one Anthropic,
+// convertedAttempt implements conversation.NativeMessages for one Anthropic,
 // Vertex, or Bedrock cross-protocol conversion attempt.
 type convertedAttempt struct {
 	s              *Runtime                           // shared Messages forwarding runtime
@@ -226,9 +226,9 @@ func (*convertedAttempt) ConversionRuntime() ir.Runtime {
 	return ir.DefaultRuntime()
 }
 
-// Effort extracts normalized OpenAI reasoning effort from client bytes.
-func (*convertedAttempt) Effort(body []byte, chat bool, models ...string) *string {
-	return conversation.ExtractEffort(body, chat, capability.NormalizeRecordedOpenAIEffortForModel, models...)
+// ClientEffort extracts normalized OpenAI reasoning effort from client bytes.
+func (*convertedAttempt) ClientEffort(body []byte, chat bool, upstreamModel, originalModel string) *string {
+	return conversation.ExtractEffort(body, chat, capability.NormalizeRecordedOpenAIEffortForModel, upstreamModel, originalModel)
 }
 
 // ThinkingFallback derives display effort when thinking is enabled on model.
@@ -443,24 +443,16 @@ func (a *convertedAttempt) Send(ctx context.Context) (conversation.Response, err
 	return conversation.Response{
 		StatusCode: resp.StatusCode,
 		Close:      func() { _ = resp.Body.Close() },
-		RequestID:  resp.Header.Get("x-request-id"),
-		Headers:    resp.Header,
 	}, nil
 }
 
-// ReadErrorBody captures bounded diagnostic bytes from a.response, closes the
-// consumed network body, and installs a replayable reader. Downstream health
-// checks inspect the same captured slice even when reading reported an error.
-func (a *convertedAttempt) ReadErrorBody() ([]byte, error) {
-	body, err := a.s.readErrorBody(a.response)
+// ReadRejection keeps any partial diagnostics for policy and restores the
+// consumed body. Signature repair still requires one complete error object.
+func (a *convertedAttempt) ReadRejection() ([]byte, string) {
+	body, _ := a.s.readErrorBody(a.response)
 	_ = a.response.Body.Close()
 	a.response.Body = io.NopCloser(bytes.NewReader(body))
-	return body, err
-}
-
-// ErrorMessage extracts and query-sanitizes upstream error text from body.
-func (*convertedAttempt) ErrorMessage(body []byte) string {
-	return logredact.SanitizeUpstreamQueries(strings.TrimSpace(upstream.ExtractErrorMessage(body)))
+	return body, logredact.SanitizeUpstreamQueries(strings.TrimSpace(upstream.ExtractErrorMessage(body)))
 }
 
 // IsSignatureError reports whether captured HTTP 400 bytes match standard
@@ -532,37 +524,29 @@ func (a *convertedAttempt) Health(ctx context.Context, status int, body []byte, 
 	}
 }
 
-// FailoverNotice records provider failover telemetry on the active HTTP
-// boundary before outer provider switching runs. Nil boundaries or providers
-// return immediately without recording diagnostic events.
-func (a *convertedAttempt) FailoverNotice(status int, message string, body []byte) {
-	if a.c == nil || a.provider == nil {
-		return
-	}
-	var reqID string
+// Failover records the source error exactly once before returning a switch
+// request. Streaming and buffered failures use the same evidence and budget.
+func (a *convertedAttempt) Failover(status int, message string, body []byte, retry bool) error {
+	var headers http.Header
 	if a.response != nil {
-		reqID = a.response.Header.Get("x-request-id")
+		headers = a.response.Header.Clone()
 	}
-	a.c.Observe(conversation.Notice{
-		RuleBody:           body,
-		Platform:           a.provider.Record.Platform,
-		ProviderID:         a.provider.Record.ID,
-		ProviderName:       a.provider.Record.Name,
-		UpstreamStatusCode: status,
-		UpstreamRequestID:  reqID,
-		Kind:               "failover",
-		Message:            message,
-	})
-}
-
-// FailoverError returns an UpstreamFailoverError for the outer provider loop.
-func (a *convertedAttempt) FailoverError(status int, body []byte, retry bool) error {
-	var h http.Header
-	if a.response != nil {
-		h = a.response.Header.Clone()
+	if a.c != nil {
+		a.c.Observe(conversation.Notice{
+			RuleBody:           body,
+			Platform:           a.provider.Record.Platform,
+			ProviderID:         a.provider.Record.ID,
+			ProviderName:       a.provider.Record.Name,
+			UpstreamStatusCode: status,
+			UpstreamRequestID:  headers.Get("x-request-id"),
+			Kind:               "failover",
+			Message:            message,
+		})
 	}
 	return &failover.UpstreamFailoverError{
-		Platform: a.provider.Record.Platform, ResponseHeaders: h, StatusCode: status,
+		Platform:                a.provider.Record.Platform,
+		ResponseHeaders:         headers,
+		StatusCode:              status,
 		ResponseBody:            body,
 		RetryableOnSameProvider: retry,
 	}
@@ -746,14 +730,8 @@ func (a *convertedAttempt) classifyStreamFailure(
 
 	if !clientOutputStarted && !decision.ShouldReturnGenericError() &&
 		decision.ShouldFailover(gatewayhealth.ExecutionErrorPolicy(a.provider), semanticStatus, failover.ShouldFailover(semanticStatus)) {
-		a.FailoverNotice(semanticStatus, cleanMsg, payload)
-		return anthropic.ConvertedFailure{
-			Failover: a.FailoverError(
-				semanticStatus,
-				payload,
-				decision.RetryableOnSameProvider(gatewayhealth.ExecutionErrorPolicy(a.provider), semanticStatus),
-			),
-		}
+		retry := decision.RetryableOnSameProvider(gatewayhealth.ExecutionErrorPolicy(a.provider), semanticStatus)
+		return anthropic.ConvertedFailure{Failover: a.Failover(semanticStatus, cleanMsg, payload, retry)}
 	}
 
 	if a.c != nil && a.provider != nil {
