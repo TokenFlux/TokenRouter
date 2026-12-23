@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -487,18 +486,9 @@ func (s *Gemini) classifyConvertedStreamFailure(
 	clientOutputStarted bool,
 ) (gemini.ConvertedStreamFailure, bool) {
 	body := streamErr.Body
-	if len(body) == 0 {
-		// Synthesize a typed Google error envelope from scalar fields when an
-		// upstream stream failure carried no raw JSON payload.
-		body = marshalSyntheticGoogleErrorBytes(streamErr.Status, streamErr.Message)
-	}
-	synthResp := &http.Response{
-		StatusCode: streamErr.Status,
-		Header:     upstreamHeaders.Clone(),
-		Body:       io.NopCloser(bytes.NewReader(body)),
-	}
-	defer func() { _ = synthResp.Body.Close() }()
-
+	// A local decoding failure has no provider event. Preserve the classified
+	// status separately until the selected client adapter builds its envelope.
+	synthResp := &http.Response{StatusCode: streamErr.Status, Header: upstreamHeaders.Clone()}
 	outcome := s.buildGeminiFailureOutcome(ctx, targetProvider, synthResp, body, mappedModel)
 	committed := clientOutputStarted
 	if !committed {
@@ -545,23 +535,20 @@ func (s *Gemini) classifyConvertedStreamFailure(
 	// Fall back to direct Output error methods when custom test wrappers omit
 	// ConvertedOutput; pre-output failures present once and report presented=true.
 	compatProto := geminiCompatProtocolForSource(source)
-	present := func(st int, errBody []byte) error {
-		if source == protocol.ProtocolAnthropicMessages {
-			return c.GeminiMappedError(targetProvider, st, requestID, errBody)
-		}
-		return c.GeminiOpenAICompatMappedError(targetProvider, st, requestID, errBody, compatProto)
-	}
 	if !clientOutputStarted {
 		var presented error
 		if customSkipped {
 			presented = c.GeminiCustomCodeSkippedError(targetProvider, streamErr.Status, requestID, body, func() {
-				fallback := marshalSyntheticGoogleErrorBytes(http.StatusInternalServerError, geminiCustomCodeSkippedClientMessage)
-				// Discard the companion error because GeminiCustomCodeSkippedError returns
-				// the canonical custom-code miss error to the outer caller.
-				_ = present(http.StatusInternalServerError, fallback)
+				if source == protocol.ProtocolAnthropicMessages {
+					_ = c.ClaudeError(http.StatusInternalServerError, "api_error", geminiCustomCodeSkippedClientMessage)
+				} else {
+					_ = c.GeminiOpenAICompatError(compatProto, http.StatusInternalServerError, "api_error", geminiCustomCodeSkippedClientMessage)
+				}
 			})
+		} else if source == protocol.ProtocolAnthropicMessages {
+			presented = c.GeminiMappedError(targetProvider, streamErr.Status, requestID, body)
 		} else {
-			presented = present(streamErr.Status, body)
+			presented = c.GeminiOpenAICompatMappedError(targetProvider, streamErr.Status, requestID, body, compatProto)
 		}
 		return gemini.ConvertedStreamFailure{
 			Status:  streamErr.Status,
@@ -588,32 +575,6 @@ func (s *Gemini) classifyConvertedStreamFailure(
 		Type:    "upstream_error",
 		Message: cleanMsg,
 	}, false
-}
-
-// marshalSyntheticGoogleErrorBytes encodes a minimal Google JSON error object
-// carrying code and message via encoding/json/v2 using private typed structs.
-// Encoding failures fall back to a static HTTP 502 error literal so policy
-// classifiers always receive valid JSON bytes.
-func marshalSyntheticGoogleErrorBytes(code int, message string) []byte {
-	// synthGoogleErrorBody carries numeric status and message inside a synthetic Google error object.
-	type synthGoogleErrorBody struct {
-		Code    int    `json:"code"`    // HTTP or Google status code
-		Message string `json:"message"` // sanitized diagnostic message
-	}
-	// synthGoogleErrorEnvelope wraps synthGoogleErrorBody under a top-level "error" member.
-	type synthGoogleErrorEnvelope struct {
-		Error synthGoogleErrorBody `json:"error"` // nested Google error payload
-	}
-	encoded, err := json.Marshal(synthGoogleErrorEnvelope{
-		Error: synthGoogleErrorBody{
-			Code:    code,
-			Message: message,
-		},
-	})
-	if err != nil {
-		return []byte(`{"error":{"code":502,"message":"Upstream stream failed"}}`)
-	}
-	return encoded
 }
 
 // writeConvertedClientError writes a client-protocol error response via

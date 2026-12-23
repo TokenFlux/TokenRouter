@@ -115,6 +115,10 @@ func (s *GeminiOutput) GeminiNativeUpstreamError(provider *gatewayprovider.Execu
 		WriteGoogleError(c, status, msg)
 		return fmt.Errorf("gemini upstream error: %d (passthrough rule matched)", resp.StatusCode)
 	}
+	if len(respBody) == 0 {
+		// Construct the public envelope after rule matching and observation.
+		return s.GoogleError(resp.StatusCode, http.StatusText(resp.StatusCode))
+	}
 	if resp.StatusCode == http.StatusRequestEntityTooLarge {
 		WriteGoogleError(c, resp.StatusCode, errorpolicy.PayloadLimitMessage(upstreamMsg))
 		return fmt.Errorf("gemini upstream error: %d", resp.StatusCode)

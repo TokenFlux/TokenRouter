@@ -2,7 +2,6 @@ package generatecontent
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 
@@ -373,9 +372,6 @@ func (a *geminiExecutionAdapter) Execute(ctx context.Context, in conversation.Ge
 	var streamError *upstream.GeminiStreamError
 	if errors.As(err, &streamError) && ctx.Err() == nil && !result.ClientDisconnect {
 		body := streamError.Body
-		if len(body) == 0 {
-			body, _ = json.Marshal(map[string]any{"error": map[string]any{"code": streamError.Status, "message": streamError.Message}})
-		}
 		a.Health(ctx, streamError.Status, result.UpstreamHeaders, body, in)
 		committed := true
 		if state, ok := a.c.Sink().(interface{ OutputState() upstream.OutputHead }); ok {
@@ -383,6 +379,7 @@ func (a *geminiExecutionAdapter) Execute(ctx context.Context, in conversation.Ge
 		}
 		a.c.SetError(streamError.Status, streamError.Message, a.Detail(body))
 		a.Observe(conversation.Notice{
+			RuleBody: body,
 			Platform: a.provider.Record.Platform, ProviderID: a.provider.Record.ID, ProviderName: a.provider.Record.Name,
 			UpstreamStatusCode: streamError.Status, UpstreamRequestID: result.RequestID, Kind: "stream_error", Message: streamError.Message,
 		})

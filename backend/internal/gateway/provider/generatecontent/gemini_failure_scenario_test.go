@@ -17,6 +17,8 @@ import (
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/generatecontent"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
+	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
+	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
@@ -374,4 +376,45 @@ func (s *geminiFailureStore) SetTempUnschedulable(context.Context, int64, time.T
 func (s *geminiFailureStore) SetRateLimited(context.Context, int64, time.Time) error {
 	s.trace.steps = append(s.trace.steps, "health:quota")
 	return nil
+}
+
+// A truncated stream remains a local 502 even though its public Google
+// envelope contains a numeric code. Only an actual provider event is indexed.
+func TestGeminiStreamOriginalEventStatus(t *testing.T) {
+	for _, tc := range []struct {
+		name, data string
+		want       int
+	}{
+		{"partial", `{"candidates":[{"content":{"parts":[{"text":"hi"}]}}]}`, 0},
+		{"explicit", `{"error":{"code":413,"status":"RESOURCE_EXHAUSTED","message":"too large"}}`, 413},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			trace := &geminiFailureTrace{}
+			store := &geminiFailureStore{trace: trace}
+			cfg := &generatecontent.Options{Configured: true}
+			transport := &geminiCompatHTTPUpstreamStub{response: &http.Response{
+				StatusCode: 200, Header: http.Header{"Content-Type": {"text/event-stream"}}, Body: io.NopCloser(strings.NewReader("data: " + tc.data + "\n\n")),
+			}}
+			svc := newGeminiFixture(geminiDependencies{httpUpstream: transport, tokenProvider: newGeminiTokenSourceForTest(), providerRepo: store, cfg: cfg, healthObserver: newUpstreamHealthForTest(store, cfg, nil, providercore.HealthOptions{}, nil)})
+			provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, ID: 802, Platform: capability.PlatformGemini, Type: capability.ProviderTypeAPIKey, Credentials: map[string]any{"api_key": "test-key"}}}
+			c, recorder := newGeminiNativeTestContext(t)
+			ctx := telemetry.WithRequestCapture(c.Request.Context(), telemetry.RequestRecord{RequestID: "example"}, func(r telemetry.RequestRecord) {})
+			ctx, _ = timing.WithStages(ctx, time.Now(), nil)
+			c.Request = c.Request.WithContext(ctx)
+			gatewayhttp.SetOpsSelectedProvider(c, providercore.ProviderSnapshot{ID: 802, Platform: capability.PlatformGemini})
+			timing.ObserveResponse(timing.BeginHTTPTrace(c.Request.Context()), transport.response)
+			output := &geminiFailureOutput{Output: gatewayhttp.NewGoogleBoundary(c, svc.Options, false), trace: trace}
+			_, err := svc.ForwardNative(c.Request.Context(), output, provider, "gemini-2.5-flash", "streamGenerateContent", true, []byte(`{"contents":[{"parts":[{"text":"hi"}]}]}`))
+			require.Error(t, err)
+			events := gatewayhttp.GetOpsUpstreamErrors(c)
+			require.NotEmpty(t, events)
+			e := events[len(events)-1]
+			if tc.want == 0 {
+				require.Equal(t, http.StatusBadGateway, e.ClassifiedStatus)
+				require.Contains(t, recorder.Body.String(), `"code":502`)
+			}
+			require.Equal(t, 200, e.UpstreamStatusCode)
+			require.Equal(t, tc.want, e.EventStatus)
+		})
+	}
 }
