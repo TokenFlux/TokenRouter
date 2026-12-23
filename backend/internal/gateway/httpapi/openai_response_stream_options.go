@@ -54,118 +54,49 @@ func (p *OpenAIResponseOutput) StreamOptions(ctx context.Context, c *gin.Context
 	if observer == nil {
 		observer = BeginUpstreamResponseModelObservation(c)
 	}
-	options := openai.StreamOptions{
-		NativeOpenAI:         provider != nil && provider.Record.Platform == capability.PlatformOpenAI,
-		StageFirstOutput:     provider != nil && provider.Record.Platform == capability.PlatformOpenAI,
-		CodexFailureTerminal: provider != nil && provider.View().IsOpenAIOAuthLike(),
-		GrokIdlePolicy:       provider != nil && provider.Record.Platform == capability.PlatformGrok,
-		MaxLineSize:          OpenAIResponseDefaultMaxLineSize,
-		Observe:              observer.ObserveOpenAI,
-		Logf: func(format string, values ...any) {
-			logging.LegacyPrintf("service.openai_gateway", format, values...)
-		},
-		WriteLocalStreamError: func(frame []byte) (int, error) {
-			return c.Writer.Write(frame)
-		},
-		IsCommitted: func() bool { return IsResponseCommitted(c) },
-		WriteRejection: func(status int, kind, msg string) {
-			MarkResponseCommitted(c)
-			DefaultOpenAIErrorOutput().StreamError(c, status, kind, msg, CommittedSSE(c))
-		},
-		ClientOutputStarted: func(started bool) bool { return OpenAIStreamClientOutputStarted(c, started) },
-
-		ClearDisconnect: func() {
-			gatewayhealth.ClearProxyStreamDisconnect(p.ProxyCircuit, provider.View())
-		},
-		RecordDisconnect: func(err error, requestID string) {
-			gatewayhealth.RecordProxyStreamDisconnect(p.ProxyCircuit, provider.View(), err, requestID)
-		},
-		CustomFailover: providerStreamFailover(provider),
-		TerminalSideEffects: func(f openai.StreamFailure, headers http.Header, model string) {
-			p.terminalEffects(c, provider, f, headers, model)
-		},
-		Failover: func(requestID string, body []byte, message string) error {
-			return p.NewStreamFailure(c, provider, false, requestID, body, message)
-		},
-		MarkSafeFailover: func(err error) {
-			// The reader has already established safe recovery after staged writes;
-			// annotate its direct failover error so the outer loop can honor that decision.
-			if failure, ok := err.(*failover.UpstreamFailoverError); ok {
-				failure.SafeToFailoverAfterWrite = true
-			}
-		},
-		FailoverWithModel: func(id string, f openai.StreamFailure, model string, headers http.Header) error {
-			return p.recoverStreamFailure(c, provider, false, id, f, model, headers)
-		},
-		RecordError: func(id string, f openai.StreamFailure) {
-			p.RecordStreamError(c, provider, false, id, "http_error", f)
-		},
-		CompactFallback: func(body []byte, message string) error { return NewOpenAICompactFailure(c, body, message) },
-		ProjectFailure:  streamFailureProjection(c, provider),
-		ErrorRule: func(f openai.StreamFailure) (int, string, string, bool) {
-			return ApplyOpenAIStreamFailedErrorRule(c, provider.Record.Platform, f)
-		},
-		CapacitySuppressed: func(requestID, eventType string) {
-			LogOpenAICapacityFailoverSuppressed(ctx, provider, "native_sse", requestID, eventType)
-		},
-		MarkCyber: func(value openai.CyberObservation) {
-			MarkOpsCyberPolicy(c, moderationflow.Mark{
-				Code:           value.Code,
-				Message:        value.Message,
-				Body:           value.Body,
-				UpstreamStatus: value.UpstreamStatus,
-				UpstreamInTok:  value.UpstreamInTok,
-				UpstreamOutTok: value.UpstreamOutTok,
-			})
-		},
-		ToolCorrector:      p.Corrector,
-		RestoreClientTools: func(body []byte) ([]byte, error) { return RestoreGrokResponsesClientToolPayload(c, body) },
-		RestoreNamespace:   func(body []byte) ([]byte, error) { return RestoreOpenAIResponsesNamespacePayload(c, body) },
-		RestoreToolNames: func(body []byte, eventType string) []byte {
-			return RestoreCodexToolNamesFromSSEContext(c, body, eventType)
-		},
-		EmptyCompleted: func(requestID string) error {
-			return NewOpenAIResponsesEmptyCompletedFailoverError(c, ExecutionErrorProvider(provider), requestID)
-		},
-		StreamTimeout: func(model string) {
-			if p.Observer != nil {
-				p.Observer.Core.HandleStreamTimeout(ctx, gatewayprovider.ExecutionRecord(provider), model)
-			}
-		},
-		IdleCooldown: func() {
-			// An idle Grok stream requests a two-minute provider cooldown through
-			// its health adapter before the outer execution loop chooses further recovery.
-			p.GrokHealth.TempUnschedule(ctx, provider.View(), 2*time.Minute, "grok stream idle timeout")
-		},
-		IdleFailover: func(interval time.Duration) error { return gatewayprovider.GrokStreamIdleFailure(provider, interval) },
-		FirstOutputError: func(start time.Time, model, effort string, timeout time.Duration, phase string, headers http.Header) error {
-			return p.FirstOutputFailure(ctx, c, provider, start, model, effort, timeout, phase, headers)
-		},
-
-		BuildOpenAIResponseFailedSSE:        gatewayprovider.BuildOpenAIResponseFailedSSE,
-		WrapOpenAIUpstreamWarningIfCyber:    gatewayprovider.WrapOpenAIUpstreamWarningIfCyber,
-		TruncateString:                      logredact.TruncateUTF8,
-		OpenAIStreamEventIsTerminalWithType: responseprotocol.OpenAIStreamEventIsTerminalWithType,
+	options := p.sharedStreamOptions(ctx, c, provider, false)
+	options.StageFirstOutput = options.NativeOpenAI
+	options.CodexFailureTerminal = provider != nil && provider.View().IsOpenAIOAuthLike()
+	options.GrokIdlePolicy = provider != nil && provider.Record.Platform == capability.PlatformGrok
+	options.Observe = observer.ObserveOpenAI
+	options.WriteLocalStreamError = func(frame []byte) (int, error) {
+		return c.Writer.Write(frame)
 	}
-	if provider != nil {
-		options.ProviderID = provider.Record.ID
-		if provider.View().IsGrok() {
-			// Restrict Grok's web_search_call item counter to Grok providers so
-			// DeepSeek or OpenAI Responses search items are never billed under Grok's rate.
-			options.CountSearch = grok.CountGrokNativeSearchCallsInSSEDataDedup
+	options.IsCommitted = func() bool { return IsResponseCommitted(c) }
+	options.MarkSafeFailover = func(err error) {
+		// The reader has already established safe recovery after staged writes;
+		// annotate its direct failover error so the outer loop can honor that decision.
+		if failure, ok := err.(*failover.UpstreamFailoverError); ok {
+			failure.SafeToFailoverAfterWrite = true
 		}
+	}
+	options.ToolCorrector = p.Corrector
+	options.RestoreClientTools = func(body []byte) ([]byte, error) { return RestoreGrokResponsesClientToolPayload(c, body) }
+	options.StreamTimeout = func(model string) {
+		if p.Observer != nil {
+			p.Observer.Core.HandleStreamTimeout(ctx, gatewayprovider.ExecutionRecord(provider), model)
+		}
+	}
+	options.IdleCooldown = func() {
+		// An idle Grok stream requests a two-minute provider cooldown through
+		// its health adapter before the outer execution loop chooses further recovery.
+		p.GrokHealth.TempUnschedule(ctx, provider.View(), 2*time.Minute, "grok stream idle timeout")
+	}
+	options.IdleFailover = func(interval time.Duration) error { return gatewayprovider.GrokStreamIdleFailure(provider, interval) }
+	options.FirstOutputError = func(start time.Time, model, effort string, timeout time.Duration, phase string, headers http.Header) error {
+		return p.FirstOutputFailure(ctx, c, provider, start, model, effort, timeout, phase, headers)
+	}
+	if provider != nil && provider.View().IsGrok() {
+		// Restrict Grok's web_search_call item counter to Grok providers so
+		// DeepSeek or OpenAI Responses search items are never billed under Grok's rate.
+		options.CountSearch = grok.CountGrokNativeSearchCallsInSSEDataDedup
 	}
 	if options.NativeOpenAI {
 		options.FirstOutputTimeout = p.FirstOutputTimeout(reasoningEffort)
 	}
-	if p.Options.Configured {
-		if p.Options.MaxLineSize > 0 {
-			options.MaxLineSize = p.Options.MaxLineSize
-		}
-		if p.Options.StreamDataIntervalTimeout > 0 {
-			// Reader timer configuration stores whole seconds.
-			options.StreamInterval = time.Duration(p.Options.StreamDataIntervalTimeout) * time.Second
-		}
+	if p.Options.Configured && p.Options.StreamDataIntervalTimeout > 0 {
+		// Reader timer configuration stores whole seconds.
+		options.StreamInterval = time.Duration(p.Options.StreamDataIntervalTimeout) * time.Second
 	}
 	if options.GrokIdlePolicy {
 		seconds := 0
@@ -197,6 +128,84 @@ func (p *OpenAIResponseOutput) StreamOptions(ctx context.Context, c *gin.Context
 			StageCodexTurnState(&output, headers)
 		}
 		return pending
+	}
+	return options
+}
+
+// sharedStreamOptions binds the same stream failure policy and model restoration
+// for both readers. The path marker controls provider diagnostics only.
+func (p *OpenAIResponseOutput) sharedStreamOptions(ctx context.Context, c *gin.Context, provider *gatewayprovider.ExecutionProvider, passthrough bool) openai.StreamOptions {
+	channel := "native_sse"
+	if passthrough {
+		channel = "passthrough_sse"
+	}
+	options := openai.StreamOptions{
+		NativeOpenAI: provider != nil && provider.Record.Platform == capability.PlatformOpenAI,
+		MaxLineSize:  OpenAIResponseDefaultMaxLineSize,
+		Logf: func(format string, values ...any) {
+			logging.LegacyPrintf("service.openai_gateway", format, values...)
+		},
+		WriteRejection: func(status int, kind, msg string) {
+			MarkResponseCommitted(c)
+			DefaultOpenAIErrorOutput().StreamError(c, status, kind, msg, CommittedSSE(c))
+		},
+		ClientOutputStarted: func(started bool) bool { return OpenAIStreamClientOutputStarted(c, started) },
+
+		ClearDisconnect: func() {
+			gatewayhealth.ClearProxyStreamDisconnect(p.ProxyCircuit, provider.View())
+		},
+		RecordDisconnect: func(err error, requestID string) {
+			gatewayhealth.RecordProxyStreamDisconnect(p.ProxyCircuit, provider.View(), err, requestID)
+		},
+		CustomFailover: providerStreamFailover(provider),
+		TerminalSideEffects: func(f openai.StreamFailure, headers http.Header, model string) {
+			p.terminalEffects(c, provider, f, headers, model)
+		},
+		Failover: func(requestID string, body []byte, message string) error {
+			return p.NewStreamFailure(c, provider, passthrough, requestID, body, message)
+		},
+		FailoverWithModel: func(id string, f openai.StreamFailure, model string, headers http.Header) error {
+			return p.recoverStreamFailure(c, provider, passthrough, id, f, model, headers)
+		},
+		RecordError: func(id string, f openai.StreamFailure) {
+			p.RecordStreamError(c, provider, passthrough, id, "http_error", f)
+		},
+		CompactFallback: func(body []byte, message string) error { return NewOpenAICompactFailure(c, body, message) },
+		ProjectFailure:  streamFailureProjection(c, provider),
+		ErrorRule: func(f openai.StreamFailure) (int, string, string, bool) {
+			return ApplyOpenAIStreamFailedErrorRule(c, provider.Record.Platform, f)
+		},
+		CapacitySuppressed: func(requestID, eventType string) {
+			LogOpenAICapacityFailoverSuppressed(ctx, provider, channel, requestID, eventType)
+		},
+		MarkCyber: func(value openai.CyberObservation) {
+			MarkOpsCyberPolicy(c, moderationflow.Mark{
+				Code:           value.Code,
+				Message:        value.Message,
+				Body:           value.Body,
+				UpstreamStatus: value.UpstreamStatus,
+				UpstreamInTok:  value.UpstreamInTok,
+				UpstreamOutTok: value.UpstreamOutTok,
+			})
+		},
+		RestoreNamespace: func(body []byte) ([]byte, error) { return RestoreOpenAIResponsesNamespacePayload(c, body) },
+		RestoreToolNames: func(body []byte, eventType string) []byte {
+			return RestoreCodexToolNamesFromSSEContext(c, body, eventType)
+		},
+		EmptyCompleted: func(requestID string) error {
+			return NewOpenAIResponsesEmptyCompletedFailoverError(c, ExecutionErrorProvider(provider), requestID)
+		},
+
+		BuildOpenAIResponseFailedSSE:        gatewayprovider.BuildOpenAIResponseFailedSSE,
+		WrapOpenAIUpstreamWarningIfCyber:    gatewayprovider.WrapOpenAIUpstreamWarningIfCyber,
+		TruncateString:                      logredact.TruncateUTF8,
+		OpenAIStreamEventIsTerminalWithType: responseprotocol.OpenAIStreamEventIsTerminalWithType,
+	}
+	if provider != nil {
+		options.ProviderID = provider.Record.ID
+	}
+	if p.Options.Configured && p.Options.MaxLineSize > 0 {
+		options.MaxLineSize = p.Options.MaxLineSize
 	}
 	return options
 }

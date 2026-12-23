@@ -7,14 +7,10 @@ import (
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 
-	"github.com/TokenFlux/TokenRouter/internal/gateway/moderationflow"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
-	gatewayhealth "github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
 	gatewaytelemetry "github.com/TokenFlux/TokenRouter/internal/gateway/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
-	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
-	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	upstreamopenai "github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
 
@@ -45,67 +41,7 @@ import (
 // missing-terminal observations remain separate from the entry's completion
 // decision.
 func (p *OpenAIResponseOutput) PassthroughOptions(ctx context.Context, c *gin.Context, provider *gatewayprovider.ExecutionProvider) upstreamopenai.PassthroughOptions {
-	stream := upstreamopenai.StreamOptions{
-		NativeOpenAI: provider != nil && provider.Record.Platform == capability.PlatformOpenAI,
-		MaxLineSize:  OpenAIResponseDefaultMaxLineSize,
-
-		Logf: func(format string, args ...any) {
-			logging.LegacyPrintf("service.openai_gateway", format, args...)
-		},
-		WriteRejection: func(status int, kind, msg string) {
-			MarkResponseCommitted(c)
-			DefaultOpenAIErrorOutput().StreamError(c, status, kind, msg, CommittedSSE(c))
-		},
-		ClientOutputStarted: func(started bool) bool { return OpenAIStreamClientOutputStarted(c, started) },
-		ClearDisconnect: func() {
-			gatewayhealth.ClearProxyStreamDisconnect(p.ProxyCircuit, provider.View())
-		},
-		RecordDisconnect: func(err error, id string) {
-			gatewayhealth.RecordProxyStreamDisconnect(p.ProxyCircuit, provider.View(), err, id)
-		},
-		CustomFailover: providerStreamFailover(provider),
-		TerminalSideEffects: func(f upstreamopenai.StreamFailure, headers http.Header, model string) {
-			p.terminalEffects(c, provider, f, headers, model)
-		},
-		Failover: func(id string, body []byte, message string) error {
-			return p.NewStreamFailure(c, provider, true, id, body, message)
-		},
-		FailoverWithModel: func(id string, f upstreamopenai.StreamFailure, model string, headers http.Header) error {
-			return p.recoverStreamFailure(c, provider, true, id, f, model, headers)
-		},
-		RecordError: func(id string, f upstreamopenai.StreamFailure) {
-			p.RecordStreamError(c, provider, true, id, "http_error", f)
-		},
-		CompactFallback: func(body []byte, message string) error { return NewOpenAICompactFailure(c, body, message) },
-		ProjectFailure:  streamFailureProjection(c, provider),
-		ErrorRule: func(f upstreamopenai.StreamFailure) (int, string, string, bool) {
-			return ApplyOpenAIStreamFailedErrorRule(c, provider.Record.Platform, f)
-		},
-		CapacitySuppressed: func(id, event string) {
-			LogOpenAICapacityFailoverSuppressed(ctx, provider, "passthrough_sse", id, event)
-		},
-		MarkCyber: func(value upstreamopenai.CyberObservation) {
-			MarkOpsCyberPolicy(c, moderationflow.Mark{Code: value.Code, Message: value.Message, Body: value.Body, UpstreamStatus: value.UpstreamStatus, UpstreamInTok: value.UpstreamInTok, UpstreamOutTok: value.UpstreamOutTok})
-		},
-		RestoreNamespace: func(body []byte) ([]byte, error) { return RestoreOpenAIResponsesNamespacePayload(c, body) },
-		RestoreToolNames: func(body []byte, event string) []byte {
-			return RestoreCodexToolNamesFromSSEContext(c, body, event)
-		},
-		EmptyCompleted: func(id string) error {
-			return NewOpenAIResponsesEmptyCompletedFailoverError(c, ExecutionErrorProvider(provider), id)
-		},
-		BuildOpenAIResponseFailedSSE:     gatewayprovider.BuildOpenAIResponseFailedSSE,
-		WrapOpenAIUpstreamWarningIfCyber: gatewayprovider.WrapOpenAIUpstreamWarningIfCyber,
-		TruncateString:                   logredact.TruncateUTF8,
-
-		OpenAIStreamEventIsTerminalWithType: openai.OpenAIStreamEventIsTerminalWithType,
-	}
-	if provider != nil {
-		stream.ProviderID = provider.Record.ID
-	}
-	if p.Options.Configured && p.Options.MaxLineSize > 0 {
-		stream.MaxLineSize = p.Options.MaxLineSize
-	}
+	stream := p.sharedStreamOptions(ctx, c, provider, true)
 	nonstream := p.NonStreamOptions(ctx, c, provider)
 	nonstream.FailedTerminal = func(resp *http.Response, event string, body []byte, message, model string) error {
 		return p.failedResponseTerminal(ctx, c, provider, resp, event, body, message, model, true)
