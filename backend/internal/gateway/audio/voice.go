@@ -3,11 +3,9 @@ package audio
 import (
 	"context"
 	"errors"
-	"time"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
-	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
-	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 )
 
@@ -37,33 +35,14 @@ type VoiceRequest struct {
 	Body []byte // shared voice request byte payload
 }
 
-// VoiceResult carries response timing and audio usage into completion
-// callbacks.
-type VoiceResult struct {
-	RequestAttempt telemetry.RequestAttemptRef `json:"-"` // originating diagnostic dispatch reference
-	// RequestID identifies upstream execution, Model is its response model and
-	// UpstreamModel records the provider model. Completion receives all three
-	// identities from the forwarding adapter.
-	RequestID, Model, UpstreamModel string // upstream request identifier, client response model and provider execution model
-	// Headers retains the map and slices supplied with the result. The loop
-	// passes that storage to completion directly, leaving copying or mutation
-	// coordination with consumers.
-	Headers  map[string][]string // shared upstream response header evidence
-	Duration time.Duration       // observed voice attempt elapsed time
-	// AudioUsage retains the forwarding adapter's pointer and may be nil.
-	// CompleteVoice receives this result directly, so callers arrange
-	// ownership for any retained or mutable usage evidence.
-	AudioUsage *protocol.AudioUsage // optional observed audio billing units
-}
-
 // VoiceOutcome combines voice forwarding observations with permission to
 // choose another provider.
 type VoiceOutcome struct {
 	// Result can accompany successful or failed forwarding and retains the
 	// adapter's pointer. Nil-error forwarding passes that pointer to
 	// CompleteVoice, including when no observations were returned.
-	Result *VoiceResult // optional voice response observations
-	Err    error        // voice forwarding attempt error
+	Result *execution.Observation // optional voice response observations
+	Err    error                  // voice forwarding attempt error
 	// RetryNext is consulted when Err is nonnil. True excludes the current
 	// provider and saves its error; false leaves final protocol handling with
 	// the forwarding adapter.
@@ -89,7 +68,7 @@ type VoicePorts interface {
 	// CompleteVoice handles a nil-error attempt after its provider slot is
 	// released. The loop can supply a nil result, so implementations handle
 	// missing observations and own usage-recording errors.
-	CompleteVoice(context.Context, provider.ProviderSnapshot, VoiceRequest, *VoiceResult)
+	CompleteVoice(context.Context, provider.ProviderSnapshot, VoiceRequest, *execution.Observation)
 }
 
 // VoiceFailure describes candidate exhaustion for the request adapter's

@@ -127,7 +127,7 @@ func ReadLenientJSONRequestBodyWithPrealloc(req *http.Request, maxNormalizedByte
 	if err != nil {
 		return nil, err
 	}
-	if err := rejectAmbiguousJSONObject(requestValidationContext(req), normalized); err != nil {
+	if err := RejectAmbiguousJSONObject(requestValidationContext(req), normalized); err != nil {
 		return nil, err
 	}
 	if req != nil {
@@ -166,7 +166,7 @@ func ReadRequestBodyWithPrealloc(req *http.Request) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := rejectAmbiguousJSONObject(requestValidationContext(req), body); err != nil {
+	if err := RejectAmbiguousJSONObject(requestValidationContext(req), body); err != nil {
 		return nil, err
 	}
 	if req != nil {
@@ -195,11 +195,11 @@ func RequestBodyParseErrorMessage(err error) string {
 	return "Failed to parse request body"
 }
 
-// rejectAmbiguousJSONObject returns wirejson.RequestFieldError when body is a
+// RejectAmbiguousJSONObject returns wirejson.RequestFieldError when body is a
 // syntactically valid JSON object with colliding or non-canonical protocol
 // member names, and nil for malformed JSON or non-object payloads while caching
 // the underlying validation result on ctx for the exact trimmed subslice.
-func rejectAmbiguousJSONObject(ctx context.Context, body []byte) error {
+func RejectAmbiguousJSONObject(ctx context.Context, body []byte) error {
 	trimmed := bytes.TrimPrefix(body, utf8ByteOrderMark)
 	err := requeststate.ValidateRequestObject(ctx, trimmed)
 	if fieldErr, ok := errors.AsType[*wirejson.RequestFieldError](err); ok {

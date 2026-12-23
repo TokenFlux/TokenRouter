@@ -94,7 +94,7 @@
 | `gateway/httpapi`、`gateway/ws` | HTTP/WS 协议适配、同步写入与 Flush、连接与 turn 生命周期 |
 | `gateway/conversation`、`gateway/counting`、`gateway/execution` | 对话提供商切换循环、计数预检、请求准备与转换策略 |
 | `gateway/generation`、`gateway/image`、`gateway/video` | 生成的选择与恢复、图片收据、视频任务归属与完成认领 |
-| `gateway/audio`、`gateway/realtime`、`gateway/embedding`、`gateway/search` | 语音、实时会话、向量和搜索的资源管理和计量 |
+| `gateway/audio`、`gateway/realtime`、`gateway/inference`、`gateway/deepseektools/httpapi` | 语音、实时会话、向量、独立 Alpha 搜索与 DeepSeek 工具的资源管理和计量 |
 | `gateway/requeststate`、`gateway/modeltrace` | 报文副本、规范化结果、执行提示、路由状态与响应模型恢复链 |
 | `gateway/provider`、`upstream`、`protocol/{ir,codec,convert}` | 平台凭据与出站策略、上游单次交换、纯协议转换管线 |
 | `gateway/completion`、`gateway/searchtools`、`gateway/moderationflow` | 幂等完成结算、工具模拟与审核完成编排 |

@@ -14,6 +14,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/transport"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/searchtools"
+	searchhttp "github.com/TokenFlux/TokenRouter/internal/gateway/searchtools/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/moderation"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -54,7 +55,7 @@ func ProvideGatewaySearchTools(settings *search.ConfigService, modelConfigs *rou
 // Selection errors return false; absence also returns false with nil error,
 // while a target carries scheduler acquisition and release information for HTTP
 // ownership.
-func (p standaloneSearchExecution) Select(ctx context.Context, group int64, model string, excluded map[int64]struct{}) (gatewayhttp.StandaloneSearchTarget, searchtools.Selection, bool, error) {
+func (p standaloneSearchExecution) Select(ctx context.Context, group int64, model string, excluded map[int64]struct{}) (searchhttp.StandaloneSearchTarget, searchtools.Selection, bool, error) {
 	selected, _, err := p.selector.SelectProviderWithSchedulerForCapability(ctx, &group, "", "", model, excluded, egress.OpenAIUpstreamTransportHTTPSSE, provider.OpenAIEndpointCapabilityTextGeneration, false, false, capability.PlatformGrok)
 	if err != nil {
 		return nil, searchtools.Selection{}, false, err
@@ -82,20 +83,20 @@ func (t standaloneSearchTarget) Execute(ctx context.Context, body []byte) ([]byt
 // selected-provider execution. Configured ping seconds control the concurrency
 // helper; optional Key, moderation, and activity services are attached when
 // supplied, while the search-tools dependency only orders assembly.
-func ProvideGatewaySearchHTTP(executor *gatewayprovider.GrokSearchExecutor, selector *selection.Compatible, funding *admission.FundingAdmission, concurrency *scheduler.ConcurrencyService, keys *apikey.APIKeyService, moderator *moderation.ContentModerationService, workers *completion.UsageRecordWorkerPool, cfg *config.Config, _ *searchtools.Emulator, activity *gatewayRequestActivity, recorders GatewayCompletionRecorders) *gatewayhttp.SearchHandler {
+func ProvideGatewaySearchHTTP(executor *gatewayprovider.GrokSearchExecutor, selector *selection.Compatible, funding *admission.FundingAdmission, concurrency *scheduler.ConcurrencyService, keys *apikey.APIKeyService, moderator *moderation.ContentModerationService, workers *completion.UsageRecordWorkerPool, cfg *config.Config, _ *searchtools.Emulator, activity *gatewayRequestActivity, recorders GatewayCompletionRecorders) *searchhttp.Handler {
 	interval := time.Duration(0)
 	if cfg != nil {
 		// Search slot waiting emits pings at the configured interval in seconds.
 		interval = time.Duration(cfg.Gateway.Streaming.WaitPingIntervalSeconds) * time.Second
 	}
-	ports := gatewayhttp.SearchPorts{Selector: standaloneSearchExecution{selector, executor}, Funding: funding, Concurrency: gatewayhttp.NewConcurrencyHelper(concurrency, gatewayhttp.SSEPingFormatClaude, interval), Recorder: recorders.Forward, Workers: workers}
+	ports := searchhttp.SearchPorts{Selector: standaloneSearchExecution{selector, executor}, Funding: funding, Concurrency: gatewayhttp.NewConcurrencyHelper(concurrency, gatewayhttp.SSEPingFormatClaude, interval), Recorder: recorders.Forward, Workers: workers}
 	if keys != nil {
 		ports.Keys = keys
 	}
 	if moderator != nil {
 		ports.Moderation = moderator
 	}
-	result := gatewayhttp.NewSearchHandler(ports)
+	result := searchhttp.NewHandler(ports)
 	if activity != nil {
 		result.BindRequestActivity(activity.Enter)
 	}

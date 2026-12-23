@@ -117,15 +117,13 @@ func provideGatewayRouteMount(eCountTokensHTTP *countinghttp.CountTokensHandler,
 	eOpenAITokensHTTP *countinghttp.OpenAITokensHandler,
 	eResponsesWSHTTP *wshttp.ResponsesWSHandler,
 	eModelsHTTP *modelhttp.Handler,
-	eMediaHTTP *gatewayhttp.MediaHandler,
-	eAuxiliaryHTTP *gatewayhttp.AuxiliaryHandler,
-	eSearchHTTP *gatewayhttp.SearchHandler,
+	operations gatewayhttp.OperationRoutes,
 	ePublicUsage *usagehttp.PublicUsageHandler,
 	options gatewayhttp.RouteMiddleware,
 	rules *errorpolicy.ErrorPassthroughService,
 ) gatewayRouteMount {
 	return func(r *gin.Engine) {
-		endpoints := bindGatewayEndpoints(rules, eCountTokensHTTP, textHTTP, eOpenAITokensHTTP, eResponsesWSHTTP.ResponsesWebSocket, eModelsHTTP, eMediaHTTP, eAuxiliaryHTTP, eSearchHTTP, ePublicUsage.Usage)
+		endpoints := bindGatewayEndpoints(rules, eCountTokensHTTP, textHTTP, eOpenAITokensHTTP, eResponsesWSHTTP.ResponsesWebSocket, eModelsHTTP, operations, ePublicUsage.Usage)
 		gatewayhttp.RegisterGatewayRoutes(r, endpoints, options)
 	}
 }
@@ -135,8 +133,7 @@ func provideGatewayRouteMount(eCountTokensHTTP *countinghttp.CountTokensHandler,
 func bindGatewayEndpoints(
 	rules *errorpolicy.ErrorPassthroughService,
 	counts *countinghttp.CountTokensHandler, textHTTP *conversationhttp.TextHandler, tokens *countinghttp.OpenAITokensHandler,
-	responsesWS gin.HandlerFunc, models *modelhttp.Handler, media *gatewayhttp.MediaHandler,
-	auxiliary *gatewayhttp.AuxiliaryHandler, search *gatewayhttp.SearchHandler, usage gin.HandlerFunc,
+	responsesWS gin.HandlerFunc, models *modelhttp.Handler, operations gatewayhttp.OperationRoutes, usage gin.HandlerFunc,
 ) gatewayhttp.RouteEndpoints {
 	return gatewayhttp.RouteEndpoints{
 		Rules: rules, ResponsesWS: responsesWS, PublicUsage: usage,
@@ -150,24 +147,7 @@ func bindGatewayEndpoints(
 		GeminiV1BetaGetModel:   models.GeminiV1BetaGetModel,
 		GeminiV1BetaListModels: models.GeminiV1BetaListModels,
 		AntigravityModels:      models.AntigravityModels,
-		Images:                 media.Images,
-		GrokVideoGeneration:    media.GrokVideoGeneration,
-		GrokVideoStatus:        media.GrokVideoStatus,
-		GrokVideoContent:       media.GrokVideoContent,
-		GrokVideoEdit:          media.GrokVideoEdit,
-		GrokVideoExtension:     media.GrokVideoExtension,
-		SystemOne:              auxiliary.SystemOne,
-		Embeddings:             auxiliary.Embeddings,
-		AlphaSearch:            auxiliary.AlphaSearch,
-		DeepSeekSearch:         auxiliary.DeepSeekSearch,
-		DeepSeekFetch:          auxiliary.DeepSeekFetch,
-		DeepSeekOCR:            auxiliary.DeepSeekOCR,
-		DeepSeekASR:            auxiliary.DeepSeekASR,
-		DeepSeekTTS:            auxiliary.DeepSeekTTS,
-		GrokVoice:              auxiliary.GrokVoice,
-		GrokRealtime:           auxiliary.GrokRealtime,
-		WebSearch:              search.WebSearch,
-		XSearch:                search.XSearch,
+		OperationRoutes:        operations,
 	}
 }
 

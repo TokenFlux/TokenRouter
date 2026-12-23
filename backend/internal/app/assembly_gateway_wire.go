@@ -24,9 +24,9 @@ var (
 	gatewayAssemblyProviders = wire.NewSet(
 		provideQoderRuntime,
 		provideBackendMode,
-		provideMediaHTTP,
-		provideMediaRuntime,
-		provideAuxiliaryHTTP,
+		provideOperationHTTP,
+		provideGenerationHTTP,
+		provideOperationAdmission,
 		gatewaySearchProviders,
 		provideClientGroupFallbackResolver,
 		provideGatewayRequestActivity,

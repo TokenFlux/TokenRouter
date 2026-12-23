@@ -197,8 +197,8 @@ func TestOpenCodePublicNativeHTTP(t *testing.T) {
 					source, choices, credentials := newOpenAIExecutionAndSelectionFixture(providers, nil, cfg, nil, nil, nil, transport, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 					common := provideTransportBindings(source.Responses, keys, resources, nil, nil, nil, recorders, nil, nil, choices, nil)
 					executor := provideSystemOneExecutor(cfg, transport, nil, nil, prices, activity)
-					runtime := provideMediaRuntime(nil, nil, source.Responses, credentials, keys, funding, executor, nil, common, resources, nil, cfg, source.Grok, nil, source.Auxiliary, nil, planner, nil)
-					handler := provideAuxiliaryHTTP(runtime, activity)
+					op := provideOperationAdmission(common, source.Responses, keys, funding, resources, planner, cfg, activity)
+					handler := provideOperationHTTP(op, nil, executor, nil, source.Auxiliary, source.Grok, credentials, nil)
 					router.POST(endpoint.path, middleware.APIKeyAuth, middleware.RequireGroupAnthropic,
 						guards.RequireGroupClientProtocol(endpoint.protocol, gatewayhttp.GroupClientProtocolErrorOpenAI),
 						handler.SystemOne,

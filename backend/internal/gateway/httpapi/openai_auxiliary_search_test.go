@@ -22,8 +22,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/clientmeta"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/inference"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
-	gatewaysearch "github.com/TokenFlux/TokenRouter/internal/gateway/search"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/querycache"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
@@ -658,6 +658,8 @@ func TestForwardAlphaSearchUnauthorizedDoesNotMarkProviderError(t *testing.T) {
 	var failoverErr *failover.UpstreamFailoverError
 	require.ErrorAs(t, err, &failoverErr)
 	require.Equal(t, http.StatusUnauthorized, failoverErr.StatusCode)
+	require.JSONEq(t, `{"detail":"Unauthorized"}`, string(failoverErr.ResponseBody))
+	require.True(t, failoverErr.ShouldRetryNextProvider())
 	require.Zero(t, repo.setErrorCalls)
 	require.Empty(t, repo.lastError)
 	require.False(t, c.Writer.Written())
@@ -801,11 +803,11 @@ func TestForwardAlphaSearchOAuthNotFoundPassesThrough(t *testing.T) {
 // 401/404/405 skip effects, while 403 and 429 permit the shared search
 // provider-health path.
 func TestShouldApplyOpenAIAlphaSearchProviderErrorSideEffects(t *testing.T) {
-	require.False(t, gatewaysearch.AlphaProviderErrorSideEffects(http.StatusUnauthorized))
-	require.False(t, gatewaysearch.AlphaProviderErrorSideEffects(http.StatusNotFound))
-	require.False(t, gatewaysearch.AlphaProviderErrorSideEffects(http.StatusMethodNotAllowed))
-	require.True(t, gatewaysearch.AlphaProviderErrorSideEffects(http.StatusForbidden))
-	require.True(t, gatewaysearch.AlphaProviderErrorSideEffects(http.StatusTooManyRequests))
+	require.False(t, inference.AlphaProviderErrorSideEffects(http.StatusUnauthorized))
+	require.False(t, inference.AlphaProviderErrorSideEffects(http.StatusNotFound))
+	require.False(t, inference.AlphaProviderErrorSideEffects(http.StatusMethodNotAllowed))
+	require.True(t, inference.AlphaProviderErrorSideEffects(http.StatusForbidden))
+	require.True(t, inference.AlphaProviderErrorSideEffects(http.StatusTooManyRequests))
 }
 
 // TestOpenAIAlphaSearchSchedulingModelUsesCanonicalProviderMapping configures

@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 )
@@ -49,7 +50,7 @@ func (p *voicePortsStub) ForwardVoice(context.Context, provider.ProviderSnapshot
 
 // CompleteVoice increments the fixture observation count for successful
 // voice completion.
-func (p *voicePortsStub) CompleteVoice(context.Context, provider.ProviderSnapshot, VoiceRequest, *VoiceResult) {
+func (p *voicePortsStub) CompleteVoice(context.Context, provider.ProviderSnapshot, VoiceRequest, *execution.Observation) {
 	p.completed++
 }
 
@@ -66,7 +67,7 @@ func TestVoiceRetryUsesOriginalFourAttemptBudget(t *testing.T) {
 	require.Equal(t, 4, ports.selected)
 	require.Equal(t, 4, ports.released)
 	require.Zero(t, ports.completed)
-	success := &voicePortsStub{outcomes: []VoiceOutcome{failure, {Result: &VoiceResult{RequestID: "audio"}}}}
+	success := &voicePortsStub{outcomes: []VoiceOutcome{failure, {Result: &execution.Observation{RequestID: "audio"}}}}
 	require.Nil(t, RunVoice(context.Background(), VoiceRequest{Endpoint: "tts"}, success))
 	require.Equal(t, 2, success.released)
 	require.Equal(t, 1, success.completed)

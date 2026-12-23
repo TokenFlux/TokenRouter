@@ -40,7 +40,7 @@ CASES = (
         "TestOpsAttemptVisibilityBeforeHiddenTerminal",
     ),
     (
-        "gateway/httpapi/media_handler.go",
+        "gateway/generation/httpapi/handler.go",
         'h.GrokMedia(c, "videos_generations", "")',
         "",
         "app",
@@ -68,10 +68,10 @@ CASES = (
         "TestVideoCompletedBeforeDownloadFailure",
     ),
     (
-        "gateway/httpapi/mediaentry/bindings.go",
+        "gateway/generation/httpapi/grok_media.go",
         "result.ImageCount > 0 || result.VideoCount > 0",
         "result.ImageCount > 0",
-        "gateway/httpapi/mediaentry",
+        "gateway/generation/httpapi",
         "TestClaimedVideoSurvivesQueueOverflow",
     ),
     (

@@ -528,18 +528,18 @@ func initializeApplication(ctx context.Context, cfg *config.Config, info BuildIn
 	requestCredentialExecutor := provideRequestCredentialExecutor(resolver)
 	responsesWSHandler := provideResponsesWSHTTP(openAIWebSocketExecutor, requestCredentialExecutor, fundingAdmission, apiKeyService, bindings, promptpolicyService, cyberBlocks, cfg, appGatewayRequestActivity, compatible, routePlanner, subscriptionService, priceResolver, apiCostGuard)
 	handler4 := provideModelsHTTP(providerService, requestableCatalogue, appGatewayRequestActivity, modelAttributeService)
+	operation := provideOperationAdmission(bindings, openAIResponsesExecutor, apiKeyService, fundingAdmission, openAIHTTPResources, routePlanner, cfg, appGatewayRequestActivity)
+	videoTasks := provideGrokVideoTasks(gatewayCache, cfg)
+	handler5 := provideGenerationHTTP(operation, apiCostGuard, priceResolver, openAIHTTPResources, grokQuotaService, cfg, grokExecutor, videoTasks, openAIImagesExecutor, gatewayCache)
 	systemOneExecutor := provideSystemOneExecutor(cfg, transportClient, compiledHeaderFilter, upstreamHealth, priceResolver, appGatewayRequestActivity)
 	deepSeekToolsExecutor := provideDeepSeekToolsExecutor(cfg, transportClient, tlsProfiles, compiledHeaderFilter, upstreamHealth, appGatewayRequestActivity)
-	videoTasks := provideGrokVideoTasks(gatewayCache, cfg)
-	mediaentryRuntime := provideMediaRuntime(apiCostGuard, priceResolver, openAIResponsesExecutor, requestCredentialExecutor, apiKeyService, fundingAdmission, systemOneExecutor, deepSeekToolsExecutor, bindings, openAIHTTPResources, grokQuotaService, cfg, grokExecutor, videoTasks, openAIAuxiliary, openAIImagesExecutor, routePlanner, gatewayCache)
-	mediaHandler := provideMediaHTTP(mediaentryRuntime, appGatewayRequestActivity)
-	auxiliaryHandler := provideAuxiliaryHTTP(mediaentryRuntime, appGatewayRequestActivity)
 	grokSearchExecutor := provideGrokSearchExecutor(transportClient, runtimeReaders)
-	searchHandler := ProvideGatewaySearchHTTP(grokSearchExecutor, compatible, fundingAdmission, concurrencyService, apiKeyService, contentModerationService, usageRecordWorkerPool, cfg, emulator, appGatewayRequestActivity, gatewayCompletionRecorders)
+	handler6 := ProvideGatewaySearchHTTP(grokSearchExecutor, compatible, fundingAdmission, concurrencyService, apiKeyService, contentModerationService, usageRecordWorkerPool, cfg, emulator, appGatewayRequestActivity, gatewayCompletionRecorders)
+	operationRoutes := provideOperationHTTP(operation, handler5, systemOneExecutor, deepSeekToolsExecutor, openAIAuxiliary, grokExecutor, requestCredentialExecutor, handler6)
 	publicUsageHandler := providePublicUsage(usageService, keyUsageStore, userService, store, calendar)
 	apiKeyAuthMiddleware := provideAPIKeyAuth(apiKeyService, subscriptionService, cfg)
 	routeMiddleware := provideGatewayRouteMiddleware(apiKeyAuthMiddleware, apiKeyService, subscriptionService, opsService, cfg, errorLogQueue, v, modelAttributeService, gatewayRuntimeSettings)
-	appGatewayRouteMount := provideGatewayRouteMount(countTokensHandler, textHandler, openAITokensHandler, responsesWSHandler, handler4, mediaHandler, auxiliaryHandler, searchHandler, publicUsageHandler, routeMiddleware, errorPassthroughService)
+	appGatewayRouteMount := provideGatewayRouteMount(countTokensHandler, textHandler, openAITokensHandler, responsesWSHandler, handler4, operationRoutes, publicUsageHandler, routeMiddleware, errorPassthroughService)
 	paymentHandler := providePaymentHTTP(runtime, configService, plans)
 	paymentWebhookHandler := providePaymentWebhookHTTP(runtime)
 	httpapiAdminHandler := providePaymentAdminHTTP(runtime, configService, calendar)
@@ -560,11 +560,11 @@ func initializeApplication(ctx context.Context, cfg *config.Config, info BuildIn
 	adminAuthMiddleware := provideAdminAuth(appIdentityAuthGraph, userService, runtimeSettings, auditLogService, mcpTokenService)
 	auditLogMiddleware := provideAuditMiddleware(auditLogService, redactor)
 	stepUpAuthMiddleware := provideStepUpAuth(totpService, userService, runtimeSettings)
-	handler5, err := provideMCPHTTP(mcpoAuthServer, mcpTokenService, redisClient, secretEncryptor, totpService, userService, runtimeSettings, store, cfg)
+	handler7, err := provideMCPHTTP(mcpoAuthServer, mcpTokenService, redisClient, secretEncryptor, totpService, userService, runtimeSettings, store, cfg)
 	if err != nil {
 		return nil, err
 	}
-	routerRuntime, err := provideRouterRuntime(service, publicService, pageHandler, backendMode, store, redisClient, manager, cfg, appHttpRouteMount, panelSettings, opsService, jwtAuthMiddleware, adminAuthMiddleware, auditLogMiddleware, stepUpAuthMiddleware, handler5)
+	routerRuntime, err := provideRouterRuntime(service, publicService, pageHandler, backendMode, store, redisClient, manager, cfg, appHttpRouteMount, panelSettings, opsService, jwtAuthMiddleware, adminAuthMiddleware, auditLogMiddleware, stepUpAuthMiddleware, handler7)
 	if err != nil {
 		return nil, err
 	}

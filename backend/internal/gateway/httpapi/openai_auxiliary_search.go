@@ -18,8 +18,8 @@ import (
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/inference"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
-	gatewaysearch "github.com/TokenFlux/TokenRouter/internal/gateway/search"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
@@ -402,27 +402,21 @@ func (s *OpenAIAuxiliary) alphaRejection(ctx context.Context, c *gin.Context, pr
 	status := resp.StatusCode
 	message := logredact.SanitizeUpstreamQueries(strings.TrimSpace(upstream.ExtractErrorMessage(body)))
 	SetOpsUpstreamError(c, status, message, "")
-	failure := gatewaysearch.ResolveAlphaFailure(status, gatewaysearch.AlphaFailurePorts{
-		Failover:            func() bool { return gatewayprovider.ShouldFailoverOpenAIResponse(status, message, body) },
-		EndpointUnsupported: func() bool { return unsupported },
-		Prepare:             func() { resp.Body = io.NopCloser(bytes.NewReader(body)) },
-		ApplySideEffects: func() bool {
-			return s.Output.ApplyHTTPFailure(ctx, resp, provider, body, openAIAlphaSearchSchedulingModel(provider, model)).StopScheduling
-		},
-		NewFailover: func(disabled bool) error {
-			retry := !disabled && provider.View().IsPoolMode() && provider.View().IsPoolModeRetryableStatus(status)
-			// Ordinary search errors classify using response headers without
-			// retaining them in the failure shared with the next attempt.
-			var retained http.Header
-			if (provider.View().IsOpenAIOAuthLike() && status == http.StatusTooManyRequests) || gatewayprovider.IsOpenAIHTTPUpstreamAccessStateError(status, message, body) {
-				retained = resp.Header
-			}
-			policy := gatewayprovider.OpenAIFailoverPolicy{Health: s.Output.Health}
-			return policy.NewProviderFailureWithClassificationHeaders(provider, status, retained, resp.Header, body, message, disabled, retry)
-		},
-	})
-	if failure != nil {
-		return failure
+	if gatewayprovider.ShouldFailoverOpenAIResponse(status, message, body) || unsupported {
+		resp.Body = io.NopCloser(bytes.NewReader(body))
+		disabled := false
+		if inference.AlphaProviderErrorSideEffects(status) {
+			disabled = s.Output.ApplyHTTPFailure(ctx, resp, provider, body, openAIAlphaSearchSchedulingModel(provider, model)).StopScheduling
+		}
+		retry := !disabled && provider.View().IsPoolMode() && provider.View().IsPoolModeRetryableStatus(status)
+		// Ordinary search errors classify using response headers without
+		// retaining them in the failure shared with the next attempt.
+		var retained http.Header
+		if (provider.View().IsOpenAIOAuthLike() && status == http.StatusTooManyRequests) || gatewayprovider.IsOpenAIHTTPUpstreamAccessStateError(status, message, body) {
+			retained = resp.Header
+		}
+		policy := gatewayprovider.OpenAIFailoverPolicy{Health: s.Output.Health}
+		return policy.NewProviderFailureWithClassificationHeaders(provider, status, retained, resp.Header, body, message, disabled, retry)
 	}
 	if code, kind, msg, matched := ApplyErrorPassthroughRule(c, provider.Record.Platform, status, body, status, "upstream_error", "Upstream request failed"); matched {
 		MarkResponseCommitted(c)
@@ -545,7 +539,7 @@ func (s *OpenAIAuxiliary) ensureOpenAIAlphaSearchAuthMetadata(ctx context.Contex
 // for API-key targets; OAuth and missing providers do not select this
 // endpoint-recovery rule.
 func isOpenAIAlphaSearchEndpointUnsupported(provider *gatewayprovider.ExecutionProvider, statusCode int) bool {
-	return gatewaysearch.AlphaEndpointUnsupported(provider != nil && provider.Record.Type == capability.ProviderTypeAPIKey, statusCode)
+	return inference.AlphaEndpointUnsupported(provider != nil && provider.Record.Type == capability.ProviderTypeAPIKey, statusCode)
 }
 
 // openAIAlphaSearchURL selects a standalone target for supported credential

@@ -47,6 +47,7 @@ backend/
 │   ├── egress/                                          代理、TLS 策略、出站目标与故障隔离
 │   │   └── urlpolicy/                                   上游地址、允许列表和重定向校验策略
 │   ├── gateway/                                         请求准入、平台尝试、输出和完成编排
+│   │   ├── admin/httpapi/                               管理员错误规则与纠正设置
 │   │   ├── admission/                                   消费资格与分组准入
 │   │   ├── audio/                                       语音合成、识别和声音资源请求
 │   │   ├── clientmeta/                                  客户端识别、版本规则与审查亲缘线索解析
@@ -56,14 +57,14 @@ backend/
 │   │   │   └── httpapi/                                 文本准入、派发适配和用量交接
 │   │   ├── counting/                                    无计费的 Messages 与 Responses 计数循环
 │   │   │   └── httpapi/                                 计数入口与 HTTP 响应
-│   │   ├── embedding/                                   向量请求资源获取与用量交接
+│   │   ├── deepseektools/httpapi/                       独立搜索、读取、OCR、语音合成与识别
 │   │   ├── errorpolicy/                                 最终错误规则匹配、改写与配置快照
 │   │   ├── execution/                                   请求、执行契约、原生用量与结果观测
 │   │   ├── failover/                                    切号状态、重试预算与退避
 │   │   ├── generation/                                  图片与视频共用的候选循环、尝试释放和重试窗口
 │   │   ├── httpapi/                                     网关协议入口路由与响应写出
 │   │   │   ├── attemptsupport/                          文本、媒体和 WS 共用的 HTTP 调度与响应支持
-│   │   │   ├── mediaentry/                              图片、视频、音频、嵌入及搜索入口的请求适配
+│   │   ├── inference/                                   向量与独立 Alpha 搜索的尝试调度、反馈和完成
 │   │   ├── image/                                       生图意图、权限与成图判断
 │   │   ├── modeldisplay/                                公开模型目录的展示数据和能力信息
 │   │   ├── modeltrace/                                  Key、分组、工具模型的变换追踪与响应恢复
@@ -83,7 +84,6 @@ backend/
 │   │   │   └── transport/                               请求级出站策略与平台 HTTP 传输组合
 │   │   ├── realtime/                                    语音连接准入、租约与音频时长观测
 │   │   ├── requeststate/                                请求及尝试副本、路由提示、工具恢复与凭据预算
-│   │   ├── search/                                      独立搜索选择、错误分类与完成处理
 │   │   ├── searchtools/                                 工具识别、启用规则、搜索模拟与合成输出
 │   │   ├── session/                                     会话摘要、隔离、归属与续接状态
 │   │   ├── systemone/                                   SystemOne 决策请求的提供商尝试与完成判断
@@ -280,6 +280,8 @@ flowchart TB
 
 <a id="gateway_collaboration"></a>
 ## 网关协作
+
+`app` 把各业务的 HTTP 处理方法绑定到集中路由。同一业务的请求适配位于自己的 `httpapi` 子包，核心只接收业务值和所需依赖。向量与独立 Alpha 搜索共享 `inference` 尝试生命周期，保留各自的分组、同号重试和计量规则。SystemOne 独立处理重试持槽和逐次核资。普通语音、实时会话与媒体生成分别拥有资源和完成判据。
 
 [全协议执行边界](../decisions/gateway_execution.md)区分业务操作、客户端协议和实际目标。HTTP 文本由 `gateway/conversation` 编排。恢复策略位于 `gateway/failover`，提供商选择与准入、结果快照及协议输出由 `gateway/conversation/httpapi` 绑定。模型列表和 Gemini 模型详情只查本地目录，不派发上游请求，生成请求共用文本选号。媒体与 WS 自主管理生命周期。
 

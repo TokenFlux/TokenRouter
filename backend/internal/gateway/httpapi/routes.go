@@ -47,6 +47,12 @@ type RouteEndpoints struct {
 	GeminiV1BetaListModels gin.HandlerFunc
 	AntigravityModels      gin.HandlerFunc
 
+	OperationRoutes
+}
+
+// OperationRoutes holds the application bindings for standalone requests,
+// generation, media resources and real-time sessions.
+type OperationRoutes struct {
 	Images              gin.HandlerFunc
 	GrokVideoGeneration gin.HandlerFunc
 	GrokVideoStatus     gin.HandlerFunc

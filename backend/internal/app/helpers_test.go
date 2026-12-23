@@ -52,9 +52,9 @@ import (
 	countinghttp "github.com/TokenFlux/TokenRouter/internal/gateway/counting/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	generationhttp "github.com/TokenFlux/TokenRouter/internal/gateway/generation/httpapi"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/mediaentry"
 	httptestkit "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/testkit"
 	modelhttp "github.com/TokenFlux/TokenRouter/internal/gateway/modeldisplay/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/moderationflow"
@@ -65,6 +65,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/searchtools"
+	searchhttp "github.com/TokenFlux/TokenRouter/internal/gateway/searchtools/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/telemetry"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
@@ -719,10 +720,6 @@ type routeTestHandlers struct {
 	Auth *routeidentity.AuthenticationHandler
 	// WeChat payment OAuth route receiver.
 	WeChatPayment *paymenthttp.WeChatPaymentHandler
-	// AuxiliaryHTTP overrides the OpenAI auxiliary fixture; a nil receiver
-	// is constructed from the shared media runtime when OpenAIEnabled is
-	// true.
-	AuxiliaryHTTP *gatewayhttp.AuxiliaryHandler
 	// CountTokensHTTP overrides token counting; when it is nil and
 	// TextEnabled is true, registration reads body limits from nonnil cfg
 	// and constructs the unavailable-funding fixture.
@@ -733,9 +730,6 @@ type routeTestHandlers struct {
 	// text-related gateway receivers, allowing route tests to exercise
 	// admission with minimal execution dependencies.
 	TextEnabled bool
-	// MediaHTTP overrides OpenAI media entry points; a nil receiver is
-	// constructed from the shared media runtime when OpenAIEnabled is true.
-	MediaHTTP *gatewayhttp.MediaHandler
 	// MessagesHTTP overrides Messages entry points; a nil receiver is
 	// constructed with shared message bindings and request activity when
 	// TextEnabled is true.
@@ -781,10 +775,6 @@ type routeTestHandlers struct {
 	ResponsesWSHTTP *wshttp.ResponsesWSHandler
 	// Search settings route receiver.
 	Search *routesearch.Handler
-	// SearchHTTP overrides gateway search; a nil receiver is constructed
-	// with empty search callbacks when TextEnabled is true for route
-	// registration.
-	SearchHTTP *gatewayhttp.SearchHandler
 	// User subscription route receiver.
 	Subscription *routebilling.SubscriptionHandler
 	Team         *teamhttpapi.UserHandler // User team receiver.
@@ -1443,21 +1433,21 @@ func newGatewayHTTPEndpoints(input gatewayHTTPFixtureInput) *gatewayHTTPEndpoint
 		options.MaxProviderSwitches = input.MaxSwitches
 		return wshttp.New(options, responsesWSBindings(sockets, input.Credentials, input.Funding, input.Keys, common, input.Prompts, blocks, input.Choices, planner, nil))
 	}
-	media := func() *mediaentry.Runtime {
+	media := func() *generationhttp.Handler {
 		common, _, _ := base()
-		bindings := mediaBindings(responses, input.Credentials, input.Keys, input.Funding, common, resources(), nil, input.Config, input.Source.Grok, provideGrokVideoTasks(nil, input.Config), input.Source.Auxiliary, images, planner, cache, nil, nil)
-		bindings.Options.MaxSwitches = input.MaxSwitches
-		bindings.EligibilityProber = nil
-		return mediaentry.New(bindings)
+		slots := resources()
+		op := provideOperationAdmission(common, responses, input.Keys, input.Funding, slots, planner, input.Config, nil)
+		op.MaxSwitches = input.MaxSwitches
+		return provideGenerationHTTP(op, nil, nil, slots, nil, input.Config, input.Source.Grok, provideGrokVideoTasks(nil, input.Config), images, cache)
 	}
 	f.textHandler = text
 	f.Responses = func(c *gin.Context) { text().Responses(c) }
 	f.Messages = func(c *gin.Context) { text().Messages(c) }
 	f.ChatCompletions = func(c *gin.Context) { text().ChatCompletions(c) }
 	f.ResponsesWebSocket = func(c *gin.Context) { ws().ResponsesWebSocket(c) }
-	f.Images = func(c *gin.Context) { media().MediaHTTPHandler().Images(c) }
-	f.GrokVideoGeneration = func(c *gin.Context) { media().MediaHTTPHandler().GrokVideoGeneration(c) }
-	f.GrokVideoStatus = func(c *gin.Context) { media().MediaHTTPHandler().GrokVideoStatus(c) }
+	f.Images = func(c *gin.Context) { media().Images(c) }
+	f.GrokVideoGeneration = func(c *gin.Context) { media().GrokVideoGeneration(c) }
+	f.GrokVideoStatus = func(c *gin.Context) { media().GrokVideoStatus(c) }
 	f.httpResources = resources
 	f.openAIAttemptSupport = func() *attemptsupport.Support { common, _, _ := base(); return common.Support }
 	f.rejectIfCyberSessionBlocked = func(c *gin.Context, key *apikey.APIKey, body []byte, model string, format gatewayhttp.CyberBlockFormat) bool {
@@ -3973,7 +3963,6 @@ func RegisterGatewayRoutes(
 	}
 	commonOpenAI := provideTransportBindings(nil, nil, nil, nil, nil, nil, GatewayCompletionRecorders{}, nil, nil, nil, nil)
 	openAIRuntime := conversationhttp.AttemptBindings{Support: commonOpenAI.Support}
-	mediaRuntime := provideMediaRuntime(nil, nil, nil, nil, nil, nil, nil, nil, commonOpenAI, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	textHTTP := h.OpenAITextHTTP
 	if textHTTP == nil && (h.OpenAIEnabled || h.TextEnabled) {
 		textHTTP = provideTextHTTP(nil, nil, nil, nil, nil, nil, nil, nil, nil, openAIRuntime, activity, nil, nil, nil, nil, conversationhttp.GeminiServices{})
@@ -3989,18 +3978,9 @@ func RegisterGatewayRoutes(
 	if modelsHTTP == nil && h.TextEnabled {
 		modelsHTTP = provideModelsHTTP(nil, nil, nil, nil)
 	}
-	mediaHTTP, auxiliaryHTTP, searchHTTP := h.MediaHTTP, h.AuxiliaryHTTP, h.SearchHTTP
-	if h.OpenAIEnabled {
-		if mediaHTTP == nil {
-			mediaHTTP = provideMediaHTTP(mediaRuntime, activity)
-		}
-		if auxiliaryHTTP == nil {
-			auxiliaryHTTP = provideAuxiliaryHTTP(mediaRuntime, activity)
-		}
-	}
-	if searchHTTP == nil && h.TextEnabled {
-		searchHTTP = gatewayhttp.NewSearchHandler(gatewayhttp.SearchPorts{})
-	}
+	op := provideOperationAdmission(commonOpenAI, nil, nil, nil, nil, nil, nil, activity)
+	generation := provideGenerationHTTP(op, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	operations := provideOperationHTTP(op, generation, nil, nil, nil, nil, nil, searchhttp.NewHandler(searchhttp.SearchPorts{}))
 
 	publicUsage := usagehttp.NewPublicUsageHandler(nil, nil, nil, nil, usagehttp.PublicUsageContext{
 		Key: keyhttp.GetAPIKeyFromContext,
@@ -4012,7 +3992,7 @@ func RegisterGatewayRoutes(
 	if h.PublicUsage != nil {
 		publicUsage = h.PublicUsage.Usage
 	}
-	gatewayhttp.RegisterGatewayRoutes(r, bindGatewayEndpoints(nil, countTokensHTTP, textHTTP, openAITokensHTTP, responsesWSHTTP.ResponsesWebSocket, modelsHTTP, mediaHTTP, auxiliaryHTTP, searchHTTP, publicUsage), legacyRouteMiddleware(apiKeyAuth, apiKeyService, subscriptionService, opsService, cfg))
+	gatewayhttp.RegisterGatewayRoutes(r, bindGatewayEndpoints(nil, countTokensHTTP, textHTTP, openAITokensHTTP, responsesWSHTTP.ResponsesWebSocket, modelsHTTP, operations, publicUsage), legacyRouteMiddleware(apiKeyAuth, apiKeyService, subscriptionService, opsService, cfg))
 }
 
 // CheckKey returns billing-service unavailability for every token-count fixture
@@ -5811,16 +5791,14 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 		source.Responses, keys, resources, gatewayhttp.NewBoundCyberHandler(source.Blocks, nil, moderationflow.Runtime{Recorder: recorders.OpenAI, Blocks: source.Blocks, Tasks: fixtureCyberTasks{source}}),
 		errorRules, nil, recorders, nil, availability, compatChoices, unified,
 	)
-	mediaRuntime := mediaentry.New(mediaBindings(
-		source.Responses, credentials, keys, funding, commonOpenAI, resources, nil, cfg,
-		source.Grok, provideGrokVideoTasks(cache, cfg), source.Auxiliary,
-		provideOpenAIImages(source.Text, activity), planner, cache,
+	op := provideOperationAdmission(commonOpenAI, source.Responses, keys, funding, resources, planner, cfg, activity)
+	generation := provideGenerationHTTP(op, nil, nil, resources, nil, cfg, source.Grok, provideGrokVideoTasks(cache, cfg), provideOpenAIImages(source.Text, activity), cache)
+	searchHTTP := ProvideGatewaySearchHTTP(&gatewayprovider.GrokSearchExecutor{Transport: transport}, compatChoices, funding, concurrency, keys, nil, nil, cfg, nil, activity, recorders)
+	operations := provideOperationHTTP(op, generation,
 		provideSystemOneExecutor(cfg, transport, nil, health, prices, activity),
 		provideDeepSeekToolsExecutor(cfg, transport, nil, nil, health, activity),
-	))
-	mediaHTTP := provideMediaHTTP(mediaRuntime, activity)
-	auxiliaryHTTP := provideAuxiliaryHTTP(mediaRuntime, activity)
-	searchHTTP := ProvideGatewaySearchHTTP(&gatewayprovider.GrokSearchExecutor{Transport: transport}, compatChoices, funding, concurrency, keys, nil, nil, cfg, nil, activity, recorders)
+		source.Auxiliary, source.Grok, credentials, searchHTTP)
+
 	publicUsage := usagehttp.NewPublicUsageHandler(nil, nil, nil, nil, usagehttp.PublicUsageContext{
 		Key: keyhttp.GetAPIKeyFromContext,
 		Billing: func(c *gin.Context) (*billing.APIKeyBillingContext, bool) {
@@ -5888,7 +5866,7 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 		router.Use(gatewayhttp.OpsErrorLoggerMiddleware(opts.Ops, opts.OpsQueue, gatewayhttp.OpsObservationAccess{}))
 	}
 
-	gatewayhttp.RegisterGatewayRoutes(router, bindGatewayEndpoints(errorRules, countTokensHTTP, textHTTP, openAITokensHTTP, endpoints.ResponsesWebSocket, modelsHTTP, mediaHTTP, auxiliaryHTTP, searchHTTP, publicUsage), middleware)
+	gatewayhttp.RegisterGatewayRoutes(router, bindGatewayEndpoints(errorRules, countTokensHTTP, textHTTP, openAITokensHTTP, endpoints.ResponsesWebSocket, modelsHTTP, operations, publicUsage), middleware)
 
 	lab.Engine = router
 	return lab

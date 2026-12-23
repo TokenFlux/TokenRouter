@@ -618,9 +618,9 @@ func TestOpenAIGatewayHandlerImages_ServerErrorFailsOverAndReturnsClearErrorWhen
 func TestMediaAssemblyKeepsReadAndStopBoundaries(t *testing.T) {
 	activity := &gatewayRequestActivity{Operations: lifecycle.NewOperations("media-entry-contract")}
 	common := provideTransportBindings(nil, nil, nil, nil, nil, nil, GatewayCompletionRecorders{}, nil, nil, nil, nil)
-	runtime := provideMediaRuntime(nil, nil, nil, nil, nil, nil, nil, nil, common, nil, nil, nil, nil, nil, nil, nil, nil, nil)
-	media := provideMediaHTTP(runtime, activity)
-	auxiliary := provideAuxiliaryHTTP(runtime, activity)
+	op := provideOperationAdmission(common, nil, nil, nil, nil, nil, nil, activity)
+	generation := provideGenerationHTTP(op, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	routes := provideOperationHTTP(op, generation, nil, nil, nil, nil, nil, nil)
 	for _, stopped := range []bool{false, true} {
 		if stopped {
 			// Both handlers retain this shared barrier. Seal it before the stopped
@@ -631,10 +631,10 @@ func TestMediaAssemblyKeepsReadAndStopBoundaries(t *testing.T) {
 			name string          // media entry label
 			run  gin.HandlerFunc // assembled entry method
 		}{
-			{"images", media.Images},
-			{"embeddings", auxiliary.Embeddings},
-			{"systemone", auxiliary.SystemOne},
-			{"alpha-search", auxiliary.AlphaSearch},
+			{"images", routes.Images},
+			{"embeddings", routes.Embeddings},
+			{"systemone", routes.SystemOne},
+			{"alpha-search", routes.AlphaSearch},
 		} {
 			t.Run(entry.name+map[bool]string{true: "-stopped", false: "-running"}[stopped], func(t *testing.T) {
 				writer := httptest.NewRecorder()
