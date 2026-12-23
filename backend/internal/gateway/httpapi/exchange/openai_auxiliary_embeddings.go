@@ -20,7 +20,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/transport"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
-	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
@@ -172,24 +171,8 @@ func (s *InferenceExecutor) ForwardEmbeddings(
 
 		HTTPError: func(resp *http.Response, respBody []byte) error {
 			upstreamMsg := logredact.SanitizeUpstreamQueries(strings.TrimSpace(upstream.ExtractErrorMessage(respBody)))
-			observe := func(kind string) {
-				detail := ""
-				if s.Output.Options.LogUpstreamErrorBody {
-					limit := s.Output.Options.LogUpstreamErrorBodyMaxBytes
-					if limit <= 0 {
-						limit = 2048
-					}
-					detail = logredact.TruncateUTF8(string(respBody), limit)
-				}
-				gatewayhttp.AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
-					RuleBody: respBody,
-					Platform: provider.Record.Platform, ProviderID: provider.Record.ID, ProviderName: provider.Record.Name,
-					UpstreamStatusCode: resp.StatusCode, UpstreamRequestID: resp.Header.Get("x-request-id"),
-					Kind: kind, Message: upstreamMsg, Detail: detail,
-				}, telemetry.RequestAttemptFromResponse(resp))
-			}
 			deliver := func() {
-				observe("http_error")
+				s.observeRejection(ctx, c, provider, resp, respBody, upstreamMsg, "http_error")
 				gatewayhttp.SetOpsUpstreamError(c, resp.StatusCode, upstreamMsg, "")
 				if status, kind, message, ok := gatewayhttp.ApplyErrorPassthroughRule(c, provider.Record.Platform, resp.StatusCode, respBody, resp.StatusCode, "upstream_error", "Upstream request failed"); ok {
 					gatewayhttp.WriteEmbeddingsError(c, status, kind, message)
@@ -203,7 +186,7 @@ func (s *InferenceExecutor) ForwardEmbeddings(
 			}
 			decision := s.Output.ApplyHTTPFailure(ctx, resp, provider, respBody, upstreamModel)
 			if decision.ShouldReturnGenericError() {
-				observe("http_error")
+				s.observeRejection(ctx, c, provider, resp, respBody, upstreamMsg, "http_error")
 				gatewayhttp.WriteEmbeddingsError(c, http.StatusInternalServerError, "upstream_error", "Upstream gateway error")
 				return fmt.Errorf("upstream error: %d (not in custom error codes)", resp.StatusCode)
 			}
@@ -212,7 +195,7 @@ func (s *InferenceExecutor) ForwardEmbeddings(
 				deliver()
 				return fmt.Errorf("upstream returned status %d", resp.StatusCode)
 			}
-			observe("failover")
+			s.observeRejection(ctx, c, provider, resp, respBody, upstreamMsg, "failover")
 			return failure
 		},
 

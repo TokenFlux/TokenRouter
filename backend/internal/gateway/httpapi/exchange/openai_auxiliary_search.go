@@ -65,19 +65,6 @@ const (
 	openAIPlatformAlphaSearchURL = "https://api.openai.com/v1/alpha/search"
 )
 
-// InferenceExecutor runs standalone Alpha search and embeddings for an
-// already selected provider. Only Alpha search reads PAT metadata and Codex usage.
-type InferenceExecutor struct {
-	Requests      *OpenAIRequests                     // shared outgoing request services
-	Output        *OpenAIResponseOutput               // shared response and health adapters
-	CodexUsage    *provideradapter.CodexUsageObserver // Codex quota-header observation service
-	Authorization *providercore.OpenAIAuthorization   // PAT account-metadata discovery service
-	// Enter optionally registers application work before the native
-	// exchange. Successful admission returns cleanup that execution invokes
-	// after original response-body closure.
-	Enter func() (func(), error)
-}
-
 // ForwardAlphaSearch executes standalone search or the selected PAT's
 // hosted-search path. It requires a service, Gin context, provider, and string
 // model before preparing credential identity, provider mapping, sanitized
@@ -274,7 +261,7 @@ func (s *InferenceExecutor) forwardDeepSeekAlphaSearch(
 			UpstreamRequestID:  failure.Header.Get("x-request-id"),
 			Kind:               "upstream_error",
 			Message:            failure.Error(),
-		})
+		}, result.RequestAttempt)
 		decision := deepseek.ClassifyToolHTTPError(failure.Status)
 		shouldDisable := false
 		if decision.RecordHealth {
@@ -407,6 +394,7 @@ func (s *InferenceExecutor) alphaRejection(ctx context.Context, c *gin.Context, 
 	message := logredact.SanitizeUpstreamQueries(strings.TrimSpace(upstream.ExtractErrorMessage(body)))
 	gatewayhttp.SetOpsUpstreamError(c, status, message, "")
 	if health.ShouldFailoverOpenAIResponse(status, message, body) || unsupported {
+		s.observeRejection(ctx, c, provider, resp, body, message, "failover")
 		resp.Body = io.NopCloser(bytes.NewReader(body))
 		disabled := false
 		if inference.AlphaProviderErrorSideEffects(status) {
@@ -422,6 +410,7 @@ func (s *InferenceExecutor) alphaRejection(ctx context.Context, c *gin.Context, 
 		policy := health.OpenAIFailoverPolicy{Health: s.Output.Health}
 		return policy.NewProviderFailureWithClassificationHeaders(provider, status, retained, resp.Header, body, message, disabled, retry)
 	}
+	s.observeRejection(ctx, c, provider, resp, body, message, "http_error")
 	if code, kind, msg, matched := gatewayhttp.ApplyErrorPassthroughRule(c, provider.Record.Platform, status, body, status, "upstream_error", "Upstream request failed"); matched {
 		gatewayhttp.MarkResponseCommitted(c)
 		gatewayhttp.DefaultOpenAIErrorOutput().WriteError(c, code, kind, msg)
