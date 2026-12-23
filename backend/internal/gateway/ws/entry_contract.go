@@ -121,54 +121,6 @@ type EntryCyberSnapshot struct {
 	Input   moderation.ContentModerationInput // captured content moderation input
 }
 
-// EntryHooks supplies the callback sequence used by one selected provider
-// attempt.
-type EntryHooks struct {
-	Chain *ResponseChain // connection-scoped continuation and reasoning state
-	// ContextForTurn shares one logical request's telemetry capture across
-	// retries. The turn number is local to this selected provider attempt.
-	ContextForTurn func(int) context.Context // logical turn context resolver
-	// ClientLifecycleContext retains the client lifetime captured before ingress
-	// lease control. Execution adapters can use it to separate response writes
-	// from lease-loss cancellation while entry keeps its control context.
-	ClientLifecycleContext context.Context // client lifetime before lease
-	// InitialRequestModel is the public client identity. Omitted models
-	// must pass through the same one-hop Key mapping as explicit frames.
-	InitialRequestModel string // initial client model
-	// InitialTurnStartedAt carries first-frame acceptance into dedicated
-	// passthrough. A zero value lets that session record its own initial time;
-	// sequential ingress chooses each loop's start time separately.
-	InitialTurnStartedAt time.Time                     // first frame acceptance time
-	EffortPolicy         routing.ReasoningEffortPolicy // group policy for explicit frame choices
-	EffortModel          func(string) string           // scope after Key and group mapping
-	// ResolveFastModePolicy supplies the latest usable attempt policy for each
-	// turn. Entry's callback keeps its accepted value when RefreshFast cannot
-	// produce a usable replacement.
-	ResolveFastModePolicy func(int) string // current attempt Fast policy reader
-	// ResolveRoutingModel rechecks this turn's redirected model, image intent,
-	// and selected-provider eligibility. A failure returns a local close
-	// instruction before that frame is forwarded.
-	ResolveRoutingModel func(int, string, []byte) (string, error) // per-turn eligible model resolver
-	// TurnStarted creates observation state for the logical request, including
-	// turns later rejected at admission. Sequential local retries can report
-	// another start for the same turn; this callback does not confirm forwarding.
-	TurnStarted func(int, time.Time) // accepted turn notification callback
-	// BeforeTurn acquires later-turn resources and reauthorizes after user
-	// admission. BeforeRequest performs later payload checks; execution adapters
-	// choose their relative timing and skip repeated admission during local
-	// retries.
-	BeforeTurn    func(int) error                                   // per-turn slot admission callback
-	BeforeRequest func(int, []byte, string, string) ([]byte, error) // later request validation callback
-	// OnUpstreamError handles observed risk evidence from this turn before
-	// client response restoration. Dedicated relay can invoke it independently
-	// of client admission, so entry protects its per-turn evidence maps.
-	OnUpstreamError func(int, string, int, []byte, string) // per-turn upstream warning observer
-	// AfterTurn releases turn resources and records terminal outcomes or final
-	// failures. Executing targets report each current turn, including local
-	// warmups; entry retains Key admission across classified provider retries.
-	AfterTurn func(TurnCapture) // turn outcome completion callback
-}
-
 // EntryTarget performs execution and feedback operations for one selected
 // provider.
 type EntryTarget interface {
@@ -222,7 +174,7 @@ type EntryTarget interface {
 	// failover needs CurrentTurnFailoverError with a self-contained current
 	// payload; otherwise entry would only have the initial attempt bytes. A nil
 	// error ends provider iteration for this connection.
-	Run(context.Context, ClientSocket, []byte, *EntryHooks) error
+	Run(context.Context, []byte, *OpenAIIngressHooks) error
 	// LogFailure records selected-provider diagnostics for a final unhandled
 	// execution error.
 	LogFailure(error)

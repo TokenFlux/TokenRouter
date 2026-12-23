@@ -21,8 +21,9 @@
 //     terminal delivery admission.
 //
 // File groups:
-//   - entry*.go: defines entry operations, selected targets, and retry or
-//     billing-model rules.
+//   - entry_leases.go: owns Key, user and provider capacity across attempts.
+//   - entry_turn.go: validates turn identity and captures accepted receipts.
+//   - entry_recovery.go and entry_rules.go: select providers and classify retry and billing outcomes.
 //   - ingress*.go and openai_session_contract.go: defines session state and the
 //     HTTP-adapter turn callback data.
 //   - normalize*.go, service_tier_frame.go, and policy_error.go: validates

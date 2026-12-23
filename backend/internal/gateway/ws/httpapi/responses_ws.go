@@ -201,5 +201,5 @@ func (h *ResponsesWSHandler) ResponsesWebSocket(c *gin.Context) {
 		ClientLifecycleContext: clientLifecycleCtx, FirstTurnStartedAt: firstTurnStartedAt,
 		Codex:               clientmeta.IsCodexOfficialClientByHeaders(userAgent, c.GetHeader("originator")) || h.options.ForceCodexCLI,
 		MaxProviderSwitches: options.MaxProviderSwitches,
-	}, gatewayhttp.WSClientFrames{Conn: wsConn}, firstMessage)
+	}, firstMessage)
 }

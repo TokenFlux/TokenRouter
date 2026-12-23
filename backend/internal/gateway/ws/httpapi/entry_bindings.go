@@ -674,44 +674,15 @@ func (t *openAIWSEntryTarget) BeginPreemption(ctx context.Context, first []byte)
 	return t.root.bindings.BeginPreemption(ctx, t.root.c, t.provider, first)
 }
 
-// Run invokes the bound WS relay with this selected provider and resolved
-// token. Client must be the value-form WSClientFrames adapter; an unsupported
-// transport returns an error. Hooks is required, and its optional AfterTurn
-// callback is forwarded directly without copying turn results.
-func (t *openAIWSEntryTarget) Run(ctx context.Context, client gatewayws.ClientSocket, first []byte, hooks *gatewayws.EntryHooks) error {
-	frames, ok := client.(gatewayhttp.WSClientFrames)
-	if !ok {
-		return errors.New("unsupported websocket HTTP frame adapter")
+// Run adds the HTTP attempt observation to this provider's own callback set.
+// The connection remains with its original HTTP owner across replacements.
+func (t *openAIWSEntryTarget) Run(ctx context.Context, first []byte, hooks *gatewayws.OpenAIIngressHooks) error {
+	hooks.TurnStarted = func(turn int, _ time.Time) {
+		turnCtx := hooks.ContextForTurn(turn)
+		gatewayhttp.BeginOpsTurnRequest(t.root.c, turn, telemetry.RequestIDValue(turnCtx))
+		gatewayhttp.BeginOpsTurnAttempt(t.root.c, turnCtx, t.provider.Record.ID)
 	}
-	old := &gatewayws.OpenAIIngressHooks{
-		Chain:                  hooks.Chain,
-		ContextForTurn:         hooks.ContextForTurn,
-		ClientLifecycleContext: hooks.ClientLifecycleContext,
-		InitialRequestModel:    hooks.InitialRequestModel,
-		InitialTurnStartedAt:   hooks.InitialTurnStartedAt,
-		EffortPolicy:           hooks.EffortPolicy,
-		EffortModel:            hooks.EffortModel,
-		ResolveFastModePolicy:  hooks.ResolveFastModePolicy,
-		ResolveRoutingModel:    hooks.ResolveRoutingModel,
-		TurnStarted: func(turn int, at time.Time) {
-			if hooks.TurnStarted != nil {
-				hooks.TurnStarted(turn, at)
-			}
-			turnCtx := ctx
-			if hooks.ContextForTurn != nil {
-				if child := hooks.ContextForTurn(turn); child != nil {
-					turnCtx = child
-				}
-			}
-			gatewayhttp.BeginOpsTurnRequest(t.root.c, turn, telemetry.RequestIDValue(turnCtx))
-			gatewayhttp.BeginOpsTurnAttempt(t.root.c, turnCtx, t.provider.Record.ID)
-		},
-		BeforeTurn:      hooks.BeforeTurn,
-		BeforeRequest:   hooks.BeforeRequest,
-		OnUpstreamError: hooks.OnUpstreamError,
-		AfterTurn:       hooks.AfterTurn,
-	}
-	return t.root.bindings.Relay(ctx, t.root.c, frames.Conn, t.provider, t.token, first, old)
+	return t.root.bindings.Relay(ctx, t.root.c, t.root.conn, t.provider, t.token, first, hooks)
 }
 
 // LogFailure records the selected provider's WS error and summarized close

@@ -299,7 +299,7 @@ func (*keyLimitTarget) LogFailure(error) {}
 // live, while lost-lease mode waits for that detached context's internal abort.
 // These paths assert counters and callback-visible state rather than performing
 // upstream transport I/O.
-func (target *keyLimitTarget) Run(ctx context.Context, _ ClientSocket, first []byte, hooks *EntryHooks) error {
+func (target *keyLimitTarget) Run(ctx context.Context, first []byte, hooks *OpenAIIngressHooks) error {
 	p := target.root
 	p.attempts++
 	require.Equal(p.t, 1, p.active)
@@ -373,7 +373,7 @@ func TestEntryKeyLimits(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			p := &keyLimitEntry{t: t, mode: mode}
 			p.target = &keyLimitTarget{root: p}
-			RunEntry(context.Background(), p, EntryInput{Platform: "openai", Key: &EntryKey{ID: 1}, MaxProviderSwitches: 1}, nil, []byte(`{"model":"test","type":"response.create"}`))
+			RunEntry(context.Background(), p, EntryInput{Platform: "openai", Key: &EntryKey{ID: 1}, MaxProviderSwitches: 1}, []byte(`{"model":"test","type":"response.create"}`))
 			require.Zero(t, p.active)
 			if mode == "two_turns" {
 				require.Equal(t, 2, p.acquired)
@@ -403,7 +403,7 @@ func TestEntryClientDisconnectKeepsUpstream(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		p := &keyLimitEntry{t: t, mode: "client_disconnect", cancelClient: cancel}
 		p.target = &keyLimitTarget{root: p}
-		RunEntry(ctx, p, EntryInput{Platform: "openai", Key: &EntryKey{ID: 1}}, nil, []byte(`{"model":"test","type":"response.create"}`))
+		RunEntry(ctx, p, EntryInput{Platform: "openai", Key: &EntryKey{ID: 1}}, []byte(`{"model":"test","type":"response.create"}`))
 		require.Zero(t, p.active)
 	})
 }
@@ -423,7 +423,7 @@ func (p *imageSelectionEntry) Select(ctx context.Context, _ string, _ string, _ 
 // Run verifies the selected turn snapshot before ending the fixture connection.
 // No upstream operation occurs; RunEntry retains responsibility for releasing
 // the request and provider reservations acquired before invoking this method.
-func (p *imageSelectionTarget) Run(ctx context.Context, _ ClientSocket, _ []byte, hooks *EntryHooks) error {
+func (p *imageSelectionTarget) Run(ctx context.Context, _ []byte, hooks *OpenAIIngressHooks) error {
 	require.Same(p.root.t, p.entry.selected, routing.ModelAttributesFromContext(hooks.ContextForTurn(1)))
 	return nil
 }
@@ -436,7 +436,7 @@ func TestEntryImageSelectionSharesTurnAttributes(t *testing.T) {
 	base := &keyLimitEntry{t: t}
 	base.target = &keyLimitTarget{root: base}
 	entry := &imageSelectionEntry{keyLimitEntry: base}
-	RunEntry(root, entry, EntryInput{Platform: "openai", Key: &EntryKey{ID: 1}, Codex: true}, nil, []byte(`{"model":"driver","type":"response.create","tools":[{"type":"image_generation","model":"canvas"}]}`))
+	RunEntry(root, entry, EntryInput{Platform: "openai", Key: &EntryKey{ID: 1}, Codex: true}, []byte(`{"model":"driver","type":"response.create","tools":[{"type":"image_generation","model":"canvas"}]}`))
 	require.NotNil(t, entry.selected)
 	require.NotSame(t, routing.ModelAttributesFromContext(root), entry.selected)
 	require.Zero(t, base.active)
@@ -452,7 +452,7 @@ func TestRunEntryRejectsDuplicateAndCaseVariantFirstFrame(t *testing.T) {
 	} {
 		p := &keyLimitEntry{t: t}
 		p.target = &keyLimitTarget{root: p}
-		RunEntry(context.Background(), p, EntryInput{Platform: "openai", Key: &EntryKey{ID: 1}}, nil, []byte(firstFrame))
+		RunEntry(context.Background(), p, EntryInput{Platform: "openai", Key: &EntryKey{ID: 1}}, []byte(firstFrame))
 		require.Equal(t, 1008, p.closed, firstFrame)
 		require.Zero(t, p.acquired, firstFrame)
 		require.Zero(t, p.attempts, firstFrame)
@@ -461,7 +461,7 @@ func TestRunEntryRejectsDuplicateAndCaseVariantFirstFrame(t *testing.T) {
 
 // Run records the normalized first frame passed by RunEntry and completes
 // without opening an upstream connection.
-func (p *codexCaptureTarget) Run(_ context.Context, _ ClientSocket, first []byte, _ *EntryHooks) error {
+func (p *codexCaptureTarget) Run(_ context.Context, first []byte, _ *OpenAIIngressHooks) error {
 	p.captured = append([]byte(nil), first...)
 	return nil
 }
@@ -477,7 +477,7 @@ func TestRunEntryNormalizesCodexStandaloneFunctionCallOutput(t *testing.T) {
 	codexTarget := &codexCaptureTarget{keyLimitTarget: &keyLimitTarget{root: codexBase}}
 	codexBase.target = codexTarget.keyLimitTarget
 	codexEntry := &codexCaptureEntry{keyLimitEntry: codexBase, captureTarget: codexTarget}
-	RunEntry(context.Background(), codexEntry, EntryInput{Platform: "openai", Key: &EntryKey{ID: 1}, Codex: true}, nil, firstFrame)
+	RunEntry(context.Background(), codexEntry, EntryInput{Platform: "openai", Key: &EntryKey{ID: 1}, Codex: true}, firstFrame)
 	require.Contains(t, string(codexTarget.captured), `"role":"user"`)
 	require.NotContains(t, string(codexTarget.captured), `"function_call_output"`)
 
@@ -485,7 +485,7 @@ func TestRunEntryNormalizesCodexStandaloneFunctionCallOutput(t *testing.T) {
 	plainTarget := &codexCaptureTarget{keyLimitTarget: &keyLimitTarget{root: plainBase}}
 	plainBase.target = plainTarget.keyLimitTarget
 	plainEntry := &codexCaptureEntry{keyLimitEntry: plainBase, captureTarget: plainTarget}
-	RunEntry(context.Background(), plainEntry, EntryInput{Platform: "openai", Key: &EntryKey{ID: 1}, Codex: false}, nil, firstFrame)
+	RunEntry(context.Background(), plainEntry, EntryInput{Platform: "openai", Key: &EntryKey{ID: 1}, Codex: false}, firstFrame)
 	require.Contains(t, string(plainTarget.captured), `"function_call_output"`)
 }
 
@@ -515,7 +515,7 @@ func TestEntryPersistentDenial(t *testing.T) {
 	} {
 		p := &keyLimitEntry{t: t}
 		in := EntryInput{Platform: "openai", Key: &EntryKey{ID: 1, Group: &EntryGroup{OpenAIPersistentDisabled: true}}, Codex: true}
-		RunEntry(t.Context(), p, in, nil, []byte(frame))
+		RunEntry(t.Context(), p, in, []byte(frame))
 		require.True(t, p.denied)
 		require.Equal(t, 1008, p.closed)
 		require.Equal(t, PersistentReasoningDisabledReason, p.closeReason)
@@ -530,7 +530,6 @@ func TestEntryPersistentDenial(t *testing.T) {
 		t.Context(),
 		invalid,
 		EntryInput{Platform: "openai", Key: &EntryKey{ID: 1, Group: &EntryGroup{}}, Codex: true},
-		nil,
 		[]byte(`{"type":"response.create","model":"gpt-6.3-astra","background":true,"reasoning":{"effort":"disabled"}}`),
 	)
 	require.False(t, invalid.denied)
@@ -545,7 +544,6 @@ func TestEntryPersistentDenial(t *testing.T) {
 		t.Context(),
 		revoked,
 		EntryInput{Platform: "openai", Key: &EntryKey{ID: 1, Group: &EntryGroup{}}, Codex: true},
-		nil,
 		[]byte(`{"type":"response.create","model":"gpt-6.3-astra","input":[{"type":"configuration_update","reasoning":{"effort":"disabled"}}]}`),
 	)
 	require.True(t, revoked.denied)
@@ -559,7 +557,7 @@ func TestEntryGroupEffortDenial(t *testing.T) {
 	p := &keyLimitEntry{t: t, mappedModel: "coding"}
 	group := &EntryGroup{EffortPolicy: routing.ReasoningEffortPolicy{Max: "medium", OverLimit: "deny", Mappings: []accessview.ReasoningEffortMapping{{Model: "coding", From: "medium", To: "high"}}}}
 	in := EntryInput{Platform: "openai", Key: &EntryKey{ID: 1, Group: group}, Codex: true}
-	RunEntry(t.Context(), p, in, nil, []byte(`{"type":"response.create","model":"client","reasoning":{"effort":"low"},"input":[{"type":"configuration_update","reasoning":{"effort":"medium"}}]}`))
+	RunEntry(t.Context(), p, in, []byte(`{"type":"response.create","model":"client","reasoning":{"effort":"low"},"input":[{"type":"configuration_update","reasoning":{"effort":"medium"}}]}`))
 	require.True(t, p.denied)
 	require.Equal(t, 1008, p.closed)
 	require.Contains(t, p.closeReason, "high")
@@ -593,7 +591,7 @@ func (t *currentTurnRetryTarget) Report(model string, _ bool, _ *int) {
 
 func (t *currentTurnRetryTarget) Switched() { t.entry.switchCount++ }
 
-func (t *currentTurnRetryTarget) Run(_ context.Context, _ ClientSocket, _ []byte, _ *EntryHooks) error {
+func (t *currentTurnRetryTarget) Run(_ context.Context, _ []byte, _ *OpenAIIngressHooks) error {
 	t.entry.attempts++
 	if t.entry.attempts == 1 {
 		return &CurrentTurnFailoverError{
@@ -614,7 +612,7 @@ func TestEntryFailoverPreservesGroupMappingOnCurrentTurnRetry(t *testing.T) {
 		Platform: "openai", Key: &EntryKey{ID: 1, Group: &EntryGroup{}},
 		MaxProviderSwitches: 1,
 	}
-	RunEntry(t.Context(), entry, in, nil, []byte(`{"type":"response.create","model":"turn-one"}`))
+	RunEntry(t.Context(), entry, in, []byte(`{"type":"response.create","model":"turn-one"}`))
 	require.Equal(t, 2, entry.attempts)
 	require.Equal(t, 1, entry.switchCount)
 	require.Equal(t, []string{"mapped-turn-two", "mapped-turn-two"}, entry.reportedModels)
