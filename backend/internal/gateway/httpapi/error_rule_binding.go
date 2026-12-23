@@ -97,7 +97,11 @@ func bindFailure(c *gin.Context, ev *ops.OpsUpstreamErrorEvent, wire int) {
 	if wire >= 200 && wire < 300 && ev.EventStatus == 0 && len(raw) > 0 {
 		ev.EventStatus = protocol.ExplicitFailureStatus(raw)
 	}
-	f := errorpolicy.Classify(wire, ev.EventStatus, ev.UpstreamStatusCode)
+	inferred := ev.ClassifiedStatus
+	if inferred == 0 {
+		inferred = ev.UpstreamStatusCode
+	}
+	f := errorpolicy.Classify(wire, ev.EventStatus, inferred)
 	ev.ClassifiedStatus = f.Status
 	ev.EventStatus = f.EventStatus
 	if wire > 0 {
@@ -105,7 +109,7 @@ func bindFailure(c *gin.Context, ev *ops.OpsUpstreamErrorEvent, wire int) {
 	}
 	state := getOrCreateOpsRequestState(c)
 	state.policy = attemptPolicy{event: ev}
-	if ev.Stage == "provider_auth" || (ev.UpstreamStatusCode == 0 && ev.EventStatus == 0) {
+	if ev.Stage == "provider_auth" || (inferred == 0 && ev.UpstreamStatusCode == 0 && ev.EventStatus == 0) {
 		return
 	}
 	if svc := BoundErrorPassthroughService(c); svc != nil {
@@ -140,7 +144,7 @@ func activePolicy(c *gin.Context, platform string, status int) *attemptPolicy {
 		return nil
 	}
 	if ev.AttemptNumber > 0 && c.Request != nil {
-		ref, _ := telemetry.CurrentDispatch(c.Request.Context(), ev.ProviderID, 0)
+		ref, _ := telemetry.CurrentDispatch(opsDispatchContext(c), ev.ProviderID, 0)
 		if ref.Number > 0 && ref.Number != ev.AttemptNumber {
 			return nil
 		}

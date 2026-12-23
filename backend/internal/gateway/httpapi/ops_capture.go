@@ -202,20 +202,8 @@ func SetOpsSelectedProvider(c *gin.Context, value provider.ProviderSnapshot) {
 	if c == nil || value.ID <= 0 {
 		return
 	}
-	if state := opsRequestStateFromContext(c); state != nil && state.policy.event != nil {
-		prior := state.policy.event
-		if prior.ProviderID != 0 {
-			prior.RecoveryAction = "retry"
-			if prior.ProviderID != value.ID {
-				prior.RecoveryAction = "switch"
-			}
-		}
-		state.policy = attemptPolicy{}
-		c.Set(OpsSkipPassthroughKey, false)
-		c.Set(OpsSkipSLAPassthroughKey, false)
-	}
+	beginOpsProviderAttempt(c, value.ID)
 	ClearOpsUpstreamModel(c)
-	c.Set(OpsProviderIDKey, value.ID)
 	if c.Request != nil {
 		telemetry.ResetUpstreamHTTPStatus(c.Request.Context())
 		ctx := context.WithValue(c.Request.Context(), telemetry.ProviderID, value.ID)
@@ -225,6 +213,24 @@ func SetOpsSelectedProvider(c *gin.Context, value provider.ProviderSnapshot) {
 		ctx = telemetry.WithRequestProvider(ctx, value.ID, value.RequestIDHeader)
 		c.Request = c.Request.WithContext(ctx)
 	}
+}
+
+// beginOpsProviderAttempt finalizes the prior action only once the next
+// provider is selected. A retry must not inherit that attempt's rule.
+func beginOpsProviderAttempt(c *gin.Context, providerID int64) {
+	if state := opsRequestStateFromContext(c); state != nil && state.policy.event != nil {
+		prior := state.policy.event
+		if prior.ProviderID != 0 {
+			prior.RecoveryAction = "retry"
+			if prior.ProviderID != providerID {
+				prior.RecoveryAction = "switch"
+			}
+		}
+		state.policy = attemptPolicy{}
+		c.Set(OpsSkipPassthroughKey, false)
+		c.Set(OpsSkipSLAPassthroughKey, false)
+	}
+	c.Set(OpsProviderIDKey, providerID)
 }
 
 // acquireOpsCaptureWriter leases a generation-stamped capture writer from the
@@ -1212,14 +1218,36 @@ func applyOpsStreamErrorSnapshot(entry *opscore.OpsInsertErrorLogInput, streamEr
 		if streamErr.WireUpstreamStatus != nil {
 			wire = *streamErr.WireUpstreamStatus
 		}
-		if len(entry.UpstreamErrors) == 0 || entry.UpstreamErrors[len(entry.UpstreamErrors)-1] == nil || entry.UpstreamErrors[len(entry.UpstreamErrors)-1].EventStatus != streamErr.EventStatus {
-			entry.UpstreamErrors = append(slices.Clone(entry.UpstreamErrors), &opscore.OpsUpstreamErrorEvent{ProviderID: streamErr.ProviderID, Platform: streamErr.Platform, UpstreamStatusCode: wire, EventStatus: streamErr.EventStatus, Kind: "ws_error", SkipSLA: streamErr.SkipSLA})
+		// Native frames have no HTTP ordinal. Each delivered terminal is
+		// unique within its turn, even if earlier providers sent the same
+		// code. A bridge dispatch can already have a bound observation.
+		sameDispatch := false
+		if n := len(entry.UpstreamErrors); n > 0 && streamErr.AttemptNumber > 0 {
+			last := entry.UpstreamErrors[n-1]
+			sameDispatch = last != nil && last.AttemptNumber == streamErr.AttemptNumber && last.ProviderID == streamErr.ProviderID
+		}
+		if !sameDispatch {
+			entry.UpstreamErrors = append(slices.Clone(entry.UpstreamErrors), &opscore.OpsUpstreamErrorEvent{
+				ProviderID: streamErr.ProviderID, Platform: streamErr.Platform, AttemptNumber: streamErr.AttemptNumber,
+				UpstreamStatusCode: wire, EventStatus: streamErr.EventStatus, Kind: "ws_error", SkipSLA: streamErr.SkipSLA,
+				Message: streamErr.Message,
+			})
 		}
 	}
 	lastStage := ""
-	for _, v := range slices.Backward(streamErr.UpstreamErrors) {
+	for _, v := range slices.Backward(entry.UpstreamErrors) {
 		if v != nil {
-			lastStage = v.Stage
+			if v.RecoveryAction == "" {
+				lastStage = v.Stage
+				if streamErr.Platform == "" && streamErr.ProviderID == v.ProviderID {
+					// The close frame was generated locally after exhausting
+					// recovery. Its numeric aliases are not source evidence.
+					entry.UpstreamEventStatusCode = v.EventStatus
+					if entry.UpstreamStatusCode == nil && v.UpstreamStatusCode > 0 {
+						entry.UpstreamStatusCode = new(v.UpstreamStatusCode)
+					}
+				}
+			}
 			break
 		}
 	}
@@ -1233,7 +1261,7 @@ func applyOpsStreamErrorSnapshot(entry *opscore.OpsInsertErrorLogInput, streamEr
 		entry.ErrorOwner = "provider"
 		entry.ErrorSource = "gateway"
 		entry.IsBusinessLimited = false
-	} else if streamErr.UpstreamStatus > 0 || len(streamErr.UpstreamErrors) > 0 {
+	} else if streamErr.UpstreamStatus > 0 || len(entry.UpstreamErrors) > 0 {
 		entry.ErrorPhase = "upstream"
 		entry.ErrorOwner = "provider"
 		entry.ErrorSource = "upstream_http"
@@ -1338,7 +1366,7 @@ func suppressOpsUpstreamAttributionForLocalModelConfiguration(c *gin.Context, en
 	entry.UpstreamStatusCode = nil
 	entry.UpstreamErrorMessage = nil
 	entry.UpstreamErrorDetail = nil
-	entry.UpstreamErrors = nil
+	entry.DetachAttemptDiagnostics()
 	entry.UpstreamEventStatusCode = 0
 }
 

@@ -150,3 +150,40 @@ func TestBridgeRetainsStatusOnBareFailure(t *testing.T) {
 	event := buildOpenAIWSHTTPBridgeFailedEvent("resp_client", "model", []byte(`{"type":"error","status_code":413,"error":{"type":"invalid_request_error","message":"too large"}}`), "")
 	require.Equal(t, 413, openAIWSErrorPolicyStatus(event))
 }
+
+// Native failover happens before client delivery. Only the failed provider
+// matches the monitoring exemption, even when the next frame has the same code.
+func TestWSFailoverKeepsTurnAndAttemptScope(t *testing.T) {
+	c := &gin.Context{}
+	gatewayhttp.SetOpenAIClientTransport(c, gatewayhttp.OpenAIClientTransportWS)
+	gatewayhttp.BeginOpsTurnRequest(c, 1, "child")
+	gatewayhttp.BeginOpsTurnAttempt(c, t.Context(), 1)
+	rules := gatewaytestkit.ErrorRules([]*errorpolicy.ErrorPassthroughRule{{
+		ID: 1, Enabled: true, MatchMode: errorpolicy.MatchModeAll, Platforms: []string{"openai"},
+		Keywords: []string{"internal-limit"}, ErrorCodes: []int{429}, PassthroughCode: true, SkipMonitoring: true,
+	}})
+	t.Cleanup(rules.Stop)
+	gatewayhttp.BindErrorPassthroughService(c, rules)
+	a := &wsStreamAdapter{wsPassthroughAdapter: &wsPassthroughAdapter{
+		request: c, provider: &gatewayprovider.ExecutionProvider{Record: providercore.Record{ID: 1, Platform: capability.PlatformOpenAI, LoadLocation: time.LoadLocation}},
+	}}
+	err := a.RawFailure(429, nil, []byte(`{"type":"error","error":{"status_code":429,"message":"internal-limit"}}`), false)
+	require.Error(t, err)
+	attempts := gatewayhttp.GetOpsUpstreamErrors(c)
+	require.Len(t, attempts, 1)
+	require.Equal(t, 429, attempts[0].EventStatus)
+	require.Zero(t, attempts[0].UpstreamStatusCode)
+	require.Nil(t, attempts[0].RuleBody)
+	require.True(t, attempts[0].SkipMonitoring)
+	gatewayhttp.BeginOpsTurnRequest(c, 1, "child")
+	gatewayhttp.BeginOpsTurnAttempt(c, t.Context(), 2)
+	frame := gatewayhttp.PrepareWebSocketFailure(c, "openai", 2, []byte(`{"type":"error","error":{"status_code":429,"message":"limited"}}`))
+	gatewayhttp.ObserveWebSocketDelivery(c, "error", frame, 0)
+	final, ok := gatewayhttp.GetOpsStreamError(c)
+	require.True(t, ok)
+	require.False(t, final.SkipMonitoring)
+	require.Equal(t, "child", final.RequestID)
+	require.Equal(t, int64(2), final.ProviderID)
+	require.Len(t, final.UpstreamErrors, 1)
+	require.Equal(t, "switch", final.UpstreamErrors[0].RecoveryAction)
+}

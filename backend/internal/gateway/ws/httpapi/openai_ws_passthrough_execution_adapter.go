@@ -510,6 +510,7 @@ func (p *wsPassthroughAdapter) BeforeWrite(ctx context.Context, routingModel str
 			false,
 			p.service.shouldFailoverOpenAIWSError(p.provider, terminalPolicy.StatusCode, payload),
 		) {
+			p.observeFailover(terminalPolicy.StatusCode, payload)
 			return gatewayprovider.NewOpenAIUpstreamFailure(
 				terminalPolicy.StatusCode,
 				handshakeHeaders,
@@ -545,6 +546,7 @@ func (p *wsPassthroughAdapter) BeforeWrite(ctx context.Context, routingModel str
 			p.provider.Record.ID,
 			errorStatus, gatewayprovider.TruncateOpenAIWSLogValue(errCodeRaw, gatewayprovider.OpenAIWSLogValueMaxLen), gatewayprovider.TruncateOpenAIWSLogValue(errTypeRaw, gatewayprovider.OpenAIWSLogValueMaxLen), gatewayprovider.TruncateOpenAIWSLogValue(errMsgRaw, gatewayprovider.OpenAIWSLogValueMaxLen),
 		)
+		p.observeFailover(errorStatus, payload)
 		return gatewayprovider.NewOpenAIUpstreamFailure(
 			errorStatus,
 			handshakeHeaders,

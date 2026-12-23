@@ -899,13 +899,14 @@ func (t *openAIWSEntryTarget) Run(ctx context.Context, client gatewayws.ClientSo
 			if hooks.TurnStarted != nil {
 				hooks.TurnStarted(turn, at)
 			}
-			var requestID string
+			turnCtx := ctx
 			if hooks.ContextForTurn != nil {
-				if turnCtx := hooks.ContextForTurn(turn); turnCtx != nil {
-					requestID = telemetry.RequestIDValue(turnCtx)
+				if child := hooks.ContextForTurn(turn); child != nil {
+					turnCtx = child
 				}
 			}
-			gatewayhttp.BeginOpsTurnRequest(t.root.c, turn, requestID)
+			gatewayhttp.BeginOpsTurnRequest(t.root.c, turn, telemetry.RequestIDValue(turnCtx))
+			gatewayhttp.BeginOpsTurnAttempt(t.root.c, turnCtx, t.provider.Record.ID)
 		},
 		BeforeTurn:      hooks.BeforeTurn,
 		BeforeRequest:   hooks.BeforeRequest,

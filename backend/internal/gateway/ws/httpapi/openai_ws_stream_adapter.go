@@ -237,6 +237,7 @@ func (p *wsStreamAdapter) GenericError(status int) error {
 // body plus the supplied retry flag. Copying both mutable inputs lets entry
 // retain diagnostics after pooled frame storage or header views change.
 func (p *wsStreamAdapter) RawFailure(status int, headers map[string][]string, body []byte, retry bool) error {
+	p.observeFailover(status, body)
 	return &failover.UpstreamFailoverError{StatusCode: status, ResponseHeaders: upstream.CloneHeader(headers), ResponseBody: append([]byte(nil), body...), RetryableOnSameProvider: retry}
 }
 
@@ -245,6 +246,7 @@ func (p *wsStreamAdapter) RawFailure(status int, headers map[string][]string, bo
 // capacity and retry behavior; body ownership remains with the supplied
 // retained event bytes.
 func (p *wsStreamAdapter) Failure(status int, headers map[string][]string, body []byte, message string, retry bool) error {
+	p.observeFailover(status, body)
 	return gatewayprovider.NewOpenAIUpstreamFailure(status, headers, body, message, retry)
 }
 

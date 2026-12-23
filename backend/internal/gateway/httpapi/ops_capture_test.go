@@ -2806,3 +2806,81 @@ func TestOpsSessionHistoryAndRecovery(t *testing.T) {
 		require.Len(t, e.Attempts, 1)
 	}
 }
+
+// Distinct dispatches may share both their error code and provider. Native
+// frames have no HTTP ordinal, so each terminal is scoped to its own turn.
+func TestOpsWebSocketAttemptsByDispatch(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		prior   int64
+		status  int
+		ordinal int
+		want    int
+	}{
+		{"different providers without status", 1, 0, 0, 2},
+		{"same explicit status", 1, 413, 0, 2},
+		{"same provider retry", 2, 413, 2, 2},
+		{"one bridge exchange", 2, 413, 1, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodGet, "/", nil)
+			SetOpenAIClientTransport(c, OpenAIClientTransportWS)
+			BeginOpsTurnRequest(c, 1, "child")
+			BeginOpsTurnAttempt(c, t.Context(), tc.prior)
+			AppendOpsUpstreamError(c, opscore.OpsUpstreamErrorEvent{
+				ProviderID: tc.prior, Platform: "openai", Kind: "failover", EventStatus: tc.status, UpstreamStatusCode: 200,
+			}, telemetry.RequestAttemptRef{Number: 1, ProviderID: tc.prior})
+			if tc.want == 2 {
+				BeginOpsTurnRequest(c, 1, "child")
+				BeginOpsTurnAttempt(c, t.Context(), 2)
+			}
+			failure := OpsStreamError{ProviderID: 2, Platform: "openai", IntendedStatus: 422, EventStatus: tc.status, AttemptNumber: tc.ordinal, CountTowardsSLA: true}
+			if tc.ordinal > 0 {
+				failure.WireUpstreamStatus = new(200)
+			}
+			RecordOpsStreamError(c, failure)
+			f, ok := GetOpsStreamError(c)
+			require.True(t, ok)
+			entry := &opscore.OpsInsertErrorLogInput{}
+			applyOpsStreamErrorSnapshot(entry, f)
+			_, err := opscore.PrepareErrorLogInput(entry)
+			require.NoError(t, err)
+			require.Equal(t, "child", entry.RequestID)
+			require.Len(t, entry.Attempts, tc.want)
+			require.Equal(t, int64(2), entry.Attempts[tc.want-1].ProviderID)
+			if tc.want == 2 {
+				action := "switch"
+				if tc.prior == 2 {
+					action = "retry"
+				}
+				require.Equal(t, action, entry.Attempts[0].RecoveryAction)
+			}
+		})
+	}
+}
+
+// Local routing failures must not inherit the last provider's diagnostics,
+// while a recovered failure remains discoverable by its own provider.
+func TestOpsLocalFailureAfterProviderSwitch(t *testing.T) {
+	setupOpsErrorLogTestQueue(t, 2)
+	r := gin.New()
+	r.Use(opsLoggerFixture(newOpsServiceFixture(nil, nil)))
+	r.POST("/", func(c *gin.Context) {
+		SetOpsSelectedProvider(c, providercore.ProviderSnapshot{ID: 1, Platform: "openai"})
+		AppendOpsUpstreamError(c, opscore.OpsUpstreamErrorEvent{ProviderID: 1, Platform: "openai", Kind: "failover", UpstreamStatusCode: 429, Detail: "provider details"})
+		SetOpsSelectedProvider(c, providercore.ProviderSnapshot{ID: 2, Platform: "openai"})
+		MarkOpsClientBusinessLimited(c, OpsClientBusinessLimitedReasonLocalModelConfiguration)
+		c.JSON(400, gin.H{"error": "model configuration"})
+	})
+	r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/", nil))
+	require.Equal(t, int64(1), OpsErrorLogQueueLength())
+	entry := (<-opsErrorLogQueue).entry
+	require.Nil(t, entry.ProviderID)
+	require.Nil(t, entry.UpstreamErrorsJSON)
+	require.Nil(t, entry.UpstreamStatusCode)
+	require.Len(t, entry.Attempts, 1)
+	require.Equal(t, int64(1), entry.Attempts[0].ProviderID)
+	require.Equal(t, 429, entry.Attempts[0].HTTPStatus)
+	require.Equal(t, "switch", entry.Attempts[0].RecoveryAction)
+}

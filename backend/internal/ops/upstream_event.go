@@ -147,6 +147,14 @@ func (e *OpsInsertErrorLogInput) attemptRow(a FailedAttempt) *OpsInsertErrorLogI
 	return row
 }
 
+// DetachAttemptDiagnostics preserves searchable attempts when the terminal
+// failure is local and cannot carry provider attribution or diagnostic bodies.
+func (e *OpsInsertErrorLogInput) DetachAttemptDiagnostics() {
+	e.captureAttempts()
+	e.UpstreamErrors = nil
+	e.UpstreamErrorsJSON = nil
+}
+
 // captureAttempts snapshots every visible failure before the separate detail
 // budget applies. A positive dispatch ordinal can be observed more than once.
 // @project-doc docs/operations/observability_and_data_lifecycle.md#attempt_storage

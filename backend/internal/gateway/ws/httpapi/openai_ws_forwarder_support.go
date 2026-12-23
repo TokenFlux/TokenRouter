@@ -13,6 +13,7 @@ import (
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/ws"
+	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
@@ -152,6 +153,19 @@ func (s *OpenAIWebSocketExecutor) handleOpenAIWSErrorEventTransientFailure(ctx c
 		headers = nil
 	}
 	return s.applyOpenAIWSEventErrorPolicy(ctx, provider, canonicalModel, status, headers, payload)
+}
+
+// observeFailover preserves a native failure that will not be delivered to
+// the client. The handshake status is not an HTTP status for this turn.
+func (p *wsPassthroughAdapter) observeFailover(status int, payload []byte) {
+	if p.request == nil || p.provider == nil {
+		return
+	}
+	gatewayhttp.AppendOpsUpstreamError(p.request, ops.OpsUpstreamErrorEvent{
+		Platform: p.provider.Record.Platform, ProviderID: p.provider.Record.ID, ProviderName: p.provider.Record.Name,
+		Kind: "failover", RuleBody: payload, ClassifiedStatus: status,
+		EventStatus: upstreamopenai.ExplicitEventStatus(payload), Message: upstreamopenai.ExtractOpenAISSEErrorMessage(payload),
+	})
 }
 
 // clientFailureFrame projects only errors chosen for client delivery.
