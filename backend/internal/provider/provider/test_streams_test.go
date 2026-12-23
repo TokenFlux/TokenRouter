@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 )
 
@@ -23,37 +24,29 @@ func (e *probeEvents) Emit(_ context.Context, v providercore.TestEvent) error {
 func TestProbeStreamRequiresCompletion(t *testing.T) {
 	s := TestStreamOutput{}
 	for _, tc := range []struct {
-		name, body, content string
-		ok                  bool
+		wire          protocol.ProtocolID
+		body, content string
+		ok            bool
 	}{
-		{"gemini", `data: {"candidates":[{"content":{"parts":[{"text":"partial"}]}}]}`, "partial", false},
-		{"gemini", `data: {"response":{"error":{},"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":"ok"}]}}]}}`, "ok", true},
-		{"gemini", `data: {"candidates":[{"finishReason":"STOP"}],"error":{"message":"denied"}}`, "", false},
-		{"messages", `data: {"type":"content_block_delta","delta":{"text":"partial"}}`, "partial", false},
-		{"messages", "event: message_stop\ndata: {}", "", true},
-		{"messages", "data: {}\n\n", "", false},
-		{"chat", `data: {"error":{},"choices":[{"finish_reason":"stop","delta":{"content":"ok"}}]}`, "ok", true},
-		{"chat", `data: {"choices":[{"delta":{"content":"partial"}}]}`, "partial", false},
-		{"responses", "data: {\"type\":\"response.output_text.delta\",\"delta\":\"partial\"}\n\ndata: {\"type\":\"response.incomplete\"}", "partial", false},
-		{"responses", `data: {"type":"response.completed","response":{"error":{"message":"rejected"}}}`, "", false},
-		{"responses", `data: {"type":"response.completed","response":{"error":{}}}`, "", true},
-		{"gemini", "data: " + `{"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"image/png","data":"QUJD"}}]}}]}` + "\n\n", "", false},
-		{"responses", "event: error\ndata: {}", "", false},
+		{protocol.ProtocolGeminiGenerateContent, `data: {"candidates":[{"content":{"parts":[{"text":"partial"}]}}]}`, "partial", false},
+		{protocol.ProtocolGeminiGenerateContent, `data: {"response":{"error":{},"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":"ok"}]}}]}}`, "ok", true},
+		{protocol.ProtocolGeminiGenerateContent, `data: {"candidates":[{"finishReason":"STOP"}],"error":{"message":"denied"}}`, "", false},
+		{protocol.ProtocolAnthropicMessages, `data: {"type":"content_block_delta","delta":{"text":"partial"}}`, "partial", false},
+		{protocol.ProtocolAnthropicMessages, "event: message_stop\ndata: {}", "", true},
+		{protocol.ProtocolAnthropicMessages, "data: {}\n\n", "", false},
+		{protocol.ProtocolOpenAIChatCompletions, `data: {"error":{},"choices":[{"finish_reason":"stop","delta":{"content":"ok"}}]}`, "ok", true},
+		{protocol.ProtocolOpenAIChatCompletions, `data: {"choices":[{"delta":{"content":"partial"}}]}`, "partial", false},
+		{protocol.ProtocolOpenAIResponses, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"partial\"}\n\ndata: {\"type\":\"response.incomplete\"}", "partial", false},
+		{protocol.ProtocolOpenAIResponses, `data: {"type":"response.completed","response":{"error":{"message":"rejected"}}}`, "", false},
+		{protocol.ProtocolOpenAIResponses, `data: {"type":"response.completed","response":{"error":{}}}`, "", true},
+		{protocol.ProtocolGeminiGenerateContent, "data: " + `{"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"image/png","data":"QUJD"}}]}}]}` + "\n\n", "", false},
+		{protocol.ProtocolOpenAIResponses, "event: error\ndata: {}", "", false},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(string(tc.wire), func(t *testing.T) {
 			var events probeEvents
 			run := NewTestRun(t.Context(), nil, &events)
 			defer run.Cancel()
-			read := s.Gemini
-			switch tc.name {
-			case "messages":
-				read = s.Anthropic
-			case "chat":
-				read = s.ChatCompletions
-			case "responses":
-				read = s.Responses
-			}
-			err := read(run, strings.NewReader(tc.body))
+			err := s.Preview(run, strings.NewReader(tc.body), tc.wire)
 			require.Equal(t, tc.ok, err == nil)
 			var text string
 			var completed, failed int

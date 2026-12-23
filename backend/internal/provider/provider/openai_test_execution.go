@@ -313,7 +313,7 @@ func (s *OpenAIProviderTest) Execute(c *TestRun, value *providercore.Record, mod
 		return (TestStreamOutput{}).Error(c, fmt.Sprintf("API returned %d: %s", resp.StatusCode, string(body)))
 	}
 
-	return (TestStreamOutput{}).Responses(c, resp.Body)
+	return (TestStreamOutput{}).Preview(c, resp.Body, protocol.ProtocolOpenAIResponses)
 }
 
 // executeChat probes an already mapped API-key model through Chat Completions
@@ -389,7 +389,7 @@ func (s *OpenAIProviderTest) executeChat(
 		return (TestStreamOutput{}).Error(c, fmt.Sprintf("Chat Completions API (/v1/chat/completions) returned %d: %s", resp.StatusCode, string(body)))
 	}
 
-	return (TestStreamOutput{}).ChatCompletions(c, resp.Body)
+	return (TestStreamOutput{}).Preview(c, resp.Body, protocol.ProtocolOpenAIChatCompletions)
 }
 
 // executeNativeCompaction probes Responses with the supplied ordinarily mapped

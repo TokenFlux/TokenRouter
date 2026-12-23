@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
@@ -44,7 +45,7 @@ func (s *NativeProtocolTest) Execute(
 	}
 
 	ctx := c.Context
-	protocol := (providercore.ProtocolTarget{Record: value, Protocol: c.ProtocolRoute.UpstreamProtocol}).GetAPIProtocol()
+	apiProtocol := (providercore.ProtocolTarget{Record: value, Protocol: c.ProtocolRoute.UpstreamProtocol}).GetAPIProtocol()
 	if c.ProtocolRoute.ClientProtocol != "" {
 		if _, err := resolveProbeType(ctx, s.Attributes, value, c.GroupID, testModelID, string(c.ProtocolRoute.UpstreamProtocol), providercore.ProviderTestTypeText); err != nil {
 			return (TestStreamOutput{}).Error(c, err.Error())
@@ -53,8 +54,9 @@ func (s *NativeProtocolTest) Execute(
 	var (
 		apiURL  string
 		payload any
+		wire    protocol.ProtocolID
 	)
-	switch protocol {
+	switch apiProtocol {
 	case providercore.APIProtocolAnthropic:
 		baseURL, err := s.ValidateURL((providercore.ProtocolTarget{Record: value}).GetAnthropicProtocolBaseURL())
 		if err != nil {
@@ -64,6 +66,7 @@ func (s *NativeProtocolTest) Execute(
 			return (TestStreamOutput{}).Error(c, hint)
 		}
 		apiURL = httpclient.BuildOpenAIEndpointURL(baseURL, "/v1/messages")
+		wire = protocol.ProtocolAnthropicMessages
 		payload, err = claude.TestPayloadWithPrompt(testModelID, prompt)
 		if err != nil {
 			return (TestStreamOutput{}).Error(c, "Failed to create test payload")
@@ -79,6 +82,7 @@ func (s *NativeProtocolTest) Execute(
 		// Disable response storage in the outgoing native payload before it
 		// reaches the platform endpoint.
 		responsesPayload["store"] = false
+		wire = protocol.ProtocolOpenAIResponses
 		payload = responsesPayload
 	default:
 		baseURL, err := s.ValidateURL((providercore.ProtocolTarget{Record: value, Protocol: c.ProtocolRoute.UpstreamProtocol}).GetOpenAIBaseURL())
@@ -86,6 +90,7 @@ func (s *NativeProtocolTest) Execute(
 			return (TestStreamOutput{}).Error(c, fmt.Sprintf("Invalid base URL: %s", err.Error()))
 		}
 		apiURL = httpclient.BuildOpenAIEndpointURL(baseURL, "/v1/chat/completions")
+		wire = protocol.ProtocolOpenAIChatCompletions
 		payload = openai.TestChatCompletionsPayload(testModelID, prompt)
 	}
 	if object, ok := payload.(map[string]any); ok {
@@ -108,7 +113,7 @@ func (s *NativeProtocolTest) Execute(
 	req = req.WithContext(upstream.WithHTTPUpstreamProfile(req.Context(), upstream.HTTPUpstreamProfileOpenAI))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "text/event-stream")
-	if protocol == providercore.APIProtocolAnthropic {
+	if apiProtocol == providercore.APIProtocolAnthropic {
 		req.Header.Set("anthropic-version", "2023-06-01")
 		claude.SetAPIKeyAuthHeader(req.Header, value.GetAnthropicAPIKeyAuthScheme() == providercore.AnthropicAPIKeyAuthSchemeAuthorizationBearer, apiKey)
 	} else {
@@ -126,7 +131,7 @@ func (s *NativeProtocolTest) Execute(
 		// fails. The selected endpoint's status remains the reported failure.
 		body, _ := io.ReadAll(resp.Body)
 		errMsg := fmt.Sprintf("API returned %d: %s", resp.StatusCode, string(body))
-		if (protocol == providercore.APIProtocolAnthropic && (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden)) && s.Store != nil {
+		if (apiProtocol == providercore.APIProtocolAnthropic && (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden)) && s.Store != nil {
 			// Record native Messages authentication rejection when storage is
 			// configured. A failed state write does not replace the upstream failure
 			// already being returned by the probe.
@@ -134,14 +139,7 @@ func (s *NativeProtocolTest) Execute(
 		}
 		return (TestStreamOutput{}).Error(c, errMsg)
 	}
-	switch protocol {
-	case providercore.APIProtocolAnthropic:
-		return (TestStreamOutput{}).Anthropic(c, resp.Body)
-	case providercore.APIProtocolResponses:
-		return (TestStreamOutput{}).Responses(c, resp.Body)
-	default:
-		return (TestStreamOutput{}).ChatCompletions(c, resp.Body)
-	}
+	return (TestStreamOutput{}).Preview(c, resp.Body, wire)
 }
 
 // responsesProbeURL returns the platform-specific Responses endpoint under the

@@ -93,7 +93,7 @@ func TestSystemUsageMultilineFrames(t *testing.T) {
 			var events probeEvents
 			run := NewTestRun(t.Context(), nil, &events)
 			defer run.Cancel()
-			err := (TestStreamOutput{}).Responses(run, strings.NewReader(tc.wire))
+			err := (TestStreamOutput{}).Preview(run, strings.NewReader(tc.wire), protocol.ProtocolOpenAIResponses)
 			require.Equal(t, tc.outcome == "success", err == nil)
 			require.Len(t, events, 1)
 			require.Equal(t, tc.outcome == "success", events[0].Success)

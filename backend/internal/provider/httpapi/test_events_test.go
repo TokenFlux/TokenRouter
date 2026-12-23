@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 )
@@ -37,7 +38,7 @@ func TestProviderTestPropagatesEventWriteFailure(t *testing.T) {
 	// Release the derived test-run context after stream assertions so its
 	// cancellation ownership does not outlive the fixture's output writer.
 	defer run.Cancel()
-	err := (provideradapter.TestStreamOutput{}).Responses(run, strings.NewReader("data: {\"type\":\"response.output_text.delta\",\"delta\":\"fixture\"}\n\ndata: {\"type\":\"response.completed\"}\n\n"))
+	err := (provideradapter.TestStreamOutput{}).Preview(run, strings.NewReader("data: {\"type\":\"response.output_text.delta\",\"delta\":\"fixture\"}\n\ndata: {\"type\":\"response.completed\"}\n\n"), protocol.ProtocolOpenAIResponses)
 	err = run.Result(err)
 	require.ErrorIs(t, err, failed)
 }
@@ -74,7 +75,7 @@ func TestProcessGeminiStream_EmitsImageEvent(t *testing.T) {
 
 	stream := strings.NewReader("data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"ok\"},{\"inlineData\":{\"mimeType\":\"image/png\",\"data\":\"QUJD\"}}]}}]}\n\ndata: [DONE]\n\n")
 
-	err := (provideradapter.TestStreamOutput{}).Gemini(run, stream)
+	err := (provideradapter.TestStreamOutput{}).Preview(run, stream, protocol.ProtocolGeminiGenerateContent)
 	require.NoError(t, err)
 
 	body := recorder.Body.String()

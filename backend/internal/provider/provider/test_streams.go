@@ -43,29 +43,15 @@ type wireQoderProbeChatChunk struct {
 	Choices []wireQoderProbeChatChoice `json:"choices,omitzero"` // converted Chat choices array
 }
 
-// Gemini previews the first candidate, including its final text or image.
-func (s TestStreamOutput) Gemini(c *TestRun, body io.Reader) error {
-	return s.preview(c, body, protocol.ProtocolGeminiGenerateContent)
-}
-
-// Anthropic requires the Messages terminal even on a clean EOF.
-func (s TestStreamOutput) Anthropic(c *TestRun, body io.Reader) error {
-	return s.preview(c, body, protocol.ProtocolAnthropicMessages)
-}
-
-// ChatCompletions accepts finish_reason when a relay omits [DONE].
-func (s TestStreamOutput) ChatCompletions(c *TestRun, body io.Reader) error {
-	return s.preview(c, body, protocol.ProtocolOpenAIChatCompletions)
-}
-
-// Responses requires a completed response before the SSE transport ends.
-func (s TestStreamOutput) Responses(c *TestRun, body io.Reader) error {
-	return s.preview(c, body, protocol.ProtocolOpenAIResponses)
-}
-
-// preview uses a bounded SSE reader, including a valid last frame at EOF.
-// An explicit failure takes precedence over a finish marker on the same frame.
-func (s TestStreamOutput) preview(c *TestRun, body io.Reader, proto protocol.ProtocolID) error {
+// Preview forwards content from the selected streaming protocol and requires
+// completion evidence before reporting success. Chat accepts finish_reason
+// without [DONE]. Responses requires a completed event.
+func (s TestStreamOutput) Preview(c *TestRun, body io.Reader, proto protocol.ProtocolID) error {
+	switch proto {
+	case protocol.ProtocolGeminiGenerateContent, protocol.ProtocolAnthropicMessages, protocol.ProtocolOpenAIChatCompletions, protocol.ProtocolOpenAIResponses:
+	default:
+		return s.Error(c, "Unsupported native probe protocol")
+	}
 	reader := sse.NewReaderWithOptions(body, sse.ReaderOptions{MaxFrameBytes: upstream.DefaultSSELineLimit, EmitEmptyErrorEvent: true})
 	seenJSON, complete := false, false
 	for reader.Scan() {

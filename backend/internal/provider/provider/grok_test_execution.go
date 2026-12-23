@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	xai "github.com/TokenFlux/TokenRouter/internal/upstream/grok"
@@ -239,7 +240,7 @@ func (s *GrokProviderTest) Execute(c *TestRun, value *providercore.Record, reque
 		return (TestStreamOutput{}).Error(c, fmt.Sprintf("Grok Responses API returned %d: %s", resp.StatusCode, string(body)))
 	}
 
-	return (TestStreamOutput{}).Responses(c, resp.Body)
+	return (TestStreamOutput{}).Preview(c, resp.Body, protocol.ProtocolOpenAIResponses)
 }
 
 // executeImage calls the selected image endpoint and emits returned preview values.

@@ -188,7 +188,7 @@ func (s *AnthropicProviderTest) Execute(c *TestRun, value *providercore.Record, 
 		return (TestStreamOutput{}).Error(c, errMsg)
 	}
 
-	return (TestStreamOutput{}).Anthropic(c, resp.Body)
+	return (TestStreamOutput{}).Preview(c, resp.Body, protocol.ProtocolAnthropicMessages)
 }
 
 // executeVertex sends a streaming Anthropic probe through Vertex using
@@ -279,7 +279,7 @@ func (s *AnthropicProviderTest) executeVertex(c *TestRun, ctx context.Context, v
 		return (TestStreamOutput{}).Error(c, errMsg)
 	}
 
-	return (TestStreamOutput{}).Anthropic(c, resp.Body)
+	return (TestStreamOutput{}).Preview(c, resp.Body, protocol.ProtocolAnthropicMessages)
 }
 
 // ExecuteBedrock sends a nonstreaming probe using the resolved Bedrock model

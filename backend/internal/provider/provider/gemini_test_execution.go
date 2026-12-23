@@ -139,7 +139,7 @@ func (s *GeminiProviderTest) Execute(c *TestRun, value *providercore.Record, mod
 		return (TestStreamOutput{}).Error(c, fmt.Sprintf("API returned %d: %s", resp.StatusCode, string(body)))
 	}
 
-	return (TestStreamOutput{}).Gemini(c, resp.Body)
+	return (TestStreamOutput{}).Preview(c, resp.Body, protocol.ProtocolGeminiGenerateContent)
 }
 
 // buildGeminiAPIKeyRequest prepares a streaming model request with the stored
