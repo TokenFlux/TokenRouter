@@ -88,15 +88,6 @@ func ApplyRecordExecutionHeaders(ctx context.Context, record *provider.Record, u
 	provideradapter.ApplyProviderHeaderOverridesWithVars(record, vars, headers)
 }
 
-// BindExecutionHeaders returns a callback that renders and applies the target's
-// current header overrides using ctx. Each invocation rereads value.Record so
-// credential updates made before header construction remain visible.
-func BindExecutionHeaders(ctx context.Context, value *gatewayprovider.ExecutionProvider) func(http.Header) {
-	return func(headers http.Header) {
-		ApplyExecutionHeaders(ctx, value, headers)
-	}
-}
-
 // BindExecutionHeadersWithModel returns a callback that renders and applies the
 // target's current header overrides using ctx and upstreamModel. Each call
 // rereads value.Record while keeping upstreamModel as the explicit wire model.

@@ -141,7 +141,7 @@ func TestApplyExecutionHeadersPopulatesTeamAndRoutingVariables(t *testing.T) {
 	})
 
 	headers := make(http.Header)
-	BindExecutionHeaders(ctx, target)(headers)
+	ApplyExecutionHeaders(ctx, target, headers)
 
 	require.Equal(t, "42", anthropic.GetHeaderRaw(headers, "x-end-user-id"))
 	require.Len(t, anthropic.GetHeaderRaw(headers, "x-end-user-hash"), 32)
@@ -169,7 +169,7 @@ func TestApplyExecutionHeadersPopulatesTeamAndRoutingVariables(t *testing.T) {
 	otherTarget := gatewayprovider.NewExecutionProvider(&target.Record)
 	otherTarget.Record.ID = 16
 	otherHeaders := make(http.Header)
-	BindExecutionHeaders(ctx, otherTarget)(otherHeaders)
+	ApplyExecutionHeaders(ctx, otherTarget, otherHeaders)
 	require.NotEqual(t, anthropic.GetHeaderRaw(headers, "x-end-user-hash"), anthropic.GetHeaderRaw(otherHeaders, "x-end-user-hash"))
 }
 
@@ -220,7 +220,7 @@ func TestBuildExecutionHeaderVarsSuppressesSyntheticEmailAndTeamOnPersonalKey(t 
 	require.Equal(t, "gemini-2.5-pro", vars[egress.HeaderVarModelUpstream])
 
 	headers := make(http.Header)
-	ApplyExecutionHeadersWithModel(ctx, target, "gemini-2.5-pro", headers)
+	BindExecutionHeadersWithModel(ctx, target, "gemini-2.5-pro")(headers)
 	require.Equal(t, "77", anthropic.GetHeaderRaw(headers, "x-end-user-id"))
 	require.Empty(t, anthropic.GetHeaderRaw(headers, "x-email"))
 	require.Empty(t, anthropic.GetHeaderRaw(headers, "x-team"))
