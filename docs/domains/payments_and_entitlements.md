@@ -200,7 +200,9 @@ Webhook 路由不使用用户 JWT，依靠提供商验签、订单绑定和金�
 
 余额充值和订阅购买都使用一次性付款。[结账预览](../interfaces/http_api.md#personal_recharge_multiplier_api)发生在选择实例之前，只要有一个启用的 Stripe 实例自动开票，页面就收集账单信息。全部关闭时隐藏表单并省略 `billing_info`。
 
-下单时以实际选中的实例为准。开启时校验并保存账单信息，随会话提交含商品描述、商户订单号和实例 ID 的 `invoice_creation`。关闭时丢弃传入的账单信息，不写账单快照，省略 `invoice_creation`，收据邮箱沿用账号邮箱。
+下单时以实际选中的实例为准。开启时校验并保存账单信息，随会话提交含商品描述、商户订单号和实例 ID 的 `invoice_creation`。关闭时丢弃传入的账单信息，不写账单快照，省略 `invoice_creation`。
+
+Stripe 与 Infini 共用买家邮箱过滤规则，排除格式错误、带显示名、无域名后缀及以 `.invalid`、`.local`、`.localhost` 结尾的地址。开票时优先使用账单邮箱，仅在空白时回退到账号邮箱，邮箱无效则在建单前拒绝。不开票时只使用账号邮箱，无效则省略 Customer 的 `email` 和 PaymentIntent 的 `receipt_email`，不影响下单。
 
 查单、回调和凭证查询不受当前开关影响。订单有发票链接时优先使用；没有发票时可通过 PaymentIntent 查询对应扣款的收据。
 

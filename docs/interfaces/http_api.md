@@ -257,7 +257,7 @@ RequestLogger
 | 接口或校验项 | 字段与错误码约束 |
 | --- | --- |
 | `GET /api/v1/payment/checkout-info` | 需用户 JWT，返回 `base_currency`、`exchange_rates`、`min_amount`、`max_amount`、`balance_recharge_multiplier`、`default_balance_recharge_multiplier` 与可空 `user_balance_recharge_multiplier` |
-| Stripe 账单信息 | `methods.stripe.billing_info_required` 为 `false` 时省略 `billing_info`，旧响应缺字段时仍要求填写。若下单时已重新开启开票，缺少信息返回 `BILLING_INFO_REQUIRED`，页面恢复表单。见 [Stripe 自动开票](../domains/payments_and_entitlements.md#stripe_invoices)。 |
+| Stripe 账单信息 | `methods.stripe.billing_info_required` 为 `false` 时省略 `billing_info`，旧响应缺字段时仍要求填写。若下单时已重新开启开票，缺少信息返回 `BILLING_INFO_REQUIRED`，页面恢复表单。开票邮箱无效或为占位地址时返回 `BILLING_EMAIL_INVALID`。见 [Stripe 自动开票](../domains/payments_and_entitlements.md#stripe_invoices)。 |
 | `order_type` | 省略或空串表 `balance`，其余仅接受 `subscription`，未知值返回 `INVALID_CHECKOUT_ORDER_TYPE` |
 | 跨币种汇率 | 缺少正数汇率返回 `PAYMENT_CURRENCY_RATE_MISSING`（`metadata` 含 `from_currency`、`to_currency`、`base_currency`） |
 | 折算与到账金额 | 正数本金折算为零返回 `INVALID_AMOUNT`；余额到账舍入为零、非有限或 `>= 1e12` 返回 `INVALID_CREDITED_AMOUNT` |

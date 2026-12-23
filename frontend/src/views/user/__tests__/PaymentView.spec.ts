@@ -1210,6 +1210,29 @@ describe('PaymentView Stripe billing form', () => {
     wrapper.unmount()
   })
 
+  it('leaves OAuth placeholders out of the invoice form and accepts a buyer email', async () => {
+    authUserState.value = { username: '', email: 'wechat-1@wechat-connect.invalid', balance: 0 }
+    const wrapper = await mountStripeCheckout()
+    wrapper.getComponent(AmountInput).vm.$emit('update:modelValue', 100)
+    await flushPromises()
+    const name = wrapper.get('input[autocomplete="name"]')
+    const email = wrapper.get('input[autocomplete="email"]')
+    expect(name.element).toHaveProperty('value', '')
+    expect(email.element).toHaveProperty('value', '')
+    const submit = wrapper.get('[data-testid="checkout-summary"] button')
+    await name.setValue('Buyer')
+    expect(submit.attributes('disabled')).toBeDefined()
+    await email.setValue('billing@example.com')
+    createOrder.mockResolvedValue({ order_id: 42, payment_type: 'stripe', qr_code: 'test' })
+    await submit.trigger('click')
+    await flushPromises()
+    expect(createOrder.mock.calls[0][0].billing_info).toMatchObject({
+      name: 'Buyer',
+      email: 'billing@example.com',
+    })
+    wrapper.unmount()
+  })
+
   // Stripe checkout shows the default name and email with the address fields collapsed.
   // Opening the optional section must reveal the editable address fields.
   it('shows Stripe billing defaults and keeps the optional address collapsed', async () => {

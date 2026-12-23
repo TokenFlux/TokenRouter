@@ -256,20 +256,13 @@ func TestInfiniCreatePaymentAndRetry(t *testing.T) {
 		Subject:   "Recharge\n25 USD",
 		ReturnURL: "https://app.example.com/payment/result?order_id=5&out_trade_no=tr_20261201ABCD1234&resume_token=" + longResumeToken + "&status=success",
 		ExpiresAt: fixedNow.Add(15 * time.Second),
-		UserEmail: "buyer@example.com",
+		UserEmail: "  buyer@example.com  ",
 	})
 	require.NoError(t, err)
 	require.Equal(t, int32(2), attempts.Load())
 	require.Equal(t, "ord_live_123", resp.TradeNo)
 	require.Equal(t, "https://checkout.infini.money/pay/ord_live_123", resp.PayURL)
 	require.Equal(t, "USD", resp.Currency)
-
-	require.Equal(t, "buyer@example.com", sanitizeInfiniBuyerEmail("  buyer@example.com "))
-	require.Empty(t, sanitizeInfiniBuyerEmail("linuxdo-123@linuxdo-connect.invalid"))
-	require.Empty(t, sanitizeInfiniBuyerEmail("wechat-1@wechat-connect.invalid"))
-	require.Empty(t, sanitizeInfiniBuyerEmail("dev@test.local"))
-	require.Empty(t, sanitizeInfiniBuyerEmail("Buyer <buyer@example.com>"))
-	require.Empty(t, sanitizeInfiniBuyerEmail("not-an-email"))
 
 	// Each subcase simulates one upstream HTTP status and JSON body to verify
 	// definite pre-creation rejections against unconfirmed fallback preservation.

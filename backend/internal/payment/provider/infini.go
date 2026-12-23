@@ -15,7 +15,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/mail"
 	"net/url"
 	"strconv"
 	"strings"
@@ -281,7 +280,7 @@ func (p *Infini) CreatePayment(ctx context.Context, req payment.CreatePaymentReq
 		ExpiresIn:       expiresIn,
 		PayMethods:      p.payMethods,
 		MerchantAlias:   p.merchantAlias,
-		Email:           sanitizeInfiniBuyerEmail(req.UserEmail),
+		Email:           payment.NormalizeBuyerEmail(req.UserEmail),
 		SuccessURL:      returnURL,
 		FailureURL:      returnURL,
 	}
@@ -774,35 +773,6 @@ func sanitizeInfiniText(raw string) string {
 		}
 		return ch
 	}, raw))
-}
-
-// sanitizeInfiniBuyerEmail returns a deliverable bare email address for
-// optional Infini checkout prefill. Malformed addresses and synthetic OAuth
-// placeholder domains such as .invalid or .local return empty text so the
-// optional field is omitted.
-func sanitizeInfiniBuyerEmail(raw string) string {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" || strings.ContainsFunc(trimmed, unicode.IsSpace) {
-		return ""
-	}
-	parsed, err := mail.ParseAddress(trimmed)
-	if err != nil || parsed.Name != "" || parsed.Address != trimmed {
-		return ""
-	}
-	atIdx := strings.LastIndexByte(trimmed, '@')
-	if atIdx <= 0 || atIdx == len(trimmed)-1 {
-		return ""
-	}
-	domain := strings.ToLower(trimmed[atIdx+1:])
-	// Suppress RFC 2606 and local placeholder domains assigned to OAuth accounts
-	// without real mailboxes so Infini checkout creation does not reject them.
-	if !strings.Contains(domain, ".") ||
-		strings.HasSuffix(domain, ".invalid") ||
-		strings.HasSuffix(domain, ".local") ||
-		strings.HasSuffix(domain, ".localhost") {
-		return ""
-	}
-	return trimmed
 }
 
 // isSafeInfiniOrderRef reports whether raw is a non-empty printable ASCII

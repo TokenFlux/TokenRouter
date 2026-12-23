@@ -24,9 +24,28 @@ import (
 // configuration_limits.go, checkout.go and provider/stripe.go using PostgreSQL
 // and the Stripe SDK pointed at a local HTTP fixture.
 
-// TestStripeCheckoutBilling verifies that disabling invoices permits a purchase
-// without billing data and drops stale billing fields from older clients.
+// TestStripeCheckoutBilling checks that a buyer can pay without an invoice
+// even when the account has no usable email address.
 func TestStripeCheckoutBilling(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		account string
+		want    string
+	}{
+		{"real mailbox", "buyer@example.com", "buyer@example.com"},
+		{"OAuth placeholder", "wechat-123@wechat-connect.invalid", ""},
+		{"malformed address", "not-an-email", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			testStripeCheckoutBilling(t, tc.account, tc.want)
+		})
+	}
+}
+
+// testStripeCheckoutBilling checks actual SDK fields for both missing and
+// stale billing details. Empty email parameters must be omitted entirely.
+func testStripeCheckoutBilling(t *testing.T, accountEmail, wantEmail string) {
+	t.Helper()
 	ctx := t.Context()
 	client, _, existing := refundOrderFixture(t, payment.OrderStatusCompleted)
 	instanceID, err := strconv.ParseInt(*existing.ProviderInstanceID, 10, 64)
@@ -39,20 +58,27 @@ func TestStripeCheckoutBilling(t *testing.T) {
 		payment.NewDefaultLoadBalancer(paymentpostgres.NewInstanceStore(client), nil), nil,
 		payment.CheckoutRuntime{
 			User: func(context.Context, int64) (*payment.Buyer, error) {
-				return &payment.Buyer{ID: existing.UserID, Status: payment.EntityStatusActive, Email: existing.UserEmail}, nil
+				return &payment.Buyer{ID: existing.UserID, Status: payment.EntityStatusActive, Email: accountEmail}, nil
 			},
 			CreateProvider: paymentadapter.CreateProvider,
 		})
 	stripeAPIFixture(t, func(w http.ResponseWriter, r *http.Request) {
 		assert.NoError(t, r.ParseForm())
+		checkEmail := func(key string) {
+			if wantEmail == "" {
+				assert.NotContains(t, r.PostForm, key)
+			} else {
+				assert.Equal(t, wantEmail, r.PostForm.Get(key))
+			}
+		}
 		switch r.URL.Path {
 		case "/v1/customers":
-			assert.Equal(t, existing.UserEmail, r.PostForm.Get("email"))
+			checkEmail("email")
 			assert.NotContains(t, r.PostForm, "name")
 			assert.NotContains(t, r.PostForm, "address[line1]")
 			_, _ = io.WriteString(w, `{"id":"cus_test"}`)
 		case "/v1/checkout/sessions":
-			assert.Equal(t, existing.UserEmail, r.PostForm.Get("payment_intent_data[receipt_email]"))
+			checkEmail("payment_intent_data[receipt_email]")
 			assert.NotContains(t, r.PostForm, "invoice_creation[enabled]")
 			_, _ = io.WriteString(w, `{"id":"cs_test","url":"https://checkout.stripe.test/pay"}`)
 		default:
@@ -90,6 +116,7 @@ func TestStripeCheckoutBilling(t *testing.T) {
 		})
 		order, err := client.PaymentOrder.Get(ctx, created.OrderID)
 		require.NoError(t, err)
+		require.Equal(t, accountEmail, order.UserEmail)
 		require.Empty(t, order.BillingSnapshot)
 		require.Equal(t, "cs_test", order.PaymentTradeNo)
 	}

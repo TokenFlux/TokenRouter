@@ -1037,7 +1037,11 @@ const billingReady = computed(
     !stripeBillingRequired.value ||
     (billingInfo.name.trim() !== '' && billingInfo.email.trim() !== ''),
 )
-const registeredEmail = computed(() => (user.value?.email || '').trim())
+// OAuth placeholder addresses cannot receive invoices or serve as a billing name.
+const registeredEmail = computed(() => {
+  const email = (user.value?.email || '').trim()
+  return email.toLowerCase().endsWith('.invalid') ? '' : email
+})
 const defaultBillingName = computed(
   () => (user.value?.username || '').trim() || registeredEmail.value,
 )

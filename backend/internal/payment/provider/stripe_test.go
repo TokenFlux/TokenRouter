@@ -141,7 +141,8 @@ func TestStripeCreatePaymentInvoiceSetting(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			mux := http.NewServeMux()
-			mux.HandleFunc("POST /v1/customers", func(w http.ResponseWriter, _ *http.Request) {
+			mux.HandleFunc("POST /v1/customers", func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, "payer@example.com", r.PostFormValue("email"))
 				_, _ = io.WriteString(w, `{"id":"cus_test"}`)
 			})
 			mux.HandleFunc("POST /v1/checkout/sessions", func(w http.ResponseWriter, r *http.Request) {
@@ -171,6 +172,7 @@ func TestStripeCreatePaymentInvoiceSetting(t *testing.T) {
 			result, err := adapter.CreatePayment(t.Context(), payment.CreatePaymentRequest{
 				OrderID: "tr_test", Subject: "Balance", Amount: "12.34",
 				ReturnURL:   "https://app.example.com/payment/result",
+				UserEmail:   "wechat-123@wechat-connect.invalid",
 				BillingInfo: &payment.BillingInfo{Name: "Buyer", Email: "payer@example.com"},
 			})
 			require.NoError(t, err)
@@ -221,10 +223,7 @@ func TestStripeCheckoutSessionUsesDashboardPaymentMethods(t *testing.T) {
 		Subject:   "TokenRouter Balance",
 		ReturnURL: "https://app.example.com/payment/result?order_id=101",
 		ExpiresAt: expiresAt,
-		BillingInfo: &payment.BillingInfo{
-			Email: "payer@example.com",
-		},
-	}, 1292, "CNY")
+	}, 1292, "CNY", "payer@example.com")
 
 	if params.Customer == nil || *params.Customer != "cus_123" {
 		t.Fatalf("customer = %#v, want cus_123", params.Customer)

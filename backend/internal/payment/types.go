@@ -148,9 +148,8 @@ type CreatePaymentRequest struct {
 	InstanceSubMethods string
 	ExpiresAt          time.Time // local requested expiration time
 	UserEmail          string    // checkout buyer email address
-	// BillingInfo retains the supplied invoice identity pointer. Stripe
-	// normalization can mutate its shared Address fields, so direct adapter
-	// callers account for that input sharing.
+	// BillingInfo holds optional invoice details. Stripe normalizes a copy
+	// before building customer and receipt parameters.
 	BillingInfo *BillingInfo
 }
 

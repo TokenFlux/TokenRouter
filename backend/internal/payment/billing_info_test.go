@@ -3,8 +3,25 @@ package payment
 import (
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 )
+
+// TestNormalizeBuyerEmail covers the shared Stripe and Infini address rules.
+func TestNormalizeBuyerEmail(t *testing.T) {
+	t.Parallel()
+
+	require.Equal(t, "Buyer+tag@example.com", NormalizeBuyerEmail("  Buyer+tag@example.com "))
+	for _, address := range []string{
+		"", "not-an-email", "Buyer <buyer@example.com>", "buyer @example.com",
+		"buyer@localhost", "dev@test.local", "dev@test.localhost",
+		"linuxdo-123@linuxdo-connect.invalid", "wechat-1@wechat-connect.invalid",
+		"oidc-1@oidc-connect.INVALID", "dingtalk-1@dingtalk-connect.invalid",
+	} {
+		require.Empty(t, NormalizeBuyerEmail(address), "unexpectedly accepted %q", address)
+	}
+}
 
 // TestPSValidateBillingInfo supplies missing identity fields, malformed
 // email, an incomplete tax pair, and accepted email/tax alternatives.
@@ -46,6 +63,23 @@ func TestPSValidateBillingInfo(t *testing.T) {
 				Email: "not-an-email",
 			},
 			wantReason: "BILLING_EMAIL_INVALID",
+		},
+		{
+			name:         "rejects a placeholder fallback for required invoices",
+			info:         &BillingInfo{Name: "Buyer"},
+			fallbackMail: "wechat-1@wechat-connect.invalid",
+			wantReason:   "BILLING_EMAIL_INVALID",
+		},
+		{
+			name:         "prefers a real invoice address over a placeholder account",
+			info:         &BillingInfo{Name: "Buyer", Email: "billing@example.com"},
+			fallbackMail: "wechat-1@wechat-connect.invalid",
+		},
+		{
+			name:         "rejects an explicit placeholder even with a real fallback",
+			info:         &BillingInfo{Name: "Buyer", Email: "buyer@example.invalid"},
+			fallbackMail: "buyer@example.com",
+			wantReason:   "BILLING_EMAIL_INVALID",
 		},
 		{
 			name: "rejects tax id without type",

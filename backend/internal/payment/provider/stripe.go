@@ -166,8 +166,8 @@ func (s *Stripe) currency() string {
 // keys, and ctx controls both SDK requests.
 //
 // A failed session creation leaves the successful customer call uncompensated
-// here. Normalized billing scalars are copied, while its shared address can be
-// trimmed in place. The returned session ID is the initial trade reference,
+// here. Customer and receipt fields share the same filtered email.
+// The returned session ID is the initial trade reference,
 // with any expanded invoice document and expiry attached for checkout
 // persistence; subsequent observations can replace that trade reference with
 // its payment intent.
@@ -193,7 +193,7 @@ func (s *Stripe) CreatePayment(ctx context.Context, req payment.CreatePaymentReq
 		return nil, fmt.Errorf("stripe create customer: %w", err)
 	}
 
-	checkoutParams := s.buildCheckoutSessionCreateParams(customer.ID, req, amountInMinorUnit, currency)
+	checkoutParams := s.buildCheckoutSessionCreateParams(customer.ID, req, amountInMinorUnit, currency, billing.Email)
 	// Associate session retries with the merchant order independently of customer
 	// creation; local response persistence happens after the returned session.
 	checkoutParams.SetIdempotencyKey(fmt.Sprintf("cs-%s", req.OrderID))
@@ -220,7 +220,7 @@ func (s *Stripe) CreatePayment(ctx context.Context, req payment.CreatePaymentReq
 // minor-unit conversion. Only new sessions consult the invoice switch so
 // changing it cannot hide documents on earlier payments.
 // @project-doc docs/domains/payments_and_entitlements.md#stripe_invoices
-func (s *Stripe) buildCheckoutSessionCreateParams(customerID string, req payment.CreatePaymentRequest, amountInMinorUnit int64, currency string) *stripe.CheckoutSessionCreateParams {
+func (s *Stripe) buildCheckoutSessionCreateParams(customerID string, req payment.CreatePaymentRequest, amountInMinorUnit int64, currency, receiptEmail string) *stripe.CheckoutSessionCreateParams {
 	// Use the customer built from local billing data; omitted CustomerUpdate
 	// leaves this session with no instruction to replace that customer form.
 	params := &stripe.CheckoutSessionCreateParams{
@@ -231,7 +231,11 @@ func (s *Stripe) buildCheckoutSessionCreateParams(customerID string, req payment
 		CancelURL:         stripe.String(stripeCheckoutReturnURL(req.ReturnURL, "cancelled")),
 		LineItems:         buildStripeCheckoutLineItems(req, amountInMinorUnit, currency),
 		Metadata:          stripePaymentMetadata(req.OrderID, s.instanceID),
-		PaymentIntentData: buildStripeCheckoutPaymentIntentDataParams(req, s.instanceID),
+		PaymentIntentData: &stripe.CheckoutSessionCreatePaymentIntentDataParams{
+			Description:  stripe.String(req.Subject),
+			Metadata:     stripePaymentMetadata(req.OrderID, s.instanceID),
+			ReceiptEmail: payment.NilIfEmpty(receiptEmail),
+		},
 		BillingAddressCollection: stripe.String(
 			string(stripe.CheckoutSessionBillingAddressCollectionAuto),
 		),
@@ -261,22 +265,6 @@ func buildStripeCheckoutInvoiceCreationParams(req payment.CreatePaymentRequest, 
 			Metadata:    stripePaymentMetadata(req.OrderID, instanceID),
 		},
 	}
-}
-
-// buildStripeCheckoutPaymentIntentDataParams returns description and
-// order/instance metadata plus a nonempty normalized receipt email. Billing
-// normalization can also mutate the request address through its shared
-// pointer, even though this helper consumes the email.
-func buildStripeCheckoutPaymentIntentDataParams(req payment.CreatePaymentRequest, instanceID string) *stripe.CheckoutSessionCreatePaymentIntentDataParams {
-	billing := normalizeStripeBillingInfo(req)
-	params := &stripe.CheckoutSessionCreatePaymentIntentDataParams{
-		Description: stripe.String(req.Subject),
-		Metadata:    stripePaymentMetadata(req.OrderID, instanceID),
-	}
-	if billing.Email != "" {
-		params.ReceiptEmail = stripe.String(billing.Email)
-	}
-	return params
 }
 
 // buildStripeCheckoutLineItems returns one quantity-one product using the
@@ -1188,41 +1176,15 @@ func stripeCheckoutInvoiceDocument(session *stripe.CheckoutSession) *payment.Pay
 	return stripeInvoiceDocumentResponse(session.Invoice)
 }
 
-// normalizeStripeBillingInfo copies billing scalars, trims name, email and tax
-// labels, and uses UserEmail when the copied email is blank. The copied
-// Address pointer still refers to the request address, whose country and text
-// fields are normalized in place.
-//
-// Callers therefore retain independent scalar values but observe address
-// mutations through req.BillingInfo. Customer creation uses this normalized
-// form, and intent-data construction invokes normalization again for receipt
-// email. The function accepts absent billing information and returns empty
-// fields apart from the optional email default; it does not validate postal,
-// tax or email syntax.
+// normalizeStripeBillingInfo prefers the supplied invoice address. Only an
+// absent email may fall back to the account mailbox.
 func normalizeStripeBillingInfo(req payment.CreatePaymentRequest) payment.BillingInfo {
-	var billing payment.BillingInfo
-	if req.BillingInfo != nil {
-		billing = *req.BillingInfo
+	billing := payment.TrimBillingInfo(req.BillingInfo)
+	if billing == nil {
+		billing = &payment.BillingInfo{}
 	}
-	billing.Name = strings.TrimSpace(billing.Name)
-	billing.Email = strings.TrimSpace(billing.Email)
-	if billing.Email == "" {
-		billing.Email = strings.TrimSpace(req.UserEmail)
-	}
-	billing.TaxIDType = strings.TrimSpace(billing.TaxIDType)
-	billing.TaxID = strings.TrimSpace(billing.TaxID)
-	// Normalize the shared address in place after copying billing scalars;
-	// request owners observe these mutations through the original address
-	// pointer.
-	if billing.Address != nil {
-		billing.Address.Country = strings.ToUpper(strings.TrimSpace(billing.Address.Country))
-		billing.Address.Line1 = strings.TrimSpace(billing.Address.Line1)
-		billing.Address.Line2 = strings.TrimSpace(billing.Address.Line2)
-		billing.Address.City = strings.TrimSpace(billing.Address.City)
-		billing.Address.State = strings.TrimSpace(billing.Address.State)
-		billing.Address.PostalCode = strings.TrimSpace(billing.Address.PostalCode)
-	}
-	return billing
+	billing.Email = payment.NormalizeBuyerEmail(payment.FirstNonEmpty(billing.Email, req.UserEmail))
+	return *billing
 }
 
 // buildStripeCustomerCreateParams returns customer parameters from the

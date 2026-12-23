@@ -3,6 +3,7 @@ package payment
 import (
 	"net/mail"
 	"strings"
+	"unicode"
 
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 )
@@ -118,8 +119,34 @@ func BillingInfoSnapshot(info *BillingInfo) map[string]any {
 	return snapshot
 }
 
-// ValidateBillingInfo checks a normalized record for a name, an email
-// accepted by mail.ParseAddress, and paired tax-ID type/value fields.
+// NormalizeBuyerEmail returns a bare address for payment providers or an
+// empty string for malformed, local or synthetic OAuth addresses. Optional
+// fields omit that value while invoice checkout requires a usable address.
+func NormalizeBuyerEmail(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || strings.ContainsFunc(trimmed, unicode.IsSpace) {
+		return ""
+	}
+	parsed, err := mail.ParseAddress(trimmed)
+	if err != nil || parsed.Name != "" || parsed.Address != trimmed {
+		return ""
+	}
+	atIdx := strings.LastIndexByte(trimmed, '@')
+	if atIdx <= 0 || atIdx == len(trimmed)-1 {
+		return ""
+	}
+	domain := strings.ToLower(trimmed[atIdx+1:])
+	if !strings.Contains(domain, ".") ||
+		strings.HasSuffix(domain, ".invalid") ||
+		strings.HasSuffix(domain, ".local") ||
+		strings.HasSuffix(domain, ".localhost") {
+		return ""
+	}
+	return trimmed
+}
+
+// ValidateBillingInfo checks a normalized record for a name, a buyer email,
+// and paired tax-ID type/value fields.
 // An empty supplied email uses the trimmed fallback email. The function
 // returns the first structured error and leaves the supplied record
 // unchanged; it does not validate address or tax-number formats.
@@ -128,20 +155,17 @@ func ValidateBillingInfo(info *BillingInfo, fallbackEmail string) error {
 	if info == nil {
 		return infraerrors.BadRequest("BILLING_INFO_REQUIRED", "billing info is required for Stripe invoice")
 	}
-	if strings.TrimSpace(info.Name) == "" {
+	if info.Name == "" {
 		return infraerrors.BadRequest("BILLING_NAME_REQUIRED", "billing name is required")
 	}
-	email := strings.TrimSpace(info.Email)
-	if email == "" {
-		email = strings.TrimSpace(fallbackEmail)
-	}
+	email := FirstNonEmpty(info.Email, fallbackEmail)
 	if email == "" {
 		return infraerrors.BadRequest("BILLING_EMAIL_REQUIRED", "billing email is required")
 	}
-	if _, err := mail.ParseAddress(email); err != nil {
+	if NormalizeBuyerEmail(email) == "" {
 		return infraerrors.BadRequest("BILLING_EMAIL_INVALID", "billing email is invalid")
 	}
-	if (strings.TrimSpace(info.TaxIDType) == "") != (strings.TrimSpace(info.TaxID) == "") {
+	if (info.TaxIDType == "") != (info.TaxID == "") {
 		return infraerrors.BadRequest("BILLING_TAX_ID_INVALID", "billing tax id type and value must be provided together")
 	}
 	return nil
