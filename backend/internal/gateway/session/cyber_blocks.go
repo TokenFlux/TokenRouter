@@ -17,6 +17,9 @@ import (
 // history. Scope activation therefore precedes transcript derivation, and the
 // overflow result bypasses the bounded store lookup.
 
+// An active scope with too many candidate keys cannot safely prove a miss.
+const cyberSessionTranscriptLookupOverflowBlockKey = "transcript_lookup_limit_exceeded"
+
 // CyberLookup carries borrowed request data for synchronous Cyber block lookup.
 type CyberLookup struct {
 	APIKeyID int64 // authenticated API Key identifier

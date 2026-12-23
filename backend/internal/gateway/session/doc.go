@@ -26,7 +26,7 @@
 //     and replay tokens within the Key and upstream that produced them.
 //   - openai_ws_state_store.go, compat_responses.go hold response continuity,
 //     rejection sets, and opaque state.
-//   - cyber_keys.go, cyber_transcript.go, cyber_blocks.go, cyber_store_adapter.go
+//   - cyber_keys.go, cyber_transcript.go, cyber_blocks.go
 //     derive explicit or transcript block identities and apply scoped storage
 //     lookup.
 //   - isolation.go, http_response_owner.go compare stored session groups or

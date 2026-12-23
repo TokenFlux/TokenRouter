@@ -119,7 +119,7 @@ func TestCyberSessionBlock_RoundTrip(t *testing.T) {
 	}, settings.ErrSettingNotFound)
 
 	combo := &comboCacheAndStore{}
-	svc := session.NewCyberBlocks(session.AdaptCyberSessionBlockStore(combo), settingSvc.GetCyberSessionBlockRuntime, nil)
+	svc := session.NewCyberBlocks(combo, settingSvc.GetCyberSessionBlockRuntime, nil)
 
 	ctx := context.Background()
 	const testKey = "deadbeef1234"
@@ -142,7 +142,7 @@ func TestFindCyberSessionBlockedForRequestUsesScopeForTranscript(t *testing.T) {
 		moderation.SettingKeyCyberSessionBlockTTLSeconds: "60",
 	}}, settings.ErrSettingNotFound)
 	combo := &comboCacheAndStore{}
-	svc := session.NewCyberBlocks(session.AdaptCyberSessionBlockStore(combo), settingSvc.GetCyberSessionBlockRuntime, nil)
+	svc := session.NewCyberBlocks(combo, settingSvc.GetCyberSessionBlockRuntime, nil)
 	ctx := context.Background()
 
 	hitBody := []byte(`{"messages":[{"role":"user","content":"setup"},{"role":"assistant","content":"ready"},{"role":"user","content":"trigger"}]}`)
@@ -169,7 +169,7 @@ func TestFindCyberSessionBlockedForRequestFailsClosedOnScopedTranscriptOverflow(
 		moderation.SettingKeyCyberSessionBlockTTLSeconds: "60",
 	}}, settings.ErrSettingNotFound)
 	combo := &comboCacheAndStore{}
-	svc := session.NewCyberBlocks(session.AdaptCyberSessionBlockStore(combo), settingSvc.GetCyberSessionBlockRuntime, nil)
+	svc := session.NewCyberBlocks(combo, settingSvc.GetCyberSessionBlockRuntime, nil)
 	ctx := context.Background()
 	const apiKeyID = int64(9)
 	const clientIP = "203.0.113.20"

@@ -45,5 +45,12 @@ func provideCyberHTTP(core *session.CyberBlocks, records GatewayCompletionRecord
 // provideCyberBlocks binds cached session blocks to runtime moderation settings
 // and diagnostics.
 func provideCyberBlocks(cache session.GatewayCache, settings *moderation.RuntimeSettings) *session.CyberBlocks {
-	return session.NewCyberBlocks(session.AdaptCyberSessionBlockStore(cache), settings.GetCyberSessionBlockRuntime, func(format string, args ...any) { logging.LegacyPrintf("service.openai_gateway", format, args...) })
+	return session.NewCyberBlocks(cyberBlockStore(cache), settings.GetCyberSessionBlockRuntime, func(format string, args ...any) { logging.LegacyPrintf("service.openai_gateway", format, args...) })
+}
+
+// cyberBlockStore selects the optional batch capability at assembly time.
+// Redis key compatibility stays inside the store.
+func cyberBlockStore(cache session.GatewayCache) session.CyberSessionBlockStore {
+	store, _ := cache.(session.CyberSessionBlockStore)
+	return store
 }

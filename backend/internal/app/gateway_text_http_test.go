@@ -1577,17 +1577,22 @@ func (s *cyberSessionBlockHandlerCacheStub) RefreshSessionOwnerTTL(context.Conte
 // SetCyberSessionBlocked sets the fixture's single block flag regardless of the
 // supplied session or duration. Callers serialize its use because the flag has
 // no synchronization or expiration behavior.
-func (s *cyberSessionBlockHandlerCacheStub) SetCyberSessionBlocked(context.Context, string, time.Duration) error {
+func (s *cyberSessionBlockHandlerCacheStub) SetCyberSessionBlocked(context.Context, string, []string, time.Duration) error {
 	s.blocked = true
 	return nil
 }
 
-// IsCyberSessionBlocked increments the read count and returns the fixture's
-// single block flag. It ignores the session key, allowing serial assertions to
-// identify whether group scoping consulted block storage.
-func (s *cyberSessionBlockHandlerCacheStub) IsCyberSessionBlocked(context.Context, string) (bool, error) {
+func (s *cyberSessionBlockHandlerCacheStub) IsCyberSessionScopeActive(context.Context, string) (bool, error) {
 	s.readCalls++
 	return s.blocked, nil
+}
+
+func (s *cyberSessionBlockHandlerCacheStub) FindCyberSessionBlocked(_ context.Context, keys []string) (string, error) {
+	s.readCalls++
+	if s.blocked && len(keys) > 0 {
+		return keys[0], nil
+	}
+	return "", nil
 }
 
 // TestOpenAIRecordCyberWarning_RecordsStructuredResponseBody supplies a saved

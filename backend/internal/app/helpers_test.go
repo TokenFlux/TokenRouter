@@ -3251,7 +3251,7 @@ func newOpenAIExecutionAndSelectionFixture(
 	if settingService != nil {
 		read = settingService.Moderation.GetCyberSessionBlockRuntime
 	}
-	source := &gatewayExecutionFixture{Text: text, Requests: text.Requests, Responses: responses, WebSockets: sockets, Grok: grokExecutor, Cache: cache, Planner: gatewayprovider.NewRoutePlanner(pricingConfigService), Blocks: session.NewCyberBlocks(session.AdaptCyberSessionBlockStore(cache), read, func(format string, args ...any) { logging.LegacyPrintf("service.openai_gateway", format, args...) })}
+	source := &gatewayExecutionFixture{Text: text, Requests: text.Requests, Responses: responses, WebSockets: sockets, Grok: grokExecutor, Cache: cache, Planner: gatewayprovider.NewRoutePlanner(pricingConfigService), Blocks: session.NewCyberBlocks(cyberBlockStore(cache), read, func(format string, args ...any) { logging.LegacyPrintf("service.openai_gateway", format, args...) })}
 	source.Auxiliary = provideOpenAIAuxiliary(text, nil, activity)
 
 	return source, choices, &gatewayhttp.RequestCredentialExecutor{Runtime: credentials}
@@ -5634,7 +5634,7 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 		Cache:      cache,
 		Planner:    planner,
 		Blocks: session.NewCyberBlocks(
-			session.AdaptCyberSessionBlockStore(cache),
+			cyberBlockStore(cache),
 			readers.Moderation.GetCyberSessionBlockRuntime,
 			func(format string, args ...any) { logging.LegacyPrintf("service.openai_gateway", format, args...) },
 		),

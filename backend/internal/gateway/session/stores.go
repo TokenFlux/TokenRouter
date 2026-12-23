@@ -30,18 +30,12 @@ type OpenAIWSSessionPreemptionCache interface {
 }
 
 // CyberSessionBlockStore provides block writes and scoped transcript lookup operations.
-// AdaptCyberSessionBlockStore selects this optional capability or its legacy
-// single-key adapter; a cache supporting neither disables this storage path.
+// Caches without this optional capability do not participate in blocking.
 type CyberSessionBlockStore interface {
 	// SetCyberSessionBlocked writes supplied block evidence for ttl. Production
 	// Redis writes bounded exact-key batches before activating their source scope,
 	// so activation follows successful writes. An exact-write error can leave
 	// earlier batches present and skips the later scope write.
-	//
-	// The legacy adapter writes one selected key: trimmed nonblank scope, otherwise
-	// the first supplied candidate. A blank selection skips writing. CyberBlocks
-	// logs errors as advisory persistence failures; successful legacy adaptation does
-	// not confirm that every supplied exact candidate was stored.
 	SetCyberSessionBlocked(ctx context.Context, scopeKey string, keys []string, ttl time.Duration) error
 	// IsCyberSessionScopeActive reports whether the source scope enables transcript
 	// lookup. A scope hit is coarse evidence; CyberBlocks still checks exact transcript
