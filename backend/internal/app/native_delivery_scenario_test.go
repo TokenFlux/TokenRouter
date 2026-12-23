@@ -13,6 +13,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
+	infratelemetry "github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
+	opscore "github.com/TokenFlux/TokenRouter/internal/ops"
+	opsprovider "github.com/TokenFlux/TokenRouter/internal/ops/provider"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
 
@@ -26,6 +29,7 @@ type deliveryObservation struct {
 }
 
 type deliveryOptions struct {
+	capture                          *captureOpsErrorQueue // optional structured failure assertions
 	passthrough                      bool
 	stream, heartbeat, override, two bool
 }
@@ -58,6 +62,11 @@ func runNativeDelivery(t *testing.T, provider, body, mime string, cfg deliveryOp
 	}))
 	defer up.Close()
 	opts := labOptions{LocalTarget: up.URL, Providers: []labProvider{makeLabProviderSpec(701, 0, up.URL, spec)}}
+	if cfg.capture != nil {
+		opts.Ops = opscore.NewOpsService(nil, nil, nil, nil, nil, nil, nil, opsprovider.LogControl{})
+		opts.OpsQueue = cfg.capture
+		opts.OnTelemetry = func(infratelemetry.RequestRecord) {}
+	}
 	if cfg.passthrough {
 		opts.Providers[0].Extra = map[string]any{"openai_passthrough": true}
 	}
@@ -269,4 +278,40 @@ func TestNativeDeliveryMultipleChoices(t *testing.T) {
 	require.Equal(t, 1, strings.Count(o.body, "[DONE]"))
 	require.Equal(t, 1, o.settlements)
 	require.Equal(t, 7, o.output)
+}
+
+// TestNativeDeliveryEventEvidence sends the same in-band failure through the
+// registered clients. The attempt retains its own event and HTTP provenance
+// even though a rule overrides the logical status.
+func TestNativeDeliveryEventEvidence(t *testing.T) {
+	for _, tc := range []struct{ name, body string }{
+		{"openai", `{"type":"response.failed","response":{"id":"resp_1","status":"failed","error":{"status_code":413,"message":"payload too large"}}}`},
+		{"openai_chat", `{"error":{"status_code":413,"message":"payload too large"}}`},
+		{"anthropic", `{"type":"error","error":{"type":"request_too_large","status_code":413,"message":"payload too large"}}`},
+		{"gemini", `{"error":{"code":413,"status":"RESOURCE_EXHAUSTED","message":"Gemini request exceeds 20 MiB"}}`},
+	} {
+		for _, heartbeat := range []bool{false, true} {
+			label := "early"
+			if heartbeat {
+				label = "heartbeat"
+			}
+			t.Run(tc.name+"/"+label, func(t *testing.T) {
+				q := newOpsCaptureQueue(2)
+				body := "data: " + tc.body + "\n\n"
+				got := runNativeDelivery(t, tc.name, body, "text/event-stream", deliveryOptions{stream: true, heartbeat: heartbeat, override: true, capture: q})
+				require.Equal(t, 1, got.calls)
+				require.Zero(t, got.settlements)
+				require.Contains(t, got.body, "RULE_MARK")
+				require.Len(t, q.jobs, 1)
+				e := (<-q.jobs).entry
+				require.Equal(t, 429, e.StatusCode)
+				require.Equal(t, new(got.status), e.ClientStatusCode)
+				require.Equal(t, new(200), e.UpstreamStatusCode)
+				require.Equal(t, 413, e.UpstreamEventStatusCode)
+				require.Len(t, e.Attempts, 1)
+				require.Equal(t, 413, e.Attempts[0].EventStatus)
+				require.Equal(t, 200, e.Attempts[0].HTTPStatus)
+			})
+		}
+	}
 }

@@ -44,14 +44,16 @@ func (p *OpenAIResponseOutput) failedResponseTerminal(ctx context.Context, c *gi
 		return gatewayprovider.WrapOpenAIUpstreamWarningIfCyber(resp.StatusCode, terminalPayload, msg, p.ProtocolError(resp, c, msg))
 	}
 	if passthrough || event == "error" {
-		if failure := p.nonStreamingTerminalFailure(c, resp, provider, passthrough, event, terminalPayload, msg, mappedModel); failure != nil {
-			return failure
+		failure := openai.ClassifyStreamFailure(terminalPayload, msg)
+		if retry := p.nonStreamingTerminalFailure(c, resp, provider, passthrough, event, failure, mappedModel); retry != nil {
+			return retry
 		}
-		return p.writeTerminalRejection(c, provider, resp, terminalPayload, msg, passthrough, openai.OpenAIStreamFailureStatus(terminalPayload, msg))
+		return p.writeTerminalRejection(c, provider, resp, terminalPayload, msg, passthrough, failure)
 	}
-	policyStatus, decision := p.ApplyStreamFailurePolicy(
+	evidence, decision := p.ApplyStreamFailurePolicy(
 		ctx, provider, mappedModel, resp.Header, terminalPayload, msg,
 	)
+	policyStatus := evidence.Status
 	if decision.ShouldReturnGenericError() {
 		MarkResponseCommitted(c)
 		writeOpenAIPassthroughErrorEnvelope(c, http.StatusInternalServerError, resp.Header, "Upstream gateway error")
@@ -59,20 +61,21 @@ func (p *OpenAIResponseOutput) failedResponseTerminal(ctx context.Context, c *gi
 	}
 	// A terminal inside HTTP 200 still permits provider recovery before response
 	// commitment; pass health evidence so the next builder does not apply it again.
-	if decision.ShouldFailover(gatewayprovider.ExecutionErrorPolicy(provider), policyStatus, openai.OpenAIStreamFailedEventShouldFailover(terminalPayload, msg)) && !openai.IsOpenAIContextWindowError(msg, terminalPayload) {
+	if decision.ShouldFailover(gatewayprovider.ExecutionErrorPolicy(provider), policyStatus, evidence.ShouldFailover(false)) && !openai.IsOpenAIContextWindowError(msg, terminalPayload) {
 		return p.NewStreamPolicyFailureWithModel(
 			c, provider, false, strings.TrimSpace(resp.Header.Get("x-request-id")), resp.Header,
 			terminalPayload, msg,
-			&AppliedOpenAIResponseEffects{StatusCode: policyStatus, StopScheduling: decision.StopScheduling},
+			&AppliedOpenAIResponseEffects{Failure: evidence, StatusCode: policyStatus, StopScheduling: decision.StopScheduling},
 		)
 	}
-	return p.writeTerminalRejection(c, provider, resp, terminalPayload, msg, false, policyStatus)
+	return p.writeTerminalRejection(c, provider, resp, terminalPayload, msg, false, evidence)
 }
 
 // writeTerminalRejection retains upstream evidence independently of display
 // rules. A committed Compact heartbeat keeps its original wire status.
-func (p *OpenAIResponseOutput) writeTerminalRejection(c *gin.Context, provider *gatewayprovider.ExecutionProvider, resp *http.Response, terminalPayload []byte, msg string, passthrough bool, policyStatus int) error {
-	p.RecordStreamError(c, provider, passthrough, resp.Header.Get("x-request-id"), "http_error", terminalPayload, msg)
+func (p *OpenAIResponseOutput) writeTerminalRejection(c *gin.Context, provider *gatewayprovider.ExecutionProvider, resp *http.Response, terminalPayload []byte, msg string, passthrough bool, evidence openai.StreamFailure) error {
+	policyStatus := evidence.Status
+	p.RecordStreamError(c, provider, passthrough, resp.Header.Get("x-request-id"), "http_error", evidence)
 	out, _ := resolveConvertedFailure(c, provider.Record.Platform, policyStatus, terminalPayload, msg, "upstream_error")
 	MarkResponseCommitted(c)
 	writeOpenAIPassthroughErrorEnvelope(c, out.Status, resp.Header, out.Message)

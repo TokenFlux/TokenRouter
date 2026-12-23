@@ -46,6 +46,7 @@ import (
 // AppliedOpenAIResponseEffects carries provider effects already evaluated for
 // the terminal event supplied to the failure builder.
 type AppliedOpenAIResponseEffects struct {
+	Failure openai.StreamFailure // classified before health evaluation
 	// StatusCode preserves the applied policy status. Values below HTTP 400 make
 	// the builder infer status from the payload without repeating provider effects.
 	StatusCode int
@@ -118,6 +119,7 @@ func (p *OpenAIResponseOutput) PassthroughFailoverError(
 		return fmt.Errorf("upstream error: %d (not in custom error codes)", resp.StatusCode)
 	}
 	AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
+		RuleBody:             body,
 		Platform:             provider.Record.Platform,
 		ProviderID:           provider.Record.ID,
 		ProviderName:         provider.Record.Name,
@@ -216,6 +218,7 @@ func (p *OpenAIResponseOutput) PassthroughError(
 	}
 	MarkResponseCommitted(c)
 	AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
+		RuleBody:             body,
 		Platform:             provider.Record.Platform,
 		ProviderID:           provider.Record.ID,
 		ProviderName:         provider.Record.Name,
@@ -355,17 +358,13 @@ func openAIStreamFailedEventPassthroughBody(payload []byte, failedMessage string
 
 // ApplyOpenAIStreamFailedErrorRule selects an early client rejection after
 // recovery has been declined. No body bytes have reached the client yet.
-func ApplyOpenAIStreamFailedErrorRule(
-	c *gin.Context,
-	platform string,
-	payload []byte,
-	failedMessage string,
-) (status int, errType string, errMsg string, matched bool) {
+func ApplyOpenAIStreamFailedErrorRule(c *gin.Context, platform string, failure openai.StreamFailure) (status int, errType string, errMsg string, matched bool) {
+	payload, failedMessage := failure.Payload, failure.Message
 	ruleBody := openAIStreamFailedEventPassthroughBody(payload, failedMessage)
-	upstreamStatus := openai.OpenAIStreamFailureStatus(payload, failedMessage)
+	upstreamStatus := failure.Status
 	fallback := errorpolicy.Rejection(upstreamStatus)
 	status, kind, msg, matched := ApplyErrorPassthroughRule(c, platform, upstreamStatus, ruleBody, fallback.Status, fallback.Type, fallback.Message)
-	explicit := openai.ExplicitEventStatus(payload) != 0
+	explicit := failure.EventStatus != 0
 	early := (explicit || upstreamStatus == http.StatusRequestEntityTooLarge) && openai.StreamRequestRejection(upstreamStatus, payload, failedMessage)
 	return status, kind, msg, matched || early
 }
@@ -389,7 +388,11 @@ func (p *OpenAIResponseOutput) TerminalProviderEffects(
 	headers http.Header,
 	canonicalModel ...string,
 ) (int, bool) {
-	statusCode := openai.OpenAIStreamFailureStatus(payload, message)
+	return p.terminalEffects(c, provider, openai.ClassifyStreamFailure(payload, message), headers, canonicalModel...)
+}
+
+func (p *OpenAIResponseOutput) terminalEffects(c *gin.Context, provider *gatewayprovider.ExecutionProvider, failure openai.StreamFailure, headers http.Header, canonicalModel ...string) (int, bool) {
+	statusCode, payload, message := failure.Status, failure.Payload, failure.Message
 	switch statusCode {
 	case http.StatusForbidden:
 		// A permission error needs structured provider-failure evidence before
@@ -429,25 +432,10 @@ func (p *OpenAIResponseOutput) TerminalProviderEffects(
 	}
 }
 
-// ApplyStreamFailurePolicy interprets a failed stream event for OpenAI health
-// classification. An inferred status below HTTP 400 becomes 502; callers
-// supply the canonical model and event bytes, and true semantic-stream
-// handling distinguishes this observation from ordinary HTTP failures.
-func (p *OpenAIResponseOutput) ApplyStreamFailurePolicy(
-	ctx context.Context,
-	provider *gatewayprovider.ExecutionProvider,
-	model string,
-	headers http.Header,
-	payload []byte,
-	message string,
-) (int, providercore.UpstreamErrorDecision) {
-	status := openai.OpenAIStreamFailureStatus(payload, message)
-	// A failed lifecycle event needs an error status even when its payload
-	// lacks one; 502 lets provider health evaluate the failure under that condition.
-	if status < http.StatusBadRequest {
-		status = http.StatusBadGateway
-	}
-	return status, gatewayprovider.ApplyOpenAIResponseHealth(ctx, p.Health, provider, status, headers, payload, true, model)
+// ApplyStreamFailurePolicy classifies once for health, recovery, and delivery.
+func (p *OpenAIResponseOutput) ApplyStreamFailurePolicy(ctx context.Context, provider *gatewayprovider.ExecutionProvider, model string, headers http.Header, payload []byte, message string) (openai.StreamFailure, providercore.UpstreamErrorDecision) {
+	failure := openai.ClassifyStreamFailure(payload, message)
+	return failure, gatewayprovider.ApplyOpenAIResponseHealth(ctx, p.Health, provider, failure.Status, headers, payload, true, model)
 }
 
 // RecordStreamError sanitizes the message and records inferred event status
@@ -460,14 +448,13 @@ func (p *OpenAIResponseOutput) RecordStreamError(
 	passthrough bool,
 	upstreamRequestID string,
 	kind string,
-	payload []byte,
-	message string,
+	failure openai.StreamFailure,
 ) string {
+	payload, message, statusCode := failure.Payload, failure.Message, failure.Status
 	message = logredact.SanitizeUpstreamQueries(strings.TrimSpace(message))
 	if message == "" {
 		message = "OpenAI upstream response failed"
 	}
-	statusCode := openai.OpenAIStreamFailureStatus(payload, message)
 	detail := ""
 	if len(payload) > 0 && p != nil && p.Options.Configured && p.Options.LogUpstreamErrorBody {
 		maxBytes := p.Options.LogUpstreamErrorBodyMaxBytes
@@ -481,6 +468,7 @@ func (p *OpenAIResponseOutput) RecordStreamError(
 	if c != nil {
 		SetOpsUpstreamError(c, statusCode, message, detail)
 		event := ops.OpsUpstreamErrorEvent{
+			EventStatus: failure.EventStatus, RuleBody: payload,
 			Platform:           capability.PlatformOpenAI,
 			UpstreamStatusCode: statusCode,
 			UpstreamRequestID:  strings.TrimSpace(upstreamRequestID),
@@ -578,9 +566,15 @@ func (p *OpenAIResponseOutput) NewStreamPolicyFailureWithModel(
 	appliedEffects *AppliedOpenAIResponseEffects,
 	canonicalModel ...string,
 ) *failover.UpstreamFailoverError {
-	message = logredact.SanitizeUpstreamQueries(strings.TrimSpace(message))
-	if message == "" {
-		message = "OpenAI stream disconnected before completion"
+	var evidence openai.StreamFailure
+	if appliedEffects != nil {
+		evidence = appliedEffects.Failure
+	}
+	if evidence.Status == 0 {
+		evidence = openai.ClassifyStreamFailure(payload, message)
+	}
+	if evidence.Message == "" {
+		evidence.Message = "OpenAI stream disconnected before completion"
 	}
 	var headers http.Header
 	if len(responseHeaders) > 0 {
@@ -592,17 +586,17 @@ func (p *OpenAIResponseOutput) NewStreamPolicyFailureWithModel(
 		statusCode = appliedEffects.StatusCode
 		shouldDisable = appliedEffects.StopScheduling
 	} else {
-		statusCode, shouldDisable = p.TerminalProviderEffects(c, provider, payload, message, headers, canonicalModel...)
+		statusCode, shouldDisable = p.terminalEffects(c, provider, evidence, headers, canonicalModel...)
 	}
 	// Applied effects can omit a usable status. Recover it from the same event
 	// while preserving the supplied scheduling decision and avoiding another health update.
 	if statusCode < http.StatusBadRequest {
-		statusCode = openai.OpenAIStreamFailureStatus(payload, message)
+		statusCode = evidence.Status
 	}
 	// Record failover after applied or newly computed effects select the policy
-	// status. Ops infers its own status from the event, while the returned
+	// status. Ops retains the original event status, while the returned
 	// failure retains that policy status for recovery.
-	message = p.RecordStreamError(c, provider, passthrough, upstreamRequestID, "failover", payload, message)
+	message = p.RecordStreamError(c, provider, passthrough, upstreamRequestID, "failover", evidence)
 	errType := "upstream_error"
 	if statusCode == http.StatusTooManyRequests {
 		errType = "rate_limit_error"
@@ -615,7 +609,7 @@ func (p *OpenAIResponseOutput) NewStreamPolicyFailureWithModel(
 			"message": message,
 		},
 	})
-	retryable := gatewayprovider.OpenAIStreamFailureRetryable(provider, payload, message)
+	retryable := gatewayprovider.OpenAIStreamFailureRetryable(provider, evidence)
 	// HTTP 200 quota headers describe stream establishment. A semantic 429
 	// omits them from classification while retained headers still supply retry and request IDs.
 	classificationHeaders := headers
@@ -632,46 +626,19 @@ func (p *OpenAIResponseOutput) NewStreamPolicyFailureWithModel(
 	return failoverErr
 }
 
-// nonStreamingTerminalFailure proposes stream-classified recovery for a
-// buffered SSE terminal. Missing provider or committed response returns nil,
-// leaving protocol-error handling to the reader. The failed-event predicate is
-// replaced by the more conservative bare-error predicate when terminalType is
-// error.
-//
-// Only an accepted predicate reaches the shared failure builder with response
-// headers and the first nonempty canonical model. The entry still checks
-// actual output and heartbeat-adjusted commitment before using that proposal.
-// A nil return is an absent recovery proposal, so callers converting it to an
-// error interface preserve nil rather than a typed nil pointer.
-func (p *OpenAIResponseOutput) nonStreamingTerminalFailure(
-	c *gin.Context,
-	resp *http.Response,
-	provider *gatewayprovider.ExecutionProvider,
-	passthrough bool,
-	terminalType string,
-	payload []byte,
-	message string,
-	canonicalModel ...string,
-) *failover.UpstreamFailoverError {
-	if provider == nil || IsResponseCommitted(c) {
+// recoverStreamFailure associates health feedback with the classified failure
+// so the recovery builder never guesses the reason from a projected response.
+func (p *OpenAIResponseOutput) recoverStreamFailure(c *gin.Context, provider *gatewayprovider.ExecutionProvider, passthrough bool, id string, f openai.StreamFailure, model string, headers http.Header) *failover.UpstreamFailoverError {
+	status, blocked := p.terminalEffects(c, provider, f, headers, model)
+	return p.NewStreamPolicyFailureWithModel(c, provider, passthrough, id, headers, f.Payload, f.Message, &AppliedOpenAIResponseEffects{Failure: f, StatusCode: status, StopScheduling: blocked}, model)
+}
+
+// nonStreamingTerminalFailure keeps pre-output recovery separate from delivery.
+func (p *OpenAIResponseOutput) nonStreamingTerminalFailure(c *gin.Context, resp *http.Response, provider *gatewayprovider.ExecutionProvider, passthrough bool, event string, f openai.StreamFailure, model string) *failover.UpstreamFailoverError {
+	if provider == nil || IsResponseCommitted(c) || !f.ShouldFailover(event == "error") {
 		return nil
 	}
-	shouldFailover := openai.OpenAIStreamFailedEventShouldFailover(payload, message)
-	// Bare error frames need recognized transient evidence. Their conservative
-	// predicate keeps a generic message from automatically requesting another provider.
-	if terminalType == "error" {
-		shouldFailover = openai.OpenAIStreamErrorEventShouldFailover(payload, message)
-	}
-	if !shouldFailover {
-		return nil
-	}
-	var headers http.Header
-	upstreamRequestID := ""
-	if resp != nil {
-		headers = resp.Header
-		upstreamRequestID = strings.TrimSpace(resp.Header.Get("x-request-id"))
-	}
-	return p.NewStreamFailureWithModel(c, provider, passthrough, upstreamRequestID, payload, message, requeststate.FirstNonEmpty(canonicalModel...), headers)
+	return p.recoverStreamFailure(c, provider, passthrough, strings.TrimSpace(resp.Header.Get("x-request-id")), f, model, resp.Header)
 }
 
 // providerStreamFailover preserves explicitly configured provider statuses
@@ -688,16 +655,16 @@ func providerStreamFailover(target *gatewayprovider.ExecutionProvider) func(int)
 // streamFailureProjection handles terminal delivery after client output.
 // The unmodified source drives rule matching and Ops. Only the sanitized
 // delivery copy may be rewritten, and no recovery decision is revisited.
-func streamFailureProjection(c *gin.Context, provider *gatewayprovider.ExecutionProvider) func([]byte, []byte) []byte {
-	return func(source, delivery []byte) []byte {
+func streamFailureProjection(c *gin.Context, provider *gatewayprovider.ExecutionProvider) func(openai.StreamFailure, []byte) []byte {
+	return func(f openai.StreamFailure, delivery []byte) []byte {
+		source := f.Payload
 		if provider == nil {
 			return delivery
 		}
 		if hit, _, _ := openai.DetectOpenAICyberPolicy(source); hit {
 			return delivery
 		}
-		message := openai.ExtractOpenAISSEErrorMessage(source)
-		status := openai.OpenAIStreamFailureStatus(source, message)
+		message, status := f.Message, f.Status
 		out, matched := resolveConvertedFailure(c, provider.Record.Platform, status, source, message, "upstream_error")
 		if !matched {
 			return delivery

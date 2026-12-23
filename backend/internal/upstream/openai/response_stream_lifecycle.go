@@ -23,6 +23,7 @@ import (
 // lifecycle normalization, and Codex bare-error resolution for one HTTP
 // Responses stream attempt.
 type responseStreamLifecycleTracker struct {
+	failure              StreamFailure                    // classification shared by all consumers of the selected event
 	codexFailureTerminal bool                             // whether standalone error frames wait for a terminal resolution
 	normalizer           wire.ResponseLifecycleNormalizer // stateful normalizer for bare objects, legacy done, and duplicate terminals
 
@@ -104,6 +105,7 @@ func (t *responseStreamLifecycleTracker) ResolveNormalizedEvent(eventType string
 		t.bareErrorPayload = nil
 		t.bareErrorSideEffectsPending = false
 		t.failedPayload = nil
+		t.failure = StreamFailure{}
 		t.failedMessage = ""
 	}
 	// Recompute suppression from the normalized event name so legacy response.done
@@ -126,6 +128,10 @@ func (t *responseStreamLifecycleTracker) BeginFailureEvent(eventType string, dat
 	t.failedMessage = ExtractOpenAISSEErrorMessage(dataBytes)
 	if t.failedMessage == "" {
 		t.failedMessage = "Upstream response failed"
+	}
+	t.failure = ClassifyStreamFailure(dataBytes, t.failedMessage)
+	if t.suppressCurrentEvent && eventType == "error" {
+		t.failure.Payload = t.bareErrorPayload
 	}
 	return t.failedMessage
 }
@@ -157,6 +163,7 @@ func (t *responseStreamLifecycleTracker) MarkEarlyFailure() {
 func (t *responseStreamLifecycleTracker) CommitFailureEvent(eventType string, dataBytes []byte) {
 	t.sawFailedEvent = true
 	t.failedPayload = append(t.failedPayload[:0], dataBytes...)
+	t.failure.Payload = t.failedPayload
 	t.terminalFailurePending = !t.codexFailureTerminal || eventType == "response.failed"
 }
 

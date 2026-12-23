@@ -281,7 +281,8 @@ func OpenAICapacityShedClientMessage(upstreamMsg string, body []byte) string {
 // pool-mode semantic errors. Nil targets fail; capacity can retry outside pool
 // mode, while other failures require configured pool statuses or
 // transient-processing evidence.
-func OpenAIStreamFailureRetryable(provider *ExecutionProvider, payload []byte, message string) bool {
+func OpenAIStreamFailureRetryable(provider *ExecutionProvider, failure openai.StreamFailure) bool {
+	payload, message := failure.Payload, failure.Message
 	if provider == nil {
 		return false
 	}
@@ -293,7 +294,7 @@ func OpenAIStreamFailureRetryable(provider *ExecutionProvider, payload []byte, m
 	if !provider.View().IsPoolMode() {
 		return false
 	}
-	semanticStatus := openai.OpenAIStreamFailureStatus(payload, message)
+	semanticStatus := failure.Status
 	return provider.View().IsPoolModeRetryableStatus(semanticStatus) ||
 		openai.IsOpenAITransientProcessingError(http.StatusBadRequest, message, payload)
 }

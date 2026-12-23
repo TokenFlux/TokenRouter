@@ -65,10 +65,6 @@ type PassthroughOptions struct {
 	// active and client delivery is connected; the reader then applies
 	// output-specific failure policy.
 	MissingTerminal func(string)
-	// PassthroughFailoverWithModel proposes pre-output recovery using upstream
-	// request ID, failure bytes/message, mapped model, and original response headers.
-	// Caller policy decides retry and retains headers for final error presentation.
-	PassthroughFailoverWithModel func(string, []byte, string, string, http.Header) error
 }
 
 // ReadPassthroughStreaming normalizes and forwards Responses SSE while
@@ -165,14 +161,15 @@ func ReadPassthroughStreaming(ctx context.Context, resp *http.Response, c *upstr
 		if !lifecycle.HasUnresolvedBareError() || failureDelivered {
 			return
 		}
+		options.RecordError(upstreamRequestID, lifecycle.failure)
 		lifecycle.FlushBareErrorSideEffects(func(payload []byte, message string) {
-			options.TerminalSideEffects(payload, message, resp.Header, mappedModel)
+			options.TerminalSideEffects(lifecycle.failure, resp.Header, mappedModel)
 		})
 		if clientDisconnected || !writePendingLines() {
 			return
 		}
 		publishResponseID()
-		if _, err := fmt.Fprint(w, options.BuildOpenAIResponseFailedSSE(responseID, originalModel, options.projectFailure(lifecycle.bareErrorPayload, lifecycle.bareErrorPayload), lifecycle.failedMessage)); err != nil {
+		if _, err := fmt.Fprint(w, options.BuildOpenAIResponseFailedSSE(responseID, originalModel, options.projectFailure(lifecycle.failure, lifecycle.bareErrorPayload), lifecycle.failedMessage)); err != nil {
 			clientDisconnected = true
 			return
 		}
@@ -280,7 +277,7 @@ func ReadPassthroughStreaming(ctx context.Context, resp *http.Response, c *upstr
 				}
 				cyberHit := false
 				if eventType == "response.failed" || eventType == "error" {
-					failedMessage := lifecycle.BeginFailureEvent(eventType, dataBytes)
+					lifecycle.BeginFailureEvent(eventType, dataBytes)
 					// Observe terminal usage before policy recording and client trimming,
 					// retaining consumed-token evidence even when the failure copy later loses its usage field.
 					observed, _ := wire.ObserveSSEUsageWithType(dataBytes, eventType, usage)
@@ -297,35 +294,8 @@ func ReadPassthroughStreaming(ctx context.Context, resp *http.Response, c *upstr
 						})
 					}
 					outputStarted := options.ClientOutputStarted(clientOutputStarted)
-					if !outputStarted && !cyberHit {
-						if compactErr := options.CompactFallback(dataBytes, failedMessage); compactErr != nil {
-							return resultWithUsage(), compactErr
-						}
-					}
-					lifecycle.RecordFailureSideEffects(eventType, outputStarted, cyberHit, func() {
-						options.TerminalSideEffects(dataBytes, failedMessage, resp.Header, mappedModel)
-					})
-					if !outputStarted {
-						shouldFailover := false
-						if !cyberHit {
-							if eventType == "error" {
-								shouldFailover = OpenAIStreamErrorEventShouldFailover(dataBytes, failedMessage)
-							} else {
-								shouldFailover = options.shouldFailoverTerminal(dataBytes, failedMessage)
-							}
-						}
-						if shouldFailover {
-							return resultWithUsage(),
-								options.PassthroughFailoverWithModel(upstreamRequestID, dataBytes, failedMessage, mappedModel, resp.Header)
-						}
-						if !cyberHit && !lifecycle.suppressCurrentEvent && !failureDelivered && !duplicateTerminal {
-							if status, errType, errMsg, matched := options.ErrorRule(dataBytes, failedMessage); matched {
-								// Observe the original failure before any display override.
-								options.RecordError(upstreamRequestID, "http_error", dataBytes, failedMessage)
-								options.WriteRejection(status, errType, errMsg)
-								return resultWithUsage(), fmt.Errorf("upstream response rejected: %d", status)
-							}
-						}
+					if err := options.resolveFailure(lifecycle, eventType, upstreamRequestID, mappedModel, resp.Header, outputStarted, cyberHit, failureDelivered || duplicateTerminal); err != nil {
+						return resultWithUsage(), err
 					}
 					forceFlushFailedEvent = true
 					lifecycle.CommitFailureEvent(eventType, dataBytes)
@@ -374,7 +344,7 @@ func ReadPassthroughStreaming(ctx context.Context, resp *http.Response, c *upstr
 					line = "data: " + string(sanitizedData)
 				}
 				if forceFlushFailedEvent && !lifecycle.suppressCurrentEvent && !failureDelivered && !duplicateTerminal && !cyberHit && options.ClientOutputStarted(clientOutputStarted) {
-					dataBytes = options.projectFailure(lifecycle.failedPayload, dataBytes)
+					dataBytes = options.projectFailure(lifecycle.failure, dataBytes)
 					line = "data: " + string(dataBytes)
 				}
 				lineStartsClientOutput = forceFlushFailedEvent || OpenAIStreamDataStartsClientOutput(trimmedData, eventType)

@@ -62,25 +62,23 @@ func (p *OpenAIResponseOutput) convertedStreamFailure(
 	message string,
 	clientOutputStarted, isBareErrorEvent bool,
 ) openai.ConvertedFailure {
-	policyStatus, decision := p.ApplyStreamFailurePolicy(
+	evidence, decision := p.ApplyStreamFailurePolicy(
 		c.Request.Context(), provider, upstreamModel, resp.Header, payloadBytes, message,
 	)
+	policyStatus := evidence.Status
 	policyGeneric := decision.ShouldReturnGenericError()
 	// Select the bare-error or response.failed failover predicate before combining
 	// it with provider error policy and downstream output state.
-	shouldFailoverSignal := openai.OpenAIStreamFailedEventShouldFailover(payloadBytes, message)
-	if isBareErrorEvent {
-		shouldFailoverSignal = openai.OpenAIStreamErrorEventShouldFailover(payloadBytes, message)
-	}
+	shouldFailoverSignal := evidence.ShouldFailover(isBareErrorEvent)
 	if !clientOutputStarted && decision.ShouldFailover(gatewayprovider.ExecutionErrorPolicy(provider), policyStatus, shouldFailoverSignal) {
 		failure := p.NewStreamPolicyFailureWithModel(
 			c, provider, false, requestID, resp.Header, payloadBytes, message,
-			&AppliedOpenAIResponseEffects{StatusCode: policyStatus, StopScheduling: decision.StopScheduling}, upstreamModel,
+			&AppliedOpenAIResponseEffects{Failure: evidence, StatusCode: policyStatus, StopScheduling: decision.StopScheduling}, upstreamModel,
 		)
 		return openai.ConvertedFailure{Failover: failure}
 	}
 
-	message = p.RecordStreamError(c, provider, false, requestID, "http_error", payloadBytes, message)
+	message = p.RecordStreamError(c, provider, false, requestID, "http_error", evidence)
 	defaultErrType := "upstream_error"
 	if source == protocol.ProtocolAnthropicMessages {
 		defaultErrType = "api_error"
@@ -107,8 +105,10 @@ func resolveConvertedFailure(c *gin.Context, platform string, status int, payloa
 	if out.Status == http.StatusBadGateway {
 		out.Type = defaultType
 	}
-	if message != "" {
-		out.Message = message
+	if status == http.StatusRequestEntityTooLarge {
+		out.Message = errorpolicy.PayloadLimitMessage(message)
+	} else if safe := errorpolicy.SafeMessage(message); safe != "" {
+		out.Message = safe
 	}
 	body := openAIStreamFailedEventPassthroughBody(payload, message)
 	st, kind, msg, matched := ApplyErrorPassthroughRule(c, platform, status, body, out.Status, out.Type, out.Message)

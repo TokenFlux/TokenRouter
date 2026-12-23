@@ -314,6 +314,8 @@ Chat 嵌套音频可转为 Responses 内联 data URL（保留同源 PCM 格式�
 | Antigravity（`v1internal` GenerateContent） | 含带 `input` 的 Cursor Chat 单跳，按模型族推导 `SchemaAntigravity` 方言与 `(APIKeyID, ProviderID, mappedModel)` 作用域 `CallMemory` | 编码后依次执行身份补丁、请求体清洗与 `v1internal` 封装，经 Antigravity 合并读取器输出 |
 | Qoder（COSY 网关） | 含带 `input` 的 Cursor Chat 请求与旧式 Responses `messages` 入口归一化 | 衔接 `cch=<cch>;` 指纹归一化、会话规划与工具能力门禁；响应先还原上游工具别名再交 `raiseTools`，无令牌明文推理封为 `trc1:plain` |
 
+原生 Chat 在解析完整 SSE 帧后才交付，累计用量按有效快照更新，失败帧仍可携带用量。开始交付后的错误或断连触发有限的尾帧收集，最多再从上游读取 1 MiB 或等待 2 秒。Responses 直通与常规流共用错误事件判定，先处理配对和恢复，再选择客户端输出。
+
 网关流控与原生重放遵循七条跨模块约束：
 
 1. 合并流式读取器在观测到首个 `Semantic == true` 输出帧或不可重试终态之前将非语义前导帧暂存于本地缓冲，使上游在首帧后紧跟可重试错误、空完成或静默拒答时仍可触发外层切号。

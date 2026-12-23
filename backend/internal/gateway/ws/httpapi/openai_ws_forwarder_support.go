@@ -79,16 +79,7 @@ func openAIWSPayloadTransientStatus(payload []byte) int {
 	if len(payload) == 0 {
 		return 0
 	}
-	status := int(gjson.GetBytes(payload, "response.error.status_code").Int())
-	if status == 0 {
-		status = int(gjson.GetBytes(payload, "response.error.status").Int())
-	}
-	if status == 0 {
-		status = int(gjson.GetBytes(payload, "error.status_code").Int())
-	}
-	if status == 0 {
-		status = int(gjson.GetBytes(payload, "error.status").Int())
-	}
+	status := upstreamopenai.ExplicitEventStatus(payload)
 	if gatewayprovider.IsTransientProviderFailure(status, payload) {
 		return status
 	}
@@ -126,7 +117,7 @@ func openAIWSErrorPolicyStatus(payload []byte) int {
 	if len(payload) == 0 {
 		return 0
 	}
-	return upstreamopenai.OpenAIStreamFailureStatus(payload, upstreamopenai.ExtractOpenAISSEErrorMessage(payload))
+	return upstreamopenai.ClassifyStreamFailure(payload, upstreamopenai.ExtractOpenAISSEErrorMessage(payload)).Status
 }
 
 // handleOpenAIWSTerminalTransientFailure returns terminal identity and applied
@@ -168,9 +159,7 @@ func clientFailureFrame(c *gin.Context, provider *gatewayprovider.ExecutionProvi
 	if provider == nil {
 		return body
 	}
-	out, rule := gatewayhttp.ProjectWebSocketFailure(gatewayhttp.BoundErrorPassthroughService(c), provider.Record.Platform, body)
-	gatewayhttp.ApplyOpsErrorRuleObservation(c, rule)
-	return out
+	return gatewayhttp.PrepareWebSocketFailure(c, provider.Record.Platform, provider.Record.ID, body)
 }
 
 // ClientFailure adapts a terminal event only after provider-side classification.
@@ -180,9 +169,7 @@ func (p *wsPassthroughAdapter) ClientFailure(body []byte) []byte {
 
 // markOpenAIWSClientVisibleFailure records a frame after a successful write.
 func markOpenAIWSClientVisibleFailure(c *gin.Context, eventType string, payload []byte, upstreamStatus int) {
-	if failure, ok := gatewayhttp.WebSocketFailureObservation(eventType, payload, upstreamStatus); ok {
-		gatewayhttp.RecordOpsStreamError(c, failure)
-	}
+	gatewayhttp.ObserveWebSocketDelivery(c, eventType, payload, upstreamStatus)
 }
 
 // handleOpenAIWSFailureProviderSideEffects applies health effects and reports
@@ -192,7 +179,7 @@ func markOpenAIWSClientVisibleFailure(c *gin.Context, eventType string, payload 
 // result to suppress a paired event's duplicate effect.
 func (s *OpenAIWebSocketExecutor) handleOpenAIWSFailureProviderSideEffects(ctx context.Context, provider *gatewayprovider.ExecutionProvider, canonicalModel string, headers http.Header, payload []byte) bool {
 	message := upstreamopenai.ExtractOpenAISSEErrorMessage(payload)
-	status := upstreamopenai.OpenAIStreamFailureStatus(payload, message)
+	status := upstreamopenai.ClassifyStreamFailure(payload, message).Status
 	switch status {
 	case http.StatusUnauthorized, http.StatusTooManyRequests, 529:
 		s.Output.TerminalProviderEffects(nil, provider, payload, message, headers, canonicalModel)

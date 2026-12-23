@@ -64,19 +64,22 @@ func (p *OpenAIResponseOutput) PassthroughOptions(ctx context.Context, c *gin.Co
 			gatewayhealth.RecordProxyStreamDisconnect(p.ProxyCircuit, provider.View(), err, id)
 		},
 		CustomFailover: providerStreamFailover(provider),
-		TerminalSideEffects: func(body []byte, message string, headers http.Header, model string) {
-			p.TerminalProviderEffects(c, provider, body, message, headers, model)
+		TerminalSideEffects: func(f upstreamopenai.StreamFailure, headers http.Header, model string) {
+			p.terminalEffects(c, provider, f, headers, model)
 		},
 		Failover: func(id string, body []byte, message string) error {
 			return p.NewStreamFailure(c, provider, true, id, body, message)
 		},
-		RecordError: func(id, kind string, body []byte, message string) {
-			p.RecordStreamError(c, provider, true, id, kind, body, message)
+		FailoverWithModel: func(id string, f upstreamopenai.StreamFailure, model string, headers http.Header) error {
+			return p.recoverStreamFailure(c, provider, true, id, f, model, headers)
+		},
+		RecordError: func(id string, f upstreamopenai.StreamFailure) {
+			p.RecordStreamError(c, provider, true, id, "http_error", f)
 		},
 		CompactFallback: func(body []byte, message string) error { return NewOpenAICompactFailure(c, body, message) },
 		ProjectFailure:  streamFailureProjection(c, provider),
-		ErrorRule: func(body []byte, message string) (int, string, string, bool) {
-			return ApplyOpenAIStreamFailedErrorRule(c, provider.Record.Platform, body, message)
+		ErrorRule: func(f upstreamopenai.StreamFailure) (int, string, string, bool) {
+			return ApplyOpenAIStreamFailedErrorRule(c, provider.Record.Platform, f)
 		},
 		CapacitySuppressed: func(id, event string) {
 			LogOpenAICapacityFailoverSuppressed(ctx, provider, "passthrough_sse", id, event)
@@ -128,9 +131,6 @@ func (p *OpenAIResponseOutput) PassthroughOptions(ctx context.Context, c *gin.Co
 		},
 		MissingTerminal: func(id string) {
 			logging.FromContext(ctx).With(zap.String("component", "service.openai_gateway"), zap.Int64("provider_id", provider.Record.ID), zap.String("upstream_request_id", id)).Info("OpenAI passthrough upstream stream ended without [DONE], possible interrupted stream")
-		},
-		PassthroughFailoverWithModel: func(id string, body []byte, message, model string, headers http.Header) error {
-			return p.NewStreamFailureWithModel(c, provider, true, id, body, message, model, headers)
 		},
 	}
 }

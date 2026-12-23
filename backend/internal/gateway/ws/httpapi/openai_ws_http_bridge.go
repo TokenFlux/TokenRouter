@@ -543,7 +543,10 @@ func buildOpenAIWSHTTPBridgeFailedEvent(responseID, model string, source []byte,
 	}
 	// The synthetic response.failed must retain a status originally supplied
 	// at the event root, even if the broad type alone implies another code.
-	errorBody := map[string]any{"code": code, "message": message, "status_code": upstreamopenai.OpenAIStreamFailureStatus(source, message)}
+	errorBody := map[string]any{"code": code, "message": message}
+	if explicit := upstreamopenai.ExplicitEventStatus(source); explicit != 0 {
+		errorBody["status_code"] = explicit
+	}
 	if errorType != "" {
 		errorBody["type"] = errorType
 	}

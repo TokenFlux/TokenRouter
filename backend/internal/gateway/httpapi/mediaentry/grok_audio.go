@@ -372,23 +372,15 @@ func (c *realtimeClient) WriteFrame(ctx context.Context, kind upstream.FrameKind
 	if record != nil {
 		defer c.inFlight.Done()
 	}
-	frame, rule := gatewayhttp.ProjectWebSocketFailure(c.rules, capability.PlatformGrok, body)
+	frame, failure := gatewayhttp.ProjectWebSocketFailure(c.rules, capability.PlatformGrok, body)
 	if err := c.FrameConn.WriteFrame(ctx, kind, frame); err != nil {
 		return err
-	}
-	failure, ok := gatewayhttp.WebSocketFailureObservation(event, frame, 0)
-	if !ok {
-		return nil
 	}
 	id := gjson.GetBytes(body, "response.id").String()
 	if id == "" {
 		id = gjson.GetBytes(body, "response_id").String()
 	}
 	failure.Turn = c.failureTurn(id)
-	if rule != nil {
-		failure.SkipMonitoring = rule.SkipMonitoring
-		failure.SkipSLA = rule.SkipSLA
-	}
 	if record != nil {
 		record(failure)
 	}

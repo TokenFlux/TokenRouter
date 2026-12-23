@@ -374,7 +374,7 @@ func TestReadPassthroughStreamingBareErrorClearedByCompleted(t *testing.T) {
 	options.ClientOutputStarted = func(started bool) bool { return started }
 	options.RestoreToolNames = func(payload []byte, _ string) []byte { return payload }
 	options.OpenAIStreamEventIsTerminalWithType = wire.OpenAIStreamEventIsTerminalWithType
-	options.TerminalSideEffects = func([]byte, string, http.Header, string) { sideEffects++ }
+	options.TerminalSideEffects = func(StreamFailure, http.Header, string) { sideEffects++ }
 	options.ClearDisconnect = func() { clearDisconnects++ }
 	options.BuildOpenAIResponseFailedSSE = func(_, _ string, _ []byte, msg string) string {
 		t.Fatalf("unexpected synthetic response.failed: %s", msg)

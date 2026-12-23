@@ -9,6 +9,7 @@ import (
 	"github.com/tidwall/sjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
@@ -37,6 +38,15 @@ const (
 	OpenAIPropertyNameAboveMaxLengthCode  = "property_name_above_max_length"
 	OpenAICapacityShedRetryableClientCode = "server_error"
 )
+
+// StreamFailure is the immutable classification of an upstream event.
+// The exchange owns Payload for the duration of synchronous handling.
+type StreamFailure struct {
+	Payload     []byte
+	Message     string
+	Status      int
+	EventStatus int
+}
 
 // OpenAIStreamEventIsPreamble recognizes trimmed created and in-progress
 // Responses lifecycle event types.
@@ -270,15 +280,19 @@ func SanitizeOpenAICapacityShedErrorCodeForClient(payload []byte) ([]byte, bool)
 	return updated, changed
 }
 
-// OpenAIStreamFailureStatus is the common HTTP, SSE and WebSocket event
-// classifier. A numeric failure survives broader type, code and message
-// evidence. Context length still vetoes replay independently of the status.
-func OpenAIStreamFailureStatus(payload []byte, message string) int {
+// ClassifyStreamFailure distinguishes a numeric event from an inferred status.
+func ClassifyStreamFailure(payload []byte, message string) StreamFailure {
+	status := ExplicitEventStatus(payload)
+	f := StreamFailure{Payload: payload, Message: message, Status: status, EventStatus: status}
+	if status == 0 {
+		f.Status = inferStreamFailure(payload, message)
+	}
+	return f
+}
+
+func inferStreamFailure(payload []byte, message string) int {
 	if !gjson.ValidBytes(payload) {
 		return http.StatusBadGateway
-	}
-	if status := ExplicitEventStatus(payload); status != 0 {
-		return status
 	}
 	if IsOpenAIContextWindowError(message, payload) {
 		return http.StatusBadRequest
@@ -312,13 +326,7 @@ func OpenAIStreamFailureStatus(payload []byte, message string) int {
 // ExplicitEventStatus reads only a valid status reported by the upstream.
 // Native lifecycle events can carry a protocol reason without an HTTP code.
 func ExplicitEventStatus(payload []byte) int {
-	for _, path := range []string{"response.error.status_code", "response.error.status", "error.status_code", "error.status", "status_code", "status"} {
-		v := gjson.GetBytes(payload, path)
-		if n := int(v.Int()); n >= 400 && n <= 599 && v.Float() == float64(n) {
-			return n
-		}
-	}
-	return 0
+	return protocol.ExplicitFailureStatus(payload)
 }
 
 // isPayloadLimit distinguishes an explicit size label from context limits
@@ -403,6 +411,13 @@ func StreamRequestRejection(status int, payload []byte, message string) bool {
 // check also scans payload text. This predicate neither inspects writer state
 // nor consumes retry budget; the response reader enforces those conditions.
 func OpenAIStreamFailedEventShouldFailover(payload []byte, message string) bool {
+	return ClassifyStreamFailure(payload, message).ShouldFailover(false)
+}
+
+// ShouldFailover applies the replay veto once. A bare error requires
+// transient evidence while a failed terminal can permit general recovery.
+func (f StreamFailure) ShouldFailover(bare bool) bool {
+	payload, message := f.Payload, f.Message
 	if hit, _, _ := DetectOpenAICyberPolicy(payload); hit {
 		return false
 	}
@@ -412,7 +427,7 @@ func OpenAIStreamFailedEventShouldFailover(payload []byte, message string) bool 
 	if IsOpenAIUpstreamAccessStateError(message, payload) {
 		return true
 	}
-	semanticStatus := OpenAIStreamFailureStatus(payload, message)
+	semanticStatus := f.Status
 	if StreamRequestRejection(semanticStatus, payload, message) {
 		return false
 	}
@@ -421,11 +436,22 @@ func OpenAIStreamFailedEventShouldFailover(payload []byte, message string) bool 
 	}
 	// Stream HTTP 200 can carry a quota failure; the classified rate status
 	// admits caller retry policy before the later generic nonretryable-marker screen.
+	if bare && (semanticStatus == http.StatusUnauthorized || semanticStatus == 529) {
+		return true
+	}
 	if semanticStatus == http.StatusTooManyRequests {
 		return true
 	}
 	if IsOpenAITransientProcessingError(http.StatusBadRequest, message, payload) {
 		return true
+	}
+	if bare {
+		combined := strings.ToLower(strings.TrimSpace(message + " " +
+			gjson.GetBytes(payload, "error.message").String() + " " +
+			gjson.GetBytes(payload, "response.error.message").String()))
+		return strings.Contains(combined, "temporary") ||
+			strings.Contains(combined, "try again") ||
+			strings.Contains(combined, "please retry")
 	}
 	if IsOpenAICyberWarningText(message) || IsOpenAICyberWarningText(string(payload)) {
 		return false
@@ -470,34 +496,7 @@ func OpenAIStreamFailedEventShouldFailover(payload []byte, message string) bool 
 // Callers enforce output-state eligibility and decide whether to hold, retry,
 // or present the error; this helper reads the evidence only.
 func OpenAIStreamErrorEventShouldFailover(payload []byte, message string) bool {
-	if hit, _, _ := DetectOpenAICyberPolicy(payload); hit {
-		return false
-	}
-	if IsOpenAIContextWindowError(message, payload) {
-		return false
-	}
-	if IsOpenAIUpstreamAccessStateError(message, payload) {
-		return true
-	}
-	status := OpenAIStreamFailureStatus(payload, message)
-	if StreamRequestRejection(status, payload, message) {
-		return false
-	}
-	switch status {
-	case http.StatusForbidden:
-		return OpenAIStream403ProviderFailure(payload, message)
-	case http.StatusUnauthorized, http.StatusTooManyRequests, 529:
-		return true
-	}
-	if IsOpenAITransientProcessingError(http.StatusBadRequest, message, payload) {
-		return true
-	}
-	combined := strings.ToLower(strings.TrimSpace(message + " " +
-		gjson.GetBytes(payload, "error.message").String() + " " +
-		gjson.GetBytes(payload, "response.error.message").String()))
-	return strings.Contains(combined, "temporary") ||
-		strings.Contains(combined, "try again") ||
-		strings.Contains(combined, "please retry")
+	return ClassifyStreamFailure(payload, message).ShouldFailover(true)
 }
 
 // IsOpenAITransientProcessingError recognizes selected request-processing

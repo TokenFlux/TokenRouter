@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 
+	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 
@@ -11,24 +12,71 @@ import (
 	upstreamopenai "github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
 
-// ProjectWebSocketFailure rewrites only the delivered copy, after the current
-// turn has declined recovery. The upstream evidence remains available for
-// policy and usage even when a rule changes the public status.
-func ProjectWebSocketFailure(rules *errorpolicy.ErrorPassthroughService, platform string, body []byte) ([]byte, *errorpolicy.ErrorPassthroughRule) {
-	if len(body) == 0 {
-		return body, nil
+// ProjectWebSocketFailure selects a single turn response. The observation
+// retains the original event number even when the delivered status changes.
+func ProjectWebSocketFailure(rules *errorpolicy.ErrorPassthroughService, platform string, body []byte) ([]byte, OpsStreamError) {
+	kind := gjson.GetBytes(body, "type").String()
+	failure, ok := WebSocketFailureObservation(kind, body, 0)
+	if !ok {
+		return body, OpsStreamError{}
 	}
+	failure.Platform = platform
 	if hit, _, _ := upstreamopenai.DetectOpenAICyberPolicy(body); hit {
-		return body, nil
+		return body, failure
 	}
-	message := upstreamopenai.ExtractOpenAISSEErrorMessage(body)
-	upstreamStatus := upstreamopenai.OpenAIStreamFailureStatus(body, message)
+	status := failure.IntendedStatus
 	var rule *errorpolicy.ErrorPassthroughRule
 	if rules != nil {
-		rule = rules.MatchRule(platform, upstreamStatus, body)
+		rule = rules.MatchRule(platform, status, body)
 	}
-	selection := rule.Resolve(upstreamStatus, message, errorpolicy.Response{Status: upstreamStatus, Type: errorpolicy.ClientType(upstreamStatus), Message: message})
-	return projectFailureFields(body, upstreamStatus, selection, rule != nil), rule
+	selection := rule.Resolve(status, failure.Message, errorpolicy.Response{Status: status, Type: errorpolicy.ClientType(status), Message: failure.Message})
+	frame := projectFailureFields(body, status, selection, rule != nil)
+	if rule != nil {
+		failure.SkipMonitoring = rule.SkipMonitoring
+		failure.SkipSLA = rule.SkipSLA
+	}
+	if rule != nil || errorpolicy.RequestRejection(status) {
+		if selection.Status != status || !errorpolicy.CodeCompatible(status, failure.Code, failure.ErrType) {
+			failure.Code = selection.Type
+		}
+		failure.IntendedStatus, failure.ErrType, failure.Message = selection.Status, selection.Type, selection.Message
+	}
+	return frame, failure
+}
+
+// PrepareWebSocketFailure keeps the pending decision separate from observed
+// errors until the single downstream writer accepts this frame.
+func PrepareWebSocketFailure(c *gin.Context, platform string, providerID int64, body []byte) []byte {
+	frame, failure := ProjectWebSocketFailure(BoundErrorPassthroughService(c), platform, body)
+	if c != nil && failure.CountTowardsSLA {
+		failure.ProviderID = providerID
+		getOrCreateOpsRequestState(c).pendingFailure = &failure
+	}
+	return frame
+}
+
+// ObserveWebSocketDelivery records a successful delivery. Local adapter
+// failures have no original protocol event to attribute to the provider.
+func ObserveWebSocketDelivery(c *gin.Context, event string, body []byte, wire int) {
+	if event != "error" && event != "response.failed" {
+		return
+	}
+	state := getOrCreateOpsRequestState(c)
+	if state == nil {
+		return
+	}
+	if pending := state.pendingFailure; pending != nil {
+		state.pendingFailure = nil
+		if wire > 0 {
+			pending.WireUpstreamStatus = &wire
+		}
+		RecordOpsStreamError(c, *pending)
+		return
+	}
+	if failure, ok := WebSocketFailureObservation(event, body, wire); ok {
+		failure.EventStatus = 0
+		RecordOpsStreamError(c, failure)
+	}
 }
 
 // projectFailureFields preserves the envelope identity and compatible
@@ -109,7 +157,7 @@ func WebSocketFailureObservation(eventType string, payload []byte, upstreamStatu
 		errType = strings.TrimSpace(gjson.GetBytes(payload, prefix+".type").String())
 		message = strings.TrimSpace(gjson.GetBytes(payload, prefix+".message").String())
 	}
-	status := upstreamopenai.OpenAIStreamFailureStatus(payload, message)
+	evidence := upstreamopenai.ClassifyStreamFailure(payload, message)
 	if errType == "" {
 		errType = "upstream_error"
 	}
@@ -121,7 +169,7 @@ func WebSocketFailureObservation(eventType string, payload []byte, upstreamStatu
 	}
 	failure := OpsStreamError{
 		ErrType: errType, Code: code, Message: message,
-		IntendedStatus: status, CountTowardsSLA: true,
+		IntendedStatus: evidence.Status, EventStatus: evidence.EventStatus, CountTowardsSLA: true,
 	}
 	if upstreamStatus > 0 {
 		failure.WireUpstreamStatus = &upstreamStatus

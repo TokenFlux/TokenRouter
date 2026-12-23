@@ -90,7 +90,7 @@ func TestEventFailureStatus(t *testing.T) {
 	} {
 		payload := []byte(tc.payload)
 		msg := ExtractOpenAISSEErrorMessage(payload)
-		require.Equal(t, tc.want, OpenAIStreamFailureStatus(payload, msg))
+		require.Equal(t, tc.want, ClassifyStreamFailure(payload, msg).Status)
 		require.False(t, OpenAIStreamFailedEventShouldFailover(payload, msg))
 		require.False(t, OpenAIStreamErrorEventShouldFailover(payload, msg))
 	}

@@ -112,6 +112,12 @@ func TestClientFailureFrameReplacesConflictingFields(t *testing.T) {
 	require.Equal(t, "failed", gjson.GetBytes(client, "response.status").String())
 	require.NotContains(t, string(client), "old message")
 	require.NotContains(t, string(client), "413")
+	markOpenAIWSClientVisibleFailure(c, "response.failed", client, 200)
+	observed, ok := gatewayhttp.GetOpsStreamError(c)
+	require.True(t, ok)
+	require.Equal(t, 413, observed.EventStatus)
+	require.Equal(t, 429, observed.IntendedStatus)
+	require.Equal(t, new(200), observed.WireUpstreamStatus)
 	require.Equal(t, 413, openAIWSErrorPolicyStatus(raw))
 }
 

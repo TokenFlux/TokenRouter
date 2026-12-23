@@ -619,3 +619,12 @@ func TestReadRawChatConverted_RejectsCollidingUsageEnvelopeAndPreservesHeaderChu
 		require.NotContains(t, sinkCol.buf.String(), `"input_tokens":42`)
 	})
 }
+
+// A sequence of individually small preamble events must not grow without
+// bound while silent-refusal detection is waiting for evidence.
+func TestChatDeliveryBoundsUnreleasedPreamble(t *testing.T) {
+	d := chatDelivery{detector: NewChatSilentRefusalDetector(SilentRefusalMinRequestBodyBytes), pendingBytes: OpenAIFirstOutputStageMaxBytes}
+	err := d.send([]string{`data: {"choices":[{"delta":{"role":"assistant"}}]}`}, func(line string) string { return line })
+	require.ErrorIs(t, err, ErrOpenAIFirstOutputStageLimit)
+	require.False(t, d.started)
+}

@@ -127,14 +127,14 @@ type StreamOptions struct {
 	// TerminalSideEffects applies post-output provider policy; Codex bare errors
 	// defer it until response.failed or EOF synthesis supplies the selected
 	// terminal outcome.
-	TerminalSideEffects func([]byte, string, http.Header, string)
+	TerminalSideEffects func(StreamFailure, http.Header, string)
 	// Failover classifies missing-terminal, pre-output read, or staging failures
 	// from request ID, optional body, and message; the outer executor chooses
 	// actual retry.
 	Failover func(string, []byte, string) error
 	// FailoverWithModel classifies a pre-output error event with raw failure bytes,
 	// mapped model, and response headers before client error trimming occurs.
-	FailoverWithModel func(string, []byte, string, string, http.Header) error
+	FailoverWithModel func(string, StreamFailure, string, http.Header) error
 	// MarkSafeFailover annotates guarded staging/scanner failure as safe recovery
 	// under caller policy, including when HTTP heartbeat bytes have already been
 	// written.
@@ -142,15 +142,15 @@ type StreamOptions struct {
 	// RecordError retains upstream failure evidence before a matched error rule
 	// writes its client JSON, keeping monitoring separate from customized
 	// presentation.
-	RecordError func(string, string, []byte, string)
+	RecordError func(string, StreamFailure)
 	// CompactFallback can classify an error for configured Compact recovery before
 	// client output; a nonnil result ends this reader's attempt immediately.
 	CompactFallback func([]byte, string) error
 	// ProjectFailure maps only terminal delivery bytes after output.
 	// Provider health, restoration and usage consume the original event.
-	ProjectFailure func(source, delivery []byte) []byte
+	ProjectFailure func(StreamFailure, []byte) []byte
 	// ErrorRule selects a public failure before semantic output.
-	ErrorRule func([]byte, string) (int, string, string, bool)
+	ErrorRule func(StreamFailure) (int, string, string, bool)
 	// CapacitySuppressed records one native OpenAI capacity failure after output
 	// has made failover unavailable; this reader suppresses repeated logging for
 	// the same attempt.
@@ -563,11 +563,12 @@ func ReadStreamingResponse(ctx context.Context, resp *http.Response, c *upstream
 		if !lifecycle.HasUnresolvedBareError() || clientDisconnected {
 			return false
 		}
+		options.RecordError(upstreamRequestID, lifecycle.failure)
 		lifecycle.FlushBareErrorSideEffects(func(payload []byte, message string) {
-			options.TerminalSideEffects(payload, message, resp.Header, mappedModel)
+			options.TerminalSideEffects(lifecycle.failure, resp.Header, mappedModel)
 		})
 		applyAttemptResponseHeaders()
-		if _, err := writePendingString(options.BuildOpenAIResponseFailedSSE(responseID, originalModel, options.projectFailure(lifecycle.bareErrorPayload, lifecycle.bareErrorPayload), lifecycle.failedMessage)); err != nil {
+		if _, err := writePendingString(options.BuildOpenAIResponseFailedSSE(responseID, originalModel, options.projectFailure(lifecycle.failure, lifecycle.bareErrorPayload), lifecycle.failedMessage)); err != nil {
 			handlePendingWriteError(err)
 			return false
 		}
@@ -710,7 +711,7 @@ func ReadStreamingResponse(ctx context.Context, resp *http.Response, c *upstream
 			}
 			cyberHit := false
 			if eventType == "response.failed" || eventType == "error" {
-				failedMessage := lifecycle.BeginFailureEvent(eventType, dataBytes)
+				lifecycle.BeginFailureEvent(eventType, dataBytes)
 				// Snapshot failure usage before policy recording and client trimming;
 				// the later delivery copy can lose usage while monitoring retains consumed-token evidence.
 				state, observed := wire.ObserveSSEUsageWithType(dataBytes, eventType, usage)
@@ -728,40 +729,10 @@ func ReadStreamingResponse(ctx context.Context, resp *http.Response, c *upstream
 					})
 				}
 				outputStarted := options.ClientOutputStarted(clientOutputStarted)
-				if !outputStarted && !cyberHit {
-					if compactErr := options.CompactFallback(dataBytes, failedMessage); compactErr != nil {
-						lifecycle.MarkEarlyFailure()
-						streamEarlyErr = compactErr
-						return
-					}
-				}
-				lifecycle.RecordFailureSideEffects(eventType, outputStarted, cyberHit, func() {
-					options.TerminalSideEffects(dataBytes, failedMessage, resp.Header, mappedModel)
-				})
-				if !outputStarted {
-					shouldFailover := false
-					if !cyberHit {
-						if eventType == "error" {
-							shouldFailover = OpenAIStreamErrorEventShouldFailover(dataBytes, failedMessage)
-						} else {
-							shouldFailover = options.shouldFailoverTerminal(dataBytes, failedMessage)
-						}
-					}
-					if shouldFailover {
-						lifecycle.MarkEarlyFailure()
-						streamEarlyErr = options.FailoverWithModel(upstreamRequestID, dataBytes, failedMessage, mappedModel, resp.Header)
-						return
-					}
-					if !cyberHit && !lifecycle.suppressCurrentEvent && !failureDelivered && !duplicateTerminal {
-						if status, errType, errMsg, matched := options.ErrorRule(dataBytes, failedMessage); matched {
-							lifecycle.MarkEarlyFailure()
-							// Record upstream errors even when a passthrough rule handles the client response.
-							options.RecordError(upstreamRequestID, "http_error", dataBytes, failedMessage)
-							options.WriteRejection(status, errType, errMsg)
-							streamEarlyErr = fmt.Errorf("upstream response rejected: %d", status)
-							return
-						}
-					}
+				if err := options.resolveFailure(lifecycle, eventType, upstreamRequestID, mappedModel, resp.Header, outputStarted, cyberHit, failureDelivered || duplicateTerminal); err != nil {
+					lifecycle.MarkEarlyFailure()
+					streamEarlyErr = err
+					return
 				}
 				forceFlushFailedEvent = true
 				lifecycle.CommitFailureEvent(eventType, dataBytes)
@@ -837,7 +808,7 @@ func ReadStreamingResponse(ctx context.Context, resp *http.Response, c *upstream
 				line = "data: " + data
 			}
 			if forceFlushFailedEvent && !lifecycle.suppressCurrentEvent && !failureDelivered && !duplicateTerminal && !cyberHit && options.ClientOutputStarted(clientOutputStarted) {
-				dataBytes = options.projectFailure(lifecycle.failedPayload, dataBytes)
+				dataBytes = options.projectFailure(lifecycle.failure, dataBytes)
 				line = "data: " + string(dataBytes)
 			}
 			// Model replacement follows client identity restoration and operates on
@@ -1136,20 +1107,39 @@ func ReadStreamingResponse(ctx context.Context, resp *http.Response, c *upstream
 	}
 }
 
-// shouldFailoverTerminal keeps custom provider recovery available for explicit
-// rejections while honoring the context-window replay veto.
-func (options StreamOptions) shouldFailoverTerminal(body []byte, message string) bool {
-	if OpenAIStreamFailedEventShouldFailover(body, message) {
-		return true
+// resolveFailure is the sole native Responses failure boundary, shared
+// by passthrough and transformed streams. A held bare error can still be
+// superseded by an authoritative terminal before it affects observation.
+func (options StreamOptions) resolveFailure(lifecycle *responseStreamLifecycleTracker, eventType, id, model string, headers http.Header, started, cyber, delivered bool) error {
+	f := lifecycle.failure
+	if cyber || delivered {
+		return nil
 	}
-	if options.CustomFailover == nil || IsOpenAIContextWindowError(message, body) {
-		return false
+	if !started {
+		if err := options.CompactFallback(f.Payload, f.Message); err != nil {
+			return err
+		}
+		bare := eventType == "error"
+		if f.ShouldFailover(bare) || (!bare && options.CustomFailover != nil && !IsOpenAIContextWindowError(f.Message, f.Payload) && options.CustomFailover(f.Status)) {
+			return options.FailoverWithModel(id, f, model, headers)
+		}
 	}
-	return options.CustomFailover(OpenAIStreamFailureStatus(body, message))
+	lifecycle.RecordFailureSideEffects(eventType, started, false, func() { options.TerminalSideEffects(f, headers, model) })
+	if lifecycle.suppressCurrentEvent {
+		return nil
+	}
+	options.RecordError(id, f)
+	if !started {
+		if status, kind, message, ok := options.ErrorRule(f); ok {
+			options.WriteRejection(status, kind, message)
+			return fmt.Errorf("upstream response rejected: %d", status)
+		}
+	}
+	return nil
 }
 
 // projectFailure lets callers with no presentation policy retain wire bytes.
-func (options StreamOptions) projectFailure(source, delivery []byte) []byte {
+func (options StreamOptions) projectFailure(source StreamFailure, delivery []byte) []byte {
 	if options.ProjectFailure == nil {
 		return delivery
 	}

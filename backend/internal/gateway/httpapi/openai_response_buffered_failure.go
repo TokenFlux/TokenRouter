@@ -69,22 +69,23 @@ func (p *OpenAIResponseOutput) bufferedResponseFailure(
 		return fmt.Errorf("openai cyber_policy: %s", msg)
 	}
 	message := openAICompatFailedResponseMessage(finalResponse)
-	policyStatus, decision := p.ApplyStreamFailurePolicy(
+	evidence, decision := p.ApplyStreamFailurePolicy(
 		c.Request.Context(), provider, upstreamModel, resp.Header, payload, message,
 	)
+	policyStatus := evidence.Status
 	if decision.ShouldReturnGenericError() {
 		writeError(c, http.StatusInternalServerError, "api_error", "Upstream gateway error")
 		return fmt.Errorf("upstream response failed: status=%d (not in custom error codes)", policyStatus)
 	}
 	// Health policy can request another provider before buffered JSON is written;
 	// passing the applied effects lets the builder reuse that health decision directly.
-	if decision.ShouldFailover(gatewayprovider.ExecutionErrorPolicy(provider), policyStatus, openai.OpenAIStreamFailedEventShouldFailover(payload, message)) {
+	if decision.ShouldFailover(gatewayprovider.ExecutionErrorPolicy(provider), policyStatus, evidence.ShouldFailover(false)) {
 		return p.NewStreamPolicyFailureWithModel(
 			c, provider, false, requestID, resp.Header, payload, message,
-			&AppliedOpenAIResponseEffects{StatusCode: policyStatus, StopScheduling: decision.StopScheduling}, upstreamModel,
+			&AppliedOpenAIResponseEffects{Failure: evidence, StatusCode: policyStatus, StopScheduling: decision.StopScheduling}, upstreamModel,
 		)
 	}
-	message = p.RecordStreamError(c, provider, false, requestID, "http_error", payload, message)
+	message = p.RecordStreamError(c, provider, false, requestID, "http_error", evidence)
 	out, matched := resolveConvertedFailure(c, provider.Record.Platform, policyStatus, payload, message, defaultErrorType)
 	writeError(c, out.Status, out.Type, out.Message)
 	if matched {
