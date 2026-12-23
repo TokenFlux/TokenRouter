@@ -1295,7 +1295,7 @@ func (s *OpenAIWebSocketExecutor) proxyOpenAIWSHTTPBridgeTurn(
 							)
 							break
 						}
-						return nil, ws.WrapIngressTurnError(
+						return resultWithUsage(), ws.WrapIngressTurnError(
 							"write_client",
 							fmt.Errorf("write client websocket event: %w", err),
 							wroteDownstream,

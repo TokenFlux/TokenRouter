@@ -8,6 +8,7 @@ import (
 
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
 
@@ -138,4 +139,29 @@ func TestEntryBillingModelHonorsConfiguredSources(t *testing.T) {
 			require.Equal(t, tt.want, EntryBillingModel(tt.result, tt.mapping, tt.requested, tt.upstream))
 		})
 	}
+}
+
+// TestTurnCompletionEvidence checks partials independently of scheduling success.
+func TestTurnCompletionEvidence(t *testing.T) {
+	r := &gatewayexecution.Observation{}
+	turn := TurnCapture{Result: r, Err: fmt.Errorf("interrupted")}
+	require.False(t, turn.canComplete(false))
+	r.UsageState = protocol.UsageInvalid
+	require.False(t, turn.canComplete(false))
+	r.UsageState = protocol.UsageValid
+	require.True(t, turn.canComplete(false), "an explicit zero is a receipt")
+	require.False(t, turn.canComplete(true))
+	r.LocalWarmup = true
+	require.False(t, turn.canComplete(false))
+	r.LocalWarmup = false
+	r.UsageState = protocol.UsageMissing
+	r.ImageCount = 1
+	require.True(t, turn.canComplete(false))
+	r.ImageCount = 0
+	r.WebSearchCalls = 1
+	require.True(t, turn.canComplete(false))
+	r.WebSearchCalls = 0
+	turn.Err = nil
+	r.UpstreamTerminalEvent = "response.failed"
+	require.False(t, turn.canComplete(false))
 }

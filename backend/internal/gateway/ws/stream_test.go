@@ -44,6 +44,8 @@ type streamReplayTestPort struct {
 	clientWrites    [][]byte   // downstream frames delivered to WriteClient
 }
 
+type partialUsagePort struct{ *streamReplayTestPort }
+
 // ConnID returns a stable pooled connection identifier for diagnostic formatting.
 func (*streamReplayTestLease) ConnID() string { return "pool_conn_1" }
 
@@ -563,4 +565,30 @@ func TestRelayTurn_FreshConnectionReadFailureNotRetried(t *testing.T) {
 	}, nil)
 	require.Error(t, turnTwoErr)
 	require.True(t, IsIngressTurnRetryable(turnTwoErr))
+}
+
+// TestRelayTurnUsageBeforeEOF verifies that a lost upstream connection
+// preserves measured work without synthesizing a completed terminal.
+func TestRelayTurnUsageBeforeEOF(t *testing.T) {
+	port := &partialUsagePort{streamReplayTestPort: &streamReplayTestPort{dialect: ir.Dialect{ReplayScheme: ir.SchemeOpenAI, ProviderID: 42}}}
+	lease := &streamReplayTestLease{events: [][]byte{
+		[]byte(`{"type":"response.output_text.delta","delta":"visible"}`),
+		[]byte(`{"type":"response.in_progress","response":{"id":"resp_usage","usage":{"input_tokens":5,"output_tokens":2}}}`),
+	}}
+	body := []byte(`{"type":"response.create","model":"gpt-5.4","input":"hello"}`)
+	result, err := RelayTurn(t.Context(), port, lease, ClientPayload{PayloadRaw: body, PayloadBytes: len(body), OriginalModel: "gpt-5.4", RoutingModel: "gpt-5.4"}, 1, StreamOptions{ProviderID: 42, ReadTimeout: time.Second, WriteTimeout: time.Second}, nil)
+	require.ErrorIs(t, err, io.EOF)
+	require.NotNil(t, result)
+	require.Equal(t, protocol.UsageValid, result.UsageState)
+	require.EqualValues(t, 5, result.Usage.InputTokens)
+	require.EqualValues(t, 2, result.Usage.OutputTokens)
+	require.Empty(t, result.UpstreamTerminalEvent)
+}
+
+func (*partialUsagePort) ShouldParseUsage(event string) bool {
+	return wire.WSEventShouldParseUsage(event)
+}
+
+func (*partialUsagePort) ParseUsage(data []byte, usage *wire.ForwardUsage) protocol.UsageState {
+	return wire.ObserveWSUsage(data, usage)
 }

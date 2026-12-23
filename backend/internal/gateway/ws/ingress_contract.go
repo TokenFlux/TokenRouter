@@ -51,9 +51,8 @@ type TurnCapture struct {
 	RequestBody        []byte // captured forwarded request bytes
 	OriginalModel      string // client requested model identifier
 	PreviousResponseID string // forwarded continuation response identifier
-	// Result can be nil on a failed or missing turn. Err and image observations
-	// together determine whether entry handles partial output and whether
-	// completion can be submitted.
+	// Result can accompany Err when a failed relay observed billable work.
+	// Only the final attempt may transfer that receipt to completion.
 	Result        *gatewayexecution.Observation // available turn execution observations
 	Err           error                         // final turn execution failure
 	PayloadSource string                        // request capture source label

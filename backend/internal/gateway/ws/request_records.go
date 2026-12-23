@@ -255,7 +255,7 @@ func (a *entryAttemptRecords) finish(base context.Context, capture TurnCapture, 
 			attempt := &record.Attempts[index]
 			// A failed turn can follow accepted HTTP headers. Preserve its
 			// dispatch evidence unless the result still owns billable usage.
-			if outcome == "failed" && (retry || capture.Result == nil || (capture.Err != nil && capture.Result.ImageCount == 0)) {
+			if outcome == "failed" && !capture.canComplete(retry) {
 				attempt.MarkFailed()
 			} else {
 				attempt.Outcome = outcome

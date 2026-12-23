@@ -932,6 +932,7 @@ func (s *IngressSession) Run(ctx context.Context, firstMessage []byte) error {
 					RequestBody:        append([]byte(nil), currentPayload...),
 					OriginalModel:      currentOriginalModel,
 					PreviousResponseID: currentPreviousResponseID,
+					Result:             result,
 					Err:                finalErr,
 					PayloadSource:      "ctx_pool",
 				})

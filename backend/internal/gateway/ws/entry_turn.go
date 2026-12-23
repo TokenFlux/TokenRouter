@@ -195,6 +195,20 @@ func (a *entryAttempt) onUpstreamError(turn int, originalModel string, statusCod
 	a.selection.Target.Warning(a.ctx, model, statusCode, responseBody, warningText, a.session.loadCyber(turn))
 }
 
+// canComplete separates a billable receipt from the turn's delivery outcome.
+// A warmup or a replayable attempt cannot own settlement. In a failed turn,
+// diagnostic metadata alone is insufficient, but an explicit zero is valid.
+func (c TurnCapture) canComplete(retry bool) bool {
+	r := c.Result
+	if retry || r == nil || r.LocalWarmup {
+		return false
+	}
+	if c.Err == nil && r.UpstreamTerminalEvent != "response.failed" {
+		return true
+	}
+	return r.ImageCount > 0 || r.SearchCount > 0 || r.WebSearchCalls > 0 || r.TokenEvidence().State == protocol.UsageValid
+}
+
 // afterTurn closes the turn record before releasing its Key reservation.
 // Retryable attempts keep the logical turn and allowance for the next provider.
 func (a *entryAttempt) afterTurn(capture TurnCapture) {
@@ -247,29 +261,12 @@ func (a *entryAttempt) afterTurn(capture TurnCapture) {
 		a.session.blocked.Store(true)
 	}
 	defer a.session.clearCyber(turn)
-	if turnErr != nil {
-		if result == nil || result.ImageCount <= 0 {
-			return
-		}
-		if cyberPolicyHandled {
-			return
-		}
+	if !capture.canComplete(requestRetry) || (turnErr != nil && cyberPolicyHandled) {
+		return
+	}
+	if turnErr != nil && result.ImageCount > 0 {
 		a.session.log.Warn("openai.websocket_partial_error_with_image_result",
-			zap.Int64("provider_id", a.selection.Provider.ID),
-			zap.Int("image_count", result.ImageCount),
-			zap.Error(turnErr),
-		)
-	}
-	// A local warmup supplies no billable upstream exchange. After releasing
-	// resources and risk state, skip quota refresh, health feedback, and normal
-	// usage submission for it.
-	if result == nil || result.LocalWarmup {
-		return
-	}
-	// A rejected turn can have diagnostic metadata but no billable
-	// receipt. Preserve usage-bearing partials and explicit zero receipts.
-	if result.UpstreamTerminalEvent == "response.failed" && result.ImageCount == 0 && result.SearchCount == 0 && result.WebSearchCalls == 0 && result.TokenEvidence().State == protocol.UsageMissing {
-		return
+			zap.Int64("provider_id", a.selection.Provider.ID), zap.Int("image_count", result.ImageCount), zap.Error(turnErr))
 	}
 	// Select this turn's billing identity before completion capture, allowing
 	// the group's requested or mapped source to override the result's initial
@@ -278,14 +275,17 @@ func (a *entryAttempt) afterTurn(capture TurnCapture) {
 	if a.selection.Provider.Type == "oauth" {
 		a.selection.Target.UpdateUsage(a.ctx, result.ResponseHeaders)
 	}
-	scheduleModel := strings.TrimSpace(result.UpstreamModel)
-	// Use provider mapping when the result omits its upstream model, keeping
-	// health feedback attached to the selected turn's scheduling identity.
-	if scheduleModel == "" {
-		scheduleModel = a.selection.Target.MappedModel(turnCtx, turnGroupMapping.MappedModel)
+	// A transport error is attributed by the outer session when the relay
+	// exits. Recording partial usage must not publish a second scheduler outcome.
+	if turnErr == nil {
+		scheduleModel := strings.TrimSpace(result.UpstreamModel)
+		// Use provider mapping when the result omits its upstream model, keeping
+		// health feedback attached to the selected turn's scheduling identity.
+		if scheduleModel == "" {
+			scheduleModel = a.selection.Target.MappedModel(turnCtx, turnGroupMapping.MappedModel)
+		}
+		a.selection.Target.Report(scheduleModel, entrySucceeded(result), result.Timings.TTFTMs())
 	}
-	a.selection.Target.Report(scheduleModel, entrySucceeded(result), result.Timings.TTFTMs())
-
 	// Capture under the turn identity before crossing the asynchronous boundary.
 	completionInput := a.selection.Target.PrepareCompletion(turnCtx, result, capture, turnModel, turnGroupMapping, turnRequestBody, cyberPolicyHandled)
 	a.session.ports.SubmitCompletion(timing.WithPerformance(turnCtx, result.Timings), completionInput, result.ImageCount)

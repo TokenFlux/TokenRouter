@@ -157,6 +157,15 @@ func RelayTurn(ctx context.Context, p StreamPort, lease StreamLease, input Clien
 		}
 		return result
 	}
+	// Before any upstream evidence a read failure can still be retried. Do
+	// not manufacture an observation for such an attempt.
+	interruptedResult := func() *gatewayexecution.Observation {
+		if usageState != protocol.UsageValid && imageCounter.Count() == 0 {
+			return nil
+		}
+		return resultWithUsage("")
+	}
+
 	for {
 		upstreamMessage, readErr := lease.ReadEvent(ctx, o.ReadTimeout)
 		// A failed upstream reader leaves connection health uncertain, so mark the
@@ -168,7 +177,7 @@ func RelayTurn(ctx context.Context, p StreamPort, lease StreamLease, input Clien
 				!clientDisconnected &&
 				eventCount == 0 &&
 				p.IsPreExecutionReadClose(readErr, hadIdleGap)
-			return nil, WrapIngressUpstreamReadError(
+			return interruptedResult(), WrapIngressUpstreamReadError(
 				fmt.Errorf("read upstream websocket event: %w", readErr),
 				wroteDownstream,
 				preExecutionRead,
@@ -387,7 +396,7 @@ func RelayTurn(ctx context.Context, p StreamPort, lease StreamLease, input Clien
 						p.Truncate(closeReason, 120),
 					))
 				} else {
-					return nil, WrapIngressTurnError(
+					return interruptedResult(), WrapIngressTurnError(
 						"write_client",
 						fmt.Errorf("write client websocket event: %w", err),
 						wroteDownstream,
