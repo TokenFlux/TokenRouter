@@ -63,10 +63,6 @@ type Target struct {
 	// merges returned stream state. Partial results can contain usage and
 	// disconnect observations after a reader failure.
 	OnStream func(*StreamResult, error)
-	// OnWireBody receives the exchange's recorded wire bytes before its error
-	// is handled. Early build failures can leave the supplied attempt body as
-	// that recorded value.
-	OnWireBody func([]byte)
 	// Accepted runs after exchange returns a usable response and BeforeResponse
 	// permits processing, before response reading begins. A configured hook
 	// also runs on passthrough targets; callers choose whether to bind it.
@@ -96,9 +92,9 @@ func (t *Target) GoString() string { return t.String() }
 
 // Execute runs one Anthropic Messages attempt through the target's exchange and
 // response reader. It validates target and protocol, holds an optional Enter
-// release, reports constructed wire bytes, and closes a selected response body
-// before returning. BeforeResponse may stop processing before Accepted and
-// output.
+// release, and closes the selected response body before returning.
+// BeforeResponse receives the selected wire bytes and may stop processing
+// before acceptance or output.
 //
 // Response observations retain usage presence even for zero counts, the first
 // upstream model, semantic output, and timing separately from client writes.
@@ -151,9 +147,6 @@ func (Executor) Execute(ctx context.Context, input upstream.AttemptInput, sink u
 		resp, wire, err = ExchangePassthrough(ctx, input.Body, target.Exchange)
 	} else {
 		resp, wire, err = Exchange(ctx, input.Body, target.Exchange)
-	}
-	if target.OnWireBody != nil {
-		target.OnWireBody(wire)
 	}
 	if err != nil {
 		return upstream.AttemptResult{}, err
