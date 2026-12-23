@@ -83,6 +83,7 @@ func NewCreativeRunRepository(client *dbent.Client) creative.CreativeRunReposito
 // task, output, outbox, or commit error prevents the complete creation from
 // being returned; recognized unique conflicts use the corresponding run or
 // output error.
+// @project-doc docs/domains/routing_and_billing.md#usage_settlement
 func (r *creativeRunRepository) CreateCreativeRun(ctx context.Context, params creative.CreateCreativeRunParams) (*creative.CreativeRun, error) {
 	if params.RunID == "" {
 		runID, err := creative.NewCreativeRunID()
@@ -103,7 +104,10 @@ func (r *creativeRunRepository) CreateCreativeRun(ctx context.Context, params cr
 	if params.PeakMultiplier <= 0 {
 		params.PeakMultiplier = 1
 	}
+	// Ent returns the input timestamp, but PostgreSQL rounds it to microseconds.
+	// Persist the exact instant used by the reservation fingerprint.
 	builder := tx.CreativeRun.Create().
+		SetCreatedAt(creativerun.DefaultCreatedAt().Truncate(time.Microsecond)).
 		SetRunID(params.RunID).
 		SetUserID(params.UserID).
 		SetGroupID(params.GroupID).
