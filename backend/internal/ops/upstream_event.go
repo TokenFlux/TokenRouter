@@ -2,6 +2,7 @@ package ops
 
 import (
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
@@ -88,7 +89,7 @@ type FailedAttempt struct {
 	EventStatus    int
 	Stage          string
 	Kind           string
-	Reason         string
+	Message        string
 	SkipSLA        bool
 	AtUnixMs       int64
 }
@@ -116,7 +117,7 @@ func (e *OpsInsertErrorLogInput) attemptRow(a FailedAttempt) *OpsInsertErrorLogI
 	row := &OpsInsertErrorLogInput{
 		RequestID: e.RequestID, ClientRequestID: e.ClientRequestID, UserID: e.UserID, APIKeyID: e.APIKeyID, GroupID: e.GroupID, ProviderID: &a.ProviderID,
 		Platform: a.Platform, Model: e.Model, RequestPath: e.RequestPath, Stream: e.Stream, InboundEndpoint: e.InboundEndpoint, RequestedModel: e.RequestedModel, RequestType: e.RequestType,
-		ErrorPhase: "upstream", ErrorOwner: "provider", ErrorSource: "upstream_http", ErrorType: a.Kind, Severity: e.Severity, ErrorMessage: a.Reason,
+		ErrorPhase: "upstream", ErrorOwner: "provider", ErrorSource: "upstream_http", ErrorType: a.Kind, Severity: e.Severity, ErrorMessage: a.Message,
 		IsBusinessLimited: a.SkipSLA, IsCountTokens: e.IsCountTokens, CreatedAt: e.CreatedAt,
 		RecoveryAction: a.RecoveryAction, StreamTurn: e.StreamTurn, AttemptNumber: a.Number, UpstreamEventStatusCode: a.EventStatus,
 	}
@@ -177,7 +178,7 @@ func (e *OpsInsertErrorLogInput) captureAttempts() {
 		a := FailedAttempt{
 			RecoveryAction: logredact.TruncateUTF8(ev.RecoveryAction, 16), Number: ev.AttemptNumber, ProviderID: max(ev.ProviderID, 0), Platform: logredact.TruncateUTF8(ev.Platform, 32), HTTPStatus: max(0, ev.UpstreamStatusCode),
 			EventStatus: ev.EventStatus, Stage: logredact.TruncateUTF8(ev.Stage, 32), Kind: logredact.TruncateUTF8(ev.Kind, 64),
-			Reason: logredact.TruncateUTF8(ev.Reason, 128), SkipSLA: ev.SkipSLA, AtUnixMs: ev.AtUnixMs,
+			Message: attemptMessage(ev), SkipSLA: ev.SkipSLA, AtUnixMs: ev.AtUnixMs,
 		}
 		if a.EventStatus < 400 || a.EventStatus > 599 {
 			a.EventStatus = 0
@@ -185,6 +186,9 @@ func (e *OpsInsertErrorLogInput) captureAttempts() {
 		if a.Number > 0 {
 			if at, found := seen[dispatch{a.Number, a.ProviderID}]; found {
 				prev := e.Attempts[at]
+				if a.Message == "" {
+					a.Message = prev.Message
+				}
 				if a.EventStatus == 0 {
 					a.EventStatus = prev.EventStatus
 				}
@@ -201,4 +205,25 @@ func (e *OpsInsertErrorLogInput) captureAttempts() {
 		}
 		e.Attempts = append(e.Attempts, a)
 	}
+}
+
+// attemptMessage keeps search independent of the diagnostic body budget.
+// Credential failures and structured payloads expose only a reason label.
+func attemptMessage(ev *OpsUpstreamErrorEvent) string {
+	const limit = 512
+	text := strings.TrimSpace(ev.Message)
+	if ev.Stage == ErrorPhaseProviderAuth || text == "" || strings.HasPrefix(text, "{") || strings.HasPrefix(text, "[") {
+		return strings.Clone(logredact.TruncateUTF8(ev.Reason, 128))
+	}
+	text = logredact.TruncateUTF8(text, limit)
+	if strings.ContainsAny(text, ":=?&") {
+		lower := strings.ToLower(text)
+		for _, marker := range []string{"authorization", "cookie", "private_key", "prompt:", "prompt="} {
+			if strings.Contains(lower, marker) {
+				return strings.Clone(logredact.TruncateUTF8(ev.Reason, 128))
+			}
+		}
+		text = logredact.SanitizeUpstreamQueries(text)
+	}
+	return strings.Clone(logredact.TruncateUTF8(logredact.RedactText(text, "api_key", "token"), limit))
 }

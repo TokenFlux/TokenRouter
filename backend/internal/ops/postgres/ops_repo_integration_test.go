@@ -520,3 +520,42 @@ func TestAttemptVisibility(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, list.Errors)
 }
+
+// TestAttemptMessageSearch exercises queue preparation and the actual union
+// query. An attempt must remain searchable without copying the request error.
+func TestAttemptMessageSearch(t *testing.T) {
+	ctx := t.Context()
+	repo := NewOpsRepository(integrationDB)
+	svc := ops.BuildOpsService(repo, nil, nil, nil, nil, nil, nil, nil)
+	id := fmt.Sprintf("attempt-message-%d", time.Now().UnixNano())
+	defer func() {
+		_, _ = integrationDB.ExecContext(ctx, "DELETE FROM ops_upstream_attempts WHERE request_id=$1", id)
+		_, _ = integrationDB.ExecContext(ctx, "DELETE FROM ops_error_logs WHERE request_id=$1", id)
+	}()
+	entry := &ops.OpsInsertErrorLogInput{
+		Severity: "P2", RequestID: id, Platform: "openai", ErrorPhase: "upstream", ErrorOwner: "provider",
+		ErrorType: "upstream_error", ErrorMessage: "Final gateway error", StatusCode: 502,
+		ClientStatusCode: new(502), UpstreamStatusCode: new(503),
+		UpstreamErrors: []*ops.OpsUpstreamErrorEvent{{
+			ProviderID: 5, Platform: "openai", Kind: "http_error", AttemptNumber: 1,
+			UpstreamStatusCode: 503, Message: "Queue exhausted", Detail: "private details",
+		}},
+	}
+	_, err := ops.PrepareErrorLogInput(entry)
+	require.NoError(t, err)
+	require.NoError(t, svc.RecordErrorBatch(ctx, []*ops.OpsInsertErrorLogInput{entry}))
+	filter := &ops.OpsErrorLogFilter{
+		View: "all", RequestID: id, Owner: "provider",
+		ErrorPhasesAny: []string{"upstream", "provider_auth"}, IncludeRecoveredUpstream: true, Query: "queue exhausted",
+	}
+	list, err := repo.ListErrorLogs(ctx, filter)
+	require.NoError(t, err)
+	require.Len(t, list.Errors, 1)
+	require.Equal(t, 1, list.Errors[0].AttemptNumber)
+	for _, query := range []string{"private details", "Final gateway error"} {
+		filter.Query = query
+		list, err = repo.ListErrorLogs(ctx, filter)
+		require.NoError(t, err)
+		require.Empty(t, list.Errors)
+	}
+}

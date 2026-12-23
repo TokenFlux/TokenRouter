@@ -215,7 +215,7 @@ func estimateOpsErrorLogJobBytes(entry *OpsInsertErrorLogInput) int64 {
 		size += len(*entry.UpstreamErrorsJSON)
 	}
 	for _, a := range entry.Attempts {
-		size += 128 + len(a.RecoveryAction) + len(a.Platform) + len(a.Stage) + len(a.Kind) + len(a.Reason)
+		size += 128 + len(a.RecoveryAction) + len(a.Platform) + len(a.Stage) + len(a.Kind) + len(a.Message)
 	}
 	return int64(size)
 }

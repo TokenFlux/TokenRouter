@@ -813,3 +813,30 @@ func TestGetUserErrorRequestDetail_InvalidID(t *testing.T) {
 		t.Fatal("expected error for id=-5")
 	}
 }
+
+// Search summaries survive the sixteen-entry body cap. They do not retain
+// hidden messages, credential details or response bodies.
+func TestAttemptSearchSummaries(t *testing.T) {
+	entry := &OpsInsertErrorLogInput{UpstreamErrors: []*OpsUpstreamErrorEvent{
+		{Message: "busy?key=private&token=secret", AttemptNumber: 1},
+		{Message: "provider credential", Reason: "unavailable", Stage: ErrorPhaseProviderAuth},
+		{Message: "hidden", SkipMonitoring: true},
+		{Message: `{"error":"raw"}`, Kind: "http_error"},
+		{Message: "Authorization: Bearer private"},
+	}}
+	for range 16 {
+		entry.UpstreamErrors = append(entry.UpstreamErrors, &OpsUpstreamErrorEvent{Message: strings.Repeat("忙", 300)})
+	}
+	_, err := PrepareErrorLogInput(entry)
+	require.NoError(t, err)
+	require.Len(t, entry.Attempts, 20)
+	require.Equal(t, "busy?key=***&token=***", entry.Attempts[0].Message)
+	require.Equal(t, "unavailable", entry.Attempts[1].Message)
+	require.Empty(t, entry.Attempts[2].Message)
+	require.Empty(t, entry.Attempts[3].Message)
+	require.Equal(t, strings.Repeat("忙", 170), entry.Attempts[4].Message)
+	size := estimateOpsErrorLogJobBytes(entry)
+	message := entry.Attempts[0].Message
+	entry.Attempts[0].Message = ""
+	require.Equal(t, int64(len(message)), size-estimateOpsErrorLogJobBytes(entry))
+}
