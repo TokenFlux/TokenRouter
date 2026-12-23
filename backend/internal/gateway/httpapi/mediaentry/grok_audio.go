@@ -79,11 +79,12 @@ type grokVoiceAdapter struct {
 // audio observation remain owned by the bidirectional relay.
 type realtimeClient struct {
 	upstream.FrameConn
-	rules  *errorpolicy.ErrorPassthroughService
-	mu     sync.Mutex
-	record func(gatewayhttp.OpsStreamError)
-	turn   int
-	lastID string
+	rules       *errorpolicy.ErrorPassthroughService
+	mu          sync.Mutex
+	inFlight    sync.WaitGroup // failure writes admitted before teardown
+	record      func(gatewayhttp.OpsStreamError)
+	turn        int
+	responseIDs [gatewayhttp.MaxOpsStreamErrorsPerRequest]string
 }
 
 // grokRealtimeBillingResult returns a new Realtime billing result from elapsed
@@ -329,7 +330,7 @@ func (p *grokRealtimeAdapter) Relay(ctx context.Context, client, server upstream
 	out.record = func(failure gatewayhttp.OpsStreamError) {
 		gatewayhttp.RecordOpsStreamError(p.c, failure)
 	}
-	defer func() { out.mu.Lock(); out.record = nil; out.mu.Unlock() }()
+	defer out.detach()
 	return p.h.bindings.Platform.RelayRealtime(ctx, out, server)
 }
 
@@ -345,12 +346,31 @@ func (p *grokRealtimeAdapter) CompleteRealtime(_ context.Context, _ providercore
 	}
 }
 
+// detach closes admission under the same lock as Add. The relay has
+// already canceled both directions. Only accepted error writes can still
+// touch Gin, so blocked upstream reads never delay request teardown.
+func (c *realtimeClient) detach() {
+	c.mu.Lock()
+	c.record = nil
+	c.mu.Unlock()
+	c.inFlight.Wait()
+}
+
 // WriteFrame records delivered failures, keeping paired error and failed
 // events with the same response ID in one turn.
 func (c *realtimeClient) WriteFrame(ctx context.Context, kind upstream.FrameKind, body []byte) error {
 	event := gjson.GetBytes(body, "type").String()
 	if kind != upstream.FrameText || (event != "error" && event != "response.failed") {
 		return c.FrameConn.WriteFrame(ctx, kind, body)
+	}
+	c.mu.Lock()
+	record := c.record
+	if record != nil {
+		c.inFlight.Add(1)
+	}
+	c.mu.Unlock()
+	if record != nil {
+		defer c.inFlight.Done()
 	}
 	frame, rule := gatewayhttp.ProjectWebSocketFailure(c.rules, capability.PlatformGrok, body)
 	if err := c.FrameConn.WriteFrame(ctx, kind, frame); err != nil {
@@ -364,19 +384,29 @@ func (c *realtimeClient) WriteFrame(ctx context.Context, kind upstream.FrameKind
 	if id == "" {
 		id = gjson.GetBytes(body, "response_id").String()
 	}
-	if id == "" || id != c.lastID {
-		c.turn++
-		c.lastID = id
-	}
-	failure.Turn = c.turn
+	failure.Turn = c.failureTurn(id)
 	if rule != nil {
 		failure.SkipMonitoring = rule.SkipMonitoring
 		failure.SkipSLA = rule.SkipSLA
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.record != nil {
-		c.record(failure)
+	if record != nil {
+		record(failure)
 	}
 	return nil
+}
+
+// failureTurn retains exactly the IDs covered by the Ops failure history.
+// The upstream-to-client relay serializes delivery, including paired events.
+// @project-doc docs/operations/ops_monitoring_and_alerting.md#gateway_wire_status
+func (c *realtimeClient) failureTurn(id string) int {
+	if id != "" {
+		for turn := c.turn; turn > max(0, c.turn-len(c.responseIDs)); turn-- {
+			if c.responseIDs[(turn-1)%len(c.responseIDs)] == id {
+				return turn
+			}
+		}
+	}
+	c.responseIDs[c.turn%len(c.responseIDs)] = id
+	c.turn++
+	return c.turn
 }

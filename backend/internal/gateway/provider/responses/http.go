@@ -202,6 +202,7 @@ func readHTTPAttemptResponse(ctx context.Context, resp *http.Response, body []by
 		}
 	} else {
 		nonStreamOpts := o.NonStreamOptions()
+		nonStreamOpts.ClientStream = input.Stream
 		priorOnResponseID := nonStreamOpts.OnResponseID
 		nonStreamOpts.OnResponseID = func(id string) {
 			if priorOnResponseID != nil {

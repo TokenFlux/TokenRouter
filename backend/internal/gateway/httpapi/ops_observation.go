@@ -65,7 +65,7 @@ const (
 	OpsClientBusinessLimitedReasonLocalPolicyDenied       = "local_policy_denied"                // request denied by local policy evaluation
 	OpsClientBusinessLimitedReasonLocalModelConfiguration = "local_model_configuration"          // model has invalid local routing configuration
 
-	maxOpsStreamErrorsPerRequest = 64 // bounded WebSocket turn failure history per connection
+	MaxOpsStreamErrorsPerRequest = 64 // bounded WebSocket turn failure history per connection
 )
 
 // opsRequestState consolidates internal per-request Ops flags, WebSocket turn
@@ -500,10 +500,10 @@ func RecordOpsStreamError(c *gin.Context, streamErr OpsStreamError) {
 			}
 		}
 		state.streamErrors = append(state.streamErrors, streamErr)
-		if len(state.streamErrors) > maxOpsStreamErrorsPerRequest {
+		if len(state.streamErrors) > MaxOpsStreamErrorsPerRequest {
 			state.streamErrors = append(
 				[]OpsStreamError(nil),
-				state.streamErrors[len(state.streamErrors)-maxOpsStreamErrorsPerRequest:]...,
+				state.streamErrors[len(state.streamErrors)-MaxOpsStreamErrorsPerRequest:]...,
 			)
 		}
 		latest := streamErr

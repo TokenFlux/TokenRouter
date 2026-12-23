@@ -36,7 +36,8 @@ import (
 // ResponseOptions combines stream observations with buffered body reading,
 // validation, and response-presentation choices for Messages readers.
 type ResponseOptions struct {
-	StreamOptions // shared stream observation options
+	ClientStream  bool // a streaming request can receive a unary response
+	StreamOptions      // shared stream observation options
 	// ReadBody reads the buffered response under the caller's configured
 	// limits. Readers require this callback; closing resp.Body remains the
 	// executor or direct caller's responsibility.
@@ -139,7 +140,9 @@ func NonStreamResponse(ctx context.Context, resp *http.Response, c *upstream.Out
 
 	observation := wire.ObserveMessage(string(body))
 	c.NextEvent(observation.Semantic, true)
-	c.Data(resp.StatusCode, contentType, body)
+	if err := c.NativeJSON(protocol.ProtocolAnthropicMessages, options.ClientStream, resp.StatusCode, contentType, body); err != nil {
+		return nil, err
+	}
 
 	return &response.Usage, nil
 }
@@ -195,7 +198,9 @@ func NonStreamResponsePassthrough(
 	body = RestoreToolNamesInMessagesPayload(body, options.ToolNames)
 	observation := wire.ObserveMessage(string(body))
 	c.NextEvent(observation.Semantic, true)
-	c.Data(resp.StatusCode, contentType, body)
+	if err := c.NativeJSON(protocol.ProtocolAnthropicMessages, options.ClientStream, resp.StatusCode, contentType, body); err != nil {
+		return nil, err
+	}
 	return usage, nil
 }
 

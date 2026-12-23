@@ -298,7 +298,7 @@ func (s *geminiStreamState) accept(frame geminiStreamFrame) (GeminiStreamEvent, 
 		return GeminiStreamEvent{}, false, newGeminiStreamError("stream_invalid_json", "Upstream stream contained invalid JSON", nil)
 	}
 	outerError := gjson.GetBytes(data, "error")
-	if s.options.Unwrap != nil && (!outerError.Exists() || outerError.Type == gjson.Null) {
+	if s.options.Unwrap != nil && !HasErrorValue(outerError) {
 		var err error
 		data, err = s.options.Unwrap(data)
 		if err != nil || !json.Valid(data) {
@@ -321,7 +321,7 @@ func (s *geminiStreamState) accept(frame geminiStreamFrame) (GeminiStreamEvent, 
 		return GeminiStreamEvent{}, false, newGeminiStreamError("stream_invalid_json", "Invalid upstream candidate list", nil)
 	}
 	errorValue := root.Get("error")
-	if frame.event == "error" || (errorValue.Exists() && errorValue.Type != gjson.Null) {
+	if frame.event == "error" || HasErrorValue(errorValue) {
 		return GeminiStreamEvent{}, false, GeminiResponseError(data)
 	}
 	observed := geminiwire.ObservePayload(data)

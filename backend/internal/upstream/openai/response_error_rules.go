@@ -277,19 +277,13 @@ func OpenAIStreamFailureStatus(payload []byte, message string) int {
 	if !gjson.ValidBytes(payload) {
 		return http.StatusBadGateway
 	}
-	for _, path := range []string{"response.error.status_code", "response.error.status", "error.status_code", "error.status", "status_code", "status"} {
-		v := gjson.GetBytes(payload, path)
-		if n := int(v.Int()); n >= 400 && n <= 599 && v.Float() == float64(n) {
-			return n
-		}
+	if status := ExplicitEventStatus(payload); status != 0 {
+		return status
 	}
 	if IsOpenAIContextWindowError(message, payload) {
 		return http.StatusBadRequest
 	}
-	code := strings.ToLower(strings.TrimSpace(gjson.GetBytes(payload, "response.error.code").String()))
-	if code == "" {
-		code = strings.ToLower(strings.TrimSpace(gjson.GetBytes(payload, "error.code").String()))
-	}
+	code := OpenAIStreamFailedEventErrorCode(payload)
 	errType := strings.ToLower(strings.TrimSpace(gjson.GetBytes(payload, "response.error.type").String()))
 	if errType == "" {
 		errType = strings.ToLower(strings.TrimSpace(gjson.GetBytes(payload, "error.type").String()))
@@ -313,6 +307,18 @@ func OpenAIStreamFailureStatus(payload []byte, message string) int {
 	default:
 		return http.StatusBadGateway
 	}
+}
+
+// ExplicitEventStatus reads only a valid status reported by the upstream.
+// Native lifecycle events can carry a protocol reason without an HTTP code.
+func ExplicitEventStatus(payload []byte) int {
+	for _, path := range []string{"response.error.status_code", "response.error.status", "error.status_code", "error.status", "status_code", "status"} {
+		v := gjson.GetBytes(payload, path)
+		if n := int(v.Int()); n >= 400 && n <= 599 && v.Float() == float64(n) {
+			return n
+		}
+	}
+	return 0
 }
 
 // isPayloadLimit distinguishes an explicit size label from context limits
@@ -366,6 +372,25 @@ func OpenAIStream403ProviderFailure(payload []byte, message string) bool {
 	return IsOpenAIUpstreamAccessStateError(message, payload) || OpenAIStreamCredentialAuthFailure(payload)
 }
 
+// StreamRequestRejection identifies deterministic client input and resource
+// failures. Recovery and pre-output delivery must agree on this boundary.
+func StreamRequestRejection(status int, payload []byte, message string) bool {
+	switch status {
+	case http.StatusBadRequest:
+		return !IsOpenAITransientProcessingError(status, message, payload) && !IsOpenAIUpstreamAccessStateError(message, payload)
+	case http.StatusNotFound:
+		switch OpenAIStreamFailedEventErrorCode(payload) {
+		case "resource_not_found", "file_not_found", "response_not_found", "previous_response_not_found":
+			return true
+		}
+		lower := strings.ToLower(message)
+		return strings.Contains(lower, "file does not exist") || strings.Contains(lower, "file not found") || strings.Contains(lower, "resource not found")
+	case 413, 415, 422, 451:
+		return true
+	}
+	return false
+}
+
 // OpenAIStreamFailedEventShouldFailover classifies failure evidence for caller
 // recovery before output. Cyber policy and context-window errors stop recovery
 // first; structured access-state errors permit it. A 403 needs
@@ -388,8 +413,7 @@ func OpenAIStreamFailedEventShouldFailover(payload []byte, message string) bool 
 		return true
 	}
 	semanticStatus := OpenAIStreamFailureStatus(payload, message)
-	switch semanticStatus {
-	case 413, 415, 422, 451:
+	if StreamRequestRejection(semanticStatus, payload, message) {
 		return false
 	}
 	if semanticStatus == http.StatusForbidden {
@@ -455,9 +479,11 @@ func OpenAIStreamErrorEventShouldFailover(payload []byte, message string) bool {
 	if IsOpenAIUpstreamAccessStateError(message, payload) {
 		return true
 	}
-	switch OpenAIStreamFailureStatus(payload, message) {
-	case 413, 415, 422, 451:
+	status := OpenAIStreamFailureStatus(payload, message)
+	if StreamRequestRejection(status, payload, message) {
 		return false
+	}
+	switch status {
 	case http.StatusForbidden:
 		return OpenAIStream403ProviderFailure(payload, message)
 	case http.StatusUnauthorized, http.StatusTooManyRequests, 529:

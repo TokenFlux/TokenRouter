@@ -28,9 +28,15 @@ func ProjectWebSocketFailure(rules *errorpolicy.ErrorPassthroughService, platfor
 		rule = rules.MatchRule(platform, upstreamStatus, body)
 	}
 	selection := rule.Resolve(upstreamStatus, message, errorpolicy.Response{Status: upstreamStatus, Type: errorpolicy.ClientType(upstreamStatus), Message: message})
-	status, kind, text, matched := selection.Status, selection.Type, selection.Message, rule != nil
+	return projectFailureFields(body, upstreamStatus, selection, rule != nil), rule
+}
+
+// projectFailureFields preserves the envelope identity and compatible
+// details while replacing conflicting fields on a copy of the event.
+func projectFailureFields(body []byte, upstreamStatus int, selection errorpolicy.Response, matched bool) []byte {
+	status, kind, text := selection.Status, selection.Type, selection.Message
 	if !matched && !errorpolicy.RequestRejection(status) {
-		return body, nil
+		return body
 	}
 	path := "error"
 	if gjson.GetBytes(body, "type").String() == "response.failed" {
@@ -41,7 +47,7 @@ func ProjectWebSocketFailure(rules *errorpolicy.ErrorPassthroughService, platfor
 	code := original.Get("code").String()
 	compatible := status == upstreamStatus && errorpolicy.CodeCompatible(status, code, originalType)
 	if !matched && originalType == kind && compatible {
-		return body, nil
+		return body
 	}
 	fields := map[string]any{"type": kind, "code": kind, "status_code": status, "message": text}
 	if compatible {
@@ -68,7 +74,7 @@ func ProjectWebSocketFailure(rules *errorpolicy.ErrorPassthroughService, platfor
 	if err != nil {
 		out, _ = json.Marshal(map[string]any{"type": "error", "status": status, "error": fields})
 	}
-	return out, rule
+	return out
 }
 
 // WebSocketFailureObservation extracts Ops error attributes for a delivered

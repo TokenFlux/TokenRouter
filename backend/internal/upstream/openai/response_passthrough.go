@@ -172,7 +172,7 @@ func ReadPassthroughStreaming(ctx context.Context, resp *http.Response, c *upstr
 			return
 		}
 		publishResponseID()
-		if _, err := fmt.Fprint(w, options.BuildOpenAIResponseFailedSSE(responseID, originalModel, lifecycle.bareErrorPayload, lifecycle.failedMessage)); err != nil {
+		if _, err := fmt.Fprint(w, options.BuildOpenAIResponseFailedSSE(responseID, originalModel, options.projectFailure(lifecycle.bareErrorPayload, lifecycle.bareErrorPayload), lifecycle.failedMessage)); err != nil {
 			clientDisconnected = true
 			return
 		}
@@ -318,7 +318,7 @@ func ReadPassthroughStreaming(ctx context.Context, resp *http.Response, c *upstr
 							return resultWithUsage(),
 								options.PassthroughFailoverWithModel(upstreamRequestID, dataBytes, failedMessage, mappedModel, resp.Header)
 						}
-						if !cyberHit && !lifecycle.sawBareError {
+						if !cyberHit && !lifecycle.suppressCurrentEvent && !failureDelivered && !duplicateTerminal {
 							if status, errType, errMsg, matched := options.ErrorRule(dataBytes, failedMessage); matched {
 								// Observe the original failure before any display override.
 								options.RecordError(upstreamRequestID, "http_error", dataBytes, failedMessage)
@@ -372,6 +372,10 @@ func ReadPassthroughStreaming(ctx context.Context, resp *http.Response, c *upstr
 					dataBytes = sanitizedData
 					trimmedData = strings.TrimSpace(string(sanitizedData))
 					line = "data: " + string(sanitizedData)
+				}
+				if forceFlushFailedEvent && !lifecycle.suppressCurrentEvent && !failureDelivered && !duplicateTerminal && !cyberHit && options.ClientOutputStarted(clientOutputStarted) {
+					dataBytes = options.projectFailure(lifecycle.failedPayload, dataBytes)
+					line = "data: " + string(dataBytes)
 				}
 				lineStartsClientOutput = forceFlushFailedEvent || OpenAIStreamDataStartsClientOutput(trimmedData, eventType)
 				if lineStartsClientOutput && trimmedData != "[DONE]" && !wire.OpenAIStreamEventTypeIsTerminal(eventType) {
@@ -557,7 +561,9 @@ func ReadPassthroughNonStreaming(ctx context.Context, resp *http.Response, sink 
 		}
 	}
 	if !options.NonStream.WriteCompactBridge(resp.StatusCode, body) {
-		c.Data(resp.StatusCode, contentType, body)
+		if err := c.NativeJSON(protocol.ProtocolOpenAIResponses, options.NonStream.ClientStream, resp.StatusCode, contentType, body); err != nil {
+			return nil, err
+		}
 	}
 	return &NonStreamingResult{
 		Usage: usage, UsageState: state,

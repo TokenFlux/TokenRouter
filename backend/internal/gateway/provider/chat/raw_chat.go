@@ -206,6 +206,7 @@ func RunRawChat(ctx context.Context, body []byte, defaultMappedModel string, p R
 	if clientStream && !upstream.JSONResponse(resp) {
 		observed, forwardErr = openai.ReadRawChatStreaming(output, resp, options, originalModel, upstreamModel, reasoningEffort, startTime, len(body))
 	} else {
+		options.ClientStream = clientStream
 		observed, forwardErr = openai.ReadRawChatBuffered(output, resp, options, originalModel, upstreamModel, reasoningEffort, startTime)
 	}
 	result := gatewayprovider.ChatForwardResult(observed, billingModel)

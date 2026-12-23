@@ -681,7 +681,7 @@ func (h *Handler) resolveReply(
 			contentType: "application/json",
 		}, nil
 	}
-	synthEvents := synthesizeEventsFromResponse(reply.Response)
+	synthEvents := reply.Response.Events()
 	rawSSE, err := encodeEventsToSSE(proto, view, synthEvents)
 	if err != nil {
 		return resolvedReply{}, err
@@ -732,102 +732,6 @@ func encodeEventsToSSE(proto protocol.ProtocolID, view ir.ClientView, events []i
 		}
 	}
 	return out, nil
-}
-
-// synthesizeEventsFromResponse converts a buffered ir.Response into a canonical
-// sequential ir.Event slice suitable for StreamEncoder synthesis.
-func synthesizeEventsFromResponse(resp *ir.Response) []ir.Event {
-	events := []ir.Event{{
-		Kind: ir.EventResponseStart,
-		Response: &ir.ResponseMeta{
-			ID:          resp.ID,
-			Model:       resp.Model,
-			CreatedAt:   resp.CreatedAt,
-			ServiceTier: resp.ServiceTier,
-		},
-	}}
-	for i, part := range resp.Parts {
-		skel := partSkeletonForStream(part)
-		events = append(events, ir.Event{
-			Kind:  ir.EventPartStart,
-			Index: i,
-			Part:  &skel,
-		})
-		switch part.Kind {
-		case ir.PartText, ir.PartRefusal:
-			if part.Text != "" {
-				events = append(events, ir.Event{
-					Kind:  ir.EventPartDelta,
-					Index: i,
-					Delta: &ir.Delta{Text: part.Text},
-				})
-			}
-		case ir.PartReasoning:
-			if part.Reasoning != nil && !part.Reasoning.Redacted {
-				for _, seg := range part.Reasoning.Segments {
-					if seg != "" {
-						events = append(events, ir.Event{
-							Kind:  ir.EventPartDelta,
-							Index: i,
-							Delta: &ir.Delta{Text: seg},
-						})
-					}
-				}
-			}
-		case ir.PartToolCall:
-			if part.Call != nil && part.Call.Arguments != "" && part.Call.Tool.Kind != ir.ToolClientSearch {
-				events = append(events, ir.Event{
-					Kind:  ir.EventPartDelta,
-					Index: i,
-					Delta: &ir.Delta{Arguments: part.Call.Arguments},
-				})
-			}
-		}
-		endCopy := part.Clone()
-		events = append(events, ir.Event{
-			Kind:  ir.EventPartEnd,
-			Index: i,
-			Part:  &endCopy,
-		})
-	}
-	if resp.Usage != nil {
-		events = append(events, ir.Event{
-			Kind:  ir.EventUsage,
-			Usage: resp.Usage.Clone(),
-		})
-	}
-	fin := resp.Finish
-	if fin.Reason == "" {
-		fin.Reason = ir.FinishStop
-	}
-	events = append(events, ir.Event{
-		Kind:        ir.EventResponseEnd,
-		Finish:      &fin,
-		ServiceTier: resp.ServiceTier,
-	})
-	return events
-}
-
-// partSkeletonForStream builds an EventPartStart skeleton from a completed ir.Part.
-func partSkeletonForStream(part ir.Part) ir.Part {
-	skel := part.Clone()
-	switch skel.Kind {
-	case ir.PartText, ir.PartRefusal:
-		skel.Text = ""
-	case ir.PartReasoning:
-		if skel.Reasoning != nil {
-			skel.Reasoning.Segments = nil
-			if !skel.Reasoning.Redacted {
-				skel.Reasoning.Token = nil
-			}
-		}
-	case ir.PartToolCall:
-		if skel.Call != nil {
-			skel.Call.Arguments = ""
-			skel.Call.Token = nil
-		}
-	}
-	return skel
 }
 
 // resolveRawReply loads verbatim wire bytes from inline Reply.Raw text or from

@@ -101,6 +101,7 @@ func (p *OpenAIResponseOutput) StreamOptions(ctx context.Context, c *gin.Context
 			p.RecordStreamError(c, provider, false, requestID, kind, body, message)
 		},
 		CompactFallback: func(body []byte, message string) error { return NewOpenAICompactFailure(c, body, message) },
+		ProjectFailure:  streamFailureProjection(c, provider),
 		ErrorRule: func(body []byte, message string) (int, string, string, bool) {
 			return ApplyOpenAIStreamFailedErrorRule(c, provider.Record.Platform, body, message)
 		},

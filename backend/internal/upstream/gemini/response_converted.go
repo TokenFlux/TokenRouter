@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/tidwall/gjson"
 	"go.uber.org/zap"
 
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
@@ -541,7 +542,7 @@ func extractInlineGeminiStreamError(body []byte) *upstream.GeminiStreamError {
 		if vErr != nil {
 			return nil
 		}
-		if key != "error" || len(val) == 0 || val.Kind() == 'n' {
+		if key != "error" || !upstream.HasErrorValue(gjson.ParseBytes(val)) {
 			continue
 		}
 		foundError = true

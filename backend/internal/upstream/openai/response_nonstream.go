@@ -47,6 +47,7 @@ type NonStreamingResult struct {
 // NonStreamOptions supplies buffered response conversion, identity restoration,
 // and failure callbacks.
 type NonStreamOptions struct {
+	ClientStream bool // client-side framing for a unary response
 	// OAuthProvider enables pre-JSON SSE framing detection, GrokCompact selects
 	// vendor compact conversion, and PreserveContentType retains a nonempty
 	// upstream JSON media type. These prepared flags control distinct buffered
@@ -168,7 +169,9 @@ func ReadNonStreamingResponse(ctx context.Context, resp *http.Response, c *upstr
 		}
 	}
 	if !options.WriteCompactBridge(resp.StatusCode, body) {
-		c.Data(resp.StatusCode, contentType, body)
+		if err := c.NativeJSON(protocol.ProtocolOpenAIResponses, options.ClientStream, resp.StatusCode, contentType, body); err != nil {
+			return nil, err
+		}
 	}
 
 	searchCount := 0

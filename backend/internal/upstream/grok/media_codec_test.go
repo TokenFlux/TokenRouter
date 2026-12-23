@@ -77,3 +77,16 @@ func TestValidateGrokMediaRequestRejectsAmbiguousJSONAndMultipart(t *testing.T) 
 		require.Error(t, ValidateGrokMediaRequest(badType, badBody))
 	}
 }
+
+// A valid resource identifier survives an empty error placeholder.
+func TestCreationReceiptWithEmptyError(t *testing.T) {
+	failed := []byte(`{"id":"trace","status":"failed","error":{}}`)
+	require.False(t, HasVoiceReceipt(failed))
+	require.Empty(t, (MediaCodec{}).ExtractGrokMediaVideoRequestID(failed))
+	for _, v := range []string{`{"id":"real_job","error":null}`, `{"id":"real_job","error":{}}`} {
+		t.Run(v, func(t *testing.T) {
+			require.True(t, HasVoiceReceipt([]byte(v)))
+			require.Equal(t, "real_job", (MediaCodec{}).ExtractGrokMediaVideoRequestID([]byte(v)))
+		})
+	}
+}

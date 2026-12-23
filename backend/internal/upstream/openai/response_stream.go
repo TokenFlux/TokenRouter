@@ -146,6 +146,9 @@ type StreamOptions struct {
 	// CompactFallback can classify an error for configured Compact recovery before
 	// client output; a nonnil result ends this reader's attempt immediately.
 	CompactFallback func([]byte, string) error
+	// ProjectFailure maps only terminal delivery bytes after output.
+	// Provider health, restoration and usage consume the original event.
+	ProjectFailure func(source, delivery []byte) []byte
 	// ErrorRule selects a public failure before semantic output.
 	ErrorRule func([]byte, string) (int, string, string, bool)
 	// CapacitySuppressed records one native OpenAI capacity failure after output
@@ -564,7 +567,7 @@ func ReadStreamingResponse(ctx context.Context, resp *http.Response, c *upstream
 			options.TerminalSideEffects(payload, message, resp.Header, mappedModel)
 		})
 		applyAttemptResponseHeaders()
-		if _, err := writePendingString(options.BuildOpenAIResponseFailedSSE(responseID, originalModel, lifecycle.bareErrorPayload, lifecycle.failedMessage)); err != nil {
+		if _, err := writePendingString(options.BuildOpenAIResponseFailedSSE(responseID, originalModel, options.projectFailure(lifecycle.bareErrorPayload, lifecycle.bareErrorPayload), lifecycle.failedMessage)); err != nil {
 			handlePendingWriteError(err)
 			return false
 		}
@@ -749,7 +752,7 @@ func ReadStreamingResponse(ctx context.Context, resp *http.Response, c *upstream
 						streamEarlyErr = options.FailoverWithModel(upstreamRequestID, dataBytes, failedMessage, mappedModel, resp.Header)
 						return
 					}
-					if !cyberHit && !lifecycle.sawBareError {
+					if !cyberHit && !lifecycle.suppressCurrentEvent && !failureDelivered && !duplicateTerminal {
 						if status, errType, errMsg, matched := options.ErrorRule(dataBytes, failedMessage); matched {
 							lifecycle.MarkEarlyFailure()
 							// Record upstream errors even when a passthrough rule handles the client response.
@@ -832,6 +835,10 @@ func ReadStreamingResponse(ctx context.Context, resp *http.Response, c *upstream
 				dataBytes = sanitizedData
 				data = string(sanitizedData)
 				line = "data: " + data
+			}
+			if forceFlushFailedEvent && !lifecycle.suppressCurrentEvent && !failureDelivered && !duplicateTerminal && !cyberHit && options.ClientOutputStarted(clientOutputStarted) {
+				dataBytes = options.projectFailure(lifecycle.failedPayload, dataBytes)
+				line = "data: " + string(dataBytes)
 			}
 			// Model replacement follows client identity restoration and operates on
 			// delivery text; provider observations already consumed the pre-replacement
@@ -1139,4 +1146,12 @@ func (options StreamOptions) shouldFailoverTerminal(body []byte, message string)
 		return false
 	}
 	return options.CustomFailover(OpenAIStreamFailureStatus(body, message))
+}
+
+// projectFailure lets callers with no presentation policy retain wire bytes.
+func (options StreamOptions) projectFailure(source, delivery []byte) []byte {
+	if options.ProjectFailure == nil {
+		return delivery
+	}
+	return options.ProjectFailure(source, delivery)
 }

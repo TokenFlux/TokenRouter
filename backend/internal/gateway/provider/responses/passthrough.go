@@ -510,6 +510,7 @@ func RunPassthrough(ctx context.Context, in PassthroughInput, p PassthroughPorts
 			imageFrameCount = result.ImageFrameCount
 			imageOutputSizes = result.ImageOutputSizes
 		} else {
+			responseOpts.NonStream.ClientStream = reqStream
 			result, handleErr := openai.ReadPassthroughNonStreaming(ctx, resp, p.Sink(), responseOpts, reqModel, upstreamPassthroughModel)
 			if handleErr != nil && !errors.Is(handleErr, wire.ErrGIFResultInvalid) {
 				// The installed Compact signal helper closes a rejected response when it

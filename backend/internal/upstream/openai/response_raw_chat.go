@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"strings"
 	"time"
@@ -51,11 +52,12 @@ const (
 // RawResponseOptions binds raw Chat delivery to attempt-specific observation
 // and policy.
 type RawResponseOptions struct {
+	ClientStream bool // preserve streaming delivery when the provider replies with JSON
 	// ProviderID identifies the selected provider in raw-stream truncation
 	// diagnostics; a nil gateway provider leaves it zero without disabling bound
 	// output callbacks.
 	ProviderID int64
-	// Scanner supplies raw Chat line reading under caller limits.
+	// Scanner supplies the byte budget for a complete native Chat frame.
 	Scanner func(io.Reader) *bufio.Scanner
 	// ReadBody consumes the raw buffered response under caller size/error policy;
 	// response-body closure remains with the executor after this callback returns.
@@ -175,7 +177,7 @@ type rawChatPayloadInfo struct {
 	errStatus       int            // extracted HTTP status integer inside error when present
 }
 
-// ReadRawChatStreaming forwards Chat lines after observing upstream usage,
+// ReadRawChatStreaming forwards Chat frames after observing upstream usage,
 // tier, refusal evidence, and terminal state. Supply scanner, transformation,
 // header, tier, and selected failure callbacks; the executor owns body closure.
 // Reasoning/tier pointers and headers remain shared in the returned result.
@@ -188,7 +190,10 @@ type rawChatPayloadInfo struct {
 func ReadRawChatStreaming(c *upstream.OutputContext, resp *http.Response, options RawResponseOptions, originalModel, upstreamModel string, reasoningEffort *string, startTime time.Time, requestBodyLen int) (*CompatResponseResult, error) {
 	requestID := resp.Header.Get("x-request-id")
 	writeStreamHeaders := NewCompatStreamHeaderWriter(c, resp.Header, options.Headers)
-	scanner := options.Scanner(resp.Body)
+	// Limit only the post-failure tail. The normal stream is read under
+	// the existing per-frame budget without a total byte limit.
+	source := &io.LimitedReader{R: resp.Body, N: math.MaxInt64}
+	scanner := options.Scanner(source)
 
 	var usage wire.ForwardUsage
 	var state protocol.UsageState
@@ -249,57 +254,92 @@ func ReadRawChatStreaming(c *upstream.OutputContext, resp *http.Response, option
 		}
 	}
 
-	var heartbeatFilter upstream.SSEHeartbeatLineFilter
-	// Preserve incomplete candidates at EOF, while complete heartbeat frames never
-	// enter protocol output or establish the reader's client-content commitment.
-	for {
-		more := scanner.Scan()
-		var lines [][]byte
-		if more {
-			lines = heartbeatFilter.Push([]byte(scanner.Text() + "\n"))
-		} else {
-			lines = heartbeatFilter.Flush()
-		}
-		for _, rawLine := range lines {
-			line := strings.TrimSuffix(string(rawLine), "\n")
-			refusalDetector.ObserveSSELine(line)
-			if payload, ok := wire.ExtractSSEDataLine(line); ok {
-				trimmedPayload := strings.TrimSpace(payload)
-				if failure := chatRejection([]byte(trimmedPayload)); failure != nil {
-					if state == protocol.UsageMissing {
-						return nil, failure
-					}
-					return resultWithUsage(), failure
-				}
-				terminal.ObserveDataLine(trimmedPayload)
-				if trimmedPayload != "[DONE]" {
-					options.Observe([]byte(trimmedPayload), wire.OpenAIChatCompletionServiceTierEventType([]byte(trimmedPayload)))
-					u, observed := wire.ReadChatUsage(payload)
-					state = max(state, observed)
-					if u != nil {
-						usage = *u
-					}
+	// Keep an event header and its data together until error classification
+	// finishes. The configured scanner limit bounds each retained frame.
+	scanner.Split(splitChatFrames())
+	var rejected *upstream.InBandError
+	var draining bool
+	for scanner.Scan() {
+		frame := scanner.Text()
+		done := false
+		var event string
+		wire.ForEachOpenAISSEFrame(frame, func(kind string, data []byte) {
+			if upstream.IsSSEHeartbeatEvent(kind, string(data)) {
+				return
+			}
+			// Even a failed frame or a usage-only trailer can carry a
+			// billable receipt. Keep explicit zero distinct from absence.
+			if u, observed := wire.ReadChatUsage(string(data)); observed != protocol.UsageMissing && observed >= state {
+				state = max(state, observed)
+				if u != nil {
+					usage = *u
 				}
 			}
-			// Observe upstream evidence first, then repair the client copy and remove
-			// empty tool identity fields that would interfere with delta accumulation downstream.
-			line = options.TransformLine(line)
-			line = wire.StripEmptyChatToolCallIdentityFromSSELine(line)
-
-			writeLine(line)
-			if line == "" {
-				if !clientDisconnected && clientOutputStarted {
-					c.Writer.Flush()
-				}
-				continue
+			if rejected != nil {
+				return
 			}
-			if !clientDisconnected && clientOutputStarted {
-				c.Writer.Flush()
+			rejected = chatRejection(data)
+			if rejected == nil && kind == "error" {
+				rejected = &upstream.InBandError{Status: OpenAIStreamFailureStatus(data, ExtractOpenAISSEErrorMessage(data)), Body: data}
+			}
+			if rejected != nil {
+				return
+			}
+			terminal.ObserveDataLine(string(data))
+			options.Observe(data, wire.OpenAIChatCompletionServiceTierEventType(data))
+		})
+		var lines []string
+		for line := range strings.SplitSeq(frame, "\n") {
+			line = strings.TrimSuffix(line, "\r")
+			if name, ok := wire.ExtractSSEEventLine(line); ok {
+				event = name
+			}
+			if data, ok := wire.ExtractSSEDataLine(line); ok && strings.TrimSpace(data) == "[DONE]" {
+				terminal.ObserveDataLine("[DONE]")
+				done = true
+			}
+			if line != "" && !strings.HasPrefix(line, ":") {
+				lines = append(lines, line)
 			}
 		}
-		if !more {
-			break
+		if rejected == nil && event == "error" {
+			rejected = &upstream.InBandError{Status: http.StatusBadGateway}
 		}
+		if rejected != nil {
+			// A valid snapshot before the error may be provisional. Keep
+			// consuming later cumulative receipts until DONE or the tail limit.
+			if done || !clientOutputStarted {
+				break
+			}
+			if !draining {
+				draining = true
+				source.N = 1 << 20
+				body := resp.Body
+				timer := time.AfterFunc(2*time.Second, func() { _ = body.Close() })
+				defer timer.Stop()
+			}
+			continue
+		}
+		if len(lines) == 0 {
+			continue
+		}
+		var heartbeatFilter upstream.SSEHeartbeatLineFilter
+		for _, line := range append(lines, "") {
+			for _, raw := range heartbeatFilter.Push([]byte(line + "\n")) {
+				text := strings.TrimSuffix(string(raw), "\n")
+				refusalDetector.ObserveSSELine(text)
+				writeLine(wire.StripEmptyChatToolCallIdentityFromSSELine(options.TransformLine(text)))
+			}
+		}
+		if !clientDisconnected && clientOutputStarted {
+			c.Writer.Flush()
+		}
+	}
+	if rejected != nil {
+		if state == protocol.UsageMissing {
+			return nil, rejected
+		}
+		return resultWithUsage(), rejected
 	}
 
 	scanErr := scanner.Err()
@@ -439,15 +479,13 @@ func ReadRawChatBuffered(c *upstream.OutputContext, resp *http.Response, options
 	respBody = options.TransformBody(respBody)
 
 	options.Headers(c.Writer.Header(), resp.Header)
-	if ct := resp.Header.Get("Content-Type"); ct != "" {
-		c.Writer.Header().Set("Content-Type", ct)
-	} else {
-		c.Writer.Header().Set("Content-Type", "application/json")
+	ct := resp.Header.Get("Content-Type")
+	if ct == "" {
+		ct = "application/json"
 	}
-	c.Writer.WriteHeader(http.StatusOK)
-	// Raw buffered delivery does not surface sink write errors through this
-	// return; the result still contains usage observed before representation repair.
-	_, _ = c.Writer.Write(respBody)
+	if err := c.NativeJSON(protocol.ProtocolOpenAIChatCompletions, options.ClientStream, http.StatusOK, ct, respBody); err != nil {
+		return nil, err
+	}
 
 	return &CompatResponseResult{
 		UsageState:      state,
@@ -459,7 +497,7 @@ func ReadRawChatBuffered(c *upstream.OutputContext, resp *http.Response, options
 		ServiceTier:     options.ServiceTier(),
 		ReasoningEffort: reasoningEffort,
 		ResolvedTier:    options.ResolvedServiceTier(),
-		Stream:          false,
+		Stream:          options.ClientStream,
 		Duration:        time.Since(startTime),
 	}, nil
 }
@@ -1220,7 +1258,7 @@ func scanRawChatChoicesFinishReason(rawArray jsontext.Value) bool {
 // hasError so upstream error frames never slip past failure classification.
 func parseRawChatErrorValue(rawErr jsontext.Value, info *rawChatPayloadInfo) {
 	trimmed := bytes.TrimSpace(rawErr)
-	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+	if !upstream.HasErrorValue(gjson.ParseBytes(trimmed)) {
 		return
 	}
 	info.hasError = true
@@ -1397,4 +1435,33 @@ func chatRejection(body []byte) *upstream.InBandError {
 		return nil
 	}
 	return &upstream.InBandError{Status: OpenAIStreamFailureStatus(body, ExtractOpenAISSEErrorMessage(body)), Body: body}
+}
+
+// splitChatFrames retains the original fields for passthrough. A CRLF or LF
+// blank line terminates a frame. Resume at the last partial line when the
+// scanner grows its buffer, and accept a final frame without a separator.
+func splitChatFrames() bufio.SplitFunc {
+	start, scan := 0, 0
+	return func(data []byte, atEOF bool) (int, []byte, error) {
+		for scan < len(data) {
+			end := bytes.IndexByte(data[scan:], '\n')
+			if end < 0 {
+				scan = len(data)
+				break
+			}
+			end += scan
+			if end == start || end == start+1 && data[start] == '\r' {
+				token := data[:start]
+				start, scan = 0, 0
+				return end + 1, token, nil
+			}
+			start = end + 1
+			scan = start
+		}
+		if atEOF && len(data) > 0 {
+			start, scan = 0, 0
+			return len(data), data, nil
+		}
+		return 0, nil, nil
+	}
 }

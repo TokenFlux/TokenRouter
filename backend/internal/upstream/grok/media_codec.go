@@ -716,7 +716,7 @@ func HasVoiceReceipt(body []byte) bool {
 
 // resourceID accepts only usable scalar identifiers from a complete success.
 func resourceID(body []byte, paths ...string) string {
-	if !gjson.ValidBytes(body) || gjson.GetBytes(body, "error").Type != gjson.Null {
+	if !gjson.ValidBytes(body) || upstream.HasErrorValue(gjson.GetBytes(body, "error")) || gjson.GetBytes(body, "status").String() == "failed" {
 		return ""
 	}
 	// The ownership path depends on a stable identifier selection. Keep request_id

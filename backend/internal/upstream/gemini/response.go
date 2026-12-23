@@ -78,7 +78,8 @@ type NativeStreamResult struct {
 func (s *ResponseAdapter) CompleteNative(c *upstream.OutputContext, resp *http.Response, startTime time.Time, stream, useUpstreamStream, isOAuth bool) (*protocol.TokenUsage, error) {
 	var usage *protocol.TokenUsage
 
-	if upstream.JSONResponse(resp) {
+	clientStream := stream
+	if (stream || useUpstreamStream) && upstream.JSONResponse(resp) {
 		stream, useUpstreamStream = false, false
 	} else if strings.HasPrefix(strings.ToLower(resp.Header.Get("Content-Type")), "text/event-stream") {
 		useUpstreamStream = true
@@ -104,7 +105,7 @@ func (s *ResponseAdapter) CompleteNative(c *upstream.OutputContext, resp *http.R
 			c.Data(http.StatusOK, "application/json", b)
 			usage = usageObj
 		} else {
-			usageResp, err := s.HandleNativeNonStreamingResponse(c, resp, isOAuth)
+			usageResp, err := s.nativeJSON(c, resp, isOAuth, clientStream)
 			if err != nil {
 				return nil, err
 			}
@@ -165,6 +166,11 @@ func (s *ResponseAdapter) readStream(resp *http.Response, wrapped bool, consume 
 // filtered headers. It observes raw/image data before output; absent usage
 // returns zero counters, and callers inspect output errors separately.
 func (s *ResponseAdapter) HandleNativeNonStreamingResponse(c *upstream.OutputContext, resp *http.Response, isOAuth bool) (*protocol.TokenUsage, error) {
+	return s.nativeJSON(c, resp, isOAuth, false)
+}
+
+// nativeJSON preserves one complete Google candidate set even on an SSE client.
+func (s *ResponseAdapter) nativeJSON(c *upstream.OutputContext, resp *http.Response, isOAuth, clientStream bool) (*protocol.TokenUsage, error) {
 	if s.Options.DebugHeaders {
 		logger.LegacyPrintf("service.gemini_messages_compat", "[GeminiAPI] ========== Response Headers ==========")
 		for key, values := range resp.Header {
@@ -199,7 +205,9 @@ func (s *ResponseAdapter) HandleNativeNonStreamingResponse(c *upstream.OutputCon
 		contentType = "application/json"
 	}
 	c.NextEvent(geminiwire.ObservePayload(respBody).Semantic, true)
-	c.Data(resp.StatusCode, contentType, respBody)
+	if err := c.NativeJSON(protocol.ProtocolGeminiGenerateContent, clientStream, resp.StatusCode, contentType, respBody); err != nil {
+		return nil, err
+	}
 
 	if u := ExtractGeminiUsage(respBody); u != nil {
 		return u, nil

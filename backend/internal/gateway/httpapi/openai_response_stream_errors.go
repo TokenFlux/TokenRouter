@@ -353,9 +353,8 @@ func openAIStreamFailedEventPassthroughBody(payload []byte, failedMessage string
 	return body
 }
 
-// ApplyOpenAIStreamFailedErrorRule selects an early response before SSE
-// delivery. An explicit size rejection can be returned as HTTP 413 even
-// without a rule. Other unmatched failures retain native stream framing.
+// ApplyOpenAIStreamFailedErrorRule selects an early client rejection after
+// recovery has been declined. No body bytes have reached the client yet.
 func ApplyOpenAIStreamFailedErrorRule(
 	c *gin.Context,
 	platform string,
@@ -366,7 +365,9 @@ func ApplyOpenAIStreamFailedErrorRule(
 	upstreamStatus := openai.OpenAIStreamFailureStatus(payload, failedMessage)
 	fallback := errorpolicy.Rejection(upstreamStatus)
 	status, kind, msg, matched := ApplyErrorPassthroughRule(c, platform, upstreamStatus, ruleBody, fallback.Status, fallback.Type, fallback.Message)
-	return status, kind, msg, matched || upstreamStatus == http.StatusRequestEntityTooLarge
+	explicit := openai.ExplicitEventStatus(payload) != 0
+	early := (explicit || upstreamStatus == http.StatusRequestEntityTooLarge) && openai.StreamRequestRejection(upstreamStatus, payload, failedMessage)
+	return status, kind, msg, matched || early
 }
 
 // TerminalProviderEffects applies health effects eligible for the inferred
@@ -681,5 +682,28 @@ func providerStreamFailover(target *gatewayprovider.ExecutionProvider) func(int)
 	}
 	return func(status int) bool {
 		return errorpolicy.RequestRejection(status) && target.View().ShouldHandleErrorCode(status)
+	}
+}
+
+// streamFailureProjection handles terminal delivery after client output.
+// The unmodified source drives rule matching and Ops. Only the sanitized
+// delivery copy may be rewritten, and no recovery decision is revisited.
+func streamFailureProjection(c *gin.Context, provider *gatewayprovider.ExecutionProvider) func([]byte, []byte) []byte {
+	return func(source, delivery []byte) []byte {
+		if provider == nil {
+			return delivery
+		}
+		if hit, _, _ := openai.DetectOpenAICyberPolicy(source); hit {
+			return delivery
+		}
+		message := openai.ExtractOpenAISSEErrorMessage(source)
+		status := openai.OpenAIStreamFailureStatus(source, message)
+		out, matched := resolveConvertedFailure(c, provider.Record.Platform, status, source, message, "upstream_error")
+		if !matched {
+			return delivery
+		}
+		SetOpsUpstreamError(c, status, message, "")
+		MarkOpsStreamFailure(c, out.Type, MapResponsesErrorCode(out.Type), out.Message, out.Status)
+		return projectFailureFields(delivery, status, out, true)
 	}
 }

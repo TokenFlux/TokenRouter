@@ -2,6 +2,8 @@ package openai
 
 import (
 	"bytes"
+	"encoding/json"
+	"errors"
 	"strconv"
 	"strings"
 
@@ -246,3 +248,59 @@ func (t *RawStreamTerminalState) IsTruncated(clientOutputStarted bool) bool {
 
 // SawDataLine reports whether this state observed any SSE data payload at all.
 func (t *RawStreamTerminalState) SawDataLine() bool { return t != nil && t.sawDataLine }
+
+// ChatResponseChunks turns a completed native Chat reply into client
+// chunks. Preserve parallel choices, extension fields and the original
+// usage object. Each complete tool call is the first delta at its index.
+func ChatResponseChunks(body []byte) ([][]byte, error) {
+	var root map[string]json.RawMessage
+	if err := json.Unmarshal(body, &root); err != nil {
+		return nil, err
+	}
+	var choices []map[string]json.RawMessage
+	if err := json.Unmarshal(root["choices"], &choices); err != nil {
+		return nil, err
+	}
+	if len(choices) == 0 {
+		return nil, errors.New("empty chat choices")
+	}
+	for _, choice := range choices {
+		delta := choice["message"]
+		if !gjson.ParseBytes(delta).IsObject() {
+			return nil, errors.New("missing chat message")
+		}
+		for index := range gjson.GetBytes(delta, "tool_calls").Array() {
+			updated, err := sjson.SetBytes(delta, "tool_calls."+strconv.Itoa(index)+".index", index)
+			if err != nil {
+				return nil, err
+			}
+			delta = updated
+		}
+		choice["delta"] = delta
+		delete(choice, "message")
+	}
+	raw, err := json.Marshal(choices)
+	if err != nil {
+		return nil, err
+	}
+	root["object"] = json.RawMessage(`"chat.completion.chunk"`)
+	root["choices"] = raw
+	usage := root["usage"]
+	delete(root, "usage")
+	delete(root, "error")
+	data, err := json.Marshal(root)
+	if err != nil {
+		return nil, err
+	}
+	chunks := [][]byte{data}
+	if gjson.ParseBytes(usage).IsObject() {
+		root["choices"] = json.RawMessage(`[]`)
+		root["usage"] = usage
+		tail, err := json.Marshal(root)
+		if err != nil {
+			return nil, err
+		}
+		chunks = append(chunks, tail)
+	}
+	return chunks, nil
+}
