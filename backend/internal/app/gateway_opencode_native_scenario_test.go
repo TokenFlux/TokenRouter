@@ -199,7 +199,7 @@ func TestOpenCodePublicNativeHTTP(t *testing.T) {
 					common := provideTransportBindings(source.Responses, keys, resources, nil, nil, nil, recorders, nil, nil, choices, nil)
 					executor := provideSystemOneExecutor(cfg, transport, nil, nil, prices, activity)
 					op := provideOperationAdmission(common, source.Responses, keys, funding, resources, planner, cfg, activity)
-					handler := provideOperationHTTP(op, common, nil, executor, nil, source.Auxiliary, source.Grok, credentials, nil)
+					handler := provideOperationHTTP(op, common, nil, executor, nil, source.Inference, source.Grok, credentials, nil)
 					router.POST(endpoint.path, middleware.APIKeyAuth, middleware.RequireGroupAnthropic,
 						guards.RequireGroupClientProtocol(endpoint.protocol, gatewayhttp.GroupClientProtocolErrorOpenAI),
 						handler.SystemOne,

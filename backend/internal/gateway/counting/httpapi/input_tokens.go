@@ -71,7 +71,7 @@ func (h *OpenAITokensHandler) ResponsesInputTokens(c *gin.Context) {
 	defer done()
 
 	requestStart := time.Now()
-	apiKey, ok := h.backend.Access(c)
+	apiKey, ok := countAccess(c)
 	if !ok {
 		h.errorResponse(c, http.StatusUnauthorized, "authentication_error", "Invalid API key")
 		return

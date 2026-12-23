@@ -1,4 +1,4 @@
-package app
+package httpapi
 
 import (
 	"context"
@@ -12,7 +12,6 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
-	countinghttp "github.com/TokenFlux/TokenRouter/internal/gateway/counting/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
@@ -24,9 +23,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
-// gateway_count_tokens_test.go checks that provideCountTokensHTTP uses
-// WriteTextFailure (including Retry-After relay and empty-body error-rule
-// matching) and that countTarget exposes no ReleaseSession callback.
+// count_failure_scenario_test.go verifies exhausted count delivery with the production rule matcher.
 
 type countTokensFailureExecutor struct {
 	err error
@@ -38,7 +35,7 @@ type countTokensNoopFunding struct{}
 
 type countTokensNoopPrompt struct{}
 
-func (e countTokensFailureExecutor) SelectCountTarget(context.Context, *int64, string, string, map[int64]struct{}) (countinghttp.CountTarget, error) {
+func (e countTokensFailureExecutor) SelectCountTarget(context.Context, *int64, string, string, map[int64]struct{}) (CountTarget, error) {
 	return countTokensFailureTarget(e), nil
 }
 
@@ -67,10 +64,10 @@ func (countTokensNoopPrompt) ApplyUserPromptReplacementToBody(_ context.Context,
 	return body
 }
 
-// TestProvideCountTokensHTTPUsesWriteTextFailure verifies that count_tokens
+// TestCountTokensExhaustionUsesWriteTextFailure verifies that count_tokens
 // routes exhausted upstream failures through WriteTextFailure, preserving
 // Retry-After headers and matching status-only rules on empty response bodies.
-func TestProvideCountTokensHTTPUsesWriteTextFailure(t *testing.T) {
+func TestCountTokensExhaustionUsesWriteTextFailure(t *testing.T) {
 	custom := "count throttled"
 	respCode := http.StatusTooManyRequests
 	rule := &errorpolicy.ErrorPassthroughRule{
@@ -87,18 +84,15 @@ func TestProvideCountTokensHTTPUsesWriteTextFailure(t *testing.T) {
 	}
 	rules := gatewaytestkit.ErrorRules([]*errorpolicy.ErrorPassthroughRule{rule})
 
-	ports := countinghttp.CountHTTPPorts{
+	ports := CountHTTPPorts{
 		Executor: countTokensFailureExecutor{err: &failover.UpstreamFailoverError{
 			StatusCode:      http.StatusTooManyRequests,
 			ResponseHeaders: http.Header{"Retry-After": {"12"}},
 		}},
-		Funding:    countTokensNoopFunding{},
-		ReadAccess: func(*gin.Context) (*apikey.APIKey, bool) { return nil, false },
-		Failure: func(c *gin.Context, failure *failover.UpstreamFailoverError, platform string, started bool) {
-			writeCountTokensFailure(c, rules, failure, platform, started)
-		},
+		Funding: countTokensNoopFunding{},
+		Rules:   rules,
 	}
-	handler := countinghttp.NewCountTokensHandler(1<<20, 0, ports, countTokensNoopPrompt{})
+	handler := NewCountTokensHandler(1<<20, 0, ports, countTokensNoopPrompt{})
 	groupID := int64(7)
 	key := &apikey.APIKey{ID: 3, GroupID: &groupID, Group: &routing.Group{ID: groupID, Status: routing.StatusActive}}
 

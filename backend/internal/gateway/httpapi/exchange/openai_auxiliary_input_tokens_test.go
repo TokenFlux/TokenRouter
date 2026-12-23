@@ -44,7 +44,7 @@ func TestForwardResponsesInputTokensCustomRelayUsesLocalEstimate(t *testing.T) {
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses/input_tokens", nil)
 
 	upstream := &auxiliaryHTTPRecorder{}
-	svc := newAuxiliaryFixture(auxiliaryFixtureInputs{
+	svc := newCounterFixture(auxiliaryFixtureInputs{
 		transport: upstream,
 	})
 	provider := &gatewayprovider.ExecutionProvider{
@@ -71,7 +71,7 @@ func TestForwardResponsesInputTokensGrokUsesLocalEstimate(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses/input_tokens", nil)
-	svc := newAuxiliaryFixture(auxiliaryFixtureInputs{})
+	svc := newCounterFixture(auxiliaryFixtureInputs{})
 	provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, ID: 160, Platform: capability.PlatformGrok, Type: capability.ProviderTypeOAuth}}
 
 	err := svc.ForwardResponsesInputTokens(context.Background(), c, provider, []byte(`{"model":"grok-4.1","input":"hello world"}`))
@@ -94,7 +94,7 @@ func TestForwardResponsesInputTokensUpstream404FallsBackLocally(t *testing.T) {
 		Header:     make(http.Header),
 		Body:       io.NopCloser(strings.NewReader(`{"error":{"type":"invalid_request_error","message":"Invalid URL"}}`)),
 	}}
-	svc := newAuxiliaryFixture(auxiliaryFixtureInputs{
+	svc := newCounterFixture(auxiliaryFixtureInputs{
 		transport: upstream,
 	})
 	provider := &gatewayprovider.ExecutionProvider{
@@ -138,7 +138,7 @@ func TestNativeInputTokensFinalizesObservedExchange(t *testing.T) {
 				response.Body = &openAIImagesReadErrorBody{err: context.Canceled}
 			}
 			transport := &diagnosticHTTPTransport{pool: httpclient.NewUpstreamPool(), responses: []*http.Response{response}}
-			svc := newAuxiliaryFixture(auxiliaryFixtureInputs{transport: transport})
+			svc := newCounterFixture(auxiliaryFixtureInputs{transport: transport})
 			target := gatewayprovider.NewExecutionProvider(&providercore.Record{ID: 7, Platform: "openai", Type: "apikey", Credentials: map[string]any{"api_key": "sk-test"}})
 			c, _ := gin.CreateTestContext(httptest.NewRecorder())
 			c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses/input_tokens", nil).WithContext(ctx)
@@ -190,7 +190,7 @@ func TestNativeInputTokensDelayedFailureKeepsAttemptOwnership(t *testing.T) {
 			{StatusCode: 200, Header: http.Header{"X-Request-Id": {"first"}}, Body: &delayedCountFailure{started: started, release: release}},
 			{StatusCode: 200, Header: http.Header{"X-Request-Id": {"second"}}, Body: io.NopCloser(strings.NewReader(`{"input_tokens":42}`))},
 		}}
-		svc := newAuxiliaryFixture(auxiliaryFixtureInputs{transport: transport})
+		svc := newCounterFixture(auxiliaryFixtureInputs{transport: transport})
 		run := func(id int64) error {
 			c, _ := gin.CreateTestContext(httptest.NewRecorder())
 			c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses/input_tokens", nil).WithContext(root)
@@ -245,7 +245,7 @@ func TestForwardResponsesInputTokens_PrepareNativeReplay(t *testing.T) {
 			Header:     http.Header{"Content-Type": []string{"application/json"}},
 			Body:       io.NopCloser(strings.NewReader(`{"object":"response.input_tokens","input_tokens":31}`)),
 		}}
-		svc := newAuxiliaryFixture(auxiliaryFixtureInputs{transport: upstream})
+		svc := newCounterFixture(auxiliaryFixtureInputs{transport: upstream})
 		target := &gatewayprovider.ExecutionProvider{
 			Record: providercore.Record{
 				LoadLocation: time.LoadLocation,
@@ -262,7 +262,7 @@ func TestForwardResponsesInputTokens_PrepareNativeReplay(t *testing.T) {
 	}
 
 	// Literal user "trc1:" leaves prepareNativeInputTokensReplay byte-identical.
-	auxSvc := newAuxiliaryFixture(auxiliaryFixtureInputs{})
+	auxSvc := newCounterFixture(auxiliaryFixtureInputs{})
 	directLit, err := auxSvc.prepareNativeInputTokensReplay(context.Background(), &gatewayprovider.ExecutionProvider{
 		Record: providercore.Record{ID: 7, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey},
 	}, literalClean)
@@ -304,7 +304,7 @@ func TestForwardResponsesInputTokens_PreviousResponseIDRequiresUpstreamContinuat
 			Header:     http.Header{"Content-Type": []string{"application/json"}},
 			Body:       io.NopCloser(strings.NewReader(`{"object":"response.input_tokens","input_tokens":128}`)),
 		}}
-		svc := newAuxiliaryFixture(auxiliaryFixtureInputs{transport: upstream})
+		svc := newCounterFixture(auxiliaryFixtureInputs{transport: upstream})
 		target := &gatewayprovider.ExecutionProvider{
 			Record: providercore.Record{
 				LoadLocation: time.LoadLocation, ID: 201, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey, Concurrency: 1,
@@ -323,7 +323,7 @@ func TestForwardResponsesInputTokens_PreviousResponseIDRequiresUpstreamContinuat
 		c, _ := gin.CreateTestContext(recorder)
 		c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses/input_tokens", nil)
 		upstream := &auxiliaryHTTPRecorder{}
-		svc := newAuxiliaryFixture(auxiliaryFixtureInputs{transport: upstream})
+		svc := newCounterFixture(auxiliaryFixtureInputs{transport: upstream})
 		target := &gatewayprovider.ExecutionProvider{
 			Record: providercore.Record{
 				LoadLocation: time.LoadLocation, ID: 202, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey, Concurrency: 1,
@@ -346,7 +346,7 @@ func TestForwardResponsesInputTokens_PreviousResponseIDRequiresUpstreamContinuat
 			Header:     http.Header{"Content-Type": []string{"application/json"}},
 			Body:       io.NopCloser(strings.NewReader(`{"object":"response.input_tokens","input_tokens":256}`)),
 		}}
-		svc := newAuxiliaryFixture(auxiliaryFixtureInputs{transport: upstream})
+		svc := newCounterFixture(auxiliaryFixtureInputs{transport: upstream})
 		target := &gatewayprovider.ExecutionProvider{
 			Record: providercore.Record{
 				LoadLocation: time.LoadLocation, ID: 203, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey, Concurrency: 1,
@@ -371,7 +371,7 @@ func TestForwardResponsesInputTokens_PreviousResponseIDRequiresUpstreamContinuat
 			Header:     make(http.Header),
 			Body:       io.NopCloser(strings.NewReader(`{"error":{"type":"invalid_request_error","message":"Previous response with id 'resp_count_prev_1' not found."}}`)),
 		}}
-		svc := newAuxiliaryFixture(auxiliaryFixtureInputs{transport: upstream})
+		svc := newCounterFixture(auxiliaryFixtureInputs{transport: upstream})
 		target := &gatewayprovider.ExecutionProvider{
 			Record: providercore.Record{
 				LoadLocation: time.LoadLocation, ID: 204, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey, Concurrency: 1,

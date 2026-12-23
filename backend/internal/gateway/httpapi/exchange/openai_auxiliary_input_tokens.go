@@ -55,7 +55,7 @@ import (
 // estimate. Other HTTP failures may return failover evidence without writing
 // output. A nil error can accompany a locally handled result or rejection, so
 // this auxiliary call is separate from generation completion eligibility.
-func (s *OpenAIAuxiliary) ForwardResponsesInputTokens(
+func (s *TokenCounter) ForwardResponsesInputTokens(
 	ctx context.Context,
 	c *gin.Context,
 	provider *gatewayprovider.ExecutionProvider,
@@ -216,7 +216,7 @@ func writeOpenAIResponsesInputTokensError(c *gin.Context, status int, errType, m
 // error-body reader. That reader applies its byte limit and discards read
 // errors, so returned bytes can be partial. An empty capture becomes a counting
 // read error.
-func (s *OpenAIAuxiliary) readResponsesInputTokensBody(resp *http.Response) ([]byte, error) {
+func (s *TokenCounter) readResponsesInputTokensBody(resp *http.Response) ([]byte, error) {
 	// The shared reader can return partial bytes after a read error or size
 	// limit; this adapter rejects empty captures and leaves numeric-count
 	// validation upstream.
@@ -232,7 +232,7 @@ func (s *OpenAIAuxiliary) readResponsesInputTokensBody(resp *http.Response) ([]b
 // after compatibility recovery has been ruled out. Generic-policy decisions
 // write a 500; retry decisions return captured body/header evidence, and
 // remaining failures write safe client-facing output.
-func (s *OpenAIAuxiliary) handleResponsesInputTokensUpstreamError(
+func (s *TokenCounter) handleResponsesInputTokensUpstreamError(
 	ctx context.Context,
 	c *gin.Context,
 	provider *gatewayprovider.ExecutionProvider,
@@ -278,7 +278,7 @@ func (s *OpenAIAuxiliary) handleResponsesInputTokensUpstreamError(
 // removes incompatible items inside a native Responses input_tokens payload
 // for the mapped upstream model. Payloads lacking the "trc1:" prefix return
 // body byte-for-byte unchanged without resolving model catalog attributes.
-func (s *OpenAIAuxiliary) prepareNativeInputTokensReplay(
+func (s *TokenCounter) prepareNativeInputTokensReplay(
 	ctx context.Context,
 	provider *gatewayprovider.ExecutionProvider,
 	body []byte,

@@ -57,7 +57,7 @@ func TestSelectedCountDispatchPreservesLocalAndUnsupportedPaths(t *testing.T) {
 			target := gatewayadapter.NewExecutionProvider(&provider.Record{ID: 1, Platform: platform, Type: "apikey"})
 			transport := &auxiliaryHTTPRecorder{}
 			auxiliary := countAuxiliary(transport)
-			require.NoError(t, ForwardSelectedCountTokens(context.Background(), c, target, parsed, nil, auxiliary, nil))
+			require.NoError(t, forwardSelectedCountTokens(context.Background(), c, target, parsed, nil, auxiliary, nil))
 			if platform == "qoder" || platform == "antigravity" {
 				require.Equal(t, http.StatusNotFound, rec.Code)
 			} else {
@@ -84,7 +84,7 @@ func TestSelectedGeminiCountUsesNativeCountProtocol(t *testing.T) {
 	target := gatewayadapter.NewExecutionProvider(&provider.Record{ID: 1, Platform: "gemini", Type: "apikey", Credentials: map[string]any{"api_key": "test-key", "model_mapping": map[string]any{"draw-alias": "gemini-2.5-flash"}}})
 	transport := &auxiliaryHTTPRecorder{resp: &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"totalTokens":37}`))}}
 	executor := &gatewayexchange.GeminiExecutor{Runtime: &generatecontent.Gemini{Transport: transport, Options: generatecontent.Options{Configured: true, ResponseReadLimit: 1 << 20}}}
-	require.NoError(t, ForwardSelectedCountTokens(context.Background(), c, target, parsed, nil, nil, executor))
+	require.NoError(t, forwardSelectedCountTokens(context.Background(), c, target, parsed, nil, nil, executor))
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.JSONEq(t, `{"input_tokens":37}`, rec.Body.String())
 	require.Contains(t, transport.lastReq.URL.Path, "gemini-2.5-flash:countTokens")
@@ -182,7 +182,7 @@ func TestSelectedCountFinalizesObservedExchange(t *testing.T) {
 				body := []byte(fmt.Sprintf(`{"model":%q,"messages":[{"role":"user","content":"hello"}]}`, model))
 				parsed, err := requeststate.ParseGatewayRequest(requeststate.NewRequestBodyRef(body), "anthropic")
 				require.NoError(t, err)
-				err = ForwardSelectedCountTokens(c.Request.Context(), c, target, parsed, messages, auxiliary, gemini)
+				err = forwardSelectedCountTokens(c.Request.Context(), c, target, parsed, messages, auxiliary, gemini)
 				expected := "failed"
 				if mode == "success" {
 					expected = "completed"
@@ -257,7 +257,7 @@ func TestSelectedGeminiCountIRConversionOmitsSignatures(t *testing.T) {
 			},
 		}
 
-		require.NoError(t, ForwardSelectedCountTokens(t.Context(), c, target, parsed, nil, nil, executor))
+		require.NoError(t, forwardSelectedCountTokens(t.Context(), c, target, parsed, nil, nil, executor))
 		require.Equal(t, http.StatusOK, rec.Code)
 		require.JSONEq(t, `{"input_tokens":91}`, rec.Body.String())
 		require.Contains(t, transport.lastReq.URL.Path, "gemini-2.5-pro:countTokens")
@@ -307,7 +307,7 @@ func TestSelectedGeminiCountIRConversionOmitsSignatures(t *testing.T) {
 			},
 		}
 
-		require.NoError(t, ForwardSelectedCountTokens(t.Context(), c, target, parsed, nil, nil, executor))
+		require.NoError(t, forwardSelectedCountTokens(t.Context(), c, target, parsed, nil, nil, executor))
 		require.Equal(t, http.StatusOK, rec.Code)
 		require.Positive(t, gjson.Get(rec.Body.String(), "input_tokens").Int())
 	})
@@ -340,8 +340,8 @@ func (r *auxiliaryHTTPRecorder) DoWithTLS(req *http.Request, proxy string, id in
 	return r.Do(req, proxy, id, limit)
 }
 
-func countAuxiliary(transport *auxiliaryHTTPRecorder) *gatewayexchange.OpenAIAuxiliary {
-	return &gatewayexchange.OpenAIAuxiliary{
+func countAuxiliary(transport *auxiliaryHTTPRecorder) *gatewayexchange.TokenCounter {
+	return &gatewayexchange.TokenCounter{
 		Requests: &gatewayexchange.OpenAIRequests{Credentials: &provider.OpenAIExecutionCredentials{}, Transport: transport},
 		Output:   &gatewayexchange.OpenAIResponseOutput{Options: gatewayexchange.OpenAIResponseOptions{Configured: true, ReadLimit: 128 << 20}},
 	}

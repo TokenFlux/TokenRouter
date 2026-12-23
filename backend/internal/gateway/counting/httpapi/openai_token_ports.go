@@ -102,11 +102,11 @@ type OpenAITokenPorts struct {
 	TempUnschedule func(context.Context, int64, *failover.UpstreamFailoverError)
 }
 
-// Access returns the effective key or a copy of the authenticated context key.
+// countAccess returns the effective key or a copy of the authenticated context key.
 // EffectiveAPIKey supplies request-owned data when present. The availability
 // boolean from the authentication lookup is retained when that path provides
 // the key.
-func (p OpenAITokenPorts) Access(c *gin.Context) (*apikey.APIKey, bool) {
+func countAccess(c *gin.Context) (*apikey.APIKey, bool) {
 	if key, ok := gatewayhttp.EffectiveAPIKey(c); ok {
 		return key, true
 	}

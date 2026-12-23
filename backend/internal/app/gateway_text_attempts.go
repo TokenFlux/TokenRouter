@@ -24,7 +24,7 @@ func provideTextAttemptBindings(
 	unified *gatewayexchange.UnifiedTextExecutor,
 	availability *gatewayModelAvailability,
 	cooldown *provider.RetryCooldown,
-	auxiliary *gatewayexchange.OpenAIAuxiliary,
+	auxiliary *gatewayexchange.TokenCounter,
 ) conversationhttp.AttemptBindings {
 	b := conversationhttp.AttemptBindings{
 		Support: common.Support, Recorder: common.Recorder, Diagnoser: common.Diagnoser,

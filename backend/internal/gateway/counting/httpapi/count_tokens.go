@@ -70,7 +70,7 @@ func (h *CountTokensHandler) CountTokens(c *gin.Context) {
 	}
 	defer done()
 
-	apiKey, ok := h.backend.Access(c)
+	apiKey, ok := countAccess(c)
 	if !ok {
 		h.errorResponse(c, http.StatusUnauthorized, "authentication_error", "Invalid API key")
 		return

@@ -22,7 +22,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
-	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
 
@@ -217,13 +216,11 @@ func provideCreativeExecutor(
 // unset, and MaxSwitches defaults to three when unconfigured.
 func provideImageDependencies(
 	cfg *config.Config,
-	auxiliary *gatewayexchange.OpenAIAuxiliary,
 	imageExecutor *gatewayexchange.OpenAIImagesExecutor,
 	grokExec *gatewayexchange.GrokExecutor,
 	grokProber *provider.GrokQuotaService,
 	geminiForward *generatecontent.Gemini,
 	tokens *provider.GeminiTokenSource,
-	_ *provideradapter.UpstreamHealth,
 	errorRules *errorpolicy.ErrorPassthroughService,
 	opsService *ops.OpsService,
 	opsQueue *ops.ErrorLogQueue,
@@ -246,8 +243,8 @@ func provideImageDependencies(
 	if activity != nil {
 		out.Enter = activity.Enter
 	}
-	if auxiliary != nil && auxiliary.Requests != nil {
-		requests := auxiliary.Requests
+	if imageExecutor != nil && imageExecutor.Requests != nil {
+		requests := imageExecutor.Requests
 		out.Requests = requests
 		out.ImageResponses = requests.BuildImageResponses
 		out.Credentials = requests.Credentials

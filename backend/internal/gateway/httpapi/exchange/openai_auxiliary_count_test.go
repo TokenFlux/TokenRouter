@@ -77,7 +77,7 @@ func TestOpenAIGatewayService_ForwardCountTokensAsAnthropic_APIKeyUsesResponsesI
 		Body:       io.NopCloser(strings.NewReader(`{"object":"response.input_tokens","input_tokens":42}`)),
 	}}
 
-	svc := newAuxiliaryFixture(auxiliaryFixtureInputs{
+	svc := newCounterFixture(auxiliaryFixtureInputs{
 		allowHTTP: true,
 		transport: upstream,
 	})
@@ -136,7 +136,7 @@ func TestOpenAIGatewayServiceForwardCountTokensKimiZhipuDeepSeekAlwaysEstimateLo
 
 			upstream := &auxiliaryHTTPRecorder{}
 			repo := &countTokensRuntimeStateRepo{}
-			svc := newAuxiliaryFixture(auxiliaryFixtureInputs{
+			svc := newCounterFixture(auxiliaryFixtureInputs{
 				transport: upstream,
 				observer:  gatewaytestkit.NewHealthObserver(gatewaytestkit.HealthInput{Store: repo}),
 			})
@@ -232,7 +232,7 @@ func TestOpenAIGatewayService_ForwardCountTokensAsAnthropic_OAuthFallsBackWhenPl
 				Body:       io.NopCloser(strings.NewReader(tt.body)),
 			}}
 			repo := &countTokensRuntimeStateRepo{}
-			svc := newAuxiliaryFixture(auxiliaryFixtureInputs{
+			svc := newCounterFixture(auxiliaryFixtureInputs{
 				transport: upstream,
 				observer:  gatewaytestkit.NewHealthObserver(gatewaytestkit.HealthInput{Store: repo}),
 			})
@@ -446,7 +446,7 @@ func TestForwardCountTokensAsAnthropic_IRConversionProjectsFiveFieldsAndUnpacksC
 			Header:     http.Header{"Content-Type": []string{"application/json"}},
 			Body:       io.NopCloser(strings.NewReader(`{"object":"response.input_tokens","input_tokens":88}`)),
 		}}
-		svc := newAuxiliaryFixture(auxiliaryFixtureInputs{transport: upstreamRec})
+		svc := newCounterFixture(auxiliaryFixtureInputs{transport: upstreamRec})
 		prov := &gatewayprovider.ExecutionProvider{
 			Record: providercore.Record{
 				LoadLocation: time.LoadLocation,
@@ -489,7 +489,7 @@ func TestForwardCountTokensAsAnthropic_IRConversionProjectsFiveFieldsAndUnpacksC
 	cLocal, _ := gin.CreateTestContext(recLocal)
 	cLocal.Request = httptest.NewRequest(http.MethodPost, "/v1/messages/count_tokens", bytes.NewReader(body))
 	upLocal := &auxiliaryHTTPRecorder{}
-	svcLocal := newAuxiliaryFixture(auxiliaryFixtureInputs{transport: upLocal})
+	svcLocal := newCounterFixture(auxiliaryFixtureInputs{transport: upLocal})
 	compatProv := &gatewayprovider.ExecutionProvider{
 		Record: providercore.Record{
 			LoadLocation: time.LoadLocation,

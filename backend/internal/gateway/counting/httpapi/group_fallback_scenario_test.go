@@ -5,10 +5,10 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
+	keyhttp "github.com/TokenFlux/TokenRouter/internal/apikey/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -34,7 +34,7 @@ func TestCountTokensResolvesClientGroupBeforeFundingAndPlanning(t *testing.T) {
 	fixture := &countHTTPContract{t: t, group: targetID}
 	funds := &clientFallbackFunding{t: t}
 	ports := CountHTTPPorts{
-		Executor: fixture, Funding: funds, ReadAccess: func(*gin.Context) (*apikey.APIKey, bool) { return source, true },
+		Executor: fixture, Funding: funds,
 		ClientGroupFallback: func(ctx context.Context, key *apikey.APIKey, p protocol.ProtocolID) (*apikey.APIKey, *billing.UserSubscription, error) {
 			require.False(t, requeststate.IsClaudeCodeClient(ctx))
 			require.Equal(t, protocol.ProtocolAnthropicMessages, p)
@@ -45,6 +45,7 @@ func TestCountTokensResolvesClientGroupBeforeFundingAndPlanning(t *testing.T) {
 		},
 	}
 	c, response := prefaceContext(`{"model":"client-model","messages":[{"role":"user","content":"hello"}]}`)
+	c.Set(string(keyhttp.ContextKeyAPIKey), source)
 	NewCountTokensHandler(1024, 2, ports, fixture).CountTokens(c)
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 	require.Equal(t, 1, funds.calls)

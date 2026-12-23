@@ -211,8 +211,8 @@ type fixtureRetryStore struct {
 // gatewayHTTPFixtureInput supplies mutable handler dependencies and
 // provider-switch options for HTTP tests.
 type gatewayHTTPFixtureInput struct {
-	Cooldown  *providercore.RetryCooldown
-	Auxiliary *gatewayexchange.OpenAIAuxiliary
+	Cooldown *providercore.RetryCooldown
+	Counter  *gatewayexchange.TokenCounter
 
 	// Request credential execution component.
 	Credentials *gatewayhttp.RequestCredentialExecutor
@@ -589,7 +589,7 @@ type modelCatalogueEmptyPrices struct {
 // recording, and session components.
 type gatewayExecutionFixture struct {
 	// newOpenAIExecutionAndSelectionFixture sets Requests to Text.Requests
-	// and binds Responses, WebSockets, Grok, and Auxiliary to that shared
+	// and binds Responses, WebSockets, Grok, and Counter to that shared
 	// execution setup. Hand-built fixtures supply these references themselves.
 	// OpenAI text execution component.
 	Text *gatewayexchange.OpenAITextExecutor
@@ -601,8 +601,9 @@ type gatewayExecutionFixture struct {
 	WebSockets *wshttp.OpenAIWebSocketExecutor
 	// Grok protocol execution component.
 	Grok *gatewayexchange.GrokExecutor
-	// OpenAI auxiliary execution component.
-	Auxiliary *gatewayexchange.OpenAIAuxiliary
+	// Token counting and standalone inference share request preparation.
+	Counter   *gatewayexchange.TokenCounter
+	Inference *gatewayexchange.InferenceExecutor
 	// Attempt completion recording component.
 	Recorder *completion.Recorder
 	Blocks   *session.CyberBlocks          // Cyber session block component.
@@ -1430,7 +1431,7 @@ func newGatewayHTTPEndpoints(input gatewayHTTPFixtureInput) *gatewayHTTPEndpoint
 		options := textOptions(input.Config)
 		options.MaxSwitches = input.MaxSwitches
 		bindings := textBindings(responses, input.Funding, input.Keys, resources(), cyber, input.Rules, input.Moderator, planner, cache, nil)
-		attempts := provideTextAttemptBindings(common, input.Choices, input.Generic, unified, input.Availability, input.Cooldown, input.Auxiliary)
+		attempts := provideTextAttemptBindings(common, input.Choices, input.Generic, unified, input.Availability, input.Cooldown, input.Counter)
 		options.MaxSwitches, options.Observe = input.MaxSwitches, telemetry.Failover
 		return conversationhttp.NewTextHandler(options, bindings, input.Prompts, attempts)
 	}
@@ -3251,7 +3252,8 @@ func newOpenAIExecutionAndSelectionFixture(
 		read = moderation.NewRuntimeSettings(settingsRepo, settingscore.ErrSettingNotFound).GetCyberSessionBlockRuntime
 	}
 	source := &gatewayExecutionFixture{Text: text, Requests: text.Requests, Responses: responses, WebSockets: sockets, Grok: grokExecutor, Cache: cache, Planner: gatewayprovider.NewRoutePlanner(pricingConfigService), Blocks: session.NewCyberBlocks(cyberBlockStore(cache), read, func(format string, args ...any) { logging.LegacyPrintf("service.openai_gateway", format, args...) })}
-	source.Auxiliary = provideOpenAIAuxiliary(text, nil, activity)
+	source.Counter = provideTokenCounter(text, activity)
+	source.Inference = provideInferenceExecutor(text, nil, activity)
 
 	return source, choices, &gatewayhttp.RequestCredentialExecutor{Runtime: credentials}
 }
@@ -3968,7 +3970,7 @@ func RegisterGatewayRoutes(
 	}
 	countTokensHTTP := h.CountTokensHTTP
 	if countTokensHTTP == nil && h.TextEnabled {
-		countTokensHTTP = countinghttp.NewCountTokensHandler(cfg.Gateway.MaxRequestBodyBytes, 0, countinghttp.CountHTTPPorts{ReadAccess: keyhttp.GetAPIKeyFromContext, Funding: routeCountUnavailable{}}, (*promptpolicy.Service)(nil))
+		countTokensHTTP = countinghttp.NewCountTokensHandler(cfg.Gateway.MaxRequestBodyBytes, 0, countinghttp.CountHTTPPorts{Funding: routeCountUnavailable{}}, (*promptpolicy.Service)(nil))
 	}
 	commonOpenAI := provideTransportBindings(nil, nil, nil, nil, nil, nil, GatewayCompletionRecorders{}, nil, nil, nil, nil)
 	openAIRuntime := conversationhttp.AttemptBindings{Support: commonOpenAI.Support}
@@ -5630,7 +5632,8 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 			func(format string, args ...any) { logging.LegacyPrintf("service.openai_gateway", format, args...) },
 		),
 	}
-	source.Auxiliary = provideOpenAIAuxiliary(text, nil, activity)
+	source.Counter = provideTokenCounter(text, activity)
+	source.Inference = provideInferenceExecutor(text, nil, activity)
 
 	recording.Options.DefaultMultiplier = 1
 	recording.Dependencies.Prices = prices
@@ -5718,7 +5721,7 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 	})
 	qoderRuntime.BindAttemptActivity(activity.Enter)
 
-	imageTargets := provideImageDependencies(cfg, source.Auxiliary, provideOpenAIImages(source.Text, activity), source.Grok, nil, geminiRuntime, geminiRuntime.Tokens, health, errorRules, nil, nil, activity)
+	imageTargets := provideImageDependencies(cfg, provideOpenAIImages(source.Text, activity), source.Grok, nil, geminiRuntime, geminiRuntime.Tokens, errorRules, nil, nil, activity)
 	imageTargets.GrokProber = nil
 	unified := provideUnifiedTextExecutor(
 		source.Responses, messagesExec, geminiExec, antigravityExec,
@@ -5745,7 +5748,7 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 	resources := provideOpenAIHTTPResources(concurrency, cfg)
 	retryCooldown := providercore.NewRetryCooldown(fixtureRetryStore{providerStore}, providercore.RetryCooldownOptions{})
 	endpoints := newGatewayHTTPEndpoints(gatewayHTTPFixtureInput{
-		Cooldown: retryCooldown, Auxiliary: source.Auxiliary,
+		Cooldown: retryCooldown, Counter: source.Counter,
 
 		Source:       source,
 		Native:       unified,
@@ -5770,11 +5773,11 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 	textHTTP.Gemini = provideGeminiServices(genericChoices, resources)
 	countTokensHTTP := provideCountTokensHTTP(
 		planner, messagesExec, funding, errorRules, cfg, activity,
-		nil, availability, genericChoices, retryCooldown, source.Auxiliary, geminiExec, clientFallback,
+		nil, availability, genericChoices, retryCooldown, source.Counter, geminiExec, clientFallback,
 	)
 	lab.countTokens = countTokensHTTP
 	openAITokensHTTP := provideOpenAITokensHTTP(
-		source.Auxiliary, funding, keys, concurrency, errorRules, cfg, activity,
+		source.Counter, funding, keys, concurrency, errorRules, cfg, activity,
 		nil, availability, compatChoices, planner,
 	)
 
@@ -5808,7 +5811,7 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 	operations := provideOperationHTTP(op, commonOpenAI, generation,
 		provideSystemOneExecutor(cfg, transport, nil, health, prices, activity),
 		provideDeepSeekToolsExecutor(cfg, transport, nil, nil, health, activity),
-		source.Auxiliary, source.Grok, credentials, searchHTTP)
+		source.Inference, source.Grok, credentials, searchHTTP)
 
 	publicUsage := usagehttp.NewPublicUsageHandler(nil, nil, nil, nil, usagehttp.PublicUsageContext{
 		Key: keyhttp.GetAPIKeyFromContext,

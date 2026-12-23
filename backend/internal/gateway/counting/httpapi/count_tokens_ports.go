@@ -9,9 +9,12 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
+	keyhttp "github.com/TokenFlux/TokenRouter/internal/apikey/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/counting"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/catalogue"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	openaiprotocol "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
@@ -67,15 +70,7 @@ type CountHTTPPorts struct {
 	Diagnoser           routing.ModelAvailabilityDiagnoser // unavailable-model diagnostic dependency
 	Executor            CountExecutor                      // count target and route operations
 	Funding             TokenFunding
-	// ReadAccess supplies a key when EffectiveAPIKey is absent. Its returned key
-	// is copied before preparation, while an effective key is returned as stored.
-	ReadAccess func(*gin.Context) (*apikey.APIKey, bool)
-	// BusinessError can write a selection rejection through the supplied callback.
-	// True means that output was handled; false permits model-availability classification.
-	BusinessError func(*gin.Context, error, bool, func(int, string, string, bool)) bool
-	// Failure writes the exhausted typed failure. A missing typed cause can pass
-	// nil, and callers invoke this before returning from the terminal count path.
-	Failure func(*gin.Context, *failover.UpstreamFailoverError, string, bool)
+	Rules               *errorpolicy.ErrorPassthroughService // administrator rules for exhausted count attempts
 }
 
 // countAttempt retains one HTTP count request across selection and prepared attempts.
@@ -92,17 +87,6 @@ type countAttempt struct {
 	// target is replaced after successful Select and retained on selection error.
 	// Forward operates on this target under the count loop's serial call order.
 	target CountTarget
-}
-
-// Access prefers the effective key and otherwise copies the configured reader's view.
-// The returned flag is the source's lookup flag, including true with a nil
-// pointer when a source stores one; request preparation requires a usable key on success.
-func (p CountHTTPPorts) Access(c *gin.Context) (*apikey.APIKey, bool) {
-	if key, ok := gatewayhttp.EffectiveAPIKey(c); ok {
-		return key, true
-	}
-	key, ok := p.ReadAccess(c)
-	return apikey.CopyAPIKey(key), ok
 }
 
 // Execution publishes the count route and creates serial request-specific attempt operations.
@@ -182,7 +166,7 @@ func (b *countAttempt) Select(excluded map[int64]struct{}, pin int64) (failover.
 //
 // The retained cause comes from a prior forward attempt, while the current
 // selection error can describe exhaustion of the remaining candidates. Giving
-// the captured cause priority keeps its upstream evidence available to Failure.
+// the captured cause priority keeps its upstream evidence available to terminal delivery.
 // With no such cause, diagnostics use the original model and current group;
 // business handling can finish first without adding a second error envelope.
 func (b *countAttempt) SelectionFailed(err error, last *failover.AttemptFailure) {
@@ -193,7 +177,7 @@ func (b *countAttempt) SelectionFailed(err error, last *failover.AttemptFailure)
 		b.exhausted(last, "")
 		return
 	}
-	if b.ports.BusinessError(b.c, err, false, func(status int, kind, message string, _ bool) {
+	if gatewayhttp.WriteGroupSelectionBusinessError(b.c, err, false, keyhttp.GetAPIKeyFromContext, catalogue.ModelDisplayCatalogue{}, func(status int, kind, message string, _ bool) {
 		gatewayhttp.WriteAnthropicError(b.c, status, kind, "", message)
 	}) {
 		return
@@ -269,7 +253,12 @@ func (b *countAttempt) exhausted(last *failover.AttemptFailure, platform string)
 	if last != nil {
 		errors.As(last.Cause, &original)
 	}
-	b.ports.Failure(b.c, original, platform, false)
+	if original != nil && original.Platform == "" && platform != "" {
+		copy := *original
+		copy.Platform = platform
+		original = &copy
+	}
+	gatewayhttp.WriteTextFailure(b.c, protocol.ProtocolAnthropicMessages, b.ports.Rules, original, false)
 }
 
 // TempUnscheduleRetryableError applies scheduling feedback when the cause contains typed upstream failure.

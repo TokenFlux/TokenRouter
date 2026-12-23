@@ -88,7 +88,7 @@ var (
 		"gateway/generation/httpapi":    {Production: "apikey apikey/httpapi billing egress moderation protocol protocol/ir provider routing scheduler upstream upstream/grok upstream/openai", Tests: "billing/testkit"},
 		"gateway/deepseektools/httpapi": {Production: "apikey apikey/httpapi billing egress egress/provider infra/httpclient infra/httpclient/tlsfingerprint moderation ops protocol provider provider/provider scheduler upstream upstream/deepseek"},
 		"gateway/audio/httpapi":         {Production: "apikey apikey/httpapi billing egress moderation protocol/wirejson provider", Tests: ""},
-		"gateway/counting/httpapi":      {Production: "apikey apikey/httpapi billing protocol protocol/convert protocol/ir protocol/openai protocol/wirejson provider routing scheduler upstream upstream/gemini usage", Tests: "identity infra/httpclient infra/httpclient/tlsfingerprint provider/provider"},
+		"gateway/counting/httpapi":      {Production: "apikey apikey/httpapi billing egress protocol protocol/convert protocol/ir protocol/openai protocol/wirejson provider routing scheduler upstream upstream/gemini usage", Tests: "identity infra/httpclient infra/httpclient/tlsfingerprint provider/provider"},
 		"gateway/conversation/httpapi":  {Production: "apikey apikey/httpapi billing egress moderation ops protocol protocol/codec/generatecontent protocol/gemini protocol/ir protocol/openai protocol/wirejson provider routing scheduler upstream upstream/openai usage", Tests: "billing/testkit identity upstream/anthropic"},
 		"apikey":                        {Production: "protocol", Tests: "config creative scheduler"},
 		"apikey/httpapi":                {Production: "billing idempotency/httpapi identity routing team", Tests: "routing/httpapi/dto"},

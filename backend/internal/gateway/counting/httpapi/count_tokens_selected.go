@@ -59,14 +59,14 @@ type messagesCountSink struct {
 	status int
 }
 
-// ForwardSelectedCountTokens dispatches to the selected provider's count path without generation slots or usage
+// forwardSelectedCountTokens dispatches to the selected provider's count path without generation slots or usage
 // submission.
 // Missing target or parsed input returns an error. Qoder and Antigravity write
 // unsupported output with nil error; Grok estimates locally, and other
 // compatible platforms use the auxiliary count path. Remaining platforms
 // require their matching bound executor, and missing execution support writes
 // unavailable output with a terminal error.
-func ForwardSelectedCountTokens(ctx context.Context, c *gin.Context, target *gatewayadapter.ExecutionProvider, parsed *requeststate.ParsedRequest, messages *gatewayexchange.MessagesExecutor, auxiliary *gatewayexchange.OpenAIAuxiliary, gemini *gatewayexchange.GeminiExecutor) error {
+func forwardSelectedCountTokens(ctx context.Context, c *gin.Context, target *gatewayadapter.ExecutionProvider, parsed *requeststate.ParsedRequest, messages *gatewayexchange.MessagesExecutor, auxiliary *gatewayexchange.TokenCounter, gemini *gatewayexchange.GeminiExecutor) error {
 	if target == nil || parsed == nil {
 		return errors.New("count_tokens target is unavailable")
 	}

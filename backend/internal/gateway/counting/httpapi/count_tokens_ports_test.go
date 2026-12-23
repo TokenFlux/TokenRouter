@@ -13,6 +13,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
+	keyhttp "github.com/TokenFlux/TokenRouter/internal/apikey/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
@@ -34,12 +35,6 @@ func TestCountTokensNativeHTTPAttemptContract(t *testing.T) {
 	key := &apikey.APIKey{ID: 7, GroupID: &fixture.group, Group: &routing.Group{ID: fixture.group, ReasoningEffortMappings: []accessview.ReasoningEffortMapping{{From: "max", To: "medium", Model: "attempt-0"}, {From: "medium", To: "low"}}}}
 	ports := CountHTTPPorts{
 		Executor: fixture, Funding: fixture, Diagnoser: routing.ModelAvailabilityDiagnoserFunc(unexpectedCountModelDiagnosis),
-		ReadAccess: func(*gin.Context) (*apikey.APIKey, bool) { return key, true },
-		BusinessError: func(*gin.Context, error, bool, func(int, string, string, bool)) bool {
-			t.Fatal("未预期的选择失败")
-			return false
-		},
-		Failure: func(*gin.Context, *failover.UpstreamFailoverError, string, bool) { t.Fatal("未预期的耗尽") },
 	}
 	handler := NewCountTokensHandler(1<<20, 2, ports, fixture)
 	response := httptest.NewRecorder()
@@ -47,6 +42,7 @@ func TestCountTokensNativeHTTPAttemptContract(t *testing.T) {
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages/count_tokens", strings.NewReader(`{"model":"client-model","output_config":{"effort":"max"},"messages":[{"role":"user","content":"hello"}]}`))
 	c.Request = c.Request.WithContext(apikey.WithForcePlatform(c.Request.Context(), "antigravity"))
 	authctx.SetPrincipal(c, identity.Principal{UserID: 1}, 1, "")
+	c.Set(string(keyhttp.ContextKeyAPIKey), key)
 	handler.CountTokens(c)
 	require.Equal(t, http.StatusOK, response.Code)
 	require.JSONEq(t, `{"input_tokens":17}`, response.Body.String())
@@ -69,10 +65,9 @@ func TestCountTokensPreservesValidationBoundaryErrors(t *testing.T) {
 	fixture := &countHTTPContract{t: t, group: 42}
 	key := &apikey.APIKey{ID: 7, GroupID: &fixture.group, Group: &routing.Group{}}
 	ports := CountHTTPPorts{
-		Executor:   fixture,
-		Funding:    fixture,
-		Diagnoser:  routing.ModelAvailabilityDiagnoserFunc(unexpectedCountModelDiagnosis),
-		ReadAccess: func(*gin.Context) (*apikey.APIKey, bool) { return key, true },
+		Executor:  fixture,
+		Funding:   fixture,
+		Diagnoser: routing.ModelAvailabilityDiagnoserFunc(unexpectedCountModelDiagnosis),
 	}
 	handler := NewCountTokensHandler(96, 2, ports, fixture)
 
@@ -97,6 +92,7 @@ func TestCountTokensPreservesValidationBoundaryErrors(t *testing.T) {
 			c, _ := gin.CreateTestContext(rec)
 			c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages/count_tokens", strings.NewReader(tc.body))
 			authctx.SetPrincipal(c, identity.Principal{UserID: 1}, 1, "")
+			c.Set(string(keyhttp.ContextKeyAPIKey), key)
 			handler.CountTokens(c)
 			require.Equal(t, tc.wantStatus, rec.Code)
 			require.Equal(t, "error", gjson.GetBytes(rec.Body.Bytes(), "type").String())

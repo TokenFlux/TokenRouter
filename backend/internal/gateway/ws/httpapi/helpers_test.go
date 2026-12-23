@@ -20,7 +20,6 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
-	egressprovider "github.com/TokenFlux/TokenRouter/internal/egress/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/clientmeta"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayexchange "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/exchange"
@@ -95,18 +94,6 @@ type grokModelRateLimitCall struct {
 	scope      string    // provider model cooldown scope
 	resetAt    time.Time // model cooldown expiration time
 	reason     string    // first supplied cooldown reason
-}
-
-// auxiliaryFixtureInputs selects credentials, transport and health services
-// for auxiliary fixtures.
-type auxiliaryFixtureInputs struct {
-	allowHTTP     bool                                 // permit insecure fixture endpoint URLs
-	transport     httpclient.UpstreamTransport         // scripted upstream HTTP transport
-	profiles      *egressprovider.TLSProfiles          // optional TLS profile resolver
-	store         gatewaytestkit.ProviderStore         // fixture execution provider repository
-	credentials   *provider.OpenAIExecutionCredentials // optional request credential service
-	observer      *provideradapter.UpstreamHealth      // optional upstream health observer
-	authorization *provider.OpenAIAuthorization        // optional auxiliary authorization service
 }
 
 // wsFixtureOptions supplies separate WS, pool, request and output settings to
@@ -328,27 +315,25 @@ func (s *wsExecutionFixture) handleGrokProviderUpstreamError(
 	return gatewayhealth.ApplyGrokExecutionHealth(ctx, s.Output.GrokHealth, provider, statusCode, headers, responseBody, "", requestedModel...).StopScheduling
 }
 
-// newAuxiliaryFixture creates HTTP request and response services around
-// supplied test dependencies. Missing credentials use an empty service; a
-// nonnil provider store replaces Parent on the shared supplied credential
-// service before execution. The fixture binds runtime blocks, model-transient
-// state and turn origins with an optional health observer and a 128 MiB
-// response read limit.
-func newAuxiliaryFixture(v auxiliaryFixtureInputs) *gatewayexchange.OpenAIAuxiliary {
+// wsRequestServices binds shared transport, health and turn identity for the socket fixture.
+func wsRequestServices(v wsFixtureInputs) (*gatewayexchange.OpenAIRequests, *gatewayexchange.OpenAIResponseOutput) {
 	blocks := provider.NewRuntimeBlockState(time.Now)
 	models := provider.NewModelTransientState(0)
-	credentials := v.credentials // optional request credential service
-	if credentials == nil {
-		credentials = &provider.OpenAIExecutionCredentials{}
+	identity := gatewaycredentials.NewExecutionAgentIdentity(&provider.OpenAITaskCoordinator{}, v.providers, nil, nil)
+	requests := &gatewayexchange.OpenAIRequests{
+		Readers: v.readers, Providers: v.providers, Identity: identity, Credentials: &provider.OpenAIExecutionCredentials{}, Transport: v.transport,
+		Turns:        &gatewayhttp.CodexTurnStateHeaders{Origins: session.NewCodexTurnOrigins(time.Now)},
+		ClientPolicy: &provideradapter.OpenAIProbePolicy{Available: true, DefaultBrowserUserAgent: clientmeta.CodexBrowserUserAgent},
+		Failure:      &gatewayexchange.UpstreamTransportFailure{Health: &provideradapter.TransportHealth{Runtime: blocks}},
 	}
-	identity := gatewaycredentials.NewExecutionAgentIdentity(&provider.OpenAITaskCoordinator{}, v.store, nil, nil)
-	turns := &gatewayhttp.CodexTurnStateHeaders{Origins: session.NewCodexTurnOrigins(time.Now), TTL: func() time.Duration { return time.Hour }}
-	requests := &gatewayexchange.OpenAIRequests{Options: gatewayexchange.OpenAIRequestOptions{URLPolicy: egress.OperatorURLPolicy{AllowInsecureHTTP: v.allowHTTP}}, Providers: v.store, Identity: identity, Credentials: credentials, Transport: v.transport, Profiles: v.profiles, Turns: turns, ClientPolicy: &provideradapter.OpenAIProbePolicy{Available: true, DefaultBrowserUserAgent: clientmeta.CodexBrowserUserAgent, Profiles: v.profiles}, Failure: &gatewayexchange.UpstreamTransportFailure{Health: &provideradapter.TransportHealth{Runtime: blocks}}}
-	grok := &provideradapter.GrokHealth{Store: v.store, Health: v.observer, Runtime: blocks, ModelTransient: models, NormalizeModel: func(value *provider.Record, model string) string {
-		return (gatewayadapter.ModelPolicy{Record: value}).NormalizeOpenAI(model)
-	}}
-	output := &gatewayexchange.OpenAIResponseOutput{Options: gatewayexchange.OpenAIResponseOptions{Configured: true, ReadLimit: 128 * 1024 * 1024}, Health: &provideradapter.OpenAIResponseHealth{Health: v.observer, Runtime: blocks, ModelTransient: models}, GrokHealth: grok, Headers: egress.CompileHeaderFilter(egress.ResponseHeaderOptions{})}
-	return &gatewayexchange.OpenAIAuxiliary{Requests: requests, Output: output, Authorization: v.authorization, CodexUsage: &provideradapter.CodexUsageObserver{Store: v.store, Throttle: provider.NewWriteThrottle(30 * time.Second)}}
+	output := &gatewayexchange.OpenAIResponseOutput{
+		Health: &provideradapter.OpenAIResponseHealth{Health: v.health, Runtime: blocks, ModelTransient: models},
+		GrokHealth: &provideradapter.GrokHealth{Store: v.providers, Health: v.health, Runtime: blocks, ModelTransient: models, NormalizeModel: func(value *provider.Record, model string) string {
+			return (gatewayadapter.ModelPolicy{Record: value}).NormalizeOpenAI(model)
+		}},
+		Observer: v.health, Corrector: v.corrector, Options: gatewayexchange.OpenAIResponseOptions{ReadLimit: 128 * 1024 * 1024},
+	}
+	return requests, output
 }
 
 // wsFixturePoolOptions returns a copied Pool configuration or nil for missing
@@ -383,13 +368,7 @@ func newWSFixture(v wsFixtureInputs) *wsExecutionFixture {
 	if v.readers == nil {
 		v.readers = gatewaytestkit.RuntimeReaders(nil)
 	}
-	aux := newAuxiliaryFixture(auxiliaryFixtureInputs{transport: v.transport, store: v.providers, observer: v.health})
-	requests, output := aux.Requests, aux.Output
-	requests.Readers = v.readers
-	output.Observer = v.health
-	output.Corrector = v.corrector
-	output.Headers = nil
-	output.Options = gatewayexchange.OpenAIResponseOptions{ReadLimit: 128 * 1024 * 1024}
+	requests, output := wsRequestServices(v)
 	if v.options != nil {
 		requests.Options = v.options.Request
 		output.Options = v.options.Output
@@ -429,7 +408,7 @@ func newWSFixture(v wsFixtureInputs) *wsExecutionFixture {
 	fast := &modelinput.ExecutionFastPolicy{Attributes: requests.Readers.Attributes}
 	connections := openaiws.NewOpenAIWSConnections(wsFixturePoolOptions(v.options), v.dialer, v.pool)
 	grokExecutor := &gatewayexchange.GrokExecutor{Attributes: requests.Readers.Attributes, Credentials: credentials, Transport: v.transport, Output: output, Health: output.GrokHealth, Routes: routes, Dialer: connections.Dialer(), FastPolicy: fast, Failure: requests.Failure}
-	text := &gatewayexchange.OpenAITextExecutor{Requests: requests, Output: output, Grok: grokExecutor, Credentials: credentials, FastPolicy: fast, Continuation: &session.CompatResponses{TTL: choices.OpenAIHTTPResponseStickyTTL}, PromptCache: session.NewAnthropicPromptCache(time.Now), CodexUsage: aux.CodexUsage, ResponseTTL: choices.OpenAIHTTPResponseStickyTTL, Compact: &gatewayexchange.CompactExecutor{}}
+	text := &gatewayexchange.OpenAITextExecutor{Requests: requests, Output: output, Grok: grokExecutor, Credentials: credentials, FastPolicy: fast, Continuation: &session.CompatResponses{TTL: choices.OpenAIHTTPResponseStickyTTL}, PromptCache: session.NewAnthropicPromptCache(time.Now), CodexUsage: &provideradapter.CodexUsageObserver{Store: v.providers, Throttle: provider.NewWriteThrottle(30 * time.Second)}, ResponseTTL: choices.OpenAIHTTPResponseStickyTTL, Compact: &gatewayexchange.CompactExecutor{}}
 	lineage := &gatewayexchange.OpenAIEncryptedLineage{Store: state, TTL: choices.SessionStickyTTL}
 	imagePolicy := &modelinput.ResponseImagePolicy{}
 	var wsOptions *gatewayws.Parameters

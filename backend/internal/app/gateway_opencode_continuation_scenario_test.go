@@ -381,7 +381,7 @@ func TestOpenAIResponsesInputTokensContinuation(t *testing.T) {
 			concurrency := scheduler.NewConcurrencyService(nil)
 			resources := provideOpenAIHTTPResources(concurrency, cfg)
 			endpoints := newGatewayHTTPEndpoints(gatewayHTTPFixtureInput{Source: source, Credentials: credentials, Choices: choices, Config: cfg, Funding: funding, Keys: keys, Concurrency: resources.Concurrency, MaxSwitches: 2})
-			tokensHandler := provideOpenAITokensHTTP(source.Auxiliary, funding, keys, concurrency, nil, cfg, nil, nil, nil, choices, gatewayprovider.NewRoutePlanner(nil))
+			tokensHandler := provideOpenAITokensHTTP(source.Counter, funding, keys, concurrency, nil, cfg, nil, nil, nil, choices, gatewayprovider.NewRoutePlanner(nil))
 			auth := provideAPIKeyAuth(keys, nil, cfg)
 			guards := gatewayhttp.NewRouteGuards(legacyRouteMiddleware(auth, keys, nil, nil, cfg))
 			router := gin.New()

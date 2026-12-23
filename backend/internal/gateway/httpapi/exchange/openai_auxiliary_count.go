@@ -53,6 +53,14 @@ const (
 	openAIInputTokensFallbackMinimum = 1
 )
 
+// TokenCounter binds only the request, response and activity services
+// needed to measure input. Count queries have no search or settlement hooks.
+type TokenCounter struct {
+	Requests *OpenAIRequests
+	Output   *OpenAIResponseOutput
+	Enter    func() (func(), error)
+}
+
 // ForwardCountTokensAsAnthropic returns a Messages-compatible count using the
 // selected provider. Grok and Kimi, Zhipu, and DeepSeek targets estimate
 // Anthropic input locally. Other targets convert the body and map its model
@@ -63,7 +71,7 @@ const (
 // updates. Unsupported API-key counting writes 404 and returns nil, while other
 // HTTP failures can return classified failover errors or write terminal output.
 // Callers therefore inspect the written response as well as the returned error.
-func (s *OpenAIAuxiliary) ForwardCountTokensAsAnthropic(
+func (s *TokenCounter) ForwardCountTokensAsAnthropic(
 	ctx context.Context,
 	c *gin.Context,
 	provider *gatewayprovider.ExecutionProvider,
@@ -233,7 +241,7 @@ func (s *OpenAIAuxiliary) ForwardCountTokensAsAnthropic(
 // base after validation. Inbound user-agent and language headers are read when
 // available, and the upstream builder applies provider user-agent and header
 // overrides afterward.
-func (s *OpenAIAuxiliary) buildInputTokensUpstreamRequest(
+func (s *TokenCounter) buildInputTokensUpstreamRequest(
 	ctx context.Context,
 	c *gin.Context,
 	provider *gatewayprovider.ExecutionProvider,

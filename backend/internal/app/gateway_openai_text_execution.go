@@ -114,13 +114,9 @@ func provideOpenAIResponses(text *gatewayexchange.OpenAITextExecutor, choices *s
 	return &gatewayexchange.OpenAIResponsesExecutor{Requests: text.Requests, Output: text.Output, Text: text, Grok: text.Grok, Lineage: lineage, ImageBridge: imagePolicy}
 }
 
-// provideOpenAIAuxiliary constructs auxiliary execution using the text
-// runtime's requests, output, and Codex observer. text and activity are
-// required; the authorization service is passed to auxiliary methods for
-// platform queries.
-func provideOpenAIAuxiliary(text *gatewayexchange.OpenAITextExecutor, authorization *provider.OpenAIAuthorization, activity *gatewayRequestActivity) *gatewayexchange.OpenAIAuxiliary {
-	executor := &gatewayexchange.OpenAIAuxiliary{Requests: text.Requests, Output: text.Output, CodexUsage: text.CodexUsage, Authorization: authorization, Enter: activity.Enter}
-	return executor
+// provideTokenCounter shares the transport without search credentials.
+func provideTokenCounter(text *gatewayexchange.OpenAITextExecutor, activity *gatewayRequestActivity) *gatewayexchange.TokenCounter {
+	return &gatewayexchange.TokenCounter{Requests: text.Requests, Output: text.Output, Enter: activity.Enter}
 }
 
 // provideOpenAIImages constructs image execution with shared request, output,

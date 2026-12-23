@@ -86,10 +86,10 @@ func provideGenerationHTTP(
 func provideOperationHTTP(
 	op gatewayhttp.Operation, common transportBindings, generation *generationhttp.Handler,
 	systemOne *systemonehttp.Executor, deepSeekTools *deepseekhttp.Executor,
-	auxiliary *gatewayexchange.OpenAIAuxiliary, grok *gatewayexchange.GrokExecutor,
+	executor *gatewayexchange.InferenceExecutor, grok *gatewayexchange.GrokExecutor,
 	credentials *gatewayhttp.RequestCredentialExecutor, search *searchhttp.Handler,
 ) gatewayhttp.OperationRoutes {
-	inference := &inferencehttp.Handler{Operation: op, Policy: common.Policy, Diagnoser: common.Diagnoser, ReplaceModelInBody: openaiwire.ReplaceModelInBody, ForwardEmbeddings: auxiliary.ForwardEmbeddings, ForwardAlphaSearch: auxiliary.ForwardAlphaSearch}
+	inference := &inferencehttp.Handler{Operation: op, Policy: common.Policy, Diagnoser: common.Diagnoser, ReplaceModelInBody: openaiwire.ReplaceModelInBody, ForwardEmbeddings: executor.ForwardEmbeddings, ForwardAlphaSearch: executor.ForwardAlphaSearch}
 	if common.Choices != nil {
 		inference.RecordSwitch = common.Choices.RecordOpenAIProviderSwitch
 	}
@@ -123,4 +123,9 @@ func provideGrokVideoTasks(cache session.GatewayCache, cfg *config.Config) *gate
 		options.StickyTTL = time.Duration(cfg.Scheduling.SessionAffinity.TTLSeconds) * time.Second
 	}
 	return gatewayvideo.NewVideoTasks(cache, billing, options)
+}
+
+// provideInferenceExecutor supplies search authorization to the two short request exchanges.
+func provideInferenceExecutor(text *gatewayexchange.OpenAITextExecutor, authorization *provider.OpenAIAuthorization, activity *gatewayRequestActivity) *gatewayexchange.InferenceExecutor {
+	return &gatewayexchange.InferenceExecutor{Requests: text.Requests, Output: text.Output, CodexUsage: text.CodexUsage, Authorization: authorization, Enter: activity.Enter}
 }

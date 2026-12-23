@@ -76,7 +76,7 @@ func TestForwardConvertedGeminiCountTokens_LocalAndUnsupportedPlatforms(t *testi
 					Type:     targetCase.provType,
 				})
 				transport := &auxiliaryHTTPRecorder{}
-				auxiliary := newAuxiliaryFixture(auxiliaryFixtureInputs{transport: transport})
+				auxiliary := newCounterFixture(auxiliaryFixtureInputs{transport: transport})
 
 				err := ForwardConvertedGeminiCountTokens(
 					context.Background(),
@@ -140,7 +140,7 @@ func TestForwardConvertedGeminiCountTokens_OpenAIAndAnthropicUpstreams(t *testin
 				Body:       io.NopCloser(strings.NewReader(`{"object":"response.input_tokens","input_tokens":64}`)),
 			},
 		}
-		auxiliary := newAuxiliaryFixture(auxiliaryFixtureInputs{transport: transport})
+		auxiliary := newCounterFixture(auxiliaryFixtureInputs{transport: transport})
 		target := gatewayadapter.NewExecutionProvider(&provider.Record{
 			ID:       21,
 			Platform: capability.PlatformOpenAI,
@@ -172,7 +172,7 @@ func TestForwardConvertedGeminiCountTokens_OpenAIAndAnthropicUpstreams(t *testin
 				Body:       io.NopCloser(strings.NewReader(`{"error":{"code":"missing_scope","message":"Missing scopes: api.responses.write"}}`)),
 			},
 		}
-		auxiliary := newAuxiliaryFixture(auxiliaryFixtureInputs{transport: transport})
+		auxiliary := newCounterFixture(auxiliaryFixtureInputs{transport: transport})
 		target := gatewayadapter.NewExecutionProvider(&provider.Record{
 			ID:          22,
 			Platform:    capability.PlatformOpenAI,
@@ -243,7 +243,7 @@ func TestForwardConvertedGeminiCountTokens_OpenAIAndAnthropicUpstreams(t *testin
 		cCustom, _ := gin.CreateTestContext(recCustom)
 		cCustom.Request = httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-2.5-pro:countTokens", nil)
 		customTransport := &auxiliaryHTTPRecorder{}
-		customAux := newAuxiliaryFixture(auxiliaryFixtureInputs{transport: customTransport})
+		customAux := newCounterFixture(auxiliaryFixtureInputs{transport: customTransport})
 		customOpenAI := gatewayadapter.NewExecutionProvider(&provider.Record{
 			ID:       32,
 			Platform: capability.PlatformOpenAI,
@@ -262,7 +262,7 @@ func TestForwardConvertedGeminiCountTokens_OpenAIAndAnthropicUpstreams(t *testin
 		recFail := httptest.NewRecorder()
 		cFail, _ := gin.CreateTestContext(recFail)
 		cFail.Request = httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-2.5-pro:countTokens", nil)
-		failAux := newAuxiliaryFixture(auxiliaryFixtureInputs{transport: &auxiliaryHTTPRecorder{err: errors.New("dial timeout")}})
+		failAux := newCounterFixture(auxiliaryFixtureInputs{transport: &auxiliaryHTTPRecorder{err: errors.New("dial timeout")}})
 		officialOpenAI := gatewayadapter.NewExecutionProvider(&provider.Record{
 			ID:          33,
 			Platform:    capability.PlatformOpenAI,
@@ -279,7 +279,7 @@ func TestForwardConvertedGeminiCountTokens_OpenAIAndAnthropicUpstreams(t *testin
 		recHTTPFail := httptest.NewRecorder()
 		cHTTPFail, _ := gin.CreateTestContext(recHTTPFail)
 		cHTTPFail.Request = httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-2.5-pro:countTokens", nil)
-		httpFailAux := newAuxiliaryFixture(auxiliaryFixtureInputs{
+		httpFailAux := newCounterFixture(auxiliaryFixtureInputs{
 			transport: &auxiliaryHTTPRecorder{
 				resp: &http.Response{
 					StatusCode: http.StatusServiceUnavailable,

@@ -79,7 +79,7 @@ func ForwardConvertedGeminiCountTokens(
 	body []byte,
 	clientModel, mappedModel string,
 	messages *MessagesExecutor,
-	auxiliary *OpenAIAuxiliary,
+	auxiliary *TokenCounter,
 ) error {
 	if target == nil {
 		gatewayhttp.WriteGoogleError(c, http.StatusServiceUnavailable, "Token count target is unavailable")
@@ -145,7 +145,7 @@ func forwardGeminiCountViaOpenAI(
 	target *gatewayadapter.ExecutionProvider,
 	unwrappedBody []byte,
 	clientModel, effectiveModel string,
-	auxiliary *OpenAIAuxiliary,
+	auxiliary *TokenCounter,
 ) error {
 	var attrService *routing.ModelAttributeService
 	if auxiliary.Requests != nil && auxiliary.Requests.Readers != nil {
@@ -350,7 +350,7 @@ func forwardGeminiCountViaAnthropic(
 	unwrappedBody []byte,
 	effectiveModel string,
 	messages *MessagesExecutor,
-	auxiliary *OpenAIAuxiliary,
+	auxiliary *TokenCounter,
 ) error {
 	var attrService *routing.ModelAttributeService
 	if auxiliary != nil && auxiliary.Requests != nil && auxiliary.Requests.Readers != nil {

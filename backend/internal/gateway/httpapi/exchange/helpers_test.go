@@ -1193,7 +1193,7 @@ func (r *agentIdentityForwardRepo) UpdateCredentials(_ context.Context, _ int64,
 // OpenAI and Grok output observers share runtime health state, while Codex
 // usage uses its own write throttle. Tests keep retained dependency data stable
 // and coordinate request completion before replacing these references.
-func newAuxiliaryFixture(v auxiliaryFixtureInputs) *OpenAIAuxiliary {
+func newAuxiliaryFixture(v auxiliaryFixtureInputs) *InferenceExecutor {
 	blocks := providercore.NewRuntimeBlockState(time.Now)
 	models := providercore.NewModelTransientState(0)
 	credentials := v.credentials
@@ -1209,7 +1209,7 @@ func newAuxiliaryFixture(v auxiliaryFixtureInputs) *OpenAIAuxiliary {
 		return (gatewayprovider.ModelPolicy{Record: value}).NormalizeOpenAI(model)
 	}}
 	output := &OpenAIResponseOutput{Options: OpenAIResponseOptions{Configured: true, ReadLimit: 128 * 1024 * 1024}, Health: &provideradapter.OpenAIResponseHealth{Health: v.observer, Runtime: blocks, ModelTransient: models}, GrokHealth: grok, Headers: egress.CompileHeaderFilter(egress.ResponseHeaderOptions{})}
-	return &OpenAIAuxiliary{Requests: requests, Output: output, Authorization: v.authorization, CodexUsage: &provideradapter.CodexUsageObserver{Store: v.store, Throttle: providercore.NewWriteThrottle(30 * time.Second)}}
+	return &InferenceExecutor{Requests: requests, Output: output, Authorization: v.authorization, CodexUsage: &provideradapter.CodexUsageObserver{Store: v.store, Throttle: providercore.NewWriteThrottle(30 * time.Second)}}
 }
 
 // Do records fixture requests and attempted body bytes, then chooses configured
@@ -2293,4 +2293,10 @@ func imagePlan(ctx context.Context, parsed *upstreamcore.ImageRequest) context.C
 	ctx = requeststate.WithClientProtocol(ctx, parsed.Protocol())
 	ctx = requeststate.WithImageIntent(ctx, parsed.ImageIntent())
 	return requeststate.WithRoutePlan(ctx, routing.Plan(routing.PlanInput{RequestedModel: parsed.Model, GroupMapping: routing.GroupMappingResult{MappedModel: parsed.Model}, ClientProtocol: parsed.Protocol(), ImageIntent: parsed.ImageIntent()}))
+}
+
+// newCounterFixture uses the same provider credentials and transport as the HTTP fixtures.
+func newCounterFixture(v auxiliaryFixtureInputs) *TokenCounter {
+	binding := newAuxiliaryFixture(v)
+	return &TokenCounter{Requests: binding.Requests, Output: binding.Output}
 }

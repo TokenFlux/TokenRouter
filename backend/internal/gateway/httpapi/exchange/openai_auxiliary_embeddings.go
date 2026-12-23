@@ -57,7 +57,7 @@ import (
 // through before health policy. Classified provider failures return to the
 // outer media loop with retry evidence while its client writer remains
 // available.
-func (s *OpenAIAuxiliary) ForwardEmbeddings(
+func (s *InferenceExecutor) ForwardEmbeddings(
 	ctx context.Context,
 	c *gin.Context,
 	provider *gatewayprovider.ExecutionProvider,

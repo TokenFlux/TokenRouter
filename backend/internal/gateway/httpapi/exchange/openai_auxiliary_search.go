@@ -65,9 +65,9 @@ const (
 	openAIPlatformAlphaSearchURL = "https://api.openai.com/v1/alpha/search"
 )
 
-// OpenAIAuxiliary binds shared execution services for selected-provider
-// auxiliary HTTP exchanges.
-type OpenAIAuxiliary struct {
+// InferenceExecutor runs standalone Alpha search and embeddings for an
+// already selected provider. Only Alpha search reads PAT metadata and Codex usage.
+type InferenceExecutor struct {
 	Requests      *OpenAIRequests                     // shared outgoing request services
 	Output        *OpenAIResponseOutput               // shared response and health adapters
 	CodexUsage    *provideradapter.CodexUsageObserver // Codex quota-header observation service
@@ -88,7 +88,7 @@ type OpenAIAuxiliary struct {
 // Search. Success returns one WebSearchCalls unit for outer completion billing.
 // A handled upstream error can return nil result and nil error, so callers use
 // result availability to decide whether to record a search charge.
-func (s *OpenAIAuxiliary) ForwardAlphaSearch(
+func (s *InferenceExecutor) ForwardAlphaSearch(
 	ctx context.Context,
 	c *gin.Context,
 	provider *gatewayprovider.ExecutionProvider,
@@ -193,7 +193,7 @@ func (s *OpenAIAuxiliary) ForwardAlphaSearch(
 // forwardDeepSeekAlphaSearch forwards a Codex Alpha Search request to a
 // selected DeepSeek API-key provider, bills successful sub-operations under
 // DeepSeek Search/Fetch counters, and applies DeepSeek tool error policy.
-func (s *OpenAIAuxiliary) forwardDeepSeekAlphaSearch(
+func (s *InferenceExecutor) forwardDeepSeekAlphaSearch(
 	ctx context.Context,
 	c *gin.Context,
 	provider *gatewayprovider.ExecutionProvider,
@@ -331,7 +331,7 @@ func (s *OpenAIAuxiliary) forwardDeepSeekAlphaSearch(
 // closes its original response body even when error handling installs a replay
 // reader. Handled responses with no successful search return nil result,
 // leaving completion eligibility to the outer media caller.
-func (s *OpenAIAuxiliary) forwardAlphaSearchViaResponsesWebSearch(
+func (s *InferenceExecutor) forwardAlphaSearchViaResponsesWebSearch(
 	ctx context.Context,
 	c *gin.Context,
 	provider *gatewayprovider.ExecutionProvider,
@@ -402,7 +402,7 @@ func (s *OpenAIAuxiliary) forwardAlphaSearchViaResponsesWebSearch(
 
 // alphaRejection shares health and presentation between native and hosted
 // search. The executor relays original bytes only if no rule took ownership.
-func (s *OpenAIAuxiliary) alphaRejection(ctx context.Context, c *gin.Context, provider *gatewayprovider.ExecutionProvider, model string, resp *http.Response, body []byte, unsupported bool) error {
+func (s *InferenceExecutor) alphaRejection(ctx context.Context, c *gin.Context, provider *gatewayprovider.ExecutionProvider, model string, resp *http.Response, body []byte, unsupported bool) error {
 	status := resp.StatusCode
 	message := logredact.SanitizeUpstreamQueries(strings.TrimSpace(upstream.ExtractErrorMessage(body)))
 	gatewayhttp.SetOpsUpstreamError(c, status, message, "")
@@ -440,7 +440,7 @@ func openAIAlphaSearchSchedulingModel(provider *gatewayprovider.ExecutionProvide
 // hosted-search POST. It binds current identity and passthrough user-agent
 // callbacks, optional inbound query/header readers, and delegates session
 // metadata and capability filtering to the selected upstream request builder.
-func (s *OpenAIAuxiliary) buildOpenAIAlphaSearchResponsesWebSearchRequest(ctx context.Context, c *gin.Context, provider *gatewayprovider.ExecutionProvider, alphaBody []byte, body []byte, token string, tlsRouterMatch ...egress.TLSFingerprintRouterMatchResult) (*http.Request, error) {
+func (s *InferenceExecutor) buildOpenAIAlphaSearchResponsesWebSearchRequest(ctx context.Context, c *gin.Context, provider *gatewayprovider.ExecutionProvider, alphaBody []byte, body []byte, token string, tlsRouterMatch ...egress.TLSFingerprintRouterMatchResult) (*http.Request, error) {
 	targetURL := ChatgptCodexURL
 	wireModel, _ := readOpenAIRoutingBodyFields(body)
 	options := s.Requests.responseOptions(ctx, c, provider, token, targetURL, wireModel, true, "http", tlsRouterMatch...)
@@ -466,7 +466,7 @@ func (s *OpenAIAuxiliary) buildOpenAIAlphaSearchResponsesWebSearchRequest(ctx co
 // search POST. Target validation precedes construction. The upstream builder
 // receives inbound query and trimmed header values, OAuth eligibility, and the
 // current provider's identity callbacks.
-func (s *OpenAIAuxiliary) buildOpenAIAlphaSearchRequest(
+func (s *InferenceExecutor) buildOpenAIAlphaSearchRequest(
 	ctx context.Context,
 	c *gin.Context,
 	provider *gatewayprovider.ExecutionProvider,
@@ -513,7 +513,7 @@ func openAIAlphaSearchInboundHeader(c *gin.Context, key string) string {
 // metadata skips lookup. Callers hold exclusive execution-record access; local
 // credentials are applied before optional storage, and storage errors can leave
 // that local update visible.
-func (s *OpenAIAuxiliary) ensureOpenAIAlphaSearchAuthMetadata(ctx context.Context, provider *gatewayprovider.ExecutionProvider, token string, proxyURL string) error {
+func (s *InferenceExecutor) ensureOpenAIAlphaSearchAuthMetadata(ctx context.Context, provider *gatewayprovider.ExecutionProvider, token string, proxyURL string) error {
 	if s == nil || provider == nil || !provider.View().IsOpenAIPersonalAccessToken() {
 		return nil
 	}
@@ -550,7 +550,7 @@ func isOpenAIAlphaSearchEndpointUnsupported(provider *gatewayprovider.ExecutionP
 // types. OAuth and setup tokens use Codex; API keys use the public default or a
 // validated protocol base. Missing providers and unsupported types return
 // errors.
-func (s *OpenAIAuxiliary) openAIAlphaSearchURL(provider *gatewayprovider.ExecutionProvider) (string, error) {
+func (s *InferenceExecutor) openAIAlphaSearchURL(provider *gatewayprovider.ExecutionProvider) (string, error) {
 	if provider == nil {
 		return "", fmt.Errorf("provider is required")
 	}
