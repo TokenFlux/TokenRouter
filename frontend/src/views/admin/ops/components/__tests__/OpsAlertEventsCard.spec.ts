@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { ref } from 'vue'
+import FilterField from '@/components/common/FilterField.vue'
 import OpsAlertEventsCard from '../OpsAlertEventsCard.vue'
 import type { AlertEvent } from '@/api/admin/ops.types'
 
@@ -49,6 +50,7 @@ function mountCard() {
     global: {
       stubs: {
         Select: true,
+        MotionTransition: { template: '<div><slot /></div>' },
         Icon: true,
         BaseDialog: { props: ['show'], template: '<div v-if="show"><slot /></div>' },
       },
@@ -58,6 +60,69 @@ function mountCard() {
 
 describe('告警事件加载骨架', () => {
   beforeEach(() => listAlertEvents.mockReset())
+
+  // A full page may be shorter than the scroll region. The button must use
+  // the same cursor as scrolling and disappear when the next page is empty.
+  it('loads further alerts without requiring a scroll event', async () => {
+    listAlertEvents
+      .mockResolvedValueOnce(Array.from({ length: 10 }, (_, index) => event(index + 1)))
+      .mockResolvedValueOnce([])
+    const wrapper = mountCard()
+    await flushPromises()
+    const more = wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'admin.ops.alertEvents.loadMore')!
+    await more.trigger('click')
+    await flushPromises()
+    expect(listAlertEvents).toHaveBeenLastCalledWith(expect.objectContaining({ before_id: 10 }))
+    expect(wrapper.text()).not.toContain('admin.ops.alertEvents.loadMore')
+    wrapper.unmount()
+  })
+
+  // A response from an older filter must not replace the visible selection.
+  it('distinguishes all filter fields and keeps false for unsent email', async () => {
+    let release!: (events: AlertEvent[]) => void
+    listAlertEvents
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          release = resolve
+        }),
+      )
+      .mockResolvedValue([event(2)])
+    const wrapper = mountCard()
+    const trigger = wrapper.get('button[aria-label="common.filter"]')
+    expect(wrapper.findComponent(FilterField).exists()).toBe(false)
+    await trigger.trigger('click')
+    await flushPromises()
+    const controls = wrapper.findAllComponents(FilterField)
+    expect(controls.map((control) => control.props('label'))).toEqual([
+      'admin.ops.alertEvents.triggerTime',
+      'admin.ops.alertEvents.table.severity',
+      'admin.ops.alertEvents.table.status',
+      'admin.ops.alertEvents.table.email',
+    ])
+    await controls[1].get('[data-value="P1"]').trigger('click')
+    await controls[2].get('[data-value="firing"]').trigger('click')
+    await controls[3].get('[data-value="false"]').trigger('click')
+    expect(trigger.text()).toBe('3')
+    await flushPromises()
+    expect(listAlertEvents).toHaveBeenLastCalledWith(
+      expect.objectContaining({ severity: 'P1', status: 'firing', email_sent: false }),
+    )
+    release([event(9)])
+    await flushPromises()
+    expect(wrapper.text()).toContain('告警 2')
+    expect(wrapper.text()).not.toContain('告警 9')
+    await controls[0].get('[data-value="1h"]').trigger('click')
+    expect(trigger.text()).toBe('4')
+    listAlertEvents.mockClear()
+    await wrapper.get('[data-testid="filter-reset"]').trigger('click')
+    await flushPromises()
+    expect(trigger.text()).toBe('')
+    expect(listAlertEvents).toHaveBeenCalledTimes(1)
+    expect(listAlertEvents).toHaveBeenLastCalledWith({ limit: 10, time_range: '24h' })
+    wrapper.unmount()
+  })
 
   // Initial loading and cursor append are delayed in desktop and narrow layouts.
   // The component must show the appropriate skeleton structure and keep earlier

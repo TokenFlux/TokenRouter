@@ -143,10 +143,10 @@ describe('OpsConcurrencyCard', () => {
     await flushPromises()
 
     expect(mockGetConcurrencyStats).toHaveBeenCalledWith('', null)
-    expect(wrapper.get('h3').classes()).toContain('whitespace-nowrap')
+    expect(wrapper.get('h3').classes()).toContain('min-w-0')
     expect(wrapper.get('[role="group"]').classes()).toContain('grid-cols-4')
     expect(wrapper.get('[data-test="concurrency-refresh"]').classes()).toEqual(
-      expect.arrayContaining(['h-7', 'w-7', 'justify-center', 'p-0']),
+      expect.arrayContaining(['btn-secondary', 'btn-icon', 'shrink-0']),
     )
     expect(wrapper.text()).toContain('ANTHROPIC')
 

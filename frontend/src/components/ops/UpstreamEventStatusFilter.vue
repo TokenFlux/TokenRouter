@@ -50,10 +50,11 @@ function restore() {
 <template>
   <div class="min-w-0">
     <FilterTextInput
+      leading-icon="search"
       :model-value="draft"
       :aria-label="t('admin.ops.errorLog.upstreamEventStatus')"
       :placeholder="t('admin.ops.errorDetails.eventStatusPlaceholder')"
-      :title="t('admin.ops.errorDetails.eventStatusHint')"
+      :title="t('admin.ops.errorDetails.eventStatusSource')"
       :aria-invalid="invalid"
       mono
       @update:model-value="update"

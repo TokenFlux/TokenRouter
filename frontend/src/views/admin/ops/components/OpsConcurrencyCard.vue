@@ -471,14 +471,14 @@ watch(
     <!-- Card heading -->
     <div class="mb-3 flex shrink-0 flex-col gap-2">
       <div class="flex items-center justify-between gap-3">
-        <h3
-          class="flex items-center gap-2 whitespace-nowrap text-sm font-bold text-gray-900 dark:text-white"
-        >
+        <h3 class="min-w-0 text-sm font-bold text-ink">
           {{ t('admin.ops.concurrency.title') }}
         </h3>
         <!-- Manual refresh action -->
         <button
-          class="flex h-7 w-7 shrink-0 items-center justify-center rounded-control border control-surface p-0 text-xs font-semibold text-gray-700 disabled:cursor-not-allowed disabled:opacity-50 dark:text-gray-300"
+          type="button"
+          class="btn btn-secondary btn-icon shrink-0"
+          :aria-label="t('common.refresh')"
           :disabled="loading"
           :title="t('common.refresh')"
           data-test="concurrency-refresh"
@@ -486,9 +486,8 @@ watch(
         >
           <Icon
             name="refresh"
-            size="xs"
+            size="sm"
             :animate-on-hover="false"
-            class="h-3 w-3"
             :class="{ 'animate-spin': loading }"
           />
         </button>

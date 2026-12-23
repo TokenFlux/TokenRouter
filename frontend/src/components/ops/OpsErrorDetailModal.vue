@@ -147,19 +147,11 @@
         :aria-labelledby="`${panelId}-attempts`"
         data-testid="upstream-attempts"
       >
-        <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center gap-2">
           <h4 :id="`${panelId}-attempts`" class="detail-heading">
             {{ t('admin.ops.errorDetail.upstreamAttempts') }}
           </h4>
-          <UpstreamEventStatusFilter
-            :model-value="eventStatusCodes"
-            class="w-full sm:w-60"
-            @update:model-value="filterAttempts"
-          />
-          <span
-            v-if="upstreamErrors.length"
-            class="text-xs tabular-nums text-gray-500 dark:text-dark-400"
-          >
+          <span v-if="upstreamErrors.length" class="text-xs tabular-nums text-ink-secondary">
             {{
               t('admin.ops.errorDetail.attemptCount', {
                 count: upstreamErrors.length,
@@ -167,6 +159,12 @@
               })
             }}
           </span>
+          <UpstreamEventStatusFilter
+            v-if="canFilterAttempts"
+            :model-value="eventStatusCodes"
+            class="ml-auto w-full sm:w-64"
+            @update:model-value="filterAttempts"
+          />
         </div>
         <ContentSkeleton
           v-if="upstreamLoading && !upstreamErrors.length"
@@ -178,7 +176,11 @@
           v-else-if="!upstreamFailed && !upstreamErrors.length && upstreamTotal === 0"
           class="mt-4 text-sm text-gray-500 dark:text-dark-300"
         >
-          {{ t('admin.ops.errorDetail.noUpstreamAttempts') }}
+          {{
+            eventStatusCodes
+              ? t('admin.ops.errorDetail.noMatchingAttempts')
+              : t('admin.ops.errorDetail.noUpstreamAttempts')
+          }}
         </p>
         <ol v-if="upstreamErrors.length" class="mt-4 divide-y divide-gray-200 dark:divide-dark-700">
           <li
@@ -520,6 +522,16 @@ const requestFields = computed(() => {
     fields.push({ key: 'apiKeyPrefix', value: current.api_key_prefix, mono: true })
   return fields
 })
+// An event code can narrow a multi-attempt history only when an event was
+// recorded or more pages are available. Keep active filters clearable even
+// when their query is pending, fails or returns no matches.
+const canFilterAttempts = computed(
+  () =>
+    Boolean(eventStatusCodes.value) ||
+    (upstreamTotal.value > 1 &&
+      (upstreamPage.value < upstreamPages.value ||
+        upstreamErrors.value.some((attempt) => attempt.upstream_event_status_code != null))),
+)
 const upstreamAttempts = computed(() =>
   upstreamErrors.value.map((current) => ({
     detail: current,

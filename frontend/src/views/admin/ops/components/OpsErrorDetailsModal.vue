@@ -1,14 +1,15 @@
 <script setup lang="ts">
-import Icon from '@/components/icons/Icon.vue'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/common/BaseDialog.vue'
+import RequestIdSearch from '@/components/common/RequestIdSearch.vue'
+import SearchInput from '@/components/common/SearchInput.vue'
 import Select from '@/components/common/Select.vue'
 import IpGeoBatchToolbar from '@/components/common/IpGeoBatchToolbar.vue'
 import UpstreamEventStatusFilter from '@/components/ops/UpstreamEventStatusFilter.vue'
 import OpsErrorLogTable from '@/components/ops/OpsErrorLogTable.vue'
 import { opsAPI } from '@/api/admin/ops'
-import type { OpsErrorLog } from '@/api/admin/ops.types'
+import type { OpsErrorListQueryParams, OpsErrorListView, OpsErrorLog } from '@/api/admin/ops.types'
 import { buildOpsErrorTimeParams } from '../utils/opsErrorParams'
 
 // OpsErrorDetailsModal.vue queries paginated request or upstream errors with
@@ -67,83 +68,66 @@ const total = ref(0)
 const page = ref(1)
 const pageSize = ref(10)
 
-// Local filters separate free text from request identity; requestId remains
-// editable until searchRequests copies it into appliedRequestId.
-const q = ref('')
-// requestId holds draft text; searchRequests trims and copies it to
-// appliedRequestId before an identity query becomes active.
+// Resetting also discards partially typed IDs and event codes owned by the inputs.
+const filterRevision = ref(0)
+const searchText = ref('')
 const requestId = ref('')
-const appliedRequestId = ref('')
 const clientStatusCode = ref<number | 'other' | null>(null)
 const upstreamStatusCode = ref<number | 'other' | null>(null)
 const eventStatusCodes = ref('')
 const phase = ref<string>('')
 const errorOwner = ref<string>('')
-const viewMode = ref<'errors' | 'excluded' | 'all'>('errors')
+const viewMode = ref<OpsErrorListView>('errors')
 
-// commonStatusCodes lists standard HTTP error statuses shared by the client and
-// upstream filter menus.
-const commonStatusCodes = [400, 401, 403, 404, 409, 413, 422, 429, 500, 502, 503, 504, 529]
+// The Ops "other" predicates exclude these HTTP statuses. Only the upstream
+// predicate also excludes the pre-dispatch credential failure marker (zero).
+const commonStatusCodes = [200, 400, 401, 403, 404, 409, 413, 422, 429, 500, 502, 503, 504, 529]
 
-// Translated selector choices preserve API filter values for error ownership,
-// phase, client and upstream status codes, and inclusion mode.
 const modalTitle = computed(() => {
   return props.errorType === 'upstream'
     ? t('admin.ops.errorDetails.upstreamErrors')
     : t('admin.ops.errorDetails.requestErrors')
 })
 
-const clientStatusSelectOptions = computed(() => {
-  const codes = [200, ...commonStatusCodes]
-  return [
-    { value: null, label: t('admin.ops.errorDetails.allClientStatuses') },
-    ...codes.map((c) => ({ value: c, label: String(c) })),
-    { value: 'other', label: t('admin.ops.errorDetails.statusCodeOther') || 'Other' },
-  ]
-})
+const statusOptions = computed(() => [
+  ...commonStatusCodes.map((code) => ({ value: code, label: String(code) })),
+  { value: 'other', label: t('admin.ops.errorDetails.statusCodeOther') },
+])
 
-const upstreamStatusSelectOptions = computed(() => {
-  const codes = [0, 200, ...commonStatusCodes]
-  return [
-    { value: null, label: t('admin.ops.errorDetails.allUpstreamStatuses') },
-    ...codes.map((c) => ({ value: c, label: String(c) })),
-    { value: 'other', label: t('admin.ops.errorDetails.statusCodeOther') || 'Other' },
-  ]
-})
+const clientStatusSelectOptions = computed(() => [
+  { value: null, label: t('admin.ops.errorDetails.allClientStatuses') },
+  ...statusOptions.value,
+])
 
-const ownerSelectOptions = computed(() => {
-  return [
-    { value: '', label: t('common.all') },
-    { value: 'provider', label: t('admin.ops.errorDetails.owner.provider') || 'provider' },
-    { value: 'client', label: t('admin.ops.errorDetails.owner.client') || 'client' },
-    { value: 'platform', label: t('admin.ops.errorDetails.owner.platform') || 'platform' },
-  ]
-})
+const upstreamStatusSelectOptions = computed(() => [
+  { value: null, label: t('admin.ops.errorDetails.allUpstreamStatuses') },
+  { value: 0, label: t('admin.ops.errorDetails.upstreamCredentialFailure') },
+  ...statusOptions.value,
+])
 
-const viewModeSelectOptions = computed(() => {
-  return [
-    { value: 'errors', label: t('admin.ops.errorDetails.viewErrors') || 'errors' },
-    { value: 'excluded', label: t('admin.ops.errorDetails.viewExcluded') || 'excluded' },
-    { value: 'all', label: t('common.all') },
-  ]
-})
+const ownerSelectOptions = computed(() => [
+  { value: '', label: t('admin.ops.errorDetails.allOwners') },
+  { value: 'provider', label: t('admin.ops.errorDetails.owner.provider') },
+  { value: 'client', label: t('admin.ops.errorDetails.owner.client') },
+  { value: 'platform', label: t('admin.ops.errorDetails.owner.platform') },
+])
 
-const phaseSelectOptions = computed(() => {
-  const options = [
-    { value: '', label: t('common.all') },
-    { value: 'request', label: t('admin.ops.errorDetails.phase.request') || 'request' },
-    { value: 'auth', label: t('admin.ops.errorDetails.phase.auth') || 'auth' },
-    {
-      value: 'provider_auth',
-      label: t('admin.ops.errorDetails.phase.provider_auth') || 'provider_auth',
-    },
-    { value: 'routing', label: t('admin.ops.errorDetails.phase.routing') || 'routing' },
-    { value: 'upstream', label: t('admin.ops.errorDetails.phase.upstream') || 'upstream' },
-    { value: 'network', label: t('admin.ops.errorDetails.phase.network') || 'network' },
-    { value: 'internal', label: t('admin.ops.errorDetails.phase.internal') || 'internal' },
-  ]
-  return options
-})
+const viewModeSelectOptions = computed(() => [
+  { value: 'errors', label: t('admin.ops.errorDetails.viewErrors') },
+  { value: 'excluded', label: t('admin.ops.errorDetails.viewExcluded') },
+  { value: 'all', label: t('admin.ops.errorDetails.viewAll') },
+])
+
+const phaseSelectOptions = computed(() => [
+  { value: '', label: t('admin.ops.errorDetails.allPhases') },
+  { value: 'request', label: t('admin.ops.errorDetails.phase.request') },
+  { value: 'auth', label: t('admin.ops.errorDetails.phase.auth') },
+  { value: 'provider_auth', label: t('admin.ops.errorDetails.phase.provider_auth') },
+  { value: 'routing', label: t('admin.ops.errorDetails.phase.routing') },
+  { value: 'upstream', label: t('admin.ops.errorDetails.phase.upstream') },
+  { value: 'network', label: t('admin.ops.errorDetails.phase.network') },
+  { value: 'internal', label: t('admin.ops.errorDetails.phase.internal') },
+])
 
 // close asks the dashboard to hide the error list dialog.
 function close() {
@@ -156,13 +140,10 @@ const sortBy = ref('created_at')
 const sortOrder = ref<'asc' | 'desc'>('desc')
 
 // onSort updates the backend sort field and direction before loading page one.
-// It requests a reload immediately, while fetchErrorLogs skips the network call
-// when the dialog is hidden.
 function onSort(nextSortBy: string, nextSortOrder: 'asc' | 'desc') {
   sortBy.value = nextSortBy
   sortOrder.value = nextSortOrder
-  page.value = 1
-  void fetchErrorLogs()
+  searchRequests()
 }
 
 // fetchErrorLogs retrieves one page from the selected request or upstream error
@@ -179,43 +160,27 @@ async function fetchErrorLogs() {
   const generation = ++loadGeneration
   loading.value = true
   try {
-    const params: Record<string, any> = {
+    const params: OpsErrorListQueryParams = {
       page: page.value,
       page_size: pageSize.value,
       view: viewMode.value,
       sort_by: sortBy.value,
       sort_order: sortOrder.value,
     }
-    Object.assign(
-      params,
-      buildOpsErrorTimeParams(props.timeRange, props.customStartTime, props.customEndTime),
-    )
-
-    if (props.timeRange === 'custom') {
-      if (props.customStartTime && props.customEndTime) {
-        params.start_time = props.customStartTime
-        params.end_time = props.customEndTime
-        delete params.time_range
-      } else {
-        // Incomplete custom ranges use the supported one-hour preset because the
-        // query endpoint expects a duration token or complete timestamps.
-        params.time_range = '1h'
-      }
+    if (requestId.value) {
+      params.request_id = requestId.value
+    } else {
+      Object.assign(
+        params,
+        buildOpsErrorTimeParams(props.timeRange, props.customStartTime, props.customEndTime),
+      )
     }
 
     const platform = String(props.platform || '').trim()
     if (platform) params.platform = platform
     if (typeof props.groupId === 'number' && props.groupId > 0) params.group_id = props.groupId
 
-    if (q.value.trim()) params.q = q.value.trim()
-    // A request-ID search removes the dashboard interval so retained matching
-    // records remain discoverable outside the currently selected window.
-    if (appliedRequestId.value) {
-      params.request_id = appliedRequestId.value
-      delete params.time_range
-      delete params.start_time
-      delete params.end_time
-    }
+    if (searchText.value.trim()) params.q = searchText.value.trim()
     if (clientStatusCode.value === 'other') params.status_codes_other = '1'
     else if (typeof clientStatusCode.value === 'number')
       params.status_codes = String(clientStatusCode.value)
@@ -251,30 +216,24 @@ async function fetchErrorLogs() {
   }
 }
 
-// searchRequests trims and applies the request-ID input before loading the first
-// page. Clearing the input restores the dashboard time window because
-// fetchErrorLogs then omits the request-ID override.
+// A page change already loads the first page through the pagination watcher.
 function searchRequests() {
-  requestId.value = requestId.value.trim()
-  appliedRequestId.value = requestId.value
-  page.value = 1
-  void fetchErrorLogs()
+  if (!props.show) return
+  if (page.value === 1) void fetchErrorLogs()
+  else page.value = 1
 }
 
-// resetFilters clears local search and status choices and returns to page one.
-// The upstream endpoint supplies its own phase and owner constraints.
+// resetFilters discards draft and applied filters, including the SLA selection.
 function resetFilters() {
-  q.value = ''
+  filterRevision.value++
+  searchText.value = ''
   requestId.value = ''
-  appliedRequestId.value = ''
   clientStatusCode.value = null
   upstreamStatusCode.value = null
   eventStatusCodes.value = ''
   phase.value = ''
   errorOwner.value = ''
   viewMode.value = 'errors'
-  page.value = 1
-  fetchErrorLogs()
 }
 
 // Opening from ordinary navigation resets filters and pagination; returning from a
@@ -285,196 +244,131 @@ watch(
     if (!open) {
       loadGeneration++
       loading.value = false
-      if (searchTimeout) window.clearTimeout(searchTimeout)
       return
     }
     if (props.resumeState && category === previousCategory) return
-    page.value = 1
     pageSize.value = 10
     resetFilters()
   },
 )
 
 watch(
-  () =>
-    [
-      props.timeRange,
-      props.customStartTime,
-      props.customEndTime,
-      props.platform,
-      props.groupId,
-    ] as const,
-  () => {
-    if (!props.show) return
-    page.value = 1
-    fetchErrorLogs()
-  },
+  [
+    () => props.timeRange,
+    () => props.customStartTime,
+    () => props.customEndTime,
+    () => props.platform,
+    () => props.groupId,
+    filterRevision,
+    clientStatusCode,
+    upstreamStatusCode,
+    eventStatusCodes,
+    phase,
+    errorOwner,
+    viewMode,
+  ],
+  searchRequests,
 )
 
-watch(
-  () => [page.value, pageSize.value] as const,
-  () => {
-    if (!props.show) return
-    fetchErrorLogs()
-  },
-)
+watch([page, pageSize], fetchErrorLogs)
 
-// searchTimeout owns the pending free-text debounce; subsequent input cancels
-// the prior timer before scheduling another search.
-let searchTimeout: number | null = null
-watch(
-  () => q.value,
-  () => {
-    if (!props.show) return
-    // Replace the pending free-text search timer before scheduling another read so
-    // rapid input coalesces into the latest search text.
-    if (searchTimeout) window.clearTimeout(searchTimeout)
-    searchTimeout = window.setTimeout(() => {
-      page.value = 1
-      fetchErrorLogs()
-    }, 350)
-  },
-)
-
-watch(
-  () =>
-    [
-      clientStatusCode.value,
-      upstreamStatusCode.value,
-      eventStatusCodes.value,
-      phase.value,
-      errorOwner.value,
-      viewMode.value,
-    ] as const,
-  () => {
-    if (!props.show) return
-    page.value = 1
-    fetchErrorLogs()
-  },
-)
 onBeforeUnmount(() => {
   loadGeneration++
-  if (searchTimeout) window.clearTimeout(searchTimeout)
 })
 </script>
 
 <template>
   <BaseDialog :show="show" :title="modalTitle" width="full" @close="close">
+    <template #header-actions>
+      <div class="flex shrink-0 items-center gap-2">
+        <button type="button" class="btn btn-secondary" @click="resetFilters">
+          {{ t('common.resetFilters') }}
+        </button>
+        <IpGeoBatchToolbar :ips="rows.map((row) => row.client_ip)" inline />
+      </div>
+    </template>
+
     <div class="flex h-full min-h-0 flex-col">
-      <!-- Filters -->
-      <div class="mb-4 flex-shrink-0 border-b border-gray-200 pb-4 dark:border-dark-700">
-        <div class="grid grid-cols-2 gap-2 md:grid-cols-6 xl:grid-cols-10">
-          <div class="col-span-2 compact-select">
-            <div class="relative">
-              <div class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3">
-                <Icon name="search" size="xs" class="h-3.5 w-3.5 text-gray-400" />
-              </div>
-              <input
-                v-model="q"
-                type="text"
-                class="input pl-9 pr-3 text-xs"
-                :placeholder="t('admin.ops.errorDetails.searchPlaceholder')"
-              />
-            </div>
-          </div>
-
-          <div class="col-span-2">
-            <input
-              v-model="requestId"
-              type="text"
-              class="input px-3 font-mono text-xs"
-              spellcheck="false"
-              maxlength="255"
-              :aria-label="t('requests.id')"
-              :placeholder="t('requests.id')"
-              @keydown.enter.prevent="searchRequests"
-            />
-          </div>
-
-          <div class="col-span-1 xl:col-span-2 compact-select">
-            <Select
-              :model-value="clientStatusCode"
-              :options="clientStatusSelectOptions"
-              :aria-label="t('admin.ops.errorLog.status')"
-              @update:model-value="clientStatusCode = $event as any"
-            >
-              <template #selected="{ option }">
-                {{
-                  clientStatusCode === null
-                    ? option?.label || t('admin.ops.errorDetails.allClientStatuses')
-                    : t('admin.ops.errorDetails.selectedClientStatus', {
-                        status: option?.label ?? String(clientStatusCode),
-                      })
-                }}
-              </template>
-            </Select>
-          </div>
-
-          <div class="col-span-1 xl:col-span-2 compact-select">
-            <Select
-              :model-value="upstreamStatusCode"
-              :options="upstreamStatusSelectOptions"
-              :aria-label="t('admin.ops.errorLog.upstreamStatus')"
-              @update:model-value="upstreamStatusCode = $event as any"
-            >
-              <template #selected="{ option }">
-                {{
-                  upstreamStatusCode === null
-                    ? option?.label || t('admin.ops.errorDetails.allUpstreamStatuses')
-                    : t('admin.ops.errorDetails.selectedUpstreamStatus', {
-                        status: option?.label ?? String(upstreamStatusCode),
-                      })
-                }}
-              </template>
-            </Select>
-          </div>
-
-          <UpstreamEventStatusFilter
-            :key="errorType"
-            v-model="eventStatusCodes"
-            class="col-span-2"
-          />
-
-          <div v-if="errorType === 'request'" class="compact-select xl:col-span-2">
-            <Select
-              :model-value="phase"
-              :options="phaseSelectOptions"
-              :aria-label="t('admin.ops.errorLog.phase')"
-              @update:model-value="phase = String($event ?? '')"
-            />
-          </div>
-
-          <div v-if="errorType === 'request'" class="compact-select xl:col-span-2">
-            <Select
-              :model-value="errorOwner"
-              :options="ownerSelectOptions"
-              :aria-label="t('admin.ops.errorDetail.classificationKeys.owner')"
-              @update:model-value="errorOwner = String($event ?? '')"
-            />
-          </div>
-
-          <div class="compact-select xl:col-span-2">
-            <Select
-              :model-value="viewMode"
-              :options="viewModeSelectOptions"
-              :aria-label="t('admin.ops.errorLog.type')"
-              @update:model-value="viewMode = $event as any"
-            />
-          </div>
-
-          <div
-            class="flex items-center justify-start gap-1 md:justify-end"
-            :class="errorType === 'request' ? 'xl:col-span-4' : 'md:col-span-3 xl:col-span-8'"
+      <div
+        :key="filterRevision"
+        class="mb-4 grid shrink-0 grid-cols-1 items-start gap-2 border-b border-black/6 pb-4 dark:border-dark-700 sm:grid-cols-2 lg:grid-cols-3"
+      >
+        <SearchInput
+          v-model="searchText"
+          class="min-w-0"
+          :aria-label="t('admin.ops.errorDetails.searchPlaceholder')"
+          :placeholder="t('admin.ops.errorDetails.searchPlaceholder')"
+          @search="searchRequests"
+        />
+        <RequestIdSearch
+          v-model="requestId"
+          :placeholder="t('admin.ops.errorDetails.requestIdPlaceholder')"
+          @search="searchRequests"
+        />
+        <UpstreamEventStatusFilter v-model="eventStatusCodes" />
+        <div
+          class="contents"
+          :class="errorType === 'request' && 'xl:col-span-full xl:grid xl:grid-cols-5 xl:gap-2'"
+        >
+          <Select
+            v-model="clientStatusCode"
+            :options="clientStatusSelectOptions"
+            :aria-label="t('admin.ops.errorLog.status')"
           >
-            <button
-              type="button"
-              class="btn btn-secondary btn-sm h-9 whitespace-nowrap"
-              @click="resetFilters"
-            >
-              {{ t('common.reset') }}
-            </button>
-            <IpGeoBatchToolbar :ips="rows.map((row) => row.client_ip)" inline compact />
-          </div>
+            <template #selected="{ option }">
+              {{
+                clientStatusCode === null
+                  ? option?.label
+                  : t('admin.ops.errorDetails.selectedClientStatus', { status: option?.label })
+              }}
+            </template>
+          </Select>
+          <Select
+            v-model="upstreamStatusCode"
+            :options="upstreamStatusSelectOptions"
+            :aria-label="t('admin.ops.errorLog.upstreamStatus')"
+          >
+            <template #selected="{ option }">
+              {{
+                upstreamStatusCode === null || upstreamStatusCode === 0
+                  ? option?.label
+                  : t('admin.ops.errorDetails.selectedUpstreamStatus', { status: option?.label })
+              }}
+            </template>
+          </Select>
+          <Select
+            v-if="errorType === 'request'"
+            v-model="phase"
+            :options="phaseSelectOptions"
+            :aria-label="t('admin.ops.errorLog.phase')"
+          >
+            <template #selected="{ option }">
+              {{
+                phase
+                  ? t('admin.ops.errorDetails.selectedPhase', { phase: option?.label })
+                  : option?.label
+              }}
+            </template>
+          </Select>
+          <Select
+            v-if="errorType === 'request'"
+            v-model="errorOwner"
+            :options="ownerSelectOptions"
+            :aria-label="t('admin.ops.errorDetail.classificationKeys.owner')"
+          >
+            <template #selected="{ option }">
+              {{
+                errorOwner
+                  ? t('admin.ops.errorDetails.selectedOwner', { owner: option?.label })
+                  : option?.label
+              }}
+            </template>
+          </Select>
+          <Select
+            v-model="viewMode"
+            :options="viewModeSelectOptions"
+            :aria-label="t('admin.ops.errorDetails.slaScope')"
+          />
         </div>
       </div>
 
@@ -482,6 +376,7 @@ onBeforeUnmount(() => {
       <div class="flex min-h-0 flex-1 flex-col">
         <div class="mb-2 flex-shrink-0 text-xs text-gray-500 dark:text-gray-400">
           {{ t('admin.ops.errorDetails.total') }} {{ total }}
+          <span v-if="requestId" class="ml-2">{{ t('requests.allTimeRange') }}</span>
         </div>
 
         <OpsErrorLogTable
@@ -501,10 +396,3 @@ onBeforeUnmount(() => {
     </div>
   </BaseDialog>
 </template>
-
-<style>
-/*  The selector trigger uses compact padding and text sizing for the filter toolbar.  */
-.compact-select .input-trigger {
-  @apply py-1.5 px-3 text-xs rounded-control;
-}
-</style>

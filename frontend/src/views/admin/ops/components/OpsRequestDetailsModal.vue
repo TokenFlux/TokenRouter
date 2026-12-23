@@ -282,8 +282,13 @@ const kindBadgeClass = (kind: string) => {
             }}
           </div>
           <div class="flex min-w-0 items-center gap-2">
-            <RequestIdSearch v-model="requestId" class="w-full sm:w-64" @search="searchRequests" />
-            <button type="button" class="btn btn-secondary btn-sm h-9 shrink-0" @click="fetchData">
+            <RequestIdSearch
+              v-model="requestId"
+              :placeholder="t('admin.ops.errorDetails.requestIdPlaceholder')"
+              class="w-full sm:w-72"
+              @search="searchRequests"
+            />
+            <button type="button" class="btn btn-secondary shrink-0" @click="fetchData">
               {{ t('common.refresh') }}
             </button>
           </div>

@@ -46,16 +46,16 @@
       <!-- Row: Concurrency + Throughput -->
       <div
         v-if="opsEnabled && !(loading && !hasLoadedOnce)"
-        class="grid grid-cols-1 gap-4 lg:grid-cols-4"
+        class="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4"
       >
-        <div class="h-[360px] lg:col-span-1">
+        <div class="h-[360px] xl:col-span-1">
           <OpsConcurrencyCard
             :platform-filter="platform"
             :group-id-filter="groupId"
             :refresh-token="dashboardRefreshToken"
           />
         </div>
-        <div class="lg:col-span-1 h-[360px]">
+        <div class="xl:col-span-1 h-[360px]">
           <OpsSwitchRateTrendChart
             :points="switchTrend?.points ?? []"
             :loading="loadingSwitchTrend"
@@ -63,7 +63,7 @@
             :fullscreen="isFullscreen"
           />
         </div>
-        <div class="lg:col-span-2 h-[360px]">
+        <div class="sm:col-span-2 h-[360px]">
           <OpsThroughputTrendChart
             :points="throughputTrend?.points ?? []"
             :by-platform="throughputTrend?.by_platform ?? []"
@@ -90,11 +90,13 @@
           @update:bucket-boundaries="onLatencyBucketBoundariesChange"
         />
         <OpsErrorDistributionChart
+          :fullscreen="isFullscreen"
           :data="errorDistribution"
           :loading="loadingErrorDistribution"
           @open-details="openErrorDetails('request')"
         />
         <OpsErrorTrendChart
+          :fullscreen="isFullscreen"
           :points="errorTrend?.points ?? []"
           :loading="loadingErrorTrend"
           :time-range="timeRange"
@@ -318,10 +320,15 @@ function enterFullscreen() {
   router.replace({ query: nextQuery })
 }
 
-// handleKeydown exits fullscreen when Escape is pressed in that presentation
-// mode.
+// Leave Escape to an open editor or menu before exiting fullscreen.
 function handleKeydown(e: KeyboardEvent) {
-  if (e.key === 'Escape' && isFullscreen.value) {
+  if (
+    e.key === 'Escape' &&
+    isFullscreen.value &&
+    !e.defaultPrevented &&
+    !e.isComposing &&
+    !document.body.classList.contains('modal-open')
+  ) {
     exitFullscreen()
   }
 }

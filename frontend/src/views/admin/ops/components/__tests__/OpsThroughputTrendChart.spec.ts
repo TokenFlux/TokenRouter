@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 
+import OpsSwitchRateTrendChart from '../OpsSwitchRateTrendChart.vue'
 import OpsThroughputTrendChart from '../OpsThroughputTrendChart.vue'
 
 // OpsThroughputTrendChart.spec.ts checks responsive header structure in the
@@ -45,9 +46,38 @@ describe('OpsThroughputTrendChart', () => {
     expect(data.labels[0]).toMatch(/\*$/)
     expect(data.labels[1]).not.toContain('*')
     expect(data.datasets[1].data).toEqual([0.02, 0.01])
+    expect(data.datasets[1].yAxisID).toBe('y1')
+    for (const series of data.datasets) {
+      expect(series).toMatchObject({ borderWidth: 1.5, fill: false, pointRadius: 0 })
+      expect(series.borderDash).toBeUndefined()
+    }
+    expect(options.plugins.legend.labels.pointStyle).toBe('line')
+    expect(options.scales.y.grid.borderDash).toBeUndefined()
     const { afterTitle } = options.plugins.tooltip.callbacks
     expect(afterTitle([{ dataIndex: 0 }])).toBe('admin.ops.partialBucket')
     expect(afterTitle([{ dataIndex: 1 }])).toBe('')
+    wrapper.unmount()
+  })
+
+  // Switches are a per-request ratio. A bucket without traffic must stay at
+  // zero and use the same thin, unfilled stroke as the throughput chart.
+  it('renders switch rates without dashes or an area fill', () => {
+    const sample = { token_consumed: 0, qps: 0, tps: 0, switch_count: 1 }
+    const wrapper = mount(OpsSwitchRateTrendChart, {
+      props: {
+        loading: false,
+        timeRange: '5h',
+        points: [
+          { ...sample, bucket_start: '2026-12-15T00:00:00Z', request_count: 4 },
+          { ...sample, bucket_start: '2026-12-15T00:01:00Z', request_count: 0 },
+        ],
+      },
+      global: { stubs: { HelpTooltip: true } },
+    })
+    const { data, options } = wrapper.getComponent({ name: 'Line' }).props()
+    expect(data.datasets[0]).toMatchObject({ data: [0.25, 0], borderWidth: 1.5, fill: false })
+    expect(data.datasets[0].borderDash).toBeUndefined()
+    expect(options.scales.y.grid.borderDash).toBeUndefined()
     wrapper.unmount()
   })
 

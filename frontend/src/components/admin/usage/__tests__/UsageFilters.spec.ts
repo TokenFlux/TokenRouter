@@ -411,6 +411,7 @@ describe('UsageFilters — error status filters', () => {
           options.some((option) => option.value === 429),
       )
     expect(upstreamOptions?.some((option) => option.value === 200)).toBe(true)
+    expect(wrapper.get(selector).classes()).toContain('filter-text-input-control')
     await wrapper.get(selector).setValue('413,422')
     expect(wrapper.props('modelValue').upstream_event_status_codes).toBe('413,422')
     wrapper.vm.resetPanelFilters()

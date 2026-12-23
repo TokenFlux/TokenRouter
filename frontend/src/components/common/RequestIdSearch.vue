@@ -16,6 +16,7 @@ import Icon from '@/components/icons/Icon.vue'
  */
 const props = defineProps<{
   modelValue?: string | null /* parent controlled value */
+  placeholder?: string /* Context-specific instructions for submitting an ID. */
 }>()
 /**
  * emit publishes the trimmed draft or cleared identifier before requesting a parent
@@ -94,7 +95,7 @@ defineExpose({ apply })
       class="input input-has-icon font-mono placeholder:font-sans"
       :class="{ 'input-has-icon-right': draft }"
       :aria-label="t('requests.id')"
-      :placeholder="t('requests.searchPlaceholder')"
+      :placeholder="placeholder ?? t('requests.searchPlaceholder')"
       maxlength="255"
       spellcheck="false"
       autocomplete="off"

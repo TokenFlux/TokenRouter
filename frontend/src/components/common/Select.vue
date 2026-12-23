@@ -593,6 +593,8 @@ const onDropdownKeyDown = (e: KeyboardEvent) => {
       break
     case 'Escape':
       e.preventDefault()
+      // Only the menu should close on this keypress, including inside a dialog.
+      e.stopPropagation()
       isOpen.value = false
       triggerRef.value?.focus()
       break

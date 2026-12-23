@@ -67,6 +67,7 @@ Responses WebSocket 使用已接纳的逻辑轮次隔离错误。连接池、独
 ## 告警评估
 
 - 评估流程：告警规则包含 `enabled`、metric type、operator、threshold、window、sustained minutes、scope/filter 与通知动作。评估器竞争任务锁周期运行，连续超阈值达到持续时间后创建或更新 active 事件，恢复后关闭或标为 resolved。
+- 通知级别：规则的 P0、P1、P2/P3 分别按 `critical`、`warning`、`info` 比较邮件最低级别。空值与 `info` 均接受全部优先级。`email_sent=false` 表示未发送，不能推断是静默、限流还是投递失败。
 - 静默与通知：静默仅在匹配范围与时间窗口内抑制通知与动作，不影响原始指标采集。邮件通知受全局与运行时限流约束，发送失败写入 heartbeat 与日志且不标为已送达。
 - 监控跳过边界：`skip_monitoring` 跳过指定客户端错误的常规监控记录；`skip_sla` 保留记录但标为 `is_business_limited` 以排除出 SLA 与错误率。两者均不影响健康、访问、计费与安全审计（见[网关错误响应策略](../interfaces/gateway_error_policy.md)）。
 

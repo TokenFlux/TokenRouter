@@ -124,6 +124,7 @@
 - 下拉容器几何：紧凑菜单统一用 `rounded-control`（8px）配 `p-1.5`，选项行用 `rounded-compact`（6px）。`.dropdown` 默认 `absolute`（固定定位补 `fixed`，多组补 `p-0`）；行内菜单 `.action-menu` 默认 `fixed`，宽度在调用处指定。
 - 菜单项样式：常规项用 `.dropdown-item` / `.dropdown-item-sm`，多分组浮层用 `.dropdown p-0` + `.menu-section` + `.menu-item`（危险操作 `.menu-item-danger`）。菜单文字统一左对齐，尾部对勾显隐时保持文字起点不变。
 - 单选下拉态：`Select`、`FilterOptions`、`LocaleSwitcher` 等单选菜单常态无底色，选中项用 `font-medium text-primary-700 dark:text-primary-500` 配尾部对勾，悬停统一 `hover:bg-surface-hover`。
+- 下拉框键盘操作：`Select` 展开时按 Esc 只关闭当前菜单并将焦点还给触发按钮。菜单收起后再按 Esc 交由外层弹窗处理。
 - 顶栏导航按钮：`.header-nav-link` 在 `md` 起显文字（`font-medium` + `text-ink-ui` 浅 `#2D4F68`/深 `#DEE0E2`，激活变品牌色无底色），`md` 以下为 36px 图标；侧栏开关 `lg` 以下为 36px 方块，纯图标用 `.header-status-icon-button`。
 - 信息提示浮层：深底提示（`HelpTooltip`、表格悬停明细等）统一用 `.tooltip-panel`（浅色 `gray-900` 白字；深色 `dark-900` 底、`dark-100` 字、`dark-600` 描边），内部分隔线用 `dark-600`。
 - 提示箭头：箭头用 `.tooltip-caret` 旋转方块，调用处补定位与朝外两边（向下 `border-b border-r`、向上 `border-l border-t`、向左 `border-b border-l`、向右 `border-r border-t`）。
@@ -161,7 +162,8 @@
 - 品牌图标：`icon` 插槽中平台用 `PlatformIcon` + `platformIconClass`，品牌/厂商/分组用 `ProviderIcon` 取 `display_brand`/`brand`，模型用 `ModelIcon`。后两者传 `hide-fallback`，缺图时由 `FilterOptions` 显示统一图标。
 - 单选语义：后端筛选均为单选，点另项替换、再点已选项取消。首项值为空或 `'all'` 作“全部”不渲染；具体默认值（如运维看板 `1h`）传 `empty-value`，取消选择回到默认值。
 - 列表与远程形态：超 6 项静态列表默认显前 5 项加「更多/收起」（选中在后自动展开）；动态列表传 `searchable`（顶部搜索框、`max-h-menu-sm` 滚动）及可选 `creatable`；远程搜索传 `remote` 发 `search`，当前值不在结果中时顶部补 `selected-label` 行。
-- 文本筛选与键盘：请求 ID、审计操作者/动作/IP 等用 `FilterTextInput`（有值显 `×`，调用方控制生效并传 `value-text`）。选项组为 `listbox` 仅一项在 Tab 序内；`↑`/`↓`/`Home`/`End` 移焦，回车/空格选中，Esc 关面板回焦按钮，「重置筛选」后焦点移至首个字段标题。
+- 文本筛选：`FilterTextInput` 在 `FilterField` 内匹配 32px 选项行，独立放在工具栏时使用标准 `.input`。有值显 `×`，调用方控制生效并向字段传 `value-text`。工具栏关键词搜索用 `SearchInput`，按完整请求 ID 回车查询用 `RequestIdSearch`。
+- 键盘：选项组为 `listbox` 仅一项在 Tab 序内；`↑`/`↓`/`Home`/`End` 移焦，回车/空格选中，Esc 关面板回焦按钮，「重置筛选」后焦点移至首个字段标题。
 
 <a id="table_breakpoint"></a>
 ## 断点
@@ -313,6 +315,7 @@
 - 饼图与环图：扇区按原始值绘制，不做对数压缩、不设最小占比、零值不占区，“其他”按实际值计算。分组、端点、成员消费与运维请求时长分布用环形饼图（分组与端点旁留明细表，成员与时长用图例 + tooltip）。
 - 分布表悬停：模型、分组与端点分布表的名称与箭头固定用中性主色（`text-gray-900 dark:text-white`），可展开行通过整行悬停底色（`hover:bg-surface-hover`）提供交互反馈；关闭明细或分组 ID `<= 0` 的行无悬停底色。
 - 用户仪表盘趋势图（`UserDashboardUsageChart`）：纯折线无填充无辉光，单指标叠加 `colors.muted` 虚线上期对比线，本地插件绘制峰值环、均值虚线、标签胶囊和呼吸点，未结束时段画虚线。
+- 运维看板的切换、吞吐和错误趋势共用 `views/admin/ops/utils/opsTrend.ts`。各序列使用 1.5px 实线，不填充曲线下方区域，图例用同色短线。单点序列保留圆点。
 - 业务配色保留：`TeamMemberUsageCharts` 成员固定配色、`OpsSwitchRateTrendChart` 与 `DashboardView`（深色刻度 `#D4D4D8`、网格 `#27272A`）及 `DailyRevenueChart` 留在组件内。
 - 数值格式：token 格式化用 `utils/format.ts` 的 `formatTokens`（两位小数千分位）和 `formatTokensK`（一位小数）；`ProviderTodayStatsCell` 保留 K1/M2 混合精度。
 

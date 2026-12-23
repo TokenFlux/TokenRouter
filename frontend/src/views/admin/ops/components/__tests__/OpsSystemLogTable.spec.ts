@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { defineComponent } from 'vue'
+import { createI18n } from 'vue-i18n'
+import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
+import RequestIdFilterField from '@/components/common/RequestIdFilterField.vue'
+import FilterTextInput from '@/components/common/FilterTextInput.vue'
+import OpsTimeRangeDialog from '../OpsTimeRangeDialog.vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import OpsSystemLogTable from '../OpsSystemLogTable.vue'
 import enLocale from '@/i18n/locales/en'
@@ -21,9 +25,8 @@ const mockResetRuntimeLogConfig = vi.fn()
 const mockShowError = vi.fn()
 const mockShowSuccess = vi.fn()
 
-// testLanguage selects the shipped dictionary for system-log error messages;
-// unrelated translations retain their keys for existing control selectors.
-let testLanguage: 'en' | 'zh' = 'en'
+// Use the shipped catalogs to verify both button names and notifications.
+const messages = { en: enLocale, zh: zhLocale }
 
 vi.mock('@/api/admin/ops', () => ({
   opsAPI: {
@@ -43,40 +46,45 @@ vi.mock('@/stores/app', () => ({
   }),
 }))
 
-vi.mock('vue-i18n', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('vue-i18n')>()
-  return {
-    ...actual,
-    useI18n: () => ({
-      t: (key: string) => {
-        const messages = (testLanguage === 'zh' ? zhLocale : enLocale).admin.ops.systemLogs
-        if (key === 'admin.ops.systemLogs.loadFailed') return messages.loadFailed
-        if (key === 'admin.ops.systemLogs.saveConfigFailed') return messages.saveConfigFailed
-        if (key === 'admin.ops.systemLogs.resetConfigFailed') return messages.resetConfigFailed
-        return key
+// Keep actual controls and confirmation actions, but render dialogs in place.
+async function mountLogs(language: 'zh' | 'en' = 'zh') {
+  const i18n = createI18n({ legacy: false, locale: language, messages })
+  const wrapper = mount(OpsSystemLogTable, {
+    global: {
+      plugins: [i18n],
+      stubs: {
+        BaseDialog: {
+          props: { show: Boolean },
+          template: '<div v-if="show"><slot/><slot name="footer"/></div>',
+        },
+        MotionTransition: { template: '<div><slot/></div>' },
+        Pagination: true,
       },
-    }),
+    },
+  })
+  await flushPromises()
+  const click = async (label: string) => {
+    const button = wrapper
+      .findAll('button')
+      .find((item) => item.text() === label || item.attributes('aria-label') === label)
+    expect(button, label).toBeDefined()
+    await button!.trigger('click')
+    await flushPromises()
   }
-})
-
-// Selector and pagination doubles leave host inputs and action buttons available
-// while isolating unrelated dropdown and paging behavior.
-const SelectStub = defineComponent({
-  name: 'SelectControlStub',
-  props: {
-    modelValue: {
-      type: [String, Number],
-      default: '',
-    }, // selected control fixture value
-  },
-  emits: ['update:modelValue'],
-  template: '<div class="select-stub" />',
-})
-
-const PaginationStub = defineComponent({
-  name: 'PaginationStub',
-  template: '<div class="pagination-stub" />',
-})
+  // Use the panel's own reset and toggle behavior rather than injecting values.
+  async function openFilters() {
+    await wrapper.get('button[aria-label="筛选"]').trigger('click')
+    await flushPromises()
+  }
+  async function selectCustom() {
+    await openFilters()
+    await wrapper.get('.filter-field-heading').trigger('click')
+    await wrapper.get('.filter-options-more').trigger('click')
+    await wrapper.get('[data-value="custom"]').trigger('click')
+    await flushPromises()
+  }
+  return { wrapper, click, openFilters, selectCustom }
+}
 
 // Runtime and sink fixtures let initial component reads settle while host and
 // cleanup assertions focus on their own request fields.
@@ -102,12 +110,13 @@ const sinkHealth = {
 describe('OpsSystemLogTable host support', () => {
   // Restore browser and console spies after each case so a failed request does
   // not suppress diagnostics or carry confirmation behavior into later fixtures.
-  afterEach(() => vi.restoreAllMocks())
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.useRealTimers()
+  })
 
   beforeEach(() => {
     vi.clearAllMocks()
-    testLanguage = 'en'
-    vi.spyOn(window, 'confirm').mockReturnValue(true)
     mockListSystemLogs.mockResolvedValue({
       items: [
         {
@@ -140,7 +149,6 @@ describe('OpsSystemLogTable host support', () => {
     ['en', 'reset', 'Failed to reset logging configuration'],
     ['zh', 'reset', '回滚日志配置失败'],
   ] as const)('localizes %s %s failures', async (language, action, expected) => {
-    testLanguage = language
     vi.spyOn(console, 'error').mockImplementation(() => {})
     const request = {
       load: mockListSystemLogs,
@@ -148,23 +156,24 @@ describe('OpsSystemLogTable host support', () => {
       reset: mockResetRuntimeLogConfig,
     }[action]
     request.mockRejectedValueOnce(new Error('network unavailable'))
-    const wrapper = mount(OpsSystemLogTable, {
-      global: { stubs: { Select: SelectStub, Pagination: PaginationStub } },
-    })
-    await flushPromises()
-
+    const { wrapper, click } = await mountLogs(language)
     if (action !== 'load') {
-      const label = action === 'save' ? '保存并生效' : '回滚默认值'
-      const button = wrapper.findAll('button').find((item) => item.text() === label)
-      expect(button).toBeDefined()
-      await button!.trigger('click')
+      const labels = messages[language].admin.ops.systemLogs
+      await click(labels.config)
+      if (action === 'save') {
+        await wrapper.get('form').trigger('submit')
+      } else {
+        await click(labels.resetConfig)
+        expect(mockResetRuntimeLogConfig).not.toHaveBeenCalled()
+        await wrapper.getComponent(ConfirmDialog).get('button.btn-primary').trigger('click')
+      }
       await flushPromises()
     }
 
     expect(request).toHaveBeenCalled()
     expect(mockShowError).toHaveBeenLastCalledWith(expected)
     expect(console.error).toHaveBeenCalledWith(
-      expect.stringMatching(/^\[OpsSystemLogTable\] Failed to /),
+      expect.stringMatching(/^\[Ops(SystemLogTable|RuntimeLogDialog)\] Failed to /),
       expect.any(Error),
     )
     wrapper.unmount()
@@ -173,97 +182,181 @@ describe('OpsSystemLogTable host support', () => {
   // A failed query carries a server-specific display detail in a Chinese session.
   // The toast must retain that detail instead of replacing it with generic translated text.
   it('retains server details for a failed log query', async () => {
-    testLanguage = 'zh'
     vi.spyOn(console, 'error').mockImplementation(() => {})
     mockListSystemLogs.mockRejectedValueOnce({
       response: { data: { detail: 'Log storage is unavailable' } },
     })
-    const wrapper = mount(OpsSystemLogTable, {
-      global: { stubs: { Select: SelectStub, Pagination: PaginationStub } },
-    })
-    await flushPromises()
+    const { wrapper } = await mountLogs()
     expect(mockShowError).toHaveBeenLastCalledWith('Log storage is unavailable')
     wrapper.unmount()
   })
 
-  // A host value is displayed and a different host is entered with surrounding
-  // spaces. Both list and confirmed cleanup requests must carry the trimmed
-  // selected host.
-  it('renders the host and sends it with list and cleanup filters', async () => {
-    const wrapper = mount(OpsSystemLogTable, {
-      global: {
-        stubs: {
-          Select: SelectStub,
-          Pagination: PaginationStub,
-        },
-      },
-    })
+  // One toolbar refresh updates both displayed records and ingestion health.
+  it('combines refresh and resets menu fields without losing the keyword', async () => {
+    const { wrapper, openFilters } = await mountLogs()
+    expect(wrapper.findAll('input')).toHaveLength(1)
+    await wrapper.get('button[aria-label="刷新"]').trigger('click')
     await flushPromises()
-
-    expect(wrapper.text()).toContain('api-node-1')
-
-    const hostLabel = wrapper
-      .findAll('label')
-      .find((label) => label.text().includes('admin.ops.systemLogs.host'))
-    expect(hostLabel).toBeDefined()
-    await hostLabel!.find('input').setValue(' api-node-2 ')
-
-    const searchButton = wrapper.findAll('button').find((button) => button.text() === '查询')
-    expect(searchButton).toBeDefined()
-    await searchButton!.trigger('click')
+    expect(mockListSystemLogs).toHaveBeenCalledTimes(2)
+    expect(mockGetSystemLogSinkHealth).toHaveBeenCalledTimes(2)
+    await wrapper.get('input').setValue('timeout')
+    await openFilters()
+    await wrapper.get('[data-value="warn"]').trigger('click')
     await flushPromises()
-
-    expect(mockListSystemLogs).toHaveBeenLastCalledWith(
-      expect.objectContaining({ host: 'api-node-2' }),
-    )
-
-    const cleanupButton = wrapper
-      .findAll('button')
-      .find((button) => button.text() === '按当前筛选清理')
-    expect(cleanupButton).toBeDefined()
-    await cleanupButton!.trigger('click')
-    await flushPromises()
-
-    expect(mockCleanupSystemLogs).toHaveBeenCalledWith(
-      expect.objectContaining({ host: 'api-node-2' }),
-    )
+    expect(mockListSystemLogs.mock.lastCall?.[0]).toMatchObject({ q: 'timeout', level: 'warn' })
+    expect(wrapper.get('button[aria-label="筛选"]').text()).toBe('1')
+    await wrapper.get('[data-testid="filter-reset"]').trigger('click')
+    expect(mockListSystemLogs.mock.lastCall?.[0].level).toBeUndefined()
+    expect(mockListSystemLogs.mock.lastCall?.[0].q).toBe('timeout')
+    wrapper.unmount()
   })
 
-  // The server rejects cleanup because no filtering condition was supplied. The
-  // table must report the translated missing-filter reason through the
-  // application error notification callback.
-  it('shows the localized reason when cleanup has no filter condition', async () => {
+  // A dashboard refresh during confirmation cannot move the deletion window.
+  it('freezes the confirmed host and the listed interval across refreshes', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-07-14T01:00:00Z'))
+    const { wrapper, click } = await mountLogs()
+    expect(wrapper.text()).toContain('api-node-1')
+    await wrapper.get('button[aria-label="筛选"]').trigger('click')
+    await flushPromises()
+    const host = wrapper
+      .findAllComponents(FilterTextInput)
+      .find((input) => input.props('placeholder') === '主机名')!
+    await host.get('input').setValue(' api-node-2 ')
+    await host.get('input').trigger('keydown.enter')
+    await flushPromises()
+    const selection = {
+      host: 'api-node-2',
+      start_time: '2026-07-14T00:00:00.000Z',
+      end_time: '2026-07-14T01:00:00.000Z',
+    }
+    expect(mockListSystemLogs).toHaveBeenLastCalledWith({ ...selection, page: 1, page_size: 20 })
+    await click('清理匹配日志')
+    expect(mockCleanupSystemLogs).not.toHaveBeenCalled()
+    const dialog = wrapper.getComponent(ConfirmDialog)
+    expect(dialog.text()).toContain('api-node-2')
+    vi.setSystemTime(new Date('2026-07-14T01:01:00Z'))
+    await wrapper.setProps({ refreshToken: 1 })
+    await dialog.get('button.btn-danger').trigger('click')
+    expect(mockCleanupSystemLogs).toHaveBeenCalledWith(selection)
+    wrapper.unmount()
+  })
+
+  // The default preset is not enough to confirm a deletion. A custom window is
+  // explicit and should still report the server's filter-required error.
+  it('rejects an empty cleanup and reports a localized server rejection', async () => {
+    const { wrapper, click, selectCustom } = await mountLogs()
+    expect(wrapper.text()).not.toContain('清理匹配日志')
+    expect(wrapper.findAll('input')).toHaveLength(1)
+    expect(mockCleanupSystemLogs).not.toHaveBeenCalled()
+    await selectCustom()
+    wrapper
+      .getComponent(OpsTimeRangeDialog)
+      .vm.$emit('apply', '2026-07-14T01:00:00Z', '2026-07-14T02:00:00Z')
+    await flushPromises()
     mockCleanupSystemLogs.mockRejectedValueOnce({
       reason: 'OPS_SYSTEM_LOG_CLEANUP_FILTER_REQUIRED',
       message: 'cleanup filter required',
     })
-    const wrapper = mount(OpsSystemLogTable, {
-      global: {
-        stubs: {
-          Select: SelectStub,
-          Pagination: PaginationStub,
-        },
-      },
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await click('清理匹配日志')
+    await wrapper.getComponent(ConfirmDialog).get('button.btn-danger').trigger('click')
+    await flushPromises()
+    expect(mockCleanupSystemLogs).toHaveBeenCalledWith({
+      start_time: '2026-07-14T01:00:00Z',
+      end_time: '2026-07-14T02:00:00Z',
     })
-    await flushPromises()
-
-    const cleanupButton = wrapper
-      .findAll('button')
-      .find((button) => button.text() === '按当前筛选清理')
-    expect(cleanupButton).toBeDefined()
-    await cleanupButton!.trigger('click')
-    await flushPromises()
-
-    expect(mockShowError).toHaveBeenCalledWith('admin.ops.systemLogs.cleanupFilterRequired')
+    expect(spy).toHaveBeenCalled()
+    expect(mockShowError).toHaveBeenCalledTimes(1)
+    expect(mockShowError).toHaveBeenLastCalledWith(
+      zhLocale.admin.ops.systemLogs.cleanupFilterRequired,
+    )
+    wrapper.unmount()
   })
 
-  // Both shipped language catalogs are inspected for the system-log host label.
-  // Each must provide the same Host wording at the exact key used by the
-  // component.
-  it.each([
-    ['zh', zhLocale],
-    ['en', enLocale],
-  ])('defines the Host translation for %s', (_name, locale) => {
-    expect(locale.admin.ops.systemLogs.host).toBe('Host')
+  // ID lookups remove the time predicate and clearing restores the time filter.
+  it('uses the exact ID component and labels its unrestricted interval', async () => {
+    const { wrapper, openFilters } = await mountLogs()
+    await openFilters()
+    const id = wrapper.getComponent(RequestIdFilterField).get('input')
+    await id.setValue('  req-2  ')
+    await id.trigger('keydown.enter')
+    await flushPromises()
+    expect(mockListSystemLogs).toHaveBeenLastCalledWith({
+      request_id: 'req-2',
+      page: 1,
+      page_size: 20,
+    })
+    expect(wrapper.text()).toContain('不限时间范围')
+    await wrapper
+      .getComponent(RequestIdFilterField)
+      .get('button.filter-text-input-clear')
+      .trigger('click')
+    expect(mockListSystemLogs.mock.lastCall?.[0].request_id).toBeUndefined()
+    expect(mockListSystemLogs.mock.lastCall?.[0].start_time).toBeDefined()
+    wrapper.unmount()
+  })
+
+  // Neither partial numbers nor stale ID drafts can broaden a destructive action.
+  it('blocks cleanup after invalid or unsubmitted identity edits', async () => {
+    const { wrapper, openFilters } = await mountLogs()
+    await openFilters()
+    const id = wrapper.getComponent(RequestIdFilterField).get('input')
+    await id.setValue('req-3')
+    expect(wrapper.text()).not.toContain('清理匹配日志')
+    await id.trigger('keydown.enter')
+    await flushPromises()
+    const cleanup = wrapper.findAll('button').find((button) => button.text() === '清理匹配日志')!
+    expect(cleanup.attributes('disabled')).toBeUndefined()
+    await id.setValue('req-4')
+    expect(cleanup.attributes('disabled')).toBeDefined()
+    await id.setValue('req-3')
+    expect(cleanup.attributes('disabled')).toBeUndefined()
+    const user = wrapper
+      .findAllComponents(FilterTextInput)
+      .find((input) => input.props('placeholder') === '用户 ID')!
+      .get('input')
+    mockListSystemLogs.mockClear()
+    for (const value of ['123x', '0', '1.2', '9007199254740992']) {
+      await user.setValue(value)
+      await user.trigger('keydown.enter')
+      expect(user.attributes('aria-invalid')).toBe('true')
+      expect(cleanup.attributes('disabled')).toBeDefined()
+    }
+    expect(mockListSystemLogs).not.toHaveBeenCalled()
+    expect(mockCleanupSystemLogs).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  // The time-independent ID lookup does not widen the explicit deletion bounds.
+  it('retains custom cleanup bounds during an all-time ID lookup', async () => {
+    const { wrapper, click, selectCustom, openFilters } = await mountLogs()
+    const start = '2026-07-14T01:00:00Z'
+    const end = '2026-07-14T02:00:00Z'
+    await selectCustom()
+    wrapper.getComponent(OpsTimeRangeDialog).vm.$emit('apply', start, end)
+    await flushPromises()
+    await openFilters()
+    const id = wrapper.getComponent(RequestIdFilterField).get('input')
+    await id.setValue('req-5')
+    await id.trigger('keydown.enter')
+    await flushPromises()
+    expect(mockListSystemLogs.mock.lastCall?.[0].start_time).toBeUndefined()
+    await click('清理匹配日志')
+    const dialog = wrapper.getComponent(ConfirmDialog)
+    expect(dialog.text()).toContain('仅删除下方自定义时间范围内')
+    await dialog.get('button.btn-danger').trigger('click')
+    expect(mockCleanupSystemLogs).toHaveBeenCalledWith({
+      start_time: start,
+      end_time: end,
+      request_id: 'req-5',
+    })
+    wrapper.unmount()
+  })
+
+  // Translations remain meaningful in both languages.
+  it('localizes the host filter', () => {
+    expect(zhLocale.admin.ops.systemLogs.host).toBe('主机名')
+    expect(enLocale.admin.ops.systemLogs.host).toBe('Host')
   })
 })

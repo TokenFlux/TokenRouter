@@ -31,6 +31,7 @@ onBeforeUnmount(hideExternalTooltip)
 
 // Props supplies measured history and display controls for this Ops chart.
 interface Props {
+  fullscreen?: boolean // The wallboard omits dashboard drilldown dialogs.
   data: OpsErrorDistributionResponse | null // nullable error-distribution response
   loading: boolean // parent request in progress
 }
@@ -152,16 +153,17 @@ const options = computed(() => ({
   <div
     class="flex h-full flex-col rounded-surface bg-surface p-6 shadow-sm ring-1 ring-gray-900/5 dark:ring-dark-700"
   >
-    <div class="mb-4 flex items-center justify-between">
+    <div class="mb-4 flex flex-wrap items-center justify-between gap-2">
       <h3 class="flex items-center gap-2 text-sm font-bold text-gray-900 dark:text-white">
         {{ t('admin.ops.errorDistribution') }}
         <HelpTooltip :content="t('admin.ops.tooltips.errorDistribution')" />
       </h3>
       <button
+        v-if="!fullscreen"
         type="button"
-        class="inline-flex items-center rounded-compact border control-surface px-2 py-1 text-xs font-semibold text-gray-600 disabled:opacity-50 dark:text-gray-300"
+        class="btn btn-secondary btn-sm"
         :disabled="state !== 'ready'"
-        :title="t('admin.ops.errorTrend')"
+        :title="t('admin.ops.errorDetails.requestErrors')"
         @click="emit('openDetails')"
       >
         {{ t('admin.ops.requestDetails.details') }}

@@ -3,16 +3,20 @@ import EmptyState from '@/components/common/EmptyState.vue'
 import Skeleton from '@/components/common/Skeleton.vue'
 import TableSkeletonBody from '@/components/common/TableSkeletonBody.vue'
 import ContentSkeleton from '@/components/common/ContentSkeleton.vue'
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, useId, watch } from 'vue'
 import { useMediaQuery } from '@vueuse/core'
 import { TABLE_DESKTOP_MEDIA_QUERY } from '@/constants/layout'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
+import FilterDropdown from '@/components/common/FilterDropdown.vue'
+import FilterField from '@/components/common/FilterField.vue'
+import FilterOptions from '@/components/common/FilterOptions.vue'
 import Select from '@/components/common/Select.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { opsAPI } from '@/api/admin/ops'
 import type { AlertEvent, AlertEventsQuery } from '@/api/admin/ops.types'
+import { historyOptions, priorityOptions } from '../utils/opsFilterOptions'
 import { formatDateTime } from '@/components/ops/opsErrorFormatting'
 
 // OpsAlertEventsCard.vue lists alert events and opens their detail, history,
@@ -31,6 +35,7 @@ import { formatDateTime } from '@/components/ops/opsErrorFormatting'
 // throughout the event list and detail dialog.
 const { t } = useI18n()
 const appStore = useAppStore()
+const fieldId = useId()
 
 // isDesktopViewport selects the shared desktop table layout; narrower viewports
 // render alert events as cards.
@@ -59,6 +64,7 @@ const historyError = ref(false)
 // Detail and history counters invalidate responses after selection or range changes.
 let detailRequest = 0
 let historyRequest = 0
+let listRequest = 0
 const history = ref<AlertEvent[]>([])
 const historyRange = ref('7d')
 const historyRangeOptions = computed(() => [
@@ -70,36 +76,24 @@ const historyRangeOptions = computed(() => [
 // translated choices used by its selector.
 const silenceDuration = ref('1h')
 const silenceDurationOptions = computed(() => [
-  { value: '1h', label: t('admin.ops.timeRange.1h') },
-  { value: '24h', label: t('admin.ops.timeRange.24h') },
-  { value: '7d', label: t('admin.ops.timeRange.7d') },
+  { value: '1h', label: t('admin.ops.alertEvents.detail.oneHour') },
+  { value: '24h', label: t('admin.ops.alertEvents.detail.oneDay') },
+  { value: '7d', label: t('admin.ops.alertEvents.detail.sevenDays') },
 ])
 
 // Filter state supplies optional severity, status, and email predicates while
 // the time range bounds the initial cursor query.
 const timeRange = ref('24h')
-const timeRangeOptions = computed(() => [
-  { value: '5m', label: t('admin.ops.timeRange.5m') },
-  { value: '30m', label: t('admin.ops.timeRange.30m') },
-  { value: '1h', label: t('admin.ops.timeRange.1h') },
-  { value: '6h', label: t('admin.ops.timeRange.6h') },
-  { value: '24h', label: t('admin.ops.timeRange.24h') },
-  { value: '7d', label: t('admin.ops.timeRange.7d') },
-  { value: '30d', label: t('admin.ops.timeRange.30d') },
-])
-
-const severity = ref<string>('')
+const timeRangeOptions = computed(() => historyOptions(t))
+const severity = ref('')
 const severityOptions = computed(() => [
-  { value: '', label: t('common.all') },
-  { value: 'P0', label: 'P0' },
-  { value: 'P1', label: 'P1' },
-  { value: 'P2', label: 'P2' },
-  { value: 'P3', label: 'P3' },
+  { value: '', label: t('admin.ops.alertEvents.allSeverities') },
+  ...priorityOptions(t),
 ])
 
 const status = ref<string>('')
 const statusOptions = computed(() => [
-  { value: '', label: t('common.all') },
+  { value: '', label: t('admin.ops.alertEvents.allStatuses') },
   { value: 'firing', label: t('admin.ops.alertEvents.status.firing') },
   { value: 'resolved', label: t('admin.ops.alertEvents.status.resolved') },
   { value: 'manual_resolved', label: t('admin.ops.alertEvents.status.manualResolved') },
@@ -107,10 +101,25 @@ const statusOptions = computed(() => [
 
 const emailSent = ref<string>('')
 const emailSentOptions = computed(() => [
-  { value: '', label: t('common.all') },
+  { value: '', label: t('admin.ops.alertEvents.allEmailStates') },
   { value: 'true', label: t('admin.ops.alertEvents.table.emailSent') },
-  { value: 'false', label: t('admin.ops.alertEvents.table.emailIgnored') },
+  { value: 'false', label: t('admin.ops.alertEvents.table.emailNotSent') },
 ])
+
+// The default lookback is already selected when the panel first opens.
+const activeFilterCount = computed(
+  () =>
+    [timeRange.value !== '24h', severity.value, status.value, emailSent.value].filter(Boolean)
+      .length,
+)
+
+// The batched filter watcher issues a single first-page read on reset.
+function resetFilters() {
+  timeRange.value = '24h'
+  severity.value = ''
+  status.value = ''
+  emailSent.value = ''
+}
 
 // buildQuery combines active filters with caller-supplied cursor overrides.
 // Empty selectors omit their predicates; explicit true and false email choices
@@ -131,12 +140,16 @@ function buildQuery(overrides: Partial<AlertEventsQuery> = {}): AlertEventsQuery
 // continuation availability. Failures clear the rows and stop pagination after
 // showing a notification; a full page permits another cursor request.
 async function loadFirstPage() {
+  const request = ++listRequest
+  loadingMore.value = false
   loading.value = true
   try {
     const data = await opsAPI.listAlertEvents(buildQuery())
+    if (request !== listRequest) return
     events.value = data
     hasMore.value = data.length === PAGE_SIZE
   } catch (err: any) {
+    if (request !== listRequest) return
     // Clear the failed initial page and its continuation flag so scrolling
     // cannot reuse a cursor from an earlier filter selection.
     console.error('[OpsAlertEventsCard] Failed to load alert events', err)
@@ -144,7 +157,7 @@ async function loadFirstPage() {
     events.value = []
     hasMore.value = false
   } finally {
-    loading.value = false
+    if (request === listRequest) loading.value = false
   }
 }
 
@@ -162,11 +175,13 @@ async function loadMore() {
   const last = events.value[events.value.length - 1]
   if (!last) return
 
+  const request = listRequest
   loadingMore.value = true
   try {
     const data = await opsAPI.listAlertEvents(
       buildQuery({ before_fired_at: last.fired_at || last.created_at, before_id: last.id }),
     )
+    if (request !== listRequest) return
     if (!data.length) {
       hasMore.value = false
       return
@@ -174,12 +189,13 @@ async function loadMore() {
     events.value = [...events.value, ...data]
     if (data.length < PAGE_SIZE) hasMore.value = false
   } catch (err: any) {
+    if (request !== listRequest) return
     // Stop automatic append attempts after failure while retaining previously
     // loaded events, allowing a later first-page reload to restart pagination.
     console.error('[OpsAlertEventsCard] Failed to load more alert events', err)
     hasMore.value = false
   } finally {
-    loadingMore.value = false
+    if (request === listRequest) loadingMore.value = false
   }
 }
 
@@ -255,12 +271,13 @@ function formatDurationLabel(event: AlertEvent): string {
 function formatDimensionsSummary(event: AlertEvent): string {
   const parts: string[] = []
   const platform = getDimensionString(event, 'platform')
-  if (platform) parts.push(`platform=${platform}`)
+  if (platform) parts.push(t('admin.ops.alertEvents.platformLabel', { platform }))
   const groupId = event.dimensions?.group_id
-  if (groupId != null && groupId !== '') parts.push(`group_id=${String(groupId)}`)
+  if (groupId != null && groupId !== '')
+    parts.push(t('admin.ops.alertEvents.groupLabel', { id: groupId }))
   const region = getDimensionString(event, 'region')
-  if (region) parts.push(`region=${region}`)
-  return parts.length ? parts.join(' ') : '-'
+  if (region) parts.push(t('admin.ops.alertEvents.regionLabel', { region }))
+  return parts.length ? parts.join(' · ') : '-'
 }
 
 // closeDetail hides the event dialog, clears its selection, and discards pending detail and history results.
@@ -508,54 +525,52 @@ const empty = computed(() => events.value.length === 0 && !loading.value)
 
 <template>
   <div class="rounded-surface bg-surface p-6 shadow-sm ring-1 ring-gray-900/5 dark:ring-dark-700">
-    <div class="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
-      <div>
-        <h3 class="text-sm font-bold text-gray-900 dark:text-white">{{
-          t('admin.ops.alertEvents.title')
-        }}</h3>
-        <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{
-          t('admin.ops.alertEvents.description')
-        }}</p>
+    <div class="mb-4 flex items-center justify-between gap-2">
+      <div class="min-w-0">
+        <div class="flex flex-wrap items-center gap-x-2">
+          <h3 class="text-sm font-bold text-ink">{{ t('admin.ops.alertEvents.title') }}</h3>
+          <span class="text-xs text-ink-secondary">{{
+            timeRangeOptions.find((option) => option.value === timeRange)?.label
+          }}</span>
+        </div>
+        <p class="mt-1 text-xs text-ink-secondary">{{ t('admin.ops.alertEvents.description') }}</p>
       </div>
-
-      <div class="flex flex-wrap items-center gap-2">
-        <Select
-          :model-value="timeRange"
-          :options="timeRangeOptions"
-          class="w-[120px]"
-          @change="timeRange = String($event || '24h')"
-        />
-        <Select
-          :model-value="severity"
-          :options="severityOptions"
-          class="w-[88px]"
-          @change="severity = String($event || '')"
-        />
-        <Select
-          :model-value="status"
-          :options="statusOptions"
-          class="w-[110px]"
-          @change="status = String($event || '')"
-        />
-        <Select
-          :model-value="emailSent"
-          :options="emailSentOptions"
-          class="w-[110px]"
-          @change="emailSent = String($event || '')"
-        />
+      <div class="flex shrink-0 items-center gap-2">
+        <FilterDropdown :active-count="activeFilterCount" @reset="resetFilters">
+          <FilterField
+            :label="t('admin.ops.alertEvents.triggerTime')"
+            icon="clock"
+            empty-value="24h"
+          >
+            <FilterOptions v-model="timeRange" :options="timeRangeOptions" />
+          </FilterField>
+          <FilterField
+            :label="t('admin.ops.alertEvents.table.severity')"
+            icon="exclamationTriangle"
+          >
+            <FilterOptions v-model="severity" :options="severityOptions" />
+          </FilterField>
+          <FilterField :label="t('admin.ops.alertEvents.table.status')" icon="checkCircle">
+            <FilterOptions v-model="status" :options="statusOptions" />
+          </FilterField>
+          <FilterField :label="t('admin.ops.alertEvents.table.email')" icon="mail">
+            <FilterOptions v-model="emailSent" :options="emailSentOptions" />
+          </FilterField>
+        </FilterDropdown>
         <button
-          class="flex items-center gap-1.5 rounded-control border control-surface px-3 py-1.5 text-xs font-bold text-gray-700 disabled:cursor-not-allowed disabled:opacity-50 dark:text-gray-300"
+          type="button"
+          class="btn btn-secondary btn-icon"
+          :aria-label="t('common.refresh')"
+          :title="t('common.refresh')"
           :disabled="loading"
           @click="loadFirstPage"
         >
           <Icon
             name="refresh"
-            size="xs"
+            size="sm"
             :animate-on-hover="false"
-            class="h-3.5 w-3.5"
             :class="{ 'animate-spin': loading }"
           />
-          {{ t('common.refresh') }}
         </button>
       </div>
     </div>
@@ -629,7 +644,7 @@ const empty = computed(() => events.value.length === 0 && !loading.value)
                 {{
                   row.email_sent
                     ? t('admin.ops.alertEvents.table.emailSent')
-                    : t('admin.ops.alertEvents.table.emailIgnored')
+                    : t('admin.ops.alertEvents.table.emailNotSent')
                 }}
               </span>
             </div>
@@ -644,7 +659,7 @@ const empty = computed(() => events.value.length === 0 && !loading.value)
           :aria-busy="loading || loadingMore"
           class="min-w-full divide-y divide-black/6 dark:divide-dark-700"
         >
-          <thead class="sticky top-0 z-10 bg-surface">
+          <thead class="sticky top-0 z-10 whitespace-nowrap bg-surface">
             <tr>
               <th
                 class="px-4 py-3 text-left text-xs font-bold tracking-wider text-gray-500 dark:text-gray-400"
@@ -654,7 +669,7 @@ const empty = computed(() => events.value.length === 0 && !loading.value)
               <th
                 class="px-4 py-3 text-left text-xs font-bold tracking-wider text-gray-500 dark:text-gray-400"
               >
-                {{ t('admin.ops.alertEvents.table.severity') }}
+                {{ t('admin.ops.alertEvents.table.severityAndStatus') }}
               </th>
               <th
                 class="px-4 py-3 text-left text-xs font-bold tracking-wider text-gray-500 dark:text-gray-400"
@@ -723,7 +738,7 @@ const empty = computed(() => events.value.length === 0 && !loading.value)
               <td class="whitespace-nowrap px-4 py-3 text-xs text-gray-600 dark:text-gray-300">
                 <span class="font-mono">#{{ row.rule_id }}</span>
               </td>
-              <td class="min-w-[260px] px-4 py-3 text-xs text-gray-700 dark:text-gray-200">
+              <td class="min-w-48 px-4 py-3 text-xs text-gray-700 dark:text-gray-200">
                 <div class="font-semibold truncate max-w-[360px]">{{ row.title || '-' }}</div>
                 <div
                   v-if="row.description"
@@ -744,7 +759,7 @@ const empty = computed(() => events.value.length === 0 && !loading.value)
                   :title="
                     row.email_sent
                       ? t('admin.ops.alertEvents.table.emailSent')
-                      : t('admin.ops.alertEvents.table.emailIgnored')
+                      : t('admin.ops.alertEvents.table.emailNotSent')
                   "
                 >
                   <Icon
@@ -759,7 +774,7 @@ const empty = computed(() => events.value.length === 0 && !loading.value)
                     {{
                       row.email_sent
                         ? t('admin.ops.alertEvents.table.emailSent')
-                        : t('admin.ops.alertEvents.table.emailIgnored')
+                        : t('admin.ops.alertEvents.table.emailNotSent')
                     }}
                   </span>
                 </span>
@@ -768,11 +783,11 @@ const empty = computed(() => events.value.length === 0 && !loading.value)
           </tbody>
           <TableSkeletonBody v-if="loadingMore && !loading" :columns="8" :rows="2" />
         </table>
-        <div
-          v-if="!loading && !loadingMore && !hasMore && events.length > 0"
-          class="py-3 text-center text-xs text-gray-400"
-        >
-          -
+        <!-- A short first page can fit without a scrollbar. Keep its cursor reachable. -->
+        <div v-if="!loading && !loadingMore && hasMore" class="flex justify-center py-2">
+          <button type="button" class="btn btn-secondary btn-sm" @click="loadMore">
+            {{ t('admin.ops.alertEvents.loadMore') }}
+          </button>
         </div>
       </div>
     </div>
@@ -825,7 +840,7 @@ const empty = computed(() => events.value.length === 0 && !loading.value)
 
       <div v-else class="space-y-5">
         <div class="rounded-surface bg-surface-subtle p-4">
-          <div class="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+          <div class="min-w-0 break-words">
             <div>
               <div class="flex flex-wrap items-center gap-2">
                 <span
@@ -851,41 +866,37 @@ const empty = computed(() => events.value.length === 0 && !loading.value)
                 {{ selected.description }}
               </div>
             </div>
-
-            <div class="flex flex-wrap gap-2">
-              <div
-                class="flex items-center gap-2 rounded-control bg-surface px-2 py-1 ring-1 ring-gray-200 dark:ring-dark-700"
-              >
-                <span class="text-xs font-bold text-gray-600 dark:text-gray-300">{{
-                  t('admin.ops.alertEvents.detail.silence')
-                }}</span>
-                <Select
-                  :model-value="silenceDuration"
-                  :options="silenceDurationOptions"
-                  class="w-[110px]"
-                  @change="silenceDuration = String($event || '1h')"
-                />
-                <button
-                  type="button"
-                  class="btn btn-secondary btn-sm"
-                  :disabled="detailActionLoading"
-                  @click="silenceAlert"
-                >
-                  <Icon name="ban" size="sm" />
-                  {{ t('common.apply') }}
-                </button>
-              </div>
-
-              <button
-                type="button"
-                class="btn btn-secondary btn-sm"
-                :disabled="detailActionLoading"
-                @click="manualResolve"
-              >
-                <Icon name="checkCircle" size="sm" :animate-on-hover="false" />
-                {{ t('admin.ops.alertEvents.detail.manualResolve') }}
-              </button>
+          </div>
+          <div class="mt-4 flex flex-wrap items-end gap-2">
+            <div class="min-w-0 w-full sm:w-44">
+              <label class="input-label" :for="fieldId + '-silence'">{{
+                t('admin.ops.alertEvents.detail.silenceDuration')
+              }}</label>
+              <Select
+                :id="fieldId + '-silence'"
+                v-model="silenceDuration"
+                :options="silenceDurationOptions"
+                :aria-label="t('admin.ops.alertEvents.detail.silenceDuration')"
+              />
             </div>
+            <button
+              type="button"
+              class="btn btn-secondary"
+              :disabled="detailActionLoading"
+              @click="silenceAlert"
+            >
+              <Icon name="ban" size="sm" />{{ t('admin.ops.alertEvents.detail.silence') }}
+            </button>
+            <button
+              type="button"
+              class="btn btn-secondary"
+              :disabled="detailActionLoading"
+              @click="manualResolve"
+            >
+              <Icon name="checkCircle" size="sm" :animate-on-hover="false" />{{
+                t('admin.ops.alertEvents.detail.manualResolve')
+              }}
+            </button>
           </div>
         </div>
 
@@ -935,15 +946,7 @@ const empty = computed(() => events.value.length === 0 && !loading.value)
               t('admin.ops.alertEvents.detail.dimensions')
             }}</div>
             <div class="mt-1 text-sm text-gray-900 dark:text-white">
-              <div v-if="getDimensionString(selected, 'platform')"
-                >platform={{ getDimensionString(selected, 'platform') }}</div
-              >
-              <div v-if="selected.dimensions?.group_id"
-                >group_id={{ selected.dimensions.group_id }}</div
-              >
-              <div v-if="getDimensionString(selected, 'region')"
-                >region={{ getDimensionString(selected, 'region') }}</div
-              >
+              {{ formatDimensionsSummary(selected) }}
             </div>
           </div>
         </div>
@@ -959,10 +962,10 @@ const empty = computed(() => events.value.length === 0 && !loading.value)
               }}</div>
             </div>
             <Select
-              :model-value="historyRange"
+              v-model="historyRange"
               :options="historyRangeOptions"
-              class="w-[140px]"
-              @change="historyRange = String($event || '7d')"
+              class="w-full sm:w-48"
+              :aria-label="t('admin.ops.alertEvents.detail.historyTitle')"
             />
           </div>
 
@@ -985,7 +988,7 @@ const empty = computed(() => events.value.length === 0 && !loading.value)
           />
           <div
             v-else
-            class="overflow-hidden rounded-control border border-gray-100 dark:border-dark-700"
+            class="overflow-x-auto rounded-control border border-black/6 dark:border-dark-700"
           >
             <table class="min-w-full divide-y divide-black/6 dark:divide-dark-700">
               <thead class="bg-surface">

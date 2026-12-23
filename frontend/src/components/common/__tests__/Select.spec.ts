@@ -176,3 +176,32 @@ it('omits keyboard focus highlight on click open and restores it on keyboard nav
 
   wrapper.unmount()
 })
+
+// Both the trigger and teleported search field can own focus. The first Escape
+// belongs to the menu, while a second Escape remains available to the dialog.
+it.each([false, true])('consumes Escape only while open (searchable=%s)', async (searchable) => {
+  const wrapper = mount(Select, {
+    attachTo: document.body,
+    props: { modelValue: 'info', options: [{ value: 'info', label: 'Info' }], searchable },
+  })
+  const closeDialog = vi.fn()
+  document.addEventListener('keydown', closeDialog)
+  try {
+    const button = wrapper.get('button')
+    await button.trigger('click')
+    await nextTick()
+    const target = searchable ? document.querySelector('.select-search-input')! : button.element
+    target.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+    )
+    await nextTick()
+    expect(button.attributes('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(button.element)
+    expect(closeDialog).not.toHaveBeenCalled()
+    await button.trigger('keydown', { key: 'Escape' })
+    expect(closeDialog).toHaveBeenCalledOnce()
+  } finally {
+    document.removeEventListener('keydown', closeDialog)
+    wrapper.unmount()
+  }
+})

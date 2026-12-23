@@ -162,6 +162,19 @@ describe('Ops SLA-scoped error charts', () => {
       global: globalStubs,
     })
 
+    const { data, options } = wrapper.getComponent({ name: 'LineChartStub' }).props()
+    const series = data.datasets as Array<{
+      borderColor: string
+      borderDash?: number[]
+      data: number[]
+    }>
+    expect(series.map((item) => item.data)).toEqual([[0], [0], [5]])
+    expect(new Set(series.map((item) => item.borderColor)).size).toBe(3)
+    for (const item of series) {
+      expect(item).toMatchObject({ borderWidth: 1.5, fill: false, pointRadius: 2 })
+      expect(item.borderDash).toBeUndefined()
+    }
+    expect(options.scales.y.grid.borderDash).toBeUndefined()
     const requestErrorsButton = wrapper.findAll('button')[0]
     expect(requestErrorsButton.attributes('disabled')).toBeDefined()
   })

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import FilterField from '@/components/common/FilterField.vue'
 import FilterTextInput from '@/components/common/FilterTextInput.vue'
@@ -67,6 +67,10 @@ function apply() {
   emit('update:modelValue', value)
   emit('search')
 }
+
+// Destructive actions must not use a previous ID while the draft has changed.
+const hasPendingEdit = computed(() => draft.value.trim() !== (props.modelValue ?? ''))
+defineExpose({ hasPendingEdit })
 </script>
 
 <template>

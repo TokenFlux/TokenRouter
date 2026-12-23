@@ -96,6 +96,33 @@ describe('opsDiagnosis and useOpsRealtimeTraffic', () => {
     ])
   })
 
+  // With no eligible requests, SLA has no denominator. A resource outage
+  // must still be visible if the current request rate is zero.
+  it('does not flag unavailable SLA or hide idle connectivity failures', () => {
+    const state = {
+      request_count_sla: 0,
+      sla: 0,
+      system_metrics: { db_ok: false },
+    } as OpsDashboardOverview
+    for (const idle of [false, true]) {
+      const report = buildOpsDiagnosisReport(state, { sla_percent_min: 99.9 }, idle, (key) => key)
+      expect(report.map(({ message }) => message)).toEqual(['admin.ops.diagnosis.dbDown'])
+    }
+  })
+
+  // Monitor readings and their diagnosis must use the same critical band.
+  it('identifies the limiting resource even when there is no request traffic', () => {
+    const state = {
+      system_metrics: { cpu_usage_percent: 91, memory_usage_percent: 86, disk_usage_percent: 96 },
+    } as OpsDashboardOverview
+    const report = buildOpsDiagnosisReport(state, null, true, (key) => key)
+    expect(report.map(({ type, message }) => [type, message])).toEqual([
+      ['critical', 'admin.ops.diagnosis.cpuCritical'],
+      ['warning', 'admin.ops.diagnosis.memoryHigh'],
+      ['critical', 'admin.ops.diagnosis.diskCritical'],
+    ])
+  })
+
   // Changing platform while an earlier realtime request is pending aborts the
   // stale request and publishes the newest response instead of dropping the update.
   it('aborts superseded realtime traffic requests and publishes the latest filter', async () => {

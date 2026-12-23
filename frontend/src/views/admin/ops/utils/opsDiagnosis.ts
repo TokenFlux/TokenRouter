@@ -47,6 +47,71 @@ export function parseDateTimeLocalInputToISO(value: string): string | null {
   return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString()
 }
 
+// MetricSeverity describes the visual priority shared by the reading and its diagnosis.
+type MetricSeverity = 'critical' | 'warning' | 'normal'
+
+// Configured upper bounds include the boundary, with a warning at 80%.
+// Default diagnostic cutoffs retain their original strict comparisons.
+function upperLevel(
+  value: number,
+  maximum: number | null | undefined,
+  warn: number,
+  critical?: number,
+): MetricSeverity {
+  if (!Number.isFinite(value)) return 'normal'
+  if (maximum != null) {
+    if (value >= maximum) return 'critical'
+    return value >= maximum * 0.8 ? 'warning' : 'normal'
+  }
+  if (critical != null && value > critical) return 'critical'
+  return value > warn ? 'warning' : 'normal'
+}
+
+// Only requests in the SLA denominator supply an availability measurement.
+function slaLevel(overview: OpsDashboardOverview, minimum?: number | null): MetricSeverity {
+  if (!overview.request_count_sla || !Number.isFinite(overview.sla)) return 'normal'
+  const value = overview.sla * 100
+  if (value < (minimum ?? 90)) return 'critical'
+  return value < (minimum == null ? 98 : minimum + 0.1) ? 'warning' : 'normal'
+}
+
+// opsMetricLevels keeps percentage conversion and default cutoffs identical
+// across the summary values and the detailed report.
+export function opsMetricLevels(
+  overview: OpsDashboardOverview,
+  thresholds?: OpsMetricThresholds | null,
+) {
+  return {
+    sla: slaLevel(overview, thresholds?.sla_percent_min),
+    request: upperLevel(
+      overview.error_rate * 100,
+      thresholds?.request_error_rate_percent_max,
+      0.5,
+      3,
+    ),
+    upstream: upperLevel(
+      overview.upstream_error_rate * 100,
+      thresholds?.upstream_error_rate_percent_max,
+      2,
+      5,
+    ),
+    ttft: upperLevel(overview.ttft?.p99_ms ?? NaN, thresholds?.ttft_p99_ms_max, 500),
+  }
+}
+
+// Keep the utilization bands visible next to the measurements consistent
+// with the local diagnosis. Alert rules have independent operator-set limits.
+export const resourceLimits = {
+  cpu: { warn: 80, critical: 90 },
+  memory: { warn: 85, critical: 90 },
+  disk: { warn: 85, critical: 95 },
+}
+
+export function resourceSeverity(key: keyof typeof resourceLimits, value: number): MetricSeverity {
+  const { warn, critical } = resourceLimits[key]
+  return upperLevel(value, null, warn, critical)
+}
+
 /**
  * buildOpsDiagnosisReport evaluates resource, TTFT, upstream error rate, request
  * error rate, SLA, and health-score observations in priority order. Configured
@@ -62,15 +127,6 @@ export function buildOpsDiagnosisReport(
   if (!overview) return []
 
   const report: DiagnosisItem[] = []
-  if (isSystemIdle) {
-    report.push({
-      type: 'info',
-      message: t('admin.ops.diagnosis.idle'),
-      impact: t('admin.ops.diagnosis.idleImpact'),
-    })
-    return report
-  }
-
   const sm = overview.system_metrics
   if (sm) {
     if (sm.db_ok === false) {
@@ -90,174 +146,74 @@ export function buildOpsDiagnosisReport(
       })
     }
 
-    const cpuPct = sm.cpu_usage_percent ?? 0
-    if (cpuPct > 90) {
-      report.push({
-        type: 'critical',
-        message: t('admin.ops.diagnosis.cpuCritical', { usage: cpuPct.toFixed(1) }),
-        impact: t('admin.ops.diagnosis.cpuCriticalImpact'),
-        action: t('admin.ops.diagnosis.cpuCriticalAction'),
-      })
-    } else if (cpuPct > 80) {
-      report.push({
-        type: 'warning',
-        message: t('admin.ops.diagnosis.cpuHigh', { usage: cpuPct.toFixed(1) }),
-        impact: t('admin.ops.diagnosis.cpuHighImpact'),
-        action: t('admin.ops.diagnosis.cpuHighAction'),
-      })
+    const readings = {
+      cpu: sm.cpu_usage_percent,
+      memory: sm.memory_usage_percent,
+      disk: sm.disk_usage_percent,
     }
-
-    const memPct = sm.memory_usage_percent ?? 0
-    if (memPct > 90) {
+    for (const name of ['cpu', 'memory', 'disk'] as const) {
+      const value = readings[name]
+      if (value == null) continue
+      const type = resourceSeverity(name, value)
+      if (type === 'normal') continue
+      const key = 'admin.ops.diagnosis.' + name + (type === 'critical' ? 'Critical' : 'High')
       report.push({
-        type: 'critical',
-        message: t('admin.ops.diagnosis.memoryCritical', { usage: memPct.toFixed(1) }),
-        impact: t('admin.ops.diagnosis.memoryCriticalImpact'),
-        action: t('admin.ops.diagnosis.memoryCriticalAction'),
-      })
-    } else if (memPct > 85) {
-      report.push({
-        type: 'warning',
-        message: t('admin.ops.diagnosis.memoryHigh', { usage: memPct.toFixed(1) }),
-        impact: t('admin.ops.diagnosis.memoryHighImpact'),
-        action: t('admin.ops.diagnosis.memoryHighAction'),
-      })
-    }
-
-    const diskPct = sm.disk_usage_percent ?? 0
-    if (diskPct > 95) {
-      report.push({
-        type: 'critical',
-        message: t('admin.ops.diagnosis.diskCritical', { usage: diskPct.toFixed(1) }),
-        impact: t('admin.ops.diagnosis.diskCriticalImpact'),
-        action: t('admin.ops.diagnosis.diskCriticalAction'),
-      })
-    } else if (diskPct > 85) {
-      report.push({
-        type: 'warning',
-        message: t('admin.ops.diagnosis.diskHigh', { usage: diskPct.toFixed(1) }),
-        impact: t('admin.ops.diagnosis.diskHighImpact'),
-        action: t('admin.ops.diagnosis.diskHighAction'),
+        type,
+        message: t(key, { usage: value.toFixed(1) }),
+        impact: t(key + 'Impact'),
+        action: t(key + 'Action'),
       })
     }
   }
 
-  // Prefer operator-configured TTFT P99 cutoff (warning at 80% of configured max)
-  // and fall back to 500ms when unconfigured.
-  const ttftP99 = overview.ttft?.p99_ms ?? 0
-  const configuredTtftMax = thresholds?.ttft_p99_ms_max
-  const ttftWarnCutoff = configuredTtftMax != null ? configuredTtftMax * 0.8 : 500
-  if (configuredTtftMax != null ? ttftP99 >= ttftWarnCutoff : ttftP99 > ttftWarnCutoff) {
+  // Connectivity and resource failures remain actionable without traffic.
+  if (isSystemIdle) {
+    if (!report.length)
+      report.push({
+        type: 'info',
+        message: t('admin.ops.diagnosis.idle'),
+        impact: t('admin.ops.diagnosis.idleImpact'),
+      })
+    return report
+  }
+
+  const levels = opsMetricLevels(overview, thresholds)
+  if (levels.ttft !== 'normal') {
     report.push({
-      type: configuredTtftMax != null && ttftP99 >= configuredTtftMax ? 'critical' : 'warning',
-      message: t('admin.ops.diagnosis.ttftHigh', { ttft: ttftP99.toFixed(0) }),
+      type: levels.ttft,
+      message: t('admin.ops.diagnosis.ttftHigh', { ttft: overview.ttft.p99_ms?.toFixed(0) }),
       impact: t('admin.ops.diagnosis.ttftHighImpact'),
       action: t('admin.ops.diagnosis.ttftHighAction'),
     })
   }
 
-  // Convert upstream error ratio to percentage points and apply configured max when supplied.
-  const upstreamRatePct = (overview.upstream_error_rate ?? 0) * 100
-  const configuredUpstreamMax = thresholds?.upstream_error_rate_percent_max
-  if (configuredUpstreamMax != null) {
-    if (upstreamRatePct >= configuredUpstreamMax) {
-      report.push({
-        type: 'critical',
-        message: t('admin.ops.diagnosis.upstreamCritical', { rate: upstreamRatePct.toFixed(2) }),
-        impact: t('admin.ops.diagnosis.upstreamCriticalImpact'),
-        action: t('admin.ops.diagnosis.upstreamCriticalAction'),
-      })
-    } else if (upstreamRatePct >= configuredUpstreamMax * 0.8) {
-      report.push({
-        type: 'warning',
-        message: t('admin.ops.diagnosis.upstreamHigh', { rate: upstreamRatePct.toFixed(2) }),
-        impact: t('admin.ops.diagnosis.upstreamHighImpact'),
-        action: t('admin.ops.diagnosis.upstreamHighAction'),
-      })
-    }
-  } else if (upstreamRatePct > 5) {
+  if (levels.upstream !== 'normal') {
+    const key = levels.upstream === 'critical' ? 'upstreamCritical' : 'upstreamHigh'
     report.push({
-      type: 'critical',
-      message: t('admin.ops.diagnosis.upstreamCritical', { rate: upstreamRatePct.toFixed(2) }),
-      impact: t('admin.ops.diagnosis.upstreamCriticalImpact'),
-      action: t('admin.ops.diagnosis.upstreamCriticalAction'),
-    })
-  } else if (upstreamRatePct > 2) {
-    report.push({
-      type: 'warning',
-      message: t('admin.ops.diagnosis.upstreamHigh', { rate: upstreamRatePct.toFixed(2) }),
-      impact: t('admin.ops.diagnosis.upstreamHighImpact'),
-      action: t('admin.ops.diagnosis.upstreamHighAction'),
+      type: levels.upstream,
+      message: t('admin.ops.diagnosis.' + key, {
+        rate: (overview.upstream_error_rate * 100).toFixed(2),
+      }),
+      impact: t('admin.ops.diagnosis.' + key + 'Impact'),
+      action: t('admin.ops.diagnosis.' + key + 'Action'),
     })
   }
-
-  // Convert request error ratio to percentage points and apply configured max when supplied.
-  const errorPct = (overview.error_rate ?? 0) * 100
-  const configuredErrorMax = thresholds?.request_error_rate_percent_max
-  if (configuredErrorMax != null) {
-    if (errorPct >= configuredErrorMax) {
-      report.push({
-        type: 'critical',
-        message: t('admin.ops.diagnosis.errorHigh', { rate: errorPct.toFixed(2) }),
-        impact: t('admin.ops.diagnosis.errorHighImpact'),
-        action: t('admin.ops.diagnosis.errorHighAction'),
-      })
-    } else if (errorPct >= configuredErrorMax * 0.8) {
-      report.push({
-        type: 'warning',
-        message: t('admin.ops.diagnosis.errorElevated', { rate: errorPct.toFixed(2) }),
-        impact: t('admin.ops.diagnosis.errorElevatedImpact'),
-        action: t('admin.ops.diagnosis.errorElevatedAction'),
-      })
-    }
-  } else if (errorPct > 3) {
+  if (levels.request !== 'normal') {
+    const key = levels.request === 'critical' ? 'errorHigh' : 'errorElevated'
     report.push({
-      type: 'critical',
-      message: t('admin.ops.diagnosis.errorHigh', { rate: errorPct.toFixed(2) }),
-      impact: t('admin.ops.diagnosis.errorHighImpact'),
-      action: t('admin.ops.diagnosis.errorHighAction'),
-    })
-  } else if (errorPct > 0.5) {
-    report.push({
-      type: 'warning',
-      message: t('admin.ops.diagnosis.errorElevated', { rate: errorPct.toFixed(2) }),
-      impact: t('admin.ops.diagnosis.errorElevatedImpact'),
-      action: t('admin.ops.diagnosis.errorElevatedAction'),
+      type: levels.request,
+      message: t('admin.ops.diagnosis.' + key, { rate: (overview.error_rate * 100).toFixed(2) }),
+      impact: t('admin.ops.diagnosis.' + key + 'Impact'),
+      action: t('admin.ops.diagnosis.' + key + 'Action'),
     })
   }
-
-  // Convert SLA ratio to percentage points and apply configured minimum when supplied.
-  const slaPct = (overview.sla ?? 0) * 100
-  const configuredSlaMin = thresholds?.sla_percent_min
-  if (configuredSlaMin != null) {
-    if (slaPct < configuredSlaMin) {
-      report.push({
-        type: 'critical',
-        message: t('admin.ops.diagnosis.slaCritical', { sla: slaPct.toFixed(2) }),
-        impact: t('admin.ops.diagnosis.slaCriticalImpact'),
-        action: t('admin.ops.diagnosis.slaCriticalAction'),
-      })
-    } else if (slaPct < configuredSlaMin + 0.1) {
-      report.push({
-        type: 'warning',
-        message: t('admin.ops.diagnosis.slaLow', { sla: slaPct.toFixed(2) }),
-        impact: t('admin.ops.diagnosis.slaLowImpact'),
-        action: t('admin.ops.diagnosis.slaLowAction'),
-      })
-    }
-  } else if (slaPct < 90) {
+  if (levels.sla !== 'normal') {
+    const key = levels.sla === 'critical' ? 'slaCritical' : 'slaLow'
     report.push({
-      type: 'critical',
-      message: t('admin.ops.diagnosis.slaCritical', { sla: slaPct.toFixed(2) }),
-      impact: t('admin.ops.diagnosis.slaCriticalImpact'),
-      action: t('admin.ops.diagnosis.slaCriticalAction'),
-    })
-  } else if (slaPct < 98) {
-    report.push({
-      type: 'warning',
-      message: t('admin.ops.diagnosis.slaLow', { sla: slaPct.toFixed(2) }),
-      impact: t('admin.ops.diagnosis.slaLowImpact'),
-      action: t('admin.ops.diagnosis.slaLowAction'),
+      type: levels.sla,
+      message: t('admin.ops.diagnosis.' + key, { sla: (overview.sla * 100).toFixed(3) }),
+      impact: t('admin.ops.diagnosis.' + key + 'Impact'),
+      action: t('admin.ops.diagnosis.' + key + 'Action'),
     })
   }
 

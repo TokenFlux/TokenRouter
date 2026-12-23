@@ -260,11 +260,46 @@ describe('OpsErrorDetailModal', () => {
     wrapper.unmount()
   })
 
+  // HTTP response codes alone never make an event code search useful.
+  it('hides event filtering for empty, single and HTTP-only attempt histories', async () => {
+    const records = [errorRecord(10), errorRecord(11)]
+    mocks.listRequestErrorUpstreamErrors
+      .mockResolvedValueOnce({ items: [], total: 0 })
+      .mockResolvedValueOnce({
+        items: [errorRecord(10, { upstream_event_status_code: 429 })],
+        total: 1,
+      })
+      .mockResolvedValueOnce({ items: records, total: 2 })
+    const wrapper = mountDialog()
+    for (const errorId of [1, 2, 3]) {
+      await wrapper.setProps({ errorId })
+      await flushPromises()
+      expect(wrapper.findComponent(UpstreamEventStatusFilter).exists()).toBe(false)
+    }
+    wrapper.unmount()
+  })
+
+  // Keep a way out of an empty result without misreporting an empty history.
+  it('keeps the filter available when no attempts match the event code', async () => {
+    mocks.listRequestErrorUpstreamErrors.mockResolvedValueOnce({
+      items: [errorRecord(10), errorRecord(11, { upstream_event_status_code: 429 })],
+      total: 2,
+    })
+    const wrapper = mountDialog()
+    await flushPromises()
+    wrapper.getComponent(UpstreamEventStatusFilter).vm.$emit('update:modelValue', '413')
+    await flushPromises()
+    expect(wrapper.text()).toContain('noMatchingAttempts')
+    expect(wrapper.getComponent(UpstreamEventStatusFilter).props('modelValue')).toBe('413')
+    wrapper.unmount()
+  })
+
   // An attempt filter can change while an older page is loading. Keep the
   // recorded attempt number, discard stale pages and clear on a new request.
   it('filters attempts independently and keeps their original numbers', async () => {
     const pending = deferred<unknown>()
     mocks.listRequestErrorUpstreamErrors
+      .mockResolvedValueOnce({ items: [errorRecord(9)], total: 2, pages: 2 })
       .mockReturnValueOnce(pending.promise)
       .mockResolvedValueOnce({
         items: [
@@ -278,6 +313,10 @@ describe('OpsErrorDetailModal', () => {
       })
     const wrapper = mountDialog()
     await flushPromises()
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text().includes('loadMoreAttempts'))!
+      .trigger('click')
     wrapper.getComponent(UpstreamEventStatusFilter).vm.$emit('update:modelValue', '413,422')
     await flushPromises()
     expect(mocks.listRequestErrorUpstreamErrors).toHaveBeenLastCalledWith(
@@ -297,7 +336,7 @@ describe('OpsErrorDetailModal', () => {
     expect(
       mocks.listRequestErrorUpstreamErrors.mock.lastCall?.[1].upstream_event_status_codes,
     ).toBeUndefined()
-    expect(wrapper.getComponent(UpstreamEventStatusFilter).props('modelValue')).toBe('')
+    expect(wrapper.findComponent(UpstreamEventStatusFilter).exists()).toBe(false)
     wrapper.unmount()
   })
 

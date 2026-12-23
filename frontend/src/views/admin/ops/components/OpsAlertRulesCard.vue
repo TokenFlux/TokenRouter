@@ -4,18 +4,21 @@ import Skeleton from '@/components/common/Skeleton.vue'
 import TableSkeletonBody from '@/components/common/TableSkeletonBody.vue'
 
 import Icon from '@/components/icons/Icon.vue'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, useId } from 'vue'
 import { useMediaQuery } from '@vueuse/core'
 import { TABLE_DESKTOP_MEDIA_QUERY } from '@/constants/layout'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import BaseDialog from '@/components/common/BaseDialog.vue'
+import { priorityOptions } from '../utils/opsFilterOptions'
+import SettingToggleRow from '@/components/common/settings/SettingToggleRow.vue'
+import { Z_INDEX } from '@/constants/overlay'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import Select from '@/components/common/Select.vue'
 import type { SelectOption } from '@/types/ui'
 import { adminAPI } from '@/api/admin'
 import { opsAPI } from '@/api/admin/ops'
-import type { AlertRule, MetricType, Operator, OpsSeverity } from '@/api/admin/ops.types'
+import type { AlertRule, MetricType, Operator } from '@/api/admin/ops.types'
 import { formatDateTime } from '@/components/ops/opsErrorFormatting'
 
 // OpsAlertRulesCard.vue edits persisted Ops alert rules through a local draft
@@ -33,6 +36,7 @@ import { formatDateTime } from '@/components/ops/opsErrorFormatting'
 // Translation and application notifications provide rule editor labels and API
 // feedback for this component instance.
 const { t } = useI18n()
+const fieldId = useId()
 const appStore = useAppStore()
 
 // isDesktopViewport uses the shared desktop breakpoint to choose rule tables or
@@ -78,6 +82,7 @@ const sortedRules = computed(() => {
 // Editor state distinguishes a new rule from a persisted identifier and owns the
 // mutable draft until save or dismissal.
 const showEditor = ref(false)
+const submitted = ref(false)
 const saving = ref(false)
 const editingId = ref<number | null>(null)
 const draft = ref<AlertRule | null>(null)
@@ -343,22 +348,34 @@ const metricOptions = computed(() => {
   return [...buildGroup('system'), ...buildGroup('group'), ...buildGroup('provider')]
 })
 
-// Comparison, severity, and evaluation-window choices use the exact values
-// accepted by the alert rule editor.
+// Localize the comparison and the rule summary while preserving API operators.
 const operatorOptions = computed(() => {
-  const ops: Operator[] = ['>', '>=', '<', '<=', '==', '!=']
-  return ops.map((o) => ({ value: o, label: o }))
+  const labels: Record<Operator, string> = {
+    '>': t('admin.ops.alertRules.operators.gt'),
+    '>=': t('admin.ops.alertRules.operators.gte'),
+    '<': t('admin.ops.alertRules.operators.lt'),
+    '<=': t('admin.ops.alertRules.operators.lte'),
+    '==': t('admin.ops.alertRules.operators.eq'),
+    '!=': t('admin.ops.alertRules.operators.neq'),
+  }
+  return Object.entries(labels).map(([value, label]) => ({
+    value,
+    label: label + ' (' + value + ')',
+  }))
 })
 
-const severityOptions = computed(() => {
-  const sev: OpsSeverity[] = ['P0', 'P1', 'P2', 'P3']
-  return sev.map((s) => ({ value: s, label: s }))
-})
+const severityOptions = computed(() => priorityOptions(t))
+const windowOptions = computed(() =>
+  [1, 5, 60].map((value) => ({
+    value,
+    label: t('admin.ops.alertRules.minutes', { count: value }),
+  })),
+)
 
-const windowOptions = computed(() => {
-  const windows = [1, 5, 60]
-  return windows.map((m) => ({ value: m, label: `${m}m` }))
-})
+// Keep an unfamiliar metric visible if the server has added a newer rule type.
+function metricLabel(type: string) {
+  return metricDefinitions.value.find((metric) => metric.type === type)?.label ?? type
+}
 
 // newRuleDraft creates an enabled error-rate rule with editor defaults.
 // Durations are in minutes, email notification starts enabled, and the caller
@@ -383,6 +400,7 @@ function newRuleDraft(): AlertRule {
 function openCreate() {
   editingId.value = null
   draft.value = newRuleDraft()
+  submitted.value = false
   showEditor.value = true
 }
 
@@ -394,6 +412,7 @@ function openEdit(rule: AlertRule) {
   // Clone nested filter data before editing so changes in the dialog draft cannot
   // mutate the fetched rule displayed in the list.
   draft.value = JSON.parse(JSON.stringify(rule))
+  submitted.value = false
   showEditor.value = true
 }
 
@@ -420,7 +439,7 @@ const editorValidation = computed(() => {
   }
   if (!(
     typeof r.sustained_minutes === 'number' &&
-    Number.isFinite(r.sustained_minutes) &&
+    Number.isInteger(r.sustained_minutes) &&
     r.sustained_minutes >= 1 &&
     r.sustained_minutes <= 1440
   )) {
@@ -428,7 +447,7 @@ const editorValidation = computed(() => {
   }
   if (!(
     typeof r.cooldown_minutes === 'number' &&
-    Number.isFinite(r.cooldown_minutes) &&
+    Number.isInteger(r.cooldown_minutes) &&
     r.cooldown_minutes >= 0 &&
     r.cooldown_minutes <= 1440
   )) {
@@ -443,6 +462,7 @@ const editorValidation = computed(() => {
 // produced.
 async function save() {
   if (!draft.value) return
+  submitted.value = true
   if (!editorValidation.value.valid) {
     appStore.showError(
       editorValidation.value.errors[0] || t('admin.ops.alertRules.validation.invalid'),
@@ -521,14 +541,10 @@ function cancelDelete() {
       </div>
 
       <div class="flex items-center gap-2">
-        <button class="btn btn-sm btn-primary" :disabled="loading" @click="openCreate">
+        <button class="btn btn-primary" :disabled="loading" @click="openCreate">
           {{ t('admin.ops.alertRules.create') }}
         </button>
-        <button
-          class="flex items-center gap-1.5 rounded-control border control-surface px-3 py-1.5 text-xs font-bold text-gray-700 disabled:cursor-not-allowed disabled:opacity-50 dark:text-gray-300"
-          :disabled="loading"
-          @click="load"
-        >
+        <button class="btn btn-secondary" :disabled="loading" @click="load">
           <Icon
             name="refresh"
             size="xs"
@@ -598,7 +614,7 @@ function cancelDelete() {
               }}</span>
             </div>
             <div class="text-xs text-gray-700 dark:text-gray-200">
-              <span class="font-mono">{{ row.metric_type }}</span>
+              <span>{{ metricLabel(row.metric_type) }}</span>
               <span class="mx-1 text-gray-400">{{ row.operator }}</span>
               <span class="font-mono">{{ row.threshold }}</span>
             </div>
@@ -670,7 +686,7 @@ function cancelDelete() {
                 </div>
               </td>
               <td class="whitespace-nowrap px-4 py-3 text-xs text-gray-700 dark:text-gray-200">
-                <span class="font-mono">{{ row.metric_type }}</span>
+                <span>{{ metricLabel(row.metric_type) }}</span>
                 <span class="mx-1 text-gray-400">{{ row.operator }}</span>
                 <span class="font-mono">{{ row.threshold }}</span>
               </td>
@@ -698,6 +714,7 @@ function cancelDelete() {
 
     <BaseDialog
       :show="showEditor"
+      :z-index="Z_INDEX.MODAL_NESTED"
       :title="
         editingId ? t('admin.ops.alertRules.editTitle') : t('admin.ops.alertRules.createTitle')
       "
@@ -706,7 +723,8 @@ function cancelDelete() {
     >
       <div class="space-y-4">
         <div
-          v-if="!editorValidation.valid"
+          v-if="submitted && !editorValidation.valid"
+          role="alert"
           class="rounded-surface bg-red-50 p-4 text-xs text-red-700 dark:bg-red-900/30 dark:text-red-300"
         >
           <div class="font-bold">{{ t('admin.ops.alertRules.validation.title') }}</div>
@@ -716,19 +734,41 @@ function cancelDelete() {
         </div>
 
         <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
-          <div class="md:col-span-2">
-            <label class="input-label">{{ t('admin.ops.alertRules.form.name') }}</label>
-            <input v-model="draft!.name" class="input" type="text" />
+          <div class="min-w-0">
+            <label :for="fieldId + '-name'" class="input-label">{{
+              t('admin.ops.alertRules.form.name')
+            }}</label>
+            <input
+              :id="fieldId + '-name'"
+              v-model="draft!.name"
+              class="input"
+              type="text"
+              required
+            />
           </div>
 
-          <div class="md:col-span-2">
-            <label class="input-label">{{ t('admin.ops.alertRules.form.description') }}</label>
-            <input v-model="draft!.description" class="input" type="text" />
+          <div class="min-w-0">
+            <label :for="fieldId + '-description'" class="input-label">{{
+              t('admin.ops.alertRules.form.description')
+            }}</label>
+            <input
+              :id="fieldId + '-description'"
+              v-model="draft!.description"
+              class="input"
+              type="text"
+            />
           </div>
 
           <div>
-            <label class="input-label">{{ t('admin.ops.alertRules.form.metric') }}</label>
-            <Select v-model="draft!.metric_type" :options="metricOptions" />
+            <label :for="fieldId + '-metric'" class="input-label">{{
+              t('admin.ops.alertRules.form.metric')
+            }}</label>
+            <Select
+              :id="fieldId + '-metric'"
+              :aria-label="t('admin.ops.alertRules.form.metric')"
+              v-model="draft!.metric_type"
+              :options="metricOptions"
+            />
             <div
               v-if="selectedMetricDefinition"
               class="mt-1 space-y-0.5 text-xs text-gray-500 dark:text-gray-400"
@@ -747,17 +787,26 @@ function cancelDelete() {
           </div>
 
           <div>
-            <label class="input-label">{{ t('admin.ops.alertRules.form.operator') }}</label>
-            <Select v-model="draft!.operator" :options="operatorOptions" />
+            <label :for="fieldId + '-operator'" class="input-label">{{
+              t('admin.ops.alertRules.form.operator')
+            }}</label>
+            <Select
+              :id="fieldId + '-operator'"
+              :aria-label="t('admin.ops.alertRules.form.operator')"
+              v-model="draft!.operator"
+              :options="operatorOptions"
+            />
           </div>
 
           <div class="md:col-span-2">
-            <label class="input-label">
+            <label class="input-label" :for="fieldId + '-group'">
               {{ t('admin.ops.alertRules.form.groupId') }}
               <span v-if="isGroupMetricSelected" class="ml-1 text-red-500">*</span>
             </label>
             <Select
               v-model="draftGroupId"
+              :id="fieldId + '-group'"
+              :aria-label="t('admin.ops.alertRules.form.groupId')"
               :options="groupOptions"
               searchable
               :placeholder="t('admin.ops.alertRules.form.groupPlaceholder')"
@@ -773,23 +822,48 @@ function cancelDelete() {
           </div>
 
           <div>
-            <label class="input-label">{{ t('admin.ops.alertRules.form.threshold') }}</label>
-            <input v-model.number="draft!.threshold" class="input" type="number" />
-          </div>
-
-          <div>
-            <label class="input-label">{{ t('admin.ops.alertRules.form.severity') }}</label>
-            <Select v-model="draft!.severity" :options="severityOptions" />
-          </div>
-
-          <div>
-            <label class="input-label">{{ t('admin.ops.alertRules.form.window') }}</label>
-            <Select v-model="draft!.window_minutes" :options="windowOptions" />
-          </div>
-
-          <div>
-            <label class="input-label">{{ t('admin.ops.alertRules.form.sustained') }}</label>
+            <label :for="fieldId + '-threshold'" class="input-label">{{
+              t('admin.ops.alertRules.form.threshold')
+            }}</label>
             <input
+              :id="fieldId + '-threshold'"
+              v-model.number="draft!.threshold"
+              class="input"
+              type="number"
+              step="any"
+            />
+          </div>
+
+          <div>
+            <label :for="fieldId + '-severity'" class="input-label">{{
+              t('admin.ops.alertRules.form.severity')
+            }}</label>
+            <Select
+              :id="fieldId + '-severity'"
+              :aria-label="t('admin.ops.alertRules.form.severity')"
+              v-model="draft!.severity"
+              :options="severityOptions"
+            />
+          </div>
+
+          <div>
+            <label :for="fieldId + '-window'" class="input-label">{{
+              t('admin.ops.alertRules.form.window')
+            }}</label>
+            <Select
+              :id="fieldId + '-window'"
+              :aria-label="t('admin.ops.alertRules.form.window')"
+              v-model="draft!.window_minutes"
+              :options="windowOptions"
+            />
+          </div>
+
+          <div>
+            <label :for="fieldId + '-sustained'" class="input-label">{{
+              t('admin.ops.alertRules.form.sustained')
+            }}</label>
+            <input
+              :id="fieldId + '-sustained'"
               v-model.number="draft!.sustained_minutes"
               class="input"
               type="number"
@@ -799,8 +873,11 @@ function cancelDelete() {
           </div>
 
           <div>
-            <label class="input-label">{{ t('admin.ops.alertRules.form.cooldown') }}</label>
+            <label :for="fieldId + '-cooldown'" class="input-label">{{
+              t('admin.ops.alertRules.form.cooldown')
+            }}</label>
             <input
+              :id="fieldId + '-cooldown'"
               v-model.number="draft!.cooldown_minutes"
               class="input"
               type="number"
@@ -809,31 +886,18 @@ function cancelDelete() {
             />
           </div>
 
-          <div
-            class="flex items-center justify-between rounded-surface bg-surface-subtle px-4 py-3 md:col-span-2"
-          >
-            <span class="text-xs font-bold text-gray-700 dark:text-gray-200">{{
-              t('admin.ops.alertRules.form.enabled')
-            }}</span>
-            <input
-              v-model="draft!.enabled"
-              type="checkbox"
-              class="h-4 w-4 rounded-compact border-gray-300 text-primary-600"
-            />
-          </div>
-
-          <div
-            class="flex items-center justify-between rounded-surface bg-surface-subtle px-4 py-3 md:col-span-2"
-          >
-            <span class="text-xs font-bold text-gray-700 dark:text-gray-200">{{
-              t('admin.ops.alertRules.form.notifyEmail')
-            }}</span>
-            <input
-              v-model="draft!.notify_email"
-              type="checkbox"
-              class="h-4 w-4 rounded-compact border-gray-300 text-primary-600"
-            />
-          </div>
+          <SettingToggleRow
+            :id="fieldId + '-enabled'"
+            v-model="draft!.enabled"
+            :label="t('admin.ops.alertRules.form.enabled')"
+            class="md:col-span-2"
+          />
+          <SettingToggleRow
+            :id="fieldId + '-notify'"
+            v-model="draft!.notify_email"
+            :label="t('admin.ops.alertRules.form.notifyEmail')"
+            class="md:col-span-2"
+          />
         </div>
       </div>
 
@@ -850,6 +914,7 @@ function cancelDelete() {
     </BaseDialog>
 
     <ConfirmDialog
+      :z-index="Z_INDEX.MODAL_NESTED"
       :show="showDeleteConfirm"
       :title="t('admin.ops.alertRules.deleteConfirmTitle')"
       :message="t('admin.ops.alertRules.deleteConfirmMessage')"

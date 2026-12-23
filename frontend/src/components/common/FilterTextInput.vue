@@ -1,10 +1,10 @@
 <template>
-  <div class="filter-text-input">
+  <div class="input-icon-wrap">
     <Icon
       v-if="leadingIcon"
       :name="leadingIcon"
-      size="sm"
-      class="filter-text-input-icon"
+      :size="field ? 'sm' : 'md'"
+      :class="field ? 'filter-text-input-icon' : 'input-icon text-gray-400 dark:text-dark-400'"
       :animate-on-hover="false"
     />
     <input
@@ -12,9 +12,11 @@
       v-bind="$attrs"
       :value="modelValue"
       type="text"
-      class="input-frame filter-text-input-control"
+      class="input-frame"
       :class="[
-        leadingIcon && 'filter-text-input-control-icon',
+        field ? 'filter-text-input-control' : 'input',
+        !field && modelValue && 'input-has-icon-right',
+        leadingIcon && (field ? 'filter-text-input-control-icon' : 'input-has-icon'),
         mono && 'font-mono placeholder:font-sans',
       ]"
       :placeholder="placeholder"
@@ -28,6 +30,11 @@
       v-if="modelValue"
       type="button"
       class="filter-text-input-clear"
+      :class="
+        field
+          ? 'absolute right-1 top-1/2 h-6 w-6 -translate-y-1/2'
+          : 'input-icon-right input-icon-action'
+      "
       :aria-label="t('common.clear')"
       @click="clear"
     >
@@ -43,10 +50,8 @@ import Icon from '@/components/icons/Icon.vue'
 import type { IconName } from '@/components/icons/registry'
 import { FILTER_FIELD_KEY } from './filterPanel'
 
-// FilterTextInput.vue renders the compact text box used inside filter panels, both for
-// free-text conditions and for searching an option list. Its height and surface match
-// the option rows, so a text field reads as part of the same list rather than as a
-// separate form control.
+// FilterTextInput.vue renders a clearable filter with the standard input surface in
+// toolbars and a compact surface matching the option rows inside a FilterField.
 //
 // The parent decides when typed text takes effect; Enter emits submit and the clear
 // button empties the value before emitting clear. Other attributes and listeners, such
@@ -110,10 +115,6 @@ defineExpose({
   The text box is one option row tall with the compact radius, so it lines up with
   the rows and headings around it inside the panel.
 */
-.filter-text-input {
-  @apply relative;
-}
-
 .filter-text-input-icon {
   @apply pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2;
   @apply text-gray-400 dark:text-dark-400;
@@ -129,7 +130,7 @@ defineExpose({
 }
 
 .filter-text-input-clear {
-  @apply absolute right-1 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center;
+  @apply flex items-center justify-center;
   @apply rounded-compact text-gray-400 hover:text-gray-700 dark:text-dark-400 dark:hover:text-dark-100;
   @apply transition-colors duration-fast;
 }

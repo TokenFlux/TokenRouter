@@ -4,7 +4,6 @@ import { useI18n } from 'vue-i18n'
 import {
   Chart as ChartJS,
   CategoryScale,
-  Filler,
   Legend,
   LineElement,
   LinearScale,
@@ -20,33 +19,21 @@ import type {
   OpsThroughputTrendPoint,
 } from '@/api/admin/ops.types'
 import type { ChartState } from '../types'
+import { trendLegend, trendSeries } from '../utils/opsTrend'
 import { formatHistoryLabel, sumNumbers } from '../utils/opsFormatters'
 import HelpTooltip from '@/components/common/HelpTooltip.vue'
 import ChartSkeleton from '@/components/common/ChartSkeleton.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import { formatNumber } from '@/utils/format'
 import { externalTooltipHandler, hideExternalTooltip } from '@/utils/chartExternalTooltip'
-import {
-  useChartTheme,
-  CHART_TICK_FONT_SIZE,
-  CHART_LEGEND_FONT_SIZE,
-} from '@/composables/useChartTheme'
+import { useChartTheme, CHART_TICK_FONT_SIZE } from '@/composables/useChartTheme'
 
 // OpsThroughputTrendChart.vue plots request throughput beside token throughput
 // for the selected history range. Token rates use thousands of tokens per second
 // on a separate axis, while platform and group summaries emit navigation
 // selections to the dashboard owner.
 
-ChartJS.register(
-  Title,
-  Tooltip,
-  Legend,
-  LineElement,
-  LinearScale,
-  PointElement,
-  CategoryScale,
-  Filler,
-)
+ChartJS.register(Title, Tooltip, Legend, LineElement, LinearScale, PointElement, CategoryScale)
 
 // Hide the shared external tooltip when this chart leaves the page so its
 // detached overlay does not outlive the displayed dataset.
@@ -95,12 +82,10 @@ watch(
 
 // Theme colors provide reactive axis and label contrast while dataset colors
 // identify the metric series.
-const { colors: themeColors } = useChartTheme()
+const { colors: themeColors, isDark } = useChartTheme()
 const colors = computed(() => ({
-  blue: '#3b82f6',
-  blueAlpha: '#3b82f620',
-  green: '#10b981',
-  greenAlpha: '#10b98120',
+  blue: isDark.value ? '#60a5fa' : '#2563eb',
+  green: isDark.value ? '#34d399' : '#047857',
   grid: themeColors.value.grid,
   text: themeColors.value.muted,
 }))
@@ -119,26 +104,18 @@ const chartData = computed(() => {
       return p.partial ? `${label}*` : label
     }),
     datasets: [
+      trendSeries(
+        'QPS',
+        props.points.map((point) => point.qps ?? 0),
+        colors.value.blue,
+      ),
       {
-        label: 'QPS',
-        data: props.points.map((p) => p.qps ?? 0),
-        borderColor: colors.value.blue,
-        backgroundColor: colors.value.blueAlpha,
-        fill: true,
-        tension: 0.4,
-        pointRadius: 0,
-        pointHitRadius: 10,
-      },
-      {
-        label: t('admin.ops.tpsK'),
-        // Scale tokens per second to thousands for the right-hand axis.
-        data: props.points.map((p) => (p.tps ?? 0) / 1000),
-        borderColor: colors.value.green,
-        backgroundColor: colors.value.greenAlpha,
-        fill: true,
-        tension: 0.4,
-        pointRadius: 0,
-        pointHitRadius: 10,
+        // The second axis is in thousands of tokens per second.
+        ...trendSeries(
+          t('admin.ops.tpsK'),
+          props.points.map((point) => (point.tps ?? 0) / 1000),
+          colors.value.green,
+        ),
         yAxisID: 'y1',
       },
     ],
@@ -162,16 +139,7 @@ const options = computed(() => {
     maintainAspectRatio: false,
     interaction: { intersect: false, mode: 'index' as const },
     plugins: {
-      legend: {
-        position: 'top' as const,
-        align: 'end' as const,
-        labels: {
-          color: c.text,
-          usePointStyle: true,
-          boxWidth: 6,
-          font: { size: CHART_LEGEND_FONT_SIZE },
-        },
-      },
+      legend: trendLegend(c.text),
       tooltip: {
         enabled: false,
         external: externalTooltipHandler,
@@ -203,6 +171,7 @@ const options = computed(() => {
           color: c.text,
           font: { size: CHART_TICK_FONT_SIZE },
           maxTicksLimit: 8,
+          maxRotation: 0,
           autoSkip: true,
           autoSkipPadding: 10,
         },
@@ -211,15 +180,15 @@ const options = computed(() => {
         type: 'linear' as const,
         display: true,
         position: 'left' as const,
-        grid: { color: c.grid, borderDash: [4, 4] },
-        ticks: { color: c.text, font: { size: CHART_TICK_FONT_SIZE } },
+        grid: { color: c.grid },
+        ticks: { maxTicksLimit: 6, color: c.blue, font: { size: CHART_TICK_FONT_SIZE } },
       },
       y1: {
         type: 'linear' as const,
         display: true,
         position: 'right' as const,
         grid: { display: false },
-        ticks: { color: c.green, font: { size: CHART_TICK_FONT_SIZE } },
+        ticks: { maxTicksLimit: 6, color: c.green, font: { size: CHART_TICK_FONT_SIZE } },
       },
     },
   }
@@ -263,16 +232,10 @@ function downloadChart() {
         data-testid="throughput-chart-toolbar"
         class="flex w-full min-w-0 flex-wrap items-center gap-2 text-xs text-gray-500 dark:text-gray-400 sm:w-auto sm:justify-end"
       >
-        <span class="flex shrink-0 items-center gap-1"
-          ><span class="h-2 w-2 rounded-full bg-blue-500"></span>QPS</span
-        >
-        <span class="flex shrink-0 items-center gap-1"
-          ><span class="h-2 w-2 rounded-full bg-green-500"></span>{{ t('admin.ops.tpsK') }}</span
-        >
         <template v-if="!props.fullscreen">
           <button
             type="button"
-            class="inline-flex shrink-0 items-center rounded-compact border control-surface px-2 py-1 text-xs font-semibold text-gray-600 disabled:opacity-50 dark:text-gray-300"
+            class="btn btn-secondary btn-sm shrink-0"
             :disabled="state !== 'ready'"
             :title="t('admin.ops.requestDetails.title')"
             @click="emit('openDetails')"
@@ -281,7 +244,7 @@ function downloadChart() {
           </button>
           <button
             type="button"
-            class="inline-flex shrink-0 items-center rounded-compact border control-surface px-2 py-1 text-xs font-semibold text-gray-600 disabled:opacity-50 dark:text-gray-300"
+            class="btn btn-secondary btn-sm shrink-0"
             :disabled="state !== 'ready'"
             :title="t('admin.ops.charts.resetZoomHint')"
             @click="resetZoom"
@@ -290,7 +253,7 @@ function downloadChart() {
           </button>
           <button
             type="button"
-            class="inline-flex shrink-0 items-center rounded-compact border control-surface px-2 py-1 text-xs font-semibold text-gray-600 disabled:opacity-50 dark:text-gray-300"
+            class="btn btn-secondary btn-sm shrink-0"
             :disabled="state !== 'ready'"
             :title="t('admin.ops.charts.downloadChartHint')"
             @click="downloadChart"

@@ -26,6 +26,14 @@ function flattenKeys(obj: Record<string, any>, prefix = ''): string[] {
 describe('ops locale key completeness', () => {
   const requiredKeys = [
     'admin.ops.result',
+    'admin.ops.priorities.P0',
+    'admin.ops.priorities.P1',
+    'admin.ops.priorities.P2',
+    'admin.ops.priorities.P3',
+    'admin.ops.alertEvents.table.emailNotSent',
+    'admin.ops.systemLogs.detail',
+    'admin.ops.alertRules.operators.gte',
+    'admin.ops.customTimeRange.invalid',
     'admin.ops.timeRange.custom',
     'admin.ops.customTimeRange.startTime',
     'admin.ops.customTimeRange.endTime',

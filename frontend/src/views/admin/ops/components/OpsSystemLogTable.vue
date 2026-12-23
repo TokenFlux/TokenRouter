@@ -3,6 +3,17 @@ import EmptyState from '@/components/common/EmptyState.vue'
 import Skeleton from '@/components/common/Skeleton.vue'
 import TableSkeletonBody from '@/components/common/TableSkeletonBody.vue'
 
+import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
+import FilterDropdown from '@/components/common/FilterDropdown.vue'
+import FilterField from '@/components/common/FilterField.vue'
+import FilterTextInput from '@/components/common/FilterTextInput.vue'
+import SearchInput from '@/components/common/SearchInput.vue'
+import RequestIdFilterField from '@/components/common/RequestIdFilterField.vue'
+import Icon from '@/components/icons/Icon.vue'
+import OpsTimeRangeDialog from './OpsTimeRangeDialog.vue'
+import OpsRuntimeLogDialog from './OpsRuntimeLogDialog.vue'
+import { historyOptions, logLevelOptions, type LogTimeRange } from '../utils/opsFilterOptions'
+import { defaultLogFilters, logSelection, validLogId } from '../utils/opsSystemLogs'
 import RequestIdLink from '@/components/common/RequestIdLink.vue'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useMediaQuery } from '@vueuse/core'
@@ -10,27 +21,18 @@ import { TABLE_DESKTOP_MEDIA_QUERY } from '@/constants/layout'
 import { useI18n } from 'vue-i18n'
 import { opsAPI } from '@/api/admin/ops'
 import type {
-  OpsRuntimeLogConfig,
+  OpsSystemLogCleanupRequest,
   OpsSystemLog,
   OpsSystemLogSinkHealth,
 } from '@/api/admin/ops.types'
 import Pagination from '@/components/common/Pagination.vue'
-import Select from '@/components/common/Select.vue'
+import FilterOptions from '@/components/common/FilterOptions.vue'
 import { useAppStore } from '@/stores/app'
 import { extractApiErrorMessage } from '@/utils/apiError'
 
-// OpsSystemLogTable.vue queries retained system logs, reports sink health, and
-// edits runtime logging settings. Log filters keep text inputs until request
-// construction converts dates and numeric identifiers. A request-ID list query
-// drops time limits so correlation can find retained records beyond the selected
-// window.
-//
-// Cleanup builds its own filter payload and waits for confirmation before
-// deleting matching records, then reloads the first page and sink health.
-// Runtime updates copy the server response back into the editable settings.
-// Reset uses the server startup configuration. Query, health, and configuration
-// failures have separate handling so an unavailable health read can retain its
-// last displayed counters.
+// OpsSystemLogTable.vue lists indexed logs and ingestion health. Each successful
+// list response owns its cleanup selection, including the exact time bounds.
+// Edits and failed reads invalidate that selection until a new page succeeds.
 
 // Application notifications and translation provide feedback for log reads,
 // runtime configuration changes, and confirmed cleanup requests.
@@ -77,70 +79,89 @@ const health = ref<OpsSystemLogSinkHealth>({
   avg_write_delay_ms: 0,
 })
 
-// Runtime logging state separates retrieval and mutation progress from the
-// editable configuration returned by the Ops API.
-const runtimeLoading = ref(false)
-const runtimeSaving = ref(false)
-const runtimeConfig = reactive<OpsRuntimeLogConfig>({
-  level: 'info',
-  enable_sampling: false,
-  sampling_initial: 100,
-  sampling_thereafter: 100,
-  caller: true,
-  stacktrace_level: 'error',
-  retention_days: 30,
+const showRuntimeConfig = ref(false)
+const showCustomRange = ref(false)
+const filters = reactive(defaultLogFilters(props.platformFilter))
+const filterMenu = ref<InstanceType<typeof FilterDropdown> | null>(null)
+const requestField = ref<InstanceType<typeof RequestIdFilterField> | null>(null)
+const levelOptions = computed(() => [
+  { value: '', label: t('admin.ops.systemLogs.allLevels') },
+  ...logLevelOptions(t),
+])
+const rangeOptions = computed(() => [
+  ...historyOptions(t),
+  { value: 'custom', label: t('admin.ops.timeRange.custom') },
+])
+
+// Keep the filter panel, active summary and confirmation in the same order.
+const extraFields = computed(
+  () =>
+    [
+      {
+        key: 'component',
+        label: t('admin.ops.systemLogs.component'),
+        icon: 'layers',
+        placeholder: t('admin.ops.systemLogs.componentHint'),
+      },
+      { key: 'host', label: t('admin.ops.systemLogs.host'), icon: 'server' },
+      { key: 'platform', label: t('admin.ops.errorLog.platform'), icon: 'cloud' },
+      { key: 'model', label: t('admin.ops.errorLog.model'), icon: 'cube' },
+      { key: 'user_id', label: t('admin.ops.errorLog.userId'), icon: 'user', numeric: true },
+      { key: 'api_key_id', label: t('admin.ops.systemLogs.keyId'), icon: 'key', numeric: true },
+      {
+        key: 'provider_id',
+        label: t('admin.ops.errorLog.providerId'),
+        icon: 'server',
+        numeric: true,
+      },
+    ] as const,
+)
+const activeFields = computed(() => extraFields.value.filter((field) => filters[field.key].trim()))
+const hasInvalidId = computed(() =>
+  extraFields.value.some((field) => 'numeric' in field && !validLogId(filters[field.key])),
+)
+
+// A typed keyword stays visible outside the menu. Only panel fields contribute
+// to the badge and the reset action.
+const activeFilterCount = computed(
+  () =>
+    activeFields.value.length +
+    [filters.request_id, filters.level, !filters.request_id && filters.range !== '1h'].filter(
+      Boolean,
+    ).length,
+)
+const rangeLabel = computed(() => {
+  if (filters.request_id) return t('admin.ops.systemLogs.allTime')
+  if (filters.range === 'custom')
+    return selectionRange({ start_time: filters.start, end_time: filters.end })
+  return rangeOptions.value.find((option) => option.value === filters.range)?.label
 })
+const hasCleanupFilter = computed(() =>
+  Boolean(
+    filters.q.trim() ||
+    filters.request_id ||
+    filters.level ||
+    filters.range === 'custom' ||
+    activeFields.value.length,
+  ),
+)
 
-// filters keeps editable text values until query construction converts dates and
-// IDs; empty text omits optional predicates.
-const filters = reactive({
-  time_range: '1h' as '5m' | '30m' | '1h' | '6h' | '24h' | '7d' | '30d',
-  start_time: '',
-  end_time: '',
-  host: '',
-  level: '',
-  component: '',
-  request_id: '',
-  user_id: '',
-  api_key_id: '',
-  provider_id: '',
-  platform: '',
-  model: '',
-  q: '',
-})
+// A completed selection stays independent of drafts edited during a reload.
+let generation = 0
+const listedSelection = ref<OpsSystemLogCleanupRequest | null>(null)
+const cleanup = ref<{ selection: OpsSystemLogCleanupRequest; count: number } | null>(null)
+const cleaning = ref(false)
 
-// Selector catalogs retain the supported logging levels, stacktrace modes, and
-// relative query windows sent to Ops endpoints.
-const runtimeLevelOptions = [
-  { value: 'debug', label: 'debug' },
-  { value: 'info', label: 'info' },
-  { value: 'warn', label: 'warn' },
-  { value: 'error', label: 'error' },
-]
-
-const stacktraceLevelOptions = [
-  { value: 'none', label: 'none' },
-  { value: 'error', label: 'error' },
-  { value: 'fatal', label: 'fatal' },
-]
-
-const timeRangeOptions = [
-  { value: '5m', label: '5m' },
-  { value: '30m', label: '30m' },
-  { value: '1h', label: '1h' },
-  { value: '6h', label: '6h' },
-  { value: '24h', label: '24h' },
-  { value: '7d', label: '7d' },
-  { value: '30d', label: '30d' },
-]
-
-const filterLevelOptions = [
-  { value: '', label: '全部' },
-  { value: 'debug', label: 'debug' },
-  { value: 'info', label: 'info' },
-  { value: 'warn', label: 'warn' },
-  { value: 'error', label: 'error' },
-]
+// Invalidating synchronously also covers the interval before a debounced search.
+watch(
+  filters,
+  () => {
+    generation++
+    loading.value = false
+    listedSelection.value = null
+  },
+  { flush: 'sync' },
+)
 
 // levelBadgeClass maps log severity names to display palettes after lowercasing.
 // Error and fatal share red, warning aliases share amber, and unrecognized
@@ -189,6 +210,7 @@ const getExtraString = (extra: Record<string, any> | undefined, key: string) => 
 const formatSystemLogDetail = (row: OpsSystemLog) => {
   const parts: string[] = []
   const msg = String(row.message || '').trim()
+  if (row.component) parts.push(`[${row.component}]`)
   if (msg) parts.push(msg)
 
   const extra = row.extra || {}
@@ -214,7 +236,7 @@ const formatSystemLogDetail = (row: OpsSystemLog) => {
   if (row.request_id && row.client_request_id) corrParts.push(`client_req=${row.client_request_id}`)
   if (row.user_id != null) corrParts.push(`user=${row.user_id}`)
   if (row.api_key_id != null) corrParts.push(`key=${row.api_key_id}`)
-  if (row.provider_id != null) corrParts.push(`acc=${row.provider_id}`)
+  if (row.provider_id != null) corrParts.push(`provider=${row.provider_id}`)
   if (row.platform) corrParts.push(`platform=${row.platform}`)
   if (row.model) corrParts.push(`model=${row.model}`)
   if (corrParts.length > 0) parts.push(corrParts.join(' '))
@@ -228,82 +250,29 @@ const formatSystemLogDetail = (row: OpsSystemLog) => {
   return parts.join('  ')
 }
 
-// toRFC3339 converts a valid date input to an ISO timestamp for API filters.
-// Empty or invalid values return undefined, allowing request serialization to
-// omit unavailable date bounds.
-const toRFC3339 = (value: string) => {
-  if (!value) return undefined
-  const d = new Date(value)
-  if (Number.isNaN(d.getTime())) return undefined
-  return d.toISOString()
-}
-
-// buildQuery converts the current log filters into pagination and API
-// predicates. Empty selectors are omitted, and identity strings become positive
-// integers before inclusion.
-//
-// A trimmed request ID removes time_range, start_time, and end_time after
-// ordinary filters are assembled, making correlation searches cover retained
-// history. Host, component, platform, model, and other predicates remain active.
-// This request-ID exception applies to listing; cleanup constructs its own
-// payload and retains supplied time bounds.
-const buildQuery = () => {
-  const query: Record<string, any> = {
-    page: page.value,
-    page_size: pageSize.value,
-    time_range: filters.time_range,
-  }
-
-  if (filters.time_range === '30d') {
-    query.time_range = '30d'
-  }
-  if (filters.start_time) query.start_time = toRFC3339(filters.start_time)
-  if (filters.end_time) query.end_time = toRFC3339(filters.end_time)
-  if (filters.host.trim()) query.host = filters.host.trim()
-  if (filters.level.trim()) query.level = filters.level.trim()
-  if (filters.component.trim()) query.component = filters.component.trim()
-  if (filters.request_id.trim()) query.request_id = filters.request_id.trim()
-  if (filters.user_id.trim()) {
-    const v = Number.parseInt(filters.user_id.trim(), 10)
-    if (Number.isFinite(v) && v > 0) query.user_id = v
-  }
-  if (filters.api_key_id.trim()) {
-    const v = Number.parseInt(filters.api_key_id.trim(), 10)
-    if (Number.isFinite(v) && v > 0) query.api_key_id = v
-  }
-  if (filters.provider_id.trim()) {
-    const v = Number.parseInt(filters.provider_id.trim(), 10)
-    if (Number.isFinite(v) && v > 0) query.provider_id = v
-  }
-  if (filters.platform.trim()) query.platform = filters.platform.trim()
-  if (filters.model.trim()) query.model = filters.model.trim()
-  if (filters.q.trim()) query.q = filters.q.trim()
-  // Identity correlation removes time predicates so retained matching logs can
-  // be found even when they predate the selected dashboard window.
-  if (filters.request_id.trim()) {
-    delete query.time_range
-    delete query.start_time
-    delete query.end_time
-  }
-  return query
-}
-
-// fetchLogs replaces the current log page after a successful API read. Errors
-// report a notification while retaining prior rows and totals, and the loading
-// flag resets when the read settles.
-const fetchLogs = async () => {
+// A late response must never re-enable cleanup or restore a previous filter's rows.
+async function fetchLogs() {
+  const selection = logSelection(filters)
+  if (!selection) return
+  const current = ++generation
   loading.value = true
+  listedSelection.value = null
   try {
-    const res = await opsAPI.listSystemLogs(buildQuery())
-    logs.value = res.items || []
-    total.value = res.total || 0
+    const result = await opsAPI.listSystemLogs({
+      ...selection,
+      page: page.value,
+      page_size: pageSize.value,
+    })
+    if (current !== generation) return
+    logs.value = result.items
+    total.value = result.total
+    listedSelection.value = selection
   } catch (err: any) {
-    // Keep the previous log page on a failed query and report retrieval failure,
-    // allowing existing recorded details to remain inspectable.
+    if (current !== generation) return
     console.error('[OpsSystemLogTable] Failed to fetch logs', err)
     appStore.showError(err?.response?.data?.detail || t('admin.ops.systemLogs.loadFailed'))
   } finally {
-    loading.value = false
+    if (current === generation) loading.value = false
   }
 }
 
@@ -319,111 +288,44 @@ const fetchHealth = async () => {
   }
 }
 
-// loadRuntimeConfig reads server logging settings into the editable runtime
-// draft. Failures are logged and retain the current draft, while runtimeLoading
-// resets after the request settles for the form.
-const loadRuntimeConfig = async () => {
-  runtimeLoading.value = true
-  try {
-    const cfg = await opsAPI.getRuntimeLogConfig()
-    runtimeConfig.level = cfg.level
-    runtimeConfig.enable_sampling = cfg.enable_sampling
-    runtimeConfig.sampling_initial = cfg.sampling_initial
-    runtimeConfig.sampling_thereafter = cfg.sampling_thereafter
-    runtimeConfig.caller = cfg.caller
-    runtimeConfig.stacktrace_level = cfg.stacktrace_level
-    runtimeConfig.retention_days = cfg.retention_days
-  } catch (err: any) {
-    // Leave the editable runtime draft unchanged when its read fails so the form
-    // retains its current values for later reload.
-    console.error('[OpsSystemLogTable] Failed to load runtime log config', err)
-  } finally {
-    runtimeLoading.value = false
-  }
+// Descriptions use the captured payload, independently of live filter edits.
+const cleanupDetails = computed(() => {
+  const selection = cleanup.value?.selection
+  if (!selection) return []
+  return [
+    { label: t('admin.ops.systemLogs.keyword'), value: selection.q },
+    { label: t('requests.id'), value: selection.request_id },
+    { label: t('admin.ops.systemLogs.level'), value: selection.level },
+    ...extraFields.value.map((field) => ({ label: field.label, value: selection[field.key] })),
+  ].filter((item) => item.value)
+})
+
+// Blur commits panel edits unless Enter already started a read.
+function applyPending() {
+  if (!listedSelection.value && !loading.value) applyFilters()
 }
 
-// saveRuntimeConfig persists a copied runtime draft and replaces local fields
-// with the accepted response. Errors retain the current draft and report server
-// detail, while mutation progress resets after completion.
-const saveRuntimeConfig = async () => {
-  runtimeSaving.value = true
-  try {
-    const saved = await opsAPI.updateRuntimeLogConfig({ ...runtimeConfig })
-    runtimeConfig.level = saved.level
-    runtimeConfig.enable_sampling = saved.enable_sampling
-    runtimeConfig.sampling_initial = saved.sampling_initial
-    runtimeConfig.sampling_thereafter = saved.sampling_thereafter
-    runtimeConfig.caller = saved.caller
-    runtimeConfig.stacktrace_level = saved.stacktrace_level
-    runtimeConfig.retention_days = saved.retention_days
-    appStore.showSuccess('日志运行时配置已生效')
-  } catch (err: any) {
-    console.error('[OpsSystemLogTable] Failed to save runtime log config', err)
-    appStore.showError(err?.response?.data?.detail || t('admin.ops.systemLogs.saveConfigFailed'))
-  } finally {
-    runtimeSaving.value = false
+// The confirmation describes the last completed query across all pages. As
+// before, a preset alone is insufficient to request deletion.
+function confirmCleanup() {
+  if (!listedSelection.value || cleaning.value || requestField.value?.hasPendingEdit) return
+  if (!hasCleanupFilter.value) return
+  // An ID broadens listing only. A custom deletion bound remains in force.
+  const selection = { ...listedSelection.value }
+  if (selection.request_id && filters.range === 'custom') {
+    selection.start_time = filters.start
+    selection.end_time = filters.end
   }
+  cleanup.value = { selection, count: total.value }
 }
 
-// resetRuntimeConfig asks for confirmation before restoring server startup
-// logging settings. Success replaces the local draft and refreshes sink health;
-// failure reports an error, and cancellation performs no request.
-const resetRuntimeConfig = async () => {
-  const ok = window.confirm('确认回滚为启动配置（env/yaml）并立即生效？')
-  if (!ok) return
-
-  runtimeSaving.value = true
+// Bind confirmation to the captured selection even if the dashboard refreshes.
+async function cleanupCurrentFilter() {
+  if (!cleanup.value || cleaning.value) return
+  cleaning.value = true
   try {
-    const saved = await opsAPI.resetRuntimeLogConfig()
-    runtimeConfig.level = saved.level
-    runtimeConfig.enable_sampling = saved.enable_sampling
-    runtimeConfig.sampling_initial = saved.sampling_initial
-    runtimeConfig.sampling_thereafter = saved.sampling_thereafter
-    runtimeConfig.caller = saved.caller
-    runtimeConfig.stacktrace_level = saved.stacktrace_level
-    runtimeConfig.retention_days = saved.retention_days
-    appStore.showSuccess('已回滚到启动日志配置')
-    await fetchHealth()
-  } catch (err: any) {
-    console.error('[OpsSystemLogTable] Failed to reset runtime log config', err)
-    appStore.showError(err?.response?.data?.detail || t('admin.ops.systemLogs.resetConfigFailed'))
-  } finally {
-    runtimeSaving.value = false
-  }
-}
-
-// cleanupCurrentFilter confirms deletion before submitting the current cleanup
-// predicates. The payload omits empty text filters and converts supplied dates
-// and identity strings independently of list-query construction.
-//
-// After deletion succeeds, the first page and sink health are reloaded together
-// so the view can reflect removed records. Errors use the API error helper to
-// explain a missing-filter rejection. A later refresh failure does not undo
-// completed deletion, and request-ID cleanup retains any supplied date bounds.
-const cleanupCurrentFilter = async () => {
-  const ok = window.confirm('确认按当前筛选条件清理系统日志？该操作不可撤销。')
-  if (!ok) return
-  try {
-    const payload = {
-      start_time: toRFC3339(filters.start_time),
-      end_time: toRFC3339(filters.end_time),
-      host: filters.host.trim() || undefined,
-      level: filters.level.trim() || undefined,
-      component: filters.component.trim() || undefined,
-      request_id: filters.request_id.trim() || undefined,
-      user_id: filters.user_id.trim() ? Number.parseInt(filters.user_id.trim(), 10) : undefined,
-      api_key_id: filters.api_key_id.trim()
-        ? Number.parseInt(filters.api_key_id.trim(), 10)
-        : undefined,
-      provider_id: filters.provider_id.trim()
-        ? Number.parseInt(filters.provider_id.trim(), 10)
-        : undefined,
-      platform: filters.platform.trim() || undefined,
-      model: filters.model.trim() || undefined,
-      q: filters.q.trim() || undefined,
-    }
-    const res = await opsAPI.cleanupSystemLogs(payload)
-    appStore.showSuccess(`清理完成，删除 ${res.deleted || 0} 条日志`)
+    const result = await opsAPI.cleanupSystemLogs(cleanup.value.selection)
+    appStore.showSuccess(t('admin.ops.systemLogs.cleanupDone', { count: result.deleted }))
     page.value = 1
     await Promise.all([fetchLogs(), fetchHealth()])
   } catch (err: any) {
@@ -433,50 +335,67 @@ const cleanupCurrentFilter = async () => {
         OPS_SYSTEM_LOG_CLEANUP_FILTER_REQUIRED: t('admin.ops.systemLogs.cleanupFilterRequired'),
       }),
     )
+  } finally {
+    cleaning.value = false
+    cleanup.value = null
   }
 }
 
-// resetFilters restores the one-hour window, clears local predicates, and
-// reapplies the parent platform filter. Pagination returns to page one before
-// fetching the newly reset log query.
-const resetFilters = () => {
-  filters.time_range = '1h'
-  filters.start_time = ''
-  filters.end_time = ''
-  filters.host = ''
-  filters.level = ''
-  filters.component = ''
-  filters.request_id = ''
-  filters.user_id = ''
-  filters.api_key_id = ''
-  filters.provider_id = ''
-  filters.platform = props.platformFilter || ''
-  filters.model = ''
-  filters.q = ''
-  page.value = 1
-  fetchLogs()
+// The same interval description is shown above the list and at confirmation.
+function selectionRange(selection: OpsSystemLogCleanupRequest) {
+  if (!selection.start_time && selection.request_id) return t('requests.allTimeRange')
+  return [selection.start_time, selection.end_time]
+    .map((value) => formatTime(value || ''))
+    .join(' – ')
 }
 
-// A nonempty parent platform seeds an empty local platform filter; an administrator-
-// selected local filter remains in control of subsequent log queries.
+// Clear all panel fields, including a platform initially set by the dashboard.
+function resetFilters() {
+  Object.assign(filters, { ...defaultLogFilters(''), q: filters.q })
+  applyFilters()
+}
+
+// Close the panel before showing the shared time editor above the table.
+function editRange() {
+  filterMenu.value?.close()
+  showCustomRange.value = true
+}
+
+// Editing the interval has no effect on applied filters until confirmation.
+function selectRange(range: LogTimeRange | 'custom') {
+  if (range === 'custom') {
+    editRange()
+    return
+  }
+  filters.range = range
+  applyFilters()
+}
+
+function applyRange(start: string, end: string) {
+  filters.start = start
+  filters.end = end
+  filters.range = 'custom'
+  showCustomRange.value = false
+  applyFilters()
+}
+
+// Follow the dashboard platform unless the administrator selected a different one.
 watch(
   () => props.platformFilter,
-  (v) => {
-    if (v && !filters.platform) {
-      filters.platform = v
-      page.value = 1
-      fetchLogs()
+  (value, previous) => {
+    if (!filters.platform || filters.platform === previous) {
+      filters.platform = value
+      applyFilters()
     }
   },
 )
 
-watch(
-  () => props.refreshToken,
-  () => {
-    fetchLogs()
-    fetchHealth()
-  },
-)
+// A single refresh updates the log rows and the ingestion counters.
+function refreshLogs() {
+  void fetchLogs()
+  void fetchHealth()
+}
+watch(() => props.refreshToken, refreshLogs)
 
 // onPageChange stores the requested page before loading system logs with the
 // current filters. The loader reads that updated page directly and starts a
@@ -507,217 +426,187 @@ const applyFilters = () => {
 // including rows kept after a failed reload.
 const hasData = computed(() => logs.value.length > 0)
 
-// Apply the parent platform before starting independent list, health, and
-// runtime- setting reads so the first log query uses that initial constraint.
-onMounted(async () => {
-  if (props.platformFilter) {
-    filters.platform = props.platformFilter
-  }
-  await Promise.all([fetchLogs(), fetchHealth(), loadRuntimeConfig()])
-})
+// Log settings are loaded separately only when the editor is opened.
+onMounted(refreshLogs)
 </script>
 
 <template>
   <section
     class="rounded-surface bg-surface p-6 shadow-sm ring-1 ring-gray-900/5 dark:ring-dark-700"
   >
-    <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
-      <div>
-        <h3 class="text-sm font-bold text-gray-900 dark:text-white">系统日志</h3>
-        <p class="mt-1 text-xs text-gray-500 dark:text-gray-400"
-          >默认按最新时间倒序，支持筛选搜索与按条件清理。</p
-        >
-      </div>
-      <div class="flex flex-wrap items-center gap-2 text-xs">
-        <span class="rounded-control bg-surface-subtle px-2 py-1 text-gray-700 dark:text-gray-200"
-          >队列 {{ health.queue_depth }}/{{ health.queue_capacity }}</span
-        >
-        <span class="rounded-control bg-surface-subtle px-2 py-1 text-gray-700 dark:text-gray-200"
-          >写入 {{ health.written_count }}</span
-        >
-        <span
-          class="rounded-control bg-amber-100 px-2 py-1 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300"
-          >丢弃 {{ health.dropped_count }}</span
-        >
-        <span
-          class="rounded-control bg-red-100 px-2 py-1 text-red-700 dark:bg-red-900/30 dark:text-red-300"
-          >失败 {{ health.write_failed_count }}</span
-        >
-      </div>
-    </div>
-
     <div
-      class="mb-4 rounded-surface border border-gray-200 bg-surface-subtle p-3 dark:border-dark-700"
+      class="mb-4 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 md:grid-cols-[minmax(0,1fr)_auto_auto]"
     >
-      <div class="mb-2 flex items-center justify-between">
-        <div class="text-xs font-semibold text-gray-700 dark:text-gray-200"
-          >运行时日志配置（实时生效）</div
+      <div class="flex min-w-0 flex-wrap items-center gap-2">
+        <h3 class="text-sm font-bold text-ink">{{ t('admin.ops.systemLogs.title') }}</h3>
+        <button
+          v-if="filters.range === 'custom' && !filters.request_id"
+          type="button"
+          class="text-link text-xs"
+          @click="editRange"
+          >{{ rangeLabel }}</button
         >
-        <span v-if="runtimeLoading" class="text-xs text-gray-500">加载中...</span>
+        <span v-else class="text-xs text-ink-secondary">{{ rangeLabel }}</span>
       </div>
-      <div class="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-6">
-        <label class="text-xs text-gray-600 dark:text-gray-300">
-          级别
-          <Select v-model="runtimeConfig.level" class="mt-1" :options="runtimeLevelOptions" />
-        </label>
-        <label class="text-xs text-gray-600 dark:text-gray-300">
-          堆栈阈值
-          <Select
-            v-model="runtimeConfig.stacktrace_level"
-            class="mt-1"
-            :options="stacktraceLevelOptions"
-          />
-        </label>
-        <label class="text-xs text-gray-600 dark:text-gray-300">
-          采样初始
-          <input
-            v-model.number="runtimeConfig.sampling_initial"
-            type="number"
-            min="1"
-            class="input mt-1"
-          />
-        </label>
-        <label class="text-xs text-gray-600 dark:text-gray-300">
-          采样后续
-          <input
-            v-model.number="runtimeConfig.sampling_thereafter"
-            type="number"
-            min="1"
-            class="input mt-1"
-          />
-        </label>
-        <label class="text-xs text-gray-600 dark:text-gray-300">
-          保留天数
-          <input
-            v-model.number="runtimeConfig.retention_days"
-            type="number"
-            min="1"
-            max="3650"
-            class="input mt-1"
-          />
-        </label>
-        <div class="md:col-span-2 xl:col-span-6">
-          <div class="grid gap-3 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-end">
-            <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
-              <label
-                class="inline-flex items-center gap-2 text-xs text-gray-600 dark:text-gray-300"
-              >
-                <input v-model="runtimeConfig.caller" type="checkbox" />
-                caller
-              </label>
-              <label
-                class="inline-flex items-center gap-2 text-xs text-gray-600 dark:text-gray-300"
-              >
-                <input v-model="runtimeConfig.enable_sampling" type="checkbox" />
-                sampling
-              </label>
-            </div>
-            <div class="flex flex-wrap items-center gap-2 lg:justify-end">
-              <button
-                type="button"
-                class="btn btn-primary btn-sm"
-                :disabled="runtimeSaving"
-                @click="saveRuntimeConfig"
-              >
-                {{ runtimeSaving ? '保存中...' : '保存并生效' }}
-              </button>
-              <button
-                type="button"
-                class="btn btn-secondary btn-sm"
-                :disabled="runtimeSaving"
-                @click="resetRuntimeConfig"
-              >
-                回滚默认值
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-      <p v-if="health.last_error" class="mt-2 text-xs text-red-600 dark:text-red-400"
-        >最近写入错误：{{ health.last_error }}</p
+      <div
+        class="col-span-full mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs tabular-nums text-ink-secondary md:col-span-1 md:col-start-1"
       >
+        <span>{{ t('admin.ops.queue') }} {{ health.queue_depth }}/{{ health.queue_capacity }}</span>
+        <span>{{ t('admin.ops.systemLogs.written') }} {{ health.written_count }}</span>
+        <span :class="health.dropped_count > 0 && 'text-amber-700 dark:text-amber-400'"
+          >{{ t('admin.ops.systemLogs.dropped') }} {{ health.dropped_count }}</span
+        >
+        <span :class="health.write_failed_count > 0 && 'text-red-600 dark:text-red-400'"
+          >{{ t('admin.ops.systemLogs.failed') }} {{ health.write_failed_count }}</span
+        >
+      </div>
+      <SearchInput
+        v-model="filters.q"
+        class="col-span-full mt-2 min-w-0 md:col-span-1 md:col-start-2 md:row-span-2 md:row-start-1 md:mt-0 md:w-60"
+        :aria-label="t('admin.ops.systemLogs.keyword')"
+        :placeholder="t('admin.ops.systemLogs.search')"
+        @search="applyFilters"
+      />
+      <div
+        class="col-start-2 row-start-1 flex items-center gap-2 md:col-start-3 md:row-span-2 md:row-start-1"
+      >
+        <FilterDropdown ref="filterMenu" :active-count="activeFilterCount" @reset="resetFilters">
+          <FilterField
+            v-if="!filters.request_id"
+            :label="t('admin.dashboard.timeRange')"
+            icon="clock"
+            empty-value="1h"
+          >
+            <FilterOptions
+              :model-value="filters.range"
+              :options="rangeOptions"
+              @update:model-value="selectRange($event as LogTimeRange | 'custom')"
+            />
+          </FilterField>
+          <FilterField :label="t('admin.ops.systemLogs.level')" icon="layers">
+            <FilterOptions v-model="filters.level" :options="levelOptions" @change="applyFilters" />
+          </FilterField>
+          <RequestIdFilterField
+            ref="requestField"
+            v-model="filters.request_id"
+            @search="applyFilters"
+          />
+          <FilterField
+            v-for="field in extraFields"
+            :key="field.key"
+            :icon="field.icon"
+            :label="field.label"
+            :value-text="filters[field.key]"
+          >
+            <FilterTextInput
+              v-model="filters[field.key]"
+              :placeholder="'placeholder' in field ? field.placeholder : field.label"
+              :inputmode="'numeric' in field ? 'numeric' : 'text'"
+              :aria-invalid="'numeric' in field && !validLogId(filters[field.key])"
+              @submit="applyFilters"
+              @blur="applyPending"
+              @clear="applyFilters"
+            />
+          </FilterField>
+        </FilterDropdown>
+        <button
+          type="button"
+          class="btn btn-secondary btn-icon shrink-0"
+          :title="t('common.refresh')"
+          :aria-label="t('common.refresh')"
+          :disabled="loading || hasInvalidId"
+          @click="refreshLogs"
+        >
+          <Icon
+            name="refresh"
+            size="sm"
+            :animate-on-hover="false"
+            :class="{ 'animate-spin': loading }"
+          />
+        </button>
+        <button
+          type="button"
+          class="btn btn-secondary btn-icon shrink-0"
+          :title="t('admin.ops.systemLogs.config')"
+          :aria-label="t('admin.ops.systemLogs.config')"
+          @click="showRuntimeConfig = true"
+        >
+          <Icon name="cog" size="sm" />
+        </button>
+      </div>
+    </div>
+    <p v-if="health.last_error" class="mb-2 break-all text-xs text-red-600 dark:text-red-400">{{
+      t('admin.ops.systemLogs.lastError', { error: health.last_error })
+    }}</p>
+    <div
+      v-if="hasCleanupFilter"
+      class="mb-2 flex flex-wrap items-center gap-2 text-xs text-ink-secondary"
+    >
+      <span v-if="hasInvalidId" role="alert" class="text-red-600 dark:text-red-400">{{
+        t('admin.ops.systemLogs.invalidId')
+      }}</span>
+      <span
+        v-if="filters.request_id"
+        class="badge badge-gray max-w-full"
+        :title="filters.request_id"
+        ><span class="truncate">{{ t('requests.id') }} · {{ filters.request_id }}</span></span
+      >
+      <span v-if="filters.level" class="badge badge-gray"
+        >{{ t('admin.ops.systemLogs.level') }} ·
+        {{ levelOptions.find((option) => option.value === filters.level)?.label }}</span
+      >
+      <span
+        v-for="field in activeFields"
+        :key="field.key"
+        class="badge badge-gray max-w-full"
+        :title="filters[field.key]"
+        ><span class="truncate">{{ field.label }} · {{ filters[field.key] }}</span></span
+      >
+      <button
+        type="button"
+        class="btn btn-ghost btn-sm ml-auto text-red-600 dark:text-red-400"
+        :disabled="!listedSelection || !total || cleaning || requestField?.hasPendingEdit"
+        @click="confirmCleanup"
+      >
+        <Icon name="trash" size="sm" />{{ t('admin.ops.systemLogs.cleanup') }}
+      </button>
     </div>
 
-    <div class="mb-4 grid grid-cols-1 gap-2 md:grid-cols-5">
-      <label class="text-xs text-gray-600 dark:text-gray-300">
-        时间范围
-        <Select v-model="filters.time_range" class="mt-1" :options="timeRangeOptions" />
-      </label>
-      <label class="text-xs text-gray-600 dark:text-gray-300">
-        开始时间（可选）
-        <input v-model="filters.start_time" type="datetime-local" class="input mt-1" />
-      </label>
-      <label class="text-xs text-gray-600 dark:text-gray-300">
-        结束时间（可选）
-        <input v-model="filters.end_time" type="datetime-local" class="input mt-1" />
-      </label>
-      <label class="text-xs text-gray-600 dark:text-gray-300">
-        级别
-        <Select v-model="filters.level" class="mt-1" :options="filterLevelOptions" />
-      </label>
-      <label class="text-xs text-gray-600 dark:text-gray-300">
-        组件
-        <input
-          v-model="filters.component"
-          type="text"
-          class="input mt-1"
-          placeholder="如 http.access"
-        />
-      </label>
-      <label class="text-xs text-gray-600 dark:text-gray-300">
-        {{ t('admin.ops.systemLogs.host') }}
-        <input v-model="filters.host" type="text" class="input mt-1" />
-      </label>
-      <label class="text-xs text-gray-600 dark:text-gray-300">
-        {{ t('requests.id') }}
-        <input
-          v-model="filters.request_id"
-          type="text"
-          class="input mt-1 font-mono"
-          spellcheck="false"
-          maxlength="255"
-          @keyup.enter="applyFilters"
-        />
-      </label>
-      <label class="text-xs text-gray-600 dark:text-gray-300">
-        user_id
-        <input v-model="filters.user_id" type="text" class="input mt-1" />
-      </label>
-      <label class="text-xs text-gray-600 dark:text-gray-300">
-        api_key_id
-        <input v-model="filters.api_key_id" type="text" class="input mt-1" />
-      </label>
-      <label class="text-xs text-gray-600 dark:text-gray-300">
-        provider_id
-        <input v-model="filters.provider_id" type="text" class="input mt-1" />
-      </label>
-      <label class="text-xs text-gray-600 dark:text-gray-300">
-        平台
-        <input v-model="filters.platform" type="text" class="input mt-1" />
-      </label>
-      <label class="text-xs text-gray-600 dark:text-gray-300">
-        模型
-        <input v-model="filters.model" type="text" class="input mt-1" />
-      </label>
-      <label class="text-xs text-gray-600 dark:text-gray-300">
-        关键词
-        <input v-model="filters.q" type="text" class="input mt-1" placeholder="消息/request_id" />
-      </label>
-    </div>
-
-    <div class="mb-3 flex flex-wrap gap-2">
-      <button type="button" class="btn btn-primary btn-sm" @click="applyFilters">查询</button>
-      <button type="button" class="btn btn-secondary btn-sm" @click="resetFilters">重置</button>
-      <button type="button" class="btn btn-danger btn-sm" @click="cleanupCurrentFilter"
-        >按当前筛选清理</button
-      >
-      <button type="button" class="btn btn-secondary btn-sm" @click="fetchHealth"
-        >刷新健康指标</button
-      >
-    </div>
+    <OpsRuntimeLogDialog
+      v-if="showRuntimeConfig"
+      @close="showRuntimeConfig = false"
+      @saved="fetchHealth"
+    />
+    <OpsTimeRangeDialog
+      v-if="showCustomRange"
+      :start="filters.start"
+      :end="filters.end"
+      @apply="applyRange"
+      @close="showCustomRange = false"
+    />
+    <ConfirmDialog
+      v-if="cleanup"
+      show
+      :loading="cleaning"
+      :title="t('admin.ops.systemLogs.cleanup')"
+      :message="
+        cleanup.selection.request_id && cleanup.selection.start_time
+          ? t('admin.ops.systemLogs.cleanupWithinRange')
+          : t('admin.ops.systemLogs.cleanupConfirm', { count: cleanup.count })
+      "
+      :confirm-text="t('common.delete')"
+      danger
+      @cancel="!cleaning && (cleanup = null)"
+      @confirm="cleanupCurrentFilter"
+    >
+      <div class="space-y-2 break-all text-sm text-ink">
+        <p>{{ selectionRange(cleanup.selection) }}</p>
+        <p v-for="item in cleanupDetails" :key="item.label">{{ item.label }} · {{ item.value }}</p>
+      </div>
+    </ConfirmDialog>
 
     <div
-      class="overflow-hidden rounded-surface border border-gray-200 bg-surface dark:border-dark-700"
+      class="overflow-hidden rounded-surface border border-black/8 bg-surface dark:border-dark-700"
     >
       <EmptyState v-if="!loading && !hasData" compact :title="t('admin.ops.systemLogs.empty')" />
       <div v-else-if="!isDesktopViewport" class="divide-y divide-gray-100 dark:divide-dark-800">
@@ -775,7 +664,7 @@ onMounted(async () => {
             <tr>
               <th
                 class="w-[170px] px-3 py-2 text-left text-xs font-semibold text-gray-500 dark:text-dark-300"
-                >时间</th
+                >{{ t('admin.ops.errorLog.time') }}</th
               >
               <th
                 class="w-[160px] px-3 py-2 text-left text-xs font-semibold text-gray-500 dark:text-dark-300"
@@ -783,10 +672,11 @@ onMounted(async () => {
               >
               <th
                 class="w-[80px] px-3 py-2 text-left text-xs font-semibold text-gray-500 dark:text-dark-300"
-                >级别</th
+                >{{ t('admin.ops.systemLogs.level') }}</th
               >
-              <th class="px-3 py-2 text-left text-xs font-semibold text-gray-500 dark:text-dark-300"
-                >日志详细信息</th
+              <th
+                class="px-3 py-2 text-left text-xs font-semibold text-gray-500 dark:text-dark-300"
+                >{{ t('admin.ops.systemLogs.detail') }}</th
               >
             </tr>
           </thead>

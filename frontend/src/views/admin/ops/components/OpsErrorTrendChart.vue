@@ -4,7 +4,6 @@ import { useI18n } from 'vue-i18n'
 import {
   Chart as ChartJS,
   CategoryScale,
-  Filler,
   Legend,
   LineElement,
   LinearScale,
@@ -15,16 +14,13 @@ import {
 import { Line } from 'vue-chartjs'
 import type { OpsErrorTrendPoint } from '@/api/admin/ops.types'
 import type { ChartState } from '../types'
+import { trendLegend, trendSeries } from '../utils/opsTrend'
 import { formatHistoryLabel, sumNumbers } from '../utils/opsFormatters'
 import HelpTooltip from '@/components/common/HelpTooltip.vue'
 import ChartSkeleton from '@/components/common/ChartSkeleton.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import { externalTooltipHandler, hideExternalTooltip } from '@/utils/chartExternalTooltip'
-import {
-  useChartTheme,
-  CHART_TICK_FONT_SIZE,
-  CHART_LEGEND_FONT_SIZE,
-} from '@/composables/useChartTheme'
+import { useChartTheme, CHART_TICK_FONT_SIZE } from '@/composables/useChartTheme'
 
 // OpsErrorTrendChart.vue plots SLA errors, upstream failures excluding 429 and
 // 529, and business-limit events as separate time series. Each plotted count
@@ -38,16 +34,7 @@ import {
 // excludes them. Existing datasets remain visible during refresh, and the
 // external tooltip is hidden when the component unmounts.
 
-ChartJS.register(
-  Title,
-  Tooltip,
-  Legend,
-  LineElement,
-  LinearScale,
-  PointElement,
-  CategoryScale,
-  Filler,
-)
+ChartJS.register(Title, Tooltip, Legend, LineElement, LinearScale, PointElement, CategoryScale)
 
 // Hide the shared external tooltip when this chart leaves the page so its
 // detached overlay does not outlive the displayed dataset.
@@ -55,6 +42,7 @@ onBeforeUnmount(hideExternalTooltip)
 
 // Props supplies measured history and display controls for this Ops chart.
 interface Props {
+  fullscreen?: boolean // The wallboard omits dashboard drilldown dialogs.
   points: OpsErrorTrendPoint[] // ordered API history buckets
   loading: boolean // parent request in progress
   timeRange: string // selected history range token
@@ -75,13 +63,11 @@ const { t } = useI18n()
 
 // Theme colors provide reactive axis and label contrast while dataset colors
 // identify the metric series.
-const { colors: themeColors } = useChartTheme()
+const { colors: themeColors, isDark } = useChartTheme()
 const colors = computed(() => ({
-  red: '#ef4444',
-  redAlpha: '#ef444420',
-  purple: '#8b5cf6',
-  purpleAlpha: '#8b5cf620',
-  gray: '#A1A1AA',
+  sla: isDark.value ? '#fb7185' : '#dc2626',
+  upstream: isDark.value ? '#a78bfa' : '#7c3aed',
+  limited: isDark.value ? '#fbbf24' : '#b45309',
   grid: themeColors.value.grid,
   text: themeColors.value.muted,
 }))
@@ -128,37 +114,21 @@ const chartData = computed(() => {
   return {
     labels: props.points.map((p) => formatHistoryLabel(p.bucket_start, props.timeRange)),
     datasets: [
-      {
-        label: t('admin.ops.errorsSla'),
-        data: props.points.map((p) => p.error_count_sla ?? 0),
-        borderColor: colors.value.red,
-        backgroundColor: colors.value.redAlpha,
-        fill: true,
-        tension: 0.35,
-        pointRadius: 0,
-        pointHitRadius: 10,
-      },
-      {
-        label: t('admin.ops.upstreamExcl429529'),
-        data: props.points.map((p) => p.upstream_error_count_excl_429_529 ?? 0),
-        borderColor: colors.value.purple,
-        backgroundColor: colors.value.purpleAlpha,
-        fill: true,
-        tension: 0.35,
-        pointRadius: 0,
-        pointHitRadius: 10,
-      },
-      {
-        label: t('admin.ops.businessLimited'),
-        data: props.points.map((p) => p.business_limited_count ?? 0),
-        borderColor: colors.value.gray,
-        backgroundColor: 'transparent',
-        borderDash: [6, 6],
-        fill: false,
-        tension: 0.35,
-        pointRadius: 0,
-        pointHitRadius: 10,
-      },
+      trendSeries(
+        t('admin.ops.errorsSla'),
+        props.points.map((point) => point.error_count_sla ?? 0),
+        colors.value.sla,
+      ),
+      trendSeries(
+        t('admin.ops.upstreamExcl429529'),
+        props.points.map((point) => point.upstream_error_count_excl_429_529 ?? 0),
+        colors.value.upstream,
+      ),
+      trendSeries(
+        t('admin.ops.businessLimited'),
+        props.points.map((point) => point.business_limited_count ?? 0),
+        colors.value.limited,
+      ),
     ],
   }
 })
@@ -180,16 +150,7 @@ const options = computed(() => {
     maintainAspectRatio: false,
     interaction: { intersect: false, mode: 'index' as const },
     plugins: {
-      legend: {
-        position: 'top' as const,
-        align: 'end' as const,
-        labels: {
-          color: c.text,
-          usePointStyle: true,
-          boxWidth: 6,
-          font: { size: CHART_LEGEND_FONT_SIZE },
-        },
-      },
+      legend: trendLegend(c.text),
       tooltip: {
         enabled: false,
         external: externalTooltipHandler,
@@ -203,6 +164,7 @@ const options = computed(() => {
           color: c.text,
           font: { size: CHART_TICK_FONT_SIZE },
           maxTicksLimit: 8,
+          maxRotation: 0,
           autoSkip: true,
           autoSkipPadding: 10,
         },
@@ -211,8 +173,13 @@ const options = computed(() => {
         type: 'linear' as const,
         display: true,
         position: 'left' as const,
-        grid: { color: c.grid, borderDash: [4, 4] },
-        ticks: { color: c.text, font: { size: CHART_TICK_FONT_SIZE }, precision: 0 },
+        grid: { color: c.grid },
+        ticks: {
+          maxTicksLimit: 6,
+          color: c.text,
+          font: { size: CHART_TICK_FONT_SIZE },
+          precision: 0,
+        },
       },
     },
   }
@@ -223,15 +190,15 @@ const options = computed(() => {
   <div
     class="flex h-full flex-col rounded-surface bg-surface p-6 shadow-sm ring-1 ring-gray-900/5 dark:ring-dark-700"
   >
-    <div class="mb-4 flex shrink-0 items-center justify-between">
+    <div class="mb-4 flex shrink-0 flex-wrap items-center justify-between gap-2">
       <h3 class="flex items-center gap-2 text-sm font-bold text-gray-900 dark:text-white">
         {{ t('admin.ops.errorTrend') }}
         <HelpTooltip :content="t('admin.ops.tooltips.errorTrend')" />
       </h3>
-      <div class="flex items-center gap-2">
+      <div v-if="!fullscreen" class="flex flex-wrap items-center gap-2">
         <button
           type="button"
-          class="inline-flex items-center rounded-compact border control-surface px-2 py-1 text-xs font-semibold text-gray-600 disabled:opacity-50 dark:text-gray-300"
+          class="btn btn-secondary btn-sm"
           :disabled="!hasRequestErrors"
           @click="emit('openRequestErrors')"
         >
@@ -239,7 +206,7 @@ const options = computed(() => {
         </button>
         <button
           type="button"
-          class="inline-flex items-center rounded-compact border control-surface px-2 py-1 text-xs font-semibold text-gray-600 disabled:opacity-50 dark:text-gray-300"
+          class="btn btn-secondary btn-sm"
           :disabled="!hasUpstreamErrors"
           @click="emit('openUpstreamErrors')"
         >
