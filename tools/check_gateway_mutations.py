@@ -12,6 +12,34 @@ BACKEND = Path(__file__).resolve().parents[1] / "backend"
 # Compile failures, no matching tests and stale anchors are not evidence.
 CASES = (
     (
+        "gateway/errorpolicy/response.go",
+        "f := Failure{HTTPStatus: wire, Status: inferred}",
+        "if wire == 413 { wire = 429 }; f := Failure{HTTPStatus: wire, Status: inferred}",
+        "gateway/errorpolicy",
+        "TestFailurePrecedence",
+    ),
+    (
+        "provider/testing.go",
+        "if !completed {",
+        "if !completed && false {",
+        "provider",
+        "TestProbeCompletionRequired/missing",
+    ),
+    (
+        "gateway/httpapi/ops_observation.go",
+        "attempt.UpstreamEventStatusCode = ev.EventStatus",
+        "attempt.Status = ev.EventStatus",
+        "gateway/httpapi",
+        "TestOpsOriginalEventAcrossRule",
+    ),
+    (
+        "ops/upstream_event.go",
+        "for i, ev := range e.UpstreamErrors {",
+        "for i, ev := range e.UpstreamErrors { if i < len(e.UpstreamErrors) - 16 { continue }",
+        "gateway/httpapi",
+        "TestOpsAttemptVisibilityBeforeHiddenTerminal",
+    ),
+    (
         "gateway/httpapi/media_handler.go",
         'h.GrokMedia(c, "videos_generations", "")',
         "",

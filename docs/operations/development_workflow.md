@@ -256,6 +256,8 @@ make -C backend generate
 
 `TestGatewayExecutionMatrix` 对每个可达组合建立独立子测试，使用应用路由、合成凭据和本地 HTTP 或 WebSocket 上游检查请求、响应及完成记录。新增操作需在 `executionRoute.execute` 或相应场景中提供测试输入、交付标记和完成判据。辅助操作由 `TestExecutionEvidence` 检查测试归属。
 
+`TestGatewayFailureOwnership` 检查 Ops 与恢复组件的决策边界。错误回归覆盖 HTTP 与事件状态冲突、管理员改写、探针缺少完成证据以及超过诊断正文保留上限的失败尝试检索。Google SDK 本地流式与长等待用例按 `tools/gemini_sdk/README.md` 单独启用，默认跳过。
+
 运行 `python3 tools/check_gateway_mutations.py` 验证关键回归用例。脚本先在原代码运行指定测试，再用临时 Go overlay 单独引入错误。只有目标用例确实失败才通过，编译错误、找不到测试或替换位置失效均会导致检查失败。脚本无需真实凭据，不更改源码与黄金文件。
 
 协议转换与网关兼容路由按 T1 到 T6 分六层验证。T1 到 T5 为无标签单元测试，无需 Docker 与外网；T6 驱动真实 CLI 客户端子进程，默认跳过，推送前快检 `tools/check_changed.py` 不启动 T6。
