@@ -52,7 +52,7 @@
                 class="inline-flex items-center gap-1 rounded-compact px-2 py-1 text-xs font-medium text-gray-600 transition-colors hover:bg-surface-hover hover:text-gray-900 dark:text-dark-300 dark:hover:text-white"
               >
                 <Icon name="document" size="sm" />
-                <span>{{ t('payment.orders.invoice') }}</span>
+                <span>{{ t('payment.orders.paymentDocument') }}</span>
               </button>
             </div>
           </template>

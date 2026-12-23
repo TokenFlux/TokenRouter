@@ -28,6 +28,12 @@ import (
 // reads remain separate observations, and these display unions do not reserve
 // channel capacity.
 
+// methodRequirements combines checkout rules before a provider is selected.
+type methodRequirements struct {
+	currency            string // shared settlement currency
+	billingInfoRequired bool   // at least one instance requires invoice details
+}
+
 // ConfigEasyPayCustomMethodDisplayConfig decodes the custom method identity
 // and display choices in EasyPay configuration.
 type ConfigEasyPayCustomMethodDisplayConfig struct {
@@ -68,7 +74,7 @@ func (s *ConfigService) GetAvailableMethodLimits(ctx context.Context) (*MethodLi
 		Methods: make(map[string]MethodLimits, len(typeInstances)),
 	}
 	for pt, insts := range typeInstances {
-		currency, ok := s.ConfigPcAggregateMethodCurrency(insts)
+		requirements, ok := s.aggregateMethodRequirements(insts)
 		// A method group with mixed interpreted currencies cannot supply one numeric
 		// display range. Omit that group here; checkout uses the separate
 		// error-returning consistency operation for its request.
@@ -78,7 +84,8 @@ func (s *ConfigService) GetAvailableMethodLimits(ctx context.Context) (*MethodLi
 		ml := ConfigPcAggregateMethodLimits(pt, insts)
 		ml = ConfigPcApplyEffectiveMethodFee(cfg, ml)
 		ml.DisplayName = s.ConfigPcAggregateMethodDisplayName(pt, insts, locale.FromContext(ctx))
-		ml.Currency = currency
+		ml.Currency = requirements.currency
+		ml.BillingInfoRequired = requirements.billingInfoRequired
 		resp.Methods[ml.PaymentType] = ml
 	}
 	resp.GlobalMin, resp.GlobalMax = ConfigPcComputeGlobalRange(resp.Methods)
@@ -182,54 +189,40 @@ func (s *ConfigService) ValidateMethodCurrencyConsistency(ctx context.Context, p
 	return currency, nil
 }
 
-// ConfigPcAggregateMethodCurrency reports one shared instance currency or
-// false for a detected mismatch. Each row is interpreted through
-// ConfigPcInstancePaymentCurrency, and an otherwise empty set uses default
-// CNY.
-//
-// The first nonempty interpreted currency establishes the comparison value,
-// and later differing values reject the group. Configuration absence or
-// recoverable decoding failure can use ProviderConfigCurrency's defaults
-// instead of removing the row. GetAvailableMethodLimits omits conflicting
-// groups, while ValidateMethodCurrencyConsistency turns that same result into
-// a checkout error.
+// ConfigPcAggregateMethodCurrency returns the settlement currency shared by
+// all instances, or an empty currency and false on a mismatch.
 func (s *ConfigService) ConfigPcAggregateMethodCurrency(instances []*ProviderInstance) (string, bool) {
-	currency := ""
-	for _, inst := range instances {
-		next := s.ConfigPcInstancePaymentCurrency(inst)
-		if next == "" {
-			continue
-		}
-		if currency == "" {
-			currency = next
-			continue
-		}
-		if currency != next {
-			return "", false
-		}
-	}
-	if currency == "" {
-		return DefaultPaymentCurrency, true
-	}
-	return currency, true
+	requirements, ok := s.aggregateMethodRequirements(instances)
+	return requirements.currency, ok
 }
 
-// ConfigPcInstancePaymentCurrency resolves one instance's provider currency
-// using current stored config interpretation. Nil instance returns CNY; nil
-// service or recoverable config-decode absence supplies an empty map to
-// ProviderConfigCurrency and its defaults.
-func (s *ConfigService) ConfigPcInstancePaymentCurrency(inst *ProviderInstance) string {
-	if inst == nil {
-		return DefaultPaymentCurrency
-	}
-	cfg := map[string]string{}
-	if s != nil {
-		decrypted := s.ConfigDecryptConfig(inst.Config)
-		if decrypted != nil {
-			cfg = decrypted
+// aggregateMethodRequirements reads each instance configuration once. Any
+// eligible instance can win selection, so the form must cover all of them.
+// Missing settings follow the same currency and invoice defaults as checkout.
+func (s *ConfigService) aggregateMethodRequirements(instances []*ProviderInstance) (methodRequirements, bool) {
+	var requirements methodRequirements
+	for _, inst := range instances {
+		var providerKey string
+		var config map[string]string
+		if inst != nil {
+			providerKey = inst.ProviderKey
+			if s != nil {
+				config = s.ConfigDecryptConfig(inst.Config)
+			}
+		}
+		currency := ProviderConfigCurrency(providerKey, config)
+		if requirements.currency != "" && requirements.currency != currency {
+			return methodRequirements{}, false
+		}
+		requirements.currency = currency
+		if requiresBillingInfo(providerKey, config) {
+			requirements.billingInfoRequired = true
 		}
 	}
-	return ProviderConfigCurrency(inst.ProviderKey, cfg)
+	if requirements.currency == "" {
+		requirements.currency = DefaultPaymentCurrency
+	}
+	return requirements, true
 }
 
 // ConfigPcAggregateMethodDisplayName returns the first nonempty custom display

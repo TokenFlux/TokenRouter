@@ -44,8 +44,8 @@ import (
 // Pricing-currency conversion into the method's settlement currency precedes
 // fees, missing exchange rates fail closed before order creation, and a
 // selected currency difference recalculates gateway charge after instance
-// selection. Stripe retains validated billing information; other providers
-// discard it. OAuth-required output returns before local creation. Otherwise
+// selection. Only invoiced Stripe orders retain validated billing information.
+// OAuth-required output returns before local creation. Otherwise
 // the store commits the draft before InvokeProvider initiates payment and
 // persists its response. Unconfirmed EPUSDT or Infini initiation retains its
 // pending order and returns its identity for recovery. Other invocation errors
@@ -165,7 +165,7 @@ func (s *Checkout) CreateOrder(ctx context.Context, req CreateOrderRequest) (*Cr
 	if err := ValidateSelectedCreateOrderAmountCurrency(payAmountStr, sel); err != nil {
 		return nil, err
 	}
-	if sel.ProviderKey == TypeStripe {
+	if requiresBillingInfo(sel.ProviderKey, sel.Config) {
 		req.BillingInfo = TrimBillingInfo(req.BillingInfo)
 		if err := ValidateBillingInfo(req.BillingInfo, user.Email); err != nil {
 			return nil, err

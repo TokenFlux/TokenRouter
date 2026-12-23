@@ -342,25 +342,15 @@
 
       <!-- Remove the inline switch's baseline gap so its track centers against the full text block. -->
       <SettingToggleRow
-        v-if="form.provider_key === 'easypay'"
-        id="easypay-merchant-order-number"
-        testid="easypay-merchant-order-number"
+        v-for="toggle in configToggles"
+        :key="toggle.key"
+        :id="toggle.id"
+        :testid="toggle.id"
         class="!items-center [&_[role=switch]]:align-top"
-        :label="t('admin.settings.payment.easypayMerchantOrderNoCompatibility')"
-        :hint="t('admin.settings.payment.easypayMerchantOrderNoCompatibilityHint')"
-        :model-value="config.allowMerchantOrderNoAsTradeNo === 'true'"
-        @update:model-value="config.allowMerchantOrderNoAsTradeNo = String($event)"
-      />
-
-      <SettingToggleRow
-        v-if="form.provider_key === 'infini'"
-        id="infini-accept-late-payment"
-        testid="infini-accept-late-payment"
-        class="!items-center [&_[role=switch]]:align-top"
-        :label="t('admin.settings.payment.infiniAcceptLatePayment')"
-        :hint="t('admin.settings.payment.infiniAcceptLatePaymentHint')"
-        :model-value="config.acceptLatePayment !== 'false'"
-        @update:model-value="config.acceptLatePayment = String($event)"
+        :label="t(toggle.labelKey)"
+        :hint="t(toggle.hintKey)"
+        :model-value="config[toggle.key] === 'true'"
+        @update:model-value="config[toggle.key] = String($event)"
       />
 
       <div v-if="limitableTypes.length" class="border-t border-gray-200 pt-4 dark:border-dark-700">
@@ -500,6 +490,7 @@ import type { ProviderInstance } from '@/api/payment.types'
 import type { EasyPayCustomMethod, TypeOption } from './providerConfig'
 import {
   PROVIDER_CONFIG_FIELDS,
+  PROVIDER_CONFIG_TOGGLES,
   PROVIDER_SUPPORTED_TYPES,
   PROVIDER_CALLBACK_PATHS,
   WEBHOOK_PATHS,
@@ -524,9 +515,8 @@ import {
 // public configuration, so absent sensitive values remain blank and are omitted from the
 // emitted configuration. Fields marked clearable retain an empty string when the
 // administrator clears them.
-// EasyPay compatibility and Infini late-payment and channel-filter options are submitted
-// as explicit strings so clearing or disabling them replaces persisted values during
-// partial configuration merging.
+// Provider switches are stored as explicit strings so disabling an option replaces
+// the persisted value during partial configuration merging.
 //
 // Callback URLs are split into independently editable origins and fixed provider paths,
 // then recombined for submission. EasyPay custom methods keep their identifiers and
@@ -739,6 +729,9 @@ const availableTypes = computed(() => {
   )
 })
 
+// configToggles shares the selected provider's switches between rendering and hydration.
+const configToggles = computed(() => PROVIDER_CONFIG_TOGGLES[form.provider_key] ?? [])
+
 // resolvedFields copies field definitions and fills untranslated labels for the selected
 // provider while retaining each field validation rule.
 const resolvedFields = computed(() => {
@@ -934,12 +927,16 @@ function clearConfig() {
   easyPayCustomMethods.splice(0, easyPayCustomMethods.length)
 }
 
-// applyDefaults initializes blank configuration values from the selected provider's field
-// definitions. Existing truthy values remain in the draft, and definitions without a
-// default leave their inputs unchanged.
+// applyDefaults initializes fields and switches after selecting or loading a provider.
+// Both switch values are nonempty strings and survive ordinary draft serialization.
 function applyDefaults() {
   for (const f of PROVIDER_CONFIG_FIELDS[form.provider_key] || []) {
     if (f.defaultValue && !config[f.key]) config[f.key] = f.defaultValue
+  }
+  for (const toggle of configToggles.value) {
+    if (!['true', 'false'].includes(config[toggle.key])) {
+      config[toggle.key] = String(toggle.defaultValue)
+    }
   }
 }
 
@@ -1098,14 +1095,10 @@ function buildProviderConfig(): Record<string, string> {
   }
   if (form.provider_key === 'easypay') {
     filteredConfig.customMethods = serializeEasyPayCustomMethods(normalizedEasyPayCustomMethods())
-    filteredConfig.allowMerchantOrderNoAsTradeNo =
-      config.allowMerchantOrderNoAsTradeNo === 'true' ? 'true' : 'false'
   }
   if (form.provider_key === 'infini') {
-    // Emit explicit string values for optional Infini filters and switches so partial
-    // backend configuration merging replaces previously persisted selections cleanly.
+    // An empty channel filter must clear previously saved selections.
     filteredConfig.payMethods = serializeInfiniPayMethods(parseInfiniPayMethods(config.payMethods))
-    filteredConfig.acceptLatePayment = config.acceptLatePayment === 'false' ? 'false' : 'true'
   }
 
   const paths = PROVIDER_CALLBACK_PATHS[form.provider_key]

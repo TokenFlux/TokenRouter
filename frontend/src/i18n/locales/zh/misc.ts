@@ -675,7 +675,8 @@ export default {
       orderType: '订单类型',
       actions: '操作',
       requestRefund: '申请退款',
-      invoice: '账单',
+      invoice: '发票',
+      paymentDocument: '付款凭证',
     },
     billing: {
       title: '账单信息',

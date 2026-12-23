@@ -7,13 +7,19 @@ import (
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 )
 
-// billing_info.go normalizes buyer invoice details, builds sparse snapshots,
+// billing_info.go normalizes buyer billing details, builds sparse snapshots,
 // and validates required identity fields.
-// Stripe invoice checkout requires buyer identity and an email, and
-// tax identity is accepted as a type/value pair. Input normalization
+// Stripe invoices require buyer identity and an email. Tax identity
+// is accepted as a type/value pair. Input normalization
 // trims each field, uppercases country text, and represents an empty
 // address or complete empty record as absent before sparse snapshot
 // construction and validation.
+
+// requiresBillingInfo is shared by the method preview and the selected checkout instance.
+// @project-doc docs/domains/payments_and_entitlements.md#stripe_invoices
+func requiresBillingInfo(providerKey string, config map[string]string) bool {
+	return providerKey == TypeStripe && StripeAutoCreateInvoice(config)
+}
 
 // NilIfEmpty returns nil for an exactly empty string and a pointer
 // to the supplied value otherwise. Whitespace is retained, so callers

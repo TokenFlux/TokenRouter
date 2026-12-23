@@ -35,9 +35,8 @@ type CreateOrderRequest struct {
 	// uses Amount and the configured recharge multiplier for its credit.
 	OrderType string // purchased entitlement type
 	PlanID    int64  // selected subscription plan
-	// BillingInfo is normalized and validated for Stripe checkout with
-	// the buyer email as a possible fallback. Other selected providers
-	// discard this invoice input before their create-payment call.
+	// BillingInfo is validated for invoiced Stripe orders. All other
+	// checkouts discard it before persistence and provider invocation.
 	BillingInfo *BillingInfo // supplied invoice identity
 	Locale      string       // requested display language
 }

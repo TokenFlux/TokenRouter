@@ -76,8 +76,7 @@ export const paymentAPI = {
   },
 
   /**
-   * getOrderInvoice retrieves an order's Stripe invoice or historical receipt
-   * link.
+   * getOrderInvoice retrieves an order's Stripe invoice or receipt link.
    */
   getOrderInvoice(id: number) {
     return apiClient.get<PaymentDocument>(`/payment/orders/${id}/invoice`)

@@ -562,6 +562,15 @@ export function usePaymentCheckout(inputs: CheckoutInputs) {
       }
     } catch (err: unknown) {
       const apiErr = err as Record<string, unknown>
+      // An administrator may have enabled invoices since this page loaded.
+      // Reveal the form while preserving the selected amount or plan.
+      if (
+        requestType === 'stripe' &&
+        apiErr.reason === 'BILLING_INFO_REQUIRED' &&
+        checkout.value.methods.stripe
+      ) {
+        checkout.value.methods.stripe.billing_info_required = true
+      }
       if (apiErr.reason === 'TOO_MANY_PENDING') {
         const metadata = apiErr.metadata as Record<string, unknown> | undefined
         errorMessage.value = t('payment.errors.tooManyPending', { max: metadata?.max || '' })

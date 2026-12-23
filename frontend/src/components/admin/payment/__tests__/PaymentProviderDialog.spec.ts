@@ -446,6 +446,54 @@ it('saves GMPay as hosted cryptocurrency checkout with its existing secret omitt
   wrapper.unmount()
 })
 
+describe('PaymentProviderDialog Stripe invoices', () => {
+  it.each([undefined, '', 'true', 'false'])(
+    'loads the saved invoice setting %s and submits both switch states',
+    async (value) => {
+      const provider = providerFactory({
+        provider_key: 'stripe',
+        name: 'Stripe',
+        supported_types: ['stripe'],
+        config: {
+          publishableKey: 'pk_test',
+          ...(value === undefined ? {} : { autoCreateInvoice: value }),
+        },
+      })
+      const wrapper = mountDialog({ editing: provider })
+      wrapper.vm.loadProvider(provider)
+      await nextTick()
+
+      const toggle = wrapper.get('[data-testid="stripe-auto-create-invoice"]')
+      const enabled = value !== 'false'
+      expect(toggle.attributes('aria-checked')).toBe(String(enabled))
+      await wrapper.get('form').trigger('submit')
+      await toggle.trigger('click')
+      await wrapper.get('form').trigger('submit')
+      expect(wrapper.emitted('save')).toMatchObject([
+        [{ config: { autoCreateInvoice: String(enabled) } }],
+        [{ config: { autoCreateInvoice: String(!enabled) } }],
+      ])
+      wrapper.unmount()
+    },
+  )
+
+  it('enables invoices on new Stripe drafts and hides the switch for other providers', async () => {
+    const wrapper = mountDialog()
+    wrapper.vm.reset('stripe')
+    await nextTick()
+    const selector = '[data-testid="stripe-auto-create-invoice"]'
+    expect(wrapper.get(selector).attributes('aria-checked')).toBe('true')
+    await wrapper.get(selector).trigger('click')
+    wrapper.vm.reset('airwallex')
+    await nextTick()
+    expect(wrapper.find(selector).exists()).toBe(false)
+    wrapper.vm.reset('stripe')
+    await nextTick()
+    expect(wrapper.get(selector).attributes('aria-checked')).toBe('true')
+    wrapper.unmount()
+  })
+})
+
 describe('PaymentProviderDialog merchant order number compatibility', () => {
   // Existing drafts hydrate the switch from public configuration. Saving either toggle
   // direction emits an explicit string so partial backend merges can also disable it.

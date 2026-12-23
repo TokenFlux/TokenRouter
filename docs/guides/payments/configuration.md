@@ -163,6 +163,7 @@ TokenRouter 内置支付系统，支持用户自助充值、购买套餐和发�
 | Publishable Key | Stripe 可公开的密钥（`pk_live_...` 或 `pk_test_...`） | 是 |
 | Webhook Secret | Stripe Webhook 签名密钥（`whsec_...`） | 是 |
 | 币种 | 三位的支付币种代码，例如 `CNY`、`USD` | 是 |
+| 自动生成发票（Invoice） | 默认开启。关闭所有启用中的 Stripe 实例的自动开票后，用户充值和购买套餐都无需填写账单信息。付款收据和历史发票仍可查看。 | 否 |
 
 ### Airwallex（空中云汇）
 
@@ -305,7 +306,7 @@ Infini 暂不提供自动退款接口，退款请在 Infini 商户后台操作�
   ├─ EasyPay    → 扫码 / H5 跳转
   ├─ 支付宝官方  → 桌面扫码单（当面付优先，电脑网站支付回退）/ 移动端 WAP 或当面付唤起 + 动态二维码备用页
   ├─ 微信官方    → 桌面 Native 扫码 / 非微信 H5 / 微信内 JSAPI
-  ├─ Stripe     → Payment Element（银行卡/支付宝/微信等）
+  ├─ Stripe     → 托管收银台（银行卡/支付宝/微信等）
   ├─ Airwallex  → 托管收银台
   ├─ Infini     → 托管收银台
   └─ EPUSDT     → 托管收银台

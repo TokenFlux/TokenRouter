@@ -43,6 +43,8 @@ const (
 	// ConfigInfiniAcceptLatePayment controls whether full late-payment observations
 	// on expired Infini orders resume local entitlement fulfillment.
 	ConfigInfiniAcceptLatePayment = "acceptLatePayment"
+	// ConfigStripeAutoCreateInvoice controls post-payment invoicing for new Checkout sessions.
+	ConfigStripeAutoCreateInvoice = "autoCreateInvoice"
 )
 
 // Provider configuration tables define recognized secret fields, in-progress
@@ -286,15 +288,12 @@ func (s *ConfigService) CreateProviderInstance(ctx context.Context, req CreatePr
 		if req.RefundEnabled || req.AllowUserRefund {
 			return nil, infraerrors.BadRequest("REFUND_UNSUPPORTED", "infini automatic refunds are not supported")
 		}
-		if err := ConfigValidateInfiniOptions(req.Config); err != nil {
-			return nil, err
-		}
 		req.PaymentMode = "popup"
 	}
+	if err := validateProviderOptions(req.ProviderKey, req.Config); err != nil {
+		return nil, err
+	}
 	if req.ProviderKey == TypeEasyPay {
-		if err := ConfigValidateEasyPayTradeNumberCompatibility(req.Config); err != nil {
-			return nil, err
-		}
 		// Prepare stable display identities and localization revisions before custom
 		// mapping checks and serialization. The supplied map can already be changed
 		// if a later validation step rejects this draft.
@@ -581,16 +580,11 @@ func (s *ConfigService) UpdateProviderInstance(ctx context.Context, id int64, re
 	if configToValidate == nil {
 		configToValidate = s.ConfigDecryptConfig(current.Config)
 	}
-	if current.ProviderKey == TypeEasyPay {
-		if err := ConfigValidateEasyPayTradeNumberCompatibility(configToValidate); err != nil {
-			return nil, err
-		}
-		if err := ConfigValidateEasyPayCustomMethods(configToValidate, nextSupportedTypes); err != nil {
-			return nil, err
-		}
+	if err := validateProviderOptions(current.ProviderKey, configToValidate); err != nil {
+		return nil, err
 	}
-	if current.ProviderKey == TypeInfini {
-		if err := ConfigValidateInfiniOptions(configToValidate); err != nil {
+	if current.ProviderKey == TypeEasyPay {
+		if err := ConfigValidateEasyPayCustomMethods(configToValidate, nextSupportedTypes); err != nil {
 			return nil, err
 		}
 	}
@@ -699,16 +693,44 @@ func (s *ConfigService) UpdateProviderInstance(ctx context.Context, id int64, re
 	return s.store.UpdateInstance(ctx, id, u)
 }
 
-// ConfigValidateEasyPayTradeNumberCompatibility accepts the optional string
-// boolean used by administrator saves and adapter construction. Missing or empty
-// input disables compatibility. Other nonempty values must be exactly true or false.
-func ConfigValidateEasyPayTradeNumberCompatibility(config map[string]string) error {
-	switch config[ConfigEasyPayAllowMerchantOrderNoAsTradeNo] {
+// validateProviderOptions checks optional settings even for disabled drafts
+// whose credentials are not yet complete enough to construct an adapter.
+func validateProviderOptions(providerKey string, config map[string]string) error {
+	switch providerKey {
+	case TypeEasyPay:
+		return ConfigValidateEasyPayTradeNumberCompatibility(config)
+	case TypeInfini:
+		return ConfigValidateInfiniOptions(config)
+	case TypeStripe:
+		return ConfigValidateStripeOptions(config)
+	default:
+		return nil
+	}
+}
+
+// validateProviderSwitch leaves the default for an absent or empty value to the adapter.
+func validateProviderSwitch(config map[string]string, key string) error {
+	switch config[key] {
 	case "", "true", "false":
 		return nil
 	default:
-		return infraerrors.BadRequest("VALIDATION_ERROR", "allowMerchantOrderNoAsTradeNo must be true or false")
+		return infraerrors.BadRequest("VALIDATION_ERROR", key+" must be true or false")
 	}
+}
+
+// ConfigValidateEasyPayTradeNumberCompatibility validates the opt-in compatibility switch.
+func ConfigValidateEasyPayTradeNumberCompatibility(config map[string]string) error {
+	return validateProviderSwitch(config, ConfigEasyPayAllowMerchantOrderNoAsTradeNo)
+}
+
+// ConfigValidateStripeOptions validates the default-on Checkout invoice switch.
+func ConfigValidateStripeOptions(config map[string]string) error {
+	return validateProviderSwitch(config, ConfigStripeAutoCreateInvoice)
+}
+
+// StripeAutoCreateInvoice preserves automatic invoicing for existing instances.
+func StripeAutoCreateInvoice(config map[string]string) bool {
+	return config[ConfigStripeAutoCreateInvoice] != "false"
 }
 
 // ConfigValidateInfiniOptions validates optional Infini configuration settings
@@ -716,10 +738,8 @@ func ConfigValidateEasyPayTradeNumberCompatibility(config map[string]string) err
 // or empty acceptLatePayment enables recovery by default, and optional
 // payMethods must list supported Infini acquiring method codes.
 func ConfigValidateInfiniOptions(config map[string]string) error {
-	switch config[ConfigInfiniAcceptLatePayment] {
-	case "", "true", "false":
-	default:
-		return infraerrors.BadRequest("VALIDATION_ERROR", "acceptLatePayment must be true or false")
+	if err := validateProviderSwitch(config, ConfigInfiniAcceptLatePayment); err != nil {
+		return err
 	}
 	if _, err := ParseInfiniPayMethods(config["payMethods"]); err != nil {
 		return err

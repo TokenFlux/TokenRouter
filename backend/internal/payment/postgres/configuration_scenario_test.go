@@ -263,6 +263,34 @@ func TestPcAggregateMethodCurrency(t *testing.T) {
 	require.Equal(t, payment.DefaultPaymentCurrency, currency)
 }
 
+// TestStripeBillingPreview checks all enabled Stripe instances, including
+// legacy subtype lists, without exposing individual merchant configuration.
+func TestStripeBillingPreview(t *testing.T) {
+	ctx := t.Context()
+	client := sqlitetest.NewClient(t)
+	svc := paymenttestkit.Configuration(client, &paymentConfigSettingRepoStub{values: map[string]string{}}, nil)
+	_, err := client.PaymentProviderInstance.Create().SetName("No invoices").
+		SetProviderKey(payment.TypeStripe).SetEnabled(true).SetSupportedTypes(payment.TypeStripe).
+		SetConfig(`{"autoCreateInvoice":"false"}`).Save(ctx)
+	require.NoError(t, err)
+	legacy, err := client.PaymentProviderInstance.Create().SetName("Legacy").
+		SetProviderKey(payment.TypeStripe).SetEnabled(false).SetSupportedTypes("card,link").
+		SetConfig(`{}`).Save(ctx)
+	require.NoError(t, err)
+	check := func(required bool) {
+		t.Helper()
+		limits, err := svc.GetAvailableMethodLimits(ctx)
+		require.NoError(t, err)
+		require.Contains(t, limits.Methods, payment.TypeStripe)
+		require.Equal(t, required, limits.Methods[payment.TypeStripe].BillingInfoRequired)
+	}
+	check(false)
+	require.NoError(t, client.PaymentProviderInstance.UpdateOneID(legacy.ID).SetEnabled(true).Exec(ctx))
+	check(true)
+	require.NoError(t, client.PaymentProviderInstance.UpdateOneID(legacy.ID).SetConfig(`{"autoCreateInvoice":"false"}`).Exec(ctx))
+	check(false)
+}
+
 // TestGetAvailableMethodLimitsOmitsMixedCurrencyMethod stores two enabled
 // Stripe instances with different currencies on SQLite. It expects display
 // omission and the structured currency-conflict reason from method validation.
@@ -2107,6 +2135,42 @@ func validWxpayProviderConfigWithJSAPIAppID(t *testing.T) map[string]string {
 // requests.
 func paymentConfigStrPtr(value string) *string {
 	return &value
+}
+
+// TestStripeAutoCreateInvoiceConfig changes the switch with an outstanding
+// order and checks that a partial edit keeps the policy and stored secrets.
+func TestStripeAutoCreateInvoiceConfig(t *testing.T) {
+	ctx := t.Context()
+	client := sqlitetest.NewClient(t)
+	svc := paymenttestkit.Configuration(client, nil, nil)
+	req := payment.CreateProviderInstanceRequest{
+		ProviderKey: payment.TypeStripe, Name: "Stripe", SupportedTypes: []string{payment.TypeStripe},
+		Config: validStripeProviderConfig(t),
+	}
+	req.Config["autoCreateInvoice"] = "0"
+	_, err := svc.CreateProviderInstance(ctx, req)
+	require.Equal(t, "VALIDATION_ERROR", apperror.Reason(err))
+
+	req.Enabled = true
+	req.Config["autoCreateInvoice"] = "true"
+	instance, err := svc.CreateProviderInstance(ctx, req)
+	require.NoError(t, err)
+	createPendingProviderConfigOrder(t, ctx, client, instance)
+
+	update := func(config map[string]string) error {
+		_, err := svc.UpdateProviderInstance(ctx, instance.ID, payment.UpdateProviderInstanceRequest{Config: config})
+		return err
+	}
+	require.NoError(t, update(map[string]string{"autoCreateInvoice": "false"}))
+	require.NoError(t, update(map[string]string{"publishableKey": "pk_test_edited"}))
+	require.Equal(t, "VALIDATION_ERROR", apperror.Reason(update(map[string]string{"autoCreateInvoice": "yes"})))
+
+	listed, err := svc.ListProviderInstancesWithConfig(ctx)
+	require.NoError(t, err)
+	require.Len(t, listed, 1)
+	require.Equal(t, map[string]string{
+		"autoCreateInvoice": "false", "currency": "CNY", "publishableKey": "pk_test_edited",
+	}, listed[0].Config)
 }
 
 // TestEasyPayTradeNumberCompatibilityConfig saves the string switch through

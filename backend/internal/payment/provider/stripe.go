@@ -19,7 +19,7 @@ import (
 // stripe.go creates hosted Stripe checkout sessions and resolves payment,
 // refund, notification, and document references.
 // Stripe checkout creates a customer before a hosted session and carries the
-// merchant order through metadata on customer, invoice and payment intent. The
+// merchant order through metadata on customer, optional invoice and payment intent. The
 // two creations use separate order-derived idempotency keys, so a session
 // failure can leave the customer already created. Local order and response
 // persistence remain with the checkout workflow.
@@ -68,7 +68,7 @@ var (
 type Stripe struct {
 	instanceID string // configured provider instance identity
 	// config owns a constructor copy read as immutable by SDK initialization,
-	// webhook verification and currency helpers.
+	// webhook verification, checkout and currency helpers.
 	config map[string]string
 
 	// mu protects initialized and sc during one-time SDK client publication;
@@ -78,13 +78,14 @@ type Stripe struct {
 	sc          *stripe.Client // published Stripe SDK client
 }
 
-// NewStripe requires a literally nonempty secret key, copies string
-// configuration and normalizes currency before returning an uninitialized
-// adapter. SDK client construction is lazy, and webhook secret presence is
-// checked during notification verification.
+// NewStripe validates the secret key's presence and invoice option, then
+// normalizes currency on a private copy. SDK client construction is lazy.
 func NewStripe(instanceID string, config map[string]string) (*Stripe, error) {
 	if config["secretKey"] == "" {
 		return nil, fmt.Errorf("stripe config missing required key: secretKey")
+	}
+	if err := payment.ConfigValidateStripeOptions(config); err != nil {
+		return nil, err
 	}
 	cfg := cloneStringMap(config)
 	currency, err := payment.NormalizePaymentCurrency(cfg["currency"])
@@ -192,7 +193,7 @@ func (s *Stripe) CreatePayment(ctx context.Context, req payment.CreatePaymentReq
 		return nil, fmt.Errorf("stripe create customer: %w", err)
 	}
 
-	checkoutParams := buildStripeCheckoutSessionCreateParams(customer.ID, req, amountInMinorUnit, s.instanceID, currency)
+	checkoutParams := s.buildCheckoutSessionCreateParams(customer.ID, req, amountInMinorUnit, currency)
 	// Associate session retries with the merchant order independently of customer
 	// creation; local response persistence happens after the returned session.
 	checkoutParams.SetIdempotencyKey(fmt.Sprintf("cs-%s", req.OrderID))
@@ -215,25 +216,11 @@ func (s *Stripe) CreatePayment(ctx context.Context, req payment.CreatePaymentReq
 	}, nil
 }
 
-// buildStripeCheckoutSessionCreateParams assembles a payment-mode session for
-// the already created customer and one quantity-one line item. Invalid
-// supplied currency uses the payment default, and the caller provides the
-// minor-unit amount for that currency.
-//
-// Success and cancellation destinations replace their status query value,
-// while order and instance metadata also accompany invoice and intent
-// creation. CustomerUpdate is omitted so checkout has no configured update
-// instruction for the customer form data. PaymentMethodTypes is omitted for
-// Dashboard selection, related objects are expanded, and session expiry is
-// clamped using the adapter time policy.
-func buildStripeCheckoutSessionCreateParams(customerID string, req payment.CreatePaymentRequest, amountInMinorUnit int64, instanceID string, currency string) *stripe.CheckoutSessionCreateParams {
-	normalizedCurrency, err := payment.NormalizePaymentCurrency(currency)
-	if err != nil {
-		// Use the payment default when supplied currency is invalid; line-item
-		// encoding continues with the already supplied minor-unit amount.
-		normalizedCurrency = payment.DefaultPaymentCurrency
-	}
-	metadata := stripePaymentMetadata(req.OrderID, instanceID)
+// buildCheckoutSessionCreateParams uses the same normalized currency as the
+// minor-unit conversion. Only new sessions consult the invoice switch so
+// changing it cannot hide documents on earlier payments.
+// @project-doc docs/domains/payments_and_entitlements.md#stripe_invoices
+func (s *Stripe) buildCheckoutSessionCreateParams(customerID string, req payment.CreatePaymentRequest, amountInMinorUnit int64, currency string) *stripe.CheckoutSessionCreateParams {
 	// Use the customer built from local billing data; omitted CustomerUpdate
 	// leaves this session with no instruction to replace that customer form.
 	params := &stripe.CheckoutSessionCreateParams{
@@ -242,10 +229,9 @@ func buildStripeCheckoutSessionCreateParams(customerID string, req payment.Creat
 		ClientReferenceID: stripe.String(req.OrderID),
 		SuccessURL:        stripe.String(stripeCheckoutReturnURL(req.ReturnURL, "success")),
 		CancelURL:         stripe.String(stripeCheckoutReturnURL(req.ReturnURL, "cancelled")),
-		InvoiceCreation:   buildStripeCheckoutInvoiceCreationParams(req, instanceID),
-		LineItems:         buildStripeCheckoutLineItems(req, amountInMinorUnit, normalizedCurrency),
-		Metadata:          metadata,
-		PaymentIntentData: buildStripeCheckoutPaymentIntentDataParams(req, instanceID),
+		LineItems:         buildStripeCheckoutLineItems(req, amountInMinorUnit, currency),
+		Metadata:          stripePaymentMetadata(req.OrderID, s.instanceID),
+		PaymentIntentData: buildStripeCheckoutPaymentIntentDataParams(req, s.instanceID),
 		BillingAddressCollection: stripe.String(
 			string(stripe.CheckoutSessionBillingAddressCollectionAuto),
 		),
@@ -255,7 +241,10 @@ func buildStripeCheckoutSessionCreateParams(customerID string, req payment.Creat
 	// methods, while expanded objects supply creation response and later
 	// confirmation data.
 	params.AddExpand("customer")
-	params.AddExpand("invoice")
+	if payment.StripeAutoCreateInvoice(s.config) {
+		params.InvoiceCreation = buildStripeCheckoutInvoiceCreationParams(req, s.instanceID)
+		params.AddExpand("invoice")
+	}
 	params.AddExpand("payment_intent")
 	return params
 }
@@ -1242,8 +1231,8 @@ func normalizeStripeBillingInfo(req payment.CreatePaymentRequest) payment.Billin
 // value exist.
 func buildStripeCustomerCreateParams(req payment.CreatePaymentRequest, billing payment.BillingInfo, instanceID string) *stripe.CustomerCreateParams {
 	params := &stripe.CustomerCreateParams{
-		Name:        stripe.String(billing.Name),
-		Email:       stripe.String(billing.Email),
+		Name:        payment.NilIfEmpty(billing.Name),
+		Email:       payment.NilIfEmpty(billing.Email),
 		Description: stripe.String(req.Subject),
 		Metadata: map[string]string{
 			"orderId":            req.OrderID,

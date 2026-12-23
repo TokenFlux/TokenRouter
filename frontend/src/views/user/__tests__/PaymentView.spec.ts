@@ -239,7 +239,7 @@ function checkoutInfoWithPlansFixture(
 /**
  * stripeCheckoutInfoFixture builds checkout data with an enabled top-level Stripe method.
  */
-function stripeCheckoutInfoFixture() {
+function stripeCheckoutInfoFixture(method: Partial<MethodLimit> = {}) {
   return {
     data: {
       ...checkoutInfoFixture().data,
@@ -253,6 +253,7 @@ function stripeCheckoutInfoFixture() {
           fee_fixed: 0,
           fee_rate: 0,
           available: true,
+          ...method,
         },
       },
       stripe_publishable_key: 'pk_test_123',
@@ -1138,9 +1139,8 @@ describe('PaymentView Stripe billing form', () => {
     window.localStorage.clear()
   })
 
-  // Stripe checkout shows the default name and email with the address fields collapsed.
-  // Opening the optional section must reveal the editable address fields.
-  it('shows Stripe billing defaults and keeps the optional address collapsed', async () => {
+  // Mount the real billing disclosure for both recharge and direct plan purchases.
+  async function mountStripeCheckout() {
     const wrapper = shallowMount(PaymentView, {
       global: {
         stubs: {
@@ -1155,6 +1155,65 @@ describe('PaymentView Stripe billing form', () => {
       },
     })
     await flushPromises()
+    return wrapper
+  }
+
+  it.each(['balance', 'subscription'])(
+    'submits a Stripe %s order without displaying or sending billing details when invoices are off',
+    async (orderType) => {
+      const { data } = stripeCheckoutInfoFixture({ billing_info_required: false })
+      authUserState.value = { username: '', email: '', balance: 0 }
+      if (orderType === 'subscription') {
+        routeState.query = { tab: 'subscription', plan: '7' }
+        getCheckoutInfo.mockResolvedValue({
+          data: { ...data, plans: checkoutInfoWithPlansFixture().data.plans },
+        })
+      } else {
+        getCheckoutInfo.mockResolvedValue({ data })
+      }
+      createOrder.mockResolvedValue({ order_id: 41, payment_type: 'stripe', qr_code: 'test' })
+      const wrapper = await mountStripeCheckout()
+      if (orderType === 'balance') {
+        wrapper.getComponent(AmountInput).vm.$emit('update:modelValue', 100)
+        await flushPromises()
+      }
+      expect(wrapper.text()).not.toContain('payment.billing.title')
+      expect(wrapper.find('input[autocomplete="name"]').exists()).toBe(false)
+      expect(wrapper.find('input[autocomplete="email"]').exists()).toBe(false)
+      const submit = wrapper.get('[data-testid="checkout-summary"] button')
+      expect(submit.attributes('disabled')).toBeUndefined()
+      await submit.trigger('click')
+      await flushPromises()
+      expect(createOrder).toHaveBeenCalledTimes(1)
+      expect(createOrder.mock.calls[0][0]).toMatchObject({
+        payment_type: 'stripe',
+        order_type: orderType,
+      })
+      expect(createOrder.mock.calls[0][0]).not.toHaveProperty('billing_info')
+      wrapper.unmount()
+    },
+  )
+
+  it('reveals billing fields if invoicing becomes required after the preview', async () => {
+    getCheckoutInfo.mockResolvedValue(stripeCheckoutInfoFixture({ billing_info_required: false }))
+    createOrder.mockRejectedValueOnce({ reason: 'BILLING_INFO_REQUIRED' })
+    const wrapper = await mountStripeCheckout()
+    wrapper.getComponent(AmountInput).vm.$emit('update:modelValue', 100)
+    await flushPromises()
+    await wrapper.get('[data-testid="checkout-summary"] button').trigger('click')
+    await flushPromises()
+    expect(createOrder.mock.calls[0][0]).not.toHaveProperty('billing_info')
+    expect(wrapper.get('input[autocomplete="email"]').element).toHaveProperty(
+      'value',
+      'buyer@example.com',
+    )
+    wrapper.unmount()
+  })
+
+  // Stripe checkout shows the default name and email with the address fields collapsed.
+  // Opening the optional section must reveal the editable address fields.
+  it('shows Stripe billing defaults and keeps the optional address collapsed', async () => {
+    const wrapper = await mountStripeCheckout()
 
     const nameInput = wrapper.get('input[autocomplete="name"]')
     const emailInput = wrapper.get('input[autocomplete="email"]')

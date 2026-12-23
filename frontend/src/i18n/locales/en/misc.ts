@@ -694,6 +694,7 @@ export default {
       actions: 'Actions',
       requestRefund: 'Request Refund',
       invoice: 'Invoice',
+      paymentDocument: 'Invoice or receipt',
     },
     billing: {
       title: 'Billing details',

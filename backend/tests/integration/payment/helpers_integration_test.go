@@ -4,11 +4,14 @@ package payment_test
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"testing"
 
 	_ "github.com/lib/pq"
 	"github.com/stretchr/testify/require"
+	"github.com/stripe/stripe-go/v85"
 
 	dbent "github.com/TokenFlux/TokenRouter/ent"
 	"github.com/TokenFlux/TokenRouter/ent/paymentauditlog"
@@ -19,6 +22,7 @@ import (
 	paymentadapter "github.com/TokenFlux/TokenRouter/internal/payment/provider"
 )
 
+// helpers_integration_test.go provides shared PostgreSQL fixtures and a local Stripe backend.
 // PostgreSQL refund scenarios bind balance rights and order/audit writes to the
 // same Ent transaction while using a local provider transport. State assertions
 // read through the base client after workflow calls, comparing the payer
@@ -112,4 +116,20 @@ func newPostgresRefundWorkflow(client *dbent.Client) *payment.RefundWorkflow {
 			return &payment.RefundUser{Balance: user.Balance}, nil
 		},
 	})
+}
+
+// stripeAPIFixture routes the process-wide Stripe API backend to a local
+// server using h and zero configured network retries. Cleanup restores the
+// preceding backend before closing the server; cases serialize this global
+// override.
+func stripeAPIFixture(t *testing.T, h http.HandlerFunc) {
+	t.Helper()
+	server := httptest.NewServer(h)
+	t.Cleanup(server.Close)
+	// Capture the process-wide backend before substituting the local
+	// provider server; its later cleanup restores that backend before the
+	// earlier server-close callback runs.
+	original := stripe.GetBackend(stripe.APIBackend)
+	stripe.SetBackend(stripe.APIBackend, stripe.GetBackendWithConfig(stripe.APIBackend, &stripe.BackendConfig{URL: stripe.String(server.URL), HTTPClient: server.Client(), MaxNetworkRetries: stripe.Int64(0)}))
+	t.Cleanup(func() { stripe.SetBackend(stripe.APIBackend, original) })
 }

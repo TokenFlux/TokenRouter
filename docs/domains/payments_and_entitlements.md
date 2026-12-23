@@ -12,6 +12,7 @@
 - [支付状态机](#支付状态机)：状态迁移、幂等租约与防并发覆盖。
 - [强制过期与失败退避](#forced_expiration_recovery)：查单失败退避、管理员强制过期与实例删除保护。
 - [回调安全](#callback_security)：Webhook 授权校验、易支付验签与查单兼容。
+- [Stripe 自动开票](#stripe_invoices)：实例开关、Checkout 生效范围与付款收据。
 - [EPUSDT 加密货币支付（EPay 协议）](#epusdt_payments)：EPUSDT 下单、回调、查单与未确认恢复。
 - [Infini 托管收银台（Acquiring v2）](#infini_payments)：Ed25519 请求签名、Webhook 验签、小额溢付容忍与迟到付款恢复。
 - [履约与幂等](#履约与幂等)：余额充值码履约、订阅时间链与过期扫描。
@@ -191,6 +192,17 @@ Webhook 路由不使用用户 JWT，依靠提供商验签、订单绑定和金�
 - 统一入口：主动 verify、查单、后台 reconcile 与回调共用同一状态迁移和履约函数，加余额只在履约函数中发生。
 - V1 查单兼容与脱敏：易支付查单在单次 POST 的 URL query 和表单中同时提交相同参数。传输失败输出固定错误文本，仅保留取消和超时标识，不把可能包含商户密钥的底层错误带入调用方错误链。
 - 查单结果语义：HTTP 与业务状态均成功才解析订单；已支付需有效金额和真实交易号，返回的商户和订单号如存在须匹配。查单失败、未支付或字段冲突时拒绝成功通知待渠道重试。渠道明确返回订单不存在时：连接测试视为可达，取消和过期视为未付款（兼容未打开收银台的弹窗订单），成功回调仍拒绝。
+
+<a id="stripe_invoices"></a>
+## Stripe 自动开票
+
+每个 Stripe 实例独立设置 `autoCreateInvoice`。缺省、空串或 `"true"` 保持自动开票，`"false"` 关闭，其他值拒绝保存。修改只影响后续用该配置创建的 Checkout 会话，已创建的会话沿用原设置。
+
+余额充值和订阅购买都使用一次性付款。[结账预览](../interfaces/http_api.md#personal_recharge_multiplier_api)发生在选择实例之前，只要有一个启用的 Stripe 实例自动开票，页面就收集账单信息。全部关闭时隐藏表单并省略 `billing_info`。
+
+下单时以实际选中的实例为准。开启时校验并保存账单信息，随会话提交含商品描述、商户订单号和实例 ID 的 `invoice_creation`。关闭时丢弃传入的账单信息，不写账单快照，省略 `invoice_creation`，收据邮箱沿用账号邮箱。
+
+查单、回调和凭证查询不受当前开关影响。订单有发票链接时优先使用；没有发票时可通过 PaymentIntent 查询对应扣款的收据。
 
 <a id="epusdt_payments"></a>
 ## EPUSDT 加密货币支付（EPay 协议）

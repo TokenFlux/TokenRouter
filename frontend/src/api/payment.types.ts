@@ -81,6 +81,7 @@ export interface MethodFeeConfig {
 export interface MethodLimit {
   currency?: string // Payment currency code.
   display_name?: string // Human-readable display name.
+  billing_info_required?: boolean // Older servers always require billing details for Stripe.
   daily_limit: number // Daily payment ceiling.
   daily_used: number // Daily payment consumption.
   daily_remaining: number // Remaining daily allowance.

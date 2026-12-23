@@ -1152,6 +1152,9 @@ export default {
       customMethodUpstreamType: '上游 type',
       customMethodDisplayName: '显示名称',
       customMethodDisplayNamePlaceholder: '如：信用卡',
+      stripeAutoCreateInvoice: '自动生成发票（Invoice）',
+      stripeAutoCreateInvoiceHint:
+        'Stripe 在付款成功后自动开票。所有启用的 Stripe 实例都关闭此项后，用户无需填写账单信息，仍可查看付款收据。仅影响新订单。',
       stripeWebhookHint: '请在 Stripe Dashboard 中将以下地址配置为 Webhook 端点：',
       stripeWebhookApiVersionHint:
         'Webhook 端点的 API 版本请与当前集成的 Stripe SDK 对齐，建议选择 {version}；版本不一致可能导致回调事件解析失败。',

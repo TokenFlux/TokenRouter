@@ -280,7 +280,7 @@
                 </section>
 
                 <!-- Include the card's top margin in the collapse so the gap closes with the form. -->
-                <Collapse :open="isStripeSelected" unmount-on-hide>
+                <Collapse :open="stripeBillingRequired" unmount-on-hide>
                   <section class="card mt-4 p-4 sm:p-6">
                     <h2 class="mb-4 text-base font-semibold text-gray-900 dark:text-white">{{
                       t('payment.billing.title')
@@ -638,7 +638,7 @@ import {
   isBuiltInAlipayMethod,
   isBuiltInWxpayMethod,
 } from '@/utils/payment/paymentMethods'
-import { getVisibleMethods, normalizeVisibleMethod } from '@/utils/payment/paymentFlow'
+import { getVisibleMethods } from '@/utils/payment/paymentFlow'
 import SubscriptionPlanCard from '@/components/payment/SubscriptionPlanCard.vue'
 import PaymentHelpNote from '@/components/payment/PaymentHelpNote.vue'
 import SubscriptionUsageList from '@/components/common/SubscriptionUsageList.vue'
@@ -1028,8 +1028,14 @@ const globalMaxAmount = computed(() => {
 const selectedLimit = computed(() => visibleMethods.value[selectedMethod.value])
 // Cryptocurrency checkout uses a hosted cashier and its own explanatory purchase state.
 const isEPUSDTSelected = computed(() => selectedMethod.value === 'epusdt')
-const isStripeSelected = computed(
-  () => (normalizeVisibleMethod(selectedMethod.value) || selectedMethod.value) === 'stripe',
+// Legacy checkout responses omit the flag and require Stripe billing details.
+const stripeBillingRequired = computed(
+  () => selectedMethod.value === 'stripe' && selectedLimit.value?.billing_info_required !== false,
+)
+const billingReady = computed(
+  () =>
+    !stripeBillingRequired.value ||
+    (billingInfo.name.trim() !== '' && billingInfo.email.trim() !== ''),
 )
 const registeredEmail = computed(() => (user.value?.email || '').trim())
 const defaultBillingName = computed(
@@ -1062,10 +1068,10 @@ function fillBillingEmailFromUser() {
 /**
  * buildStripeBillingInfo normalizes billing fields for a Stripe checkout request. It fills
  * untouched account defaults, trims values, uppercases the country, and omits the address
- * when all address fields are empty. Other payment methods return undefined.
+ * when all address fields are empty. Hidden fields never enter the request.
  */
 function buildStripeBillingInfo(): BillingInfo | undefined {
-  if (!isStripeSelected.value) return undefined
+  if (!stripeBillingRequired.value) return undefined
   fillBillingNameFromUser()
   fillBillingEmailFromUser()
   const address = {
@@ -1084,21 +1090,17 @@ function buildStripeBillingInfo(): BillingInfo | undefined {
 }
 
 /**
- * validateStripeBillingInfo checks required name and email fields for Stripe only. Missing
- * values or an invalid email update the page error and toast before order creation; other
- * selected methods bypass these checks.
+ * validateStripeBillingInfo checks the name and email only when invoicing requires them.
  */
 function validateStripeBillingInfo(): boolean {
-  if (!isStripeSelected.value) return true
-  const name = billingInfo.name.trim()
-  const email = billingInfo.email.trim()
-  if (!name || !email) {
+  if (!stripeBillingRequired.value) return true
+  if (!billingReady.value) {
     errorMessage.value = t('payment.errors.billingRequired')
     errorHintMessage.value = ''
     appStore.showError(errorMessage.value)
     return false
   }
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(billingInfo.email.trim())) {
     errorMessage.value = t('payment.errors.billingEmailInvalid')
     errorHintMessage.value = ''
     appStore.showError(errorMessage.value)
@@ -1357,8 +1359,7 @@ const canSubmit = computed(
     methodOptions.value.some(
       (option) => option.type === selectedMethod.value && option.available,
     ) &&
-    (!isStripeSelected.value ||
-      (billingInfo.name.trim() !== '' && billingInfo.email.trim() !== '')),
+    billingReady.value,
 )
 
 // Subscription method availability uses the converted gateway charge including fees, since
@@ -1393,8 +1394,7 @@ const canSubmitSubscription = computed(
     subMethodOptions.value.some(
       (option) => option.type === selectedMethod.value && option.available,
     ) &&
-    (!isStripeSelected.value ||
-      (billingInfo.name.trim() !== '' && billingInfo.email.trim() !== '')),
+    billingReady.value,
 )
 
 const checkoutMethodOptions = computed(() =>

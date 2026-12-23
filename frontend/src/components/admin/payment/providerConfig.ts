@@ -38,6 +38,15 @@ export interface ConfigFieldDef {
   options?: TypeOption[]
 }
 
+// ConfigToggleDef supplies one provider switch and its value for older configurations.
+interface ConfigToggleDef {
+  key: string /* persisted configuration key */
+  id: string /* input and label association */
+  labelKey: string /* translated label */
+  hintKey: string /* translated explanation */
+  defaultValue: boolean /* value when the saved key is absent or empty */
+}
+
 // TypeOption pairs a select value with its display label and additional option metadata.
 export interface TypeOption {
   value: string /* submitted option code */
@@ -146,6 +155,37 @@ export const PROVIDER_CALLBACK_PATHS: Record<string, CallbackPaths> = {
   alipay: { notifyUrl: WEBHOOK_PATHS.alipay, returnUrl: RETURN_PATH },
   wxpay: { notifyUrl: WEBHOOK_PATHS.wxpay },
   epusdt: { notifyUrl: WEBHOOK_PATHS.epusdt },
+}
+
+// PROVIDER_CONFIG_TOGGLES defines the switches shown below the provider credentials.
+export const PROVIDER_CONFIG_TOGGLES: Record<string, ConfigToggleDef[]> = {
+  easypay: [
+    {
+      key: 'allowMerchantOrderNoAsTradeNo',
+      id: 'easypay-merchant-order-number',
+      labelKey: 'admin.settings.payment.easypayMerchantOrderNoCompatibility',
+      hintKey: 'admin.settings.payment.easypayMerchantOrderNoCompatibilityHint',
+      defaultValue: false,
+    },
+  ],
+  stripe: [
+    {
+      key: 'autoCreateInvoice',
+      id: 'stripe-auto-create-invoice',
+      labelKey: 'admin.settings.payment.stripeAutoCreateInvoice',
+      hintKey: 'admin.settings.payment.stripeAutoCreateInvoiceHint',
+      defaultValue: true,
+    },
+  ],
+  infini: [
+    {
+      key: 'acceptLatePayment',
+      id: 'infini-accept-late-payment',
+      labelKey: 'admin.settings.payment.infiniAcceptLatePayment',
+      hintKey: 'admin.settings.payment.infiniAcceptLatePaymentHint',
+      defaultValue: true,
+    },
+  ],
 }
 
 // PROVIDER_CONFIG_FIELDS drives credential inputs and validation for each provider;

@@ -6,12 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	stripe "github.com/stripe/stripe-go/v85"
 
@@ -124,17 +126,97 @@ func TestStripeRefundUsesStableAmountSpecificIdempotencyKey(t *testing.T) {
 	require.Equal(t, "re-sub2_order_456-1234-op-2", *backend.params[4].IdempotencyKey)
 }
 
-// TestBuildStripeCheckoutSessionCreateParamsUsesDashboardPaymentMethods builds
+// TestStripeCreatePaymentInvoiceSetting checks the SDK's encoded Checkout
+// request, including the independent receipt email and order references.
+func TestStripeCreatePaymentInvoiceSetting(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		options map[string]string
+		enabled bool
+	}{
+		{name: "legacy", enabled: true},
+		{name: "empty", options: map[string]string{"autoCreateInvoice": ""}, enabled: true},
+		{name: "enabled", options: map[string]string{"autoCreateInvoice": "true"}, enabled: true},
+		{name: "disabled", options: map[string]string{"autoCreateInvoice": "false"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mux := http.NewServeMux()
+			mux.HandleFunc("POST /v1/customers", func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = io.WriteString(w, `{"id":"cus_test"}`)
+			})
+			mux.HandleFunc("POST /v1/checkout/sessions", func(w http.ResponseWriter, r *http.Request) {
+				assert.NoError(t, r.ParseForm())
+				form := r.PostForm
+				assert.Equal(t, "cus_test", form.Get("customer"))
+				assert.Equal(t, "tr_test", form.Get("payment_intent_data[metadata][orderId]"))
+				assert.Equal(t, "payer@example.com", form.Get("payment_intent_data[receipt_email]"))
+				if tc.enabled {
+					assert.Equal(t, "true", form.Get("invoice_creation[enabled]"))
+					assert.Equal(t, "Balance", form.Get("invoice_creation[invoice_data][description]"))
+					assert.Equal(t, "tr_test", form.Get("invoice_creation[invoice_data][metadata][orderId]"))
+					assert.Equal(t, "42", form.Get("invoice_creation[invoice_data][metadata][providerInstanceId]"))
+				} else {
+					for key, values := range form {
+						assert.NotContains(t, key, "invoice_creation")
+						if strings.HasPrefix(key, "expand") {
+							assert.NotContains(t, values, "invoice")
+						}
+					}
+				}
+				_, _ = io.WriteString(w, `{"id":"cs_test","url":"https://checkout.stripe.test/pay"}`)
+			})
+			server := httptest.NewServer(mux)
+			defer server.Close()
+			adapter := stripeHTTPFixture(t, server, tc.options)
+			result, err := adapter.CreatePayment(t.Context(), payment.CreatePaymentRequest{
+				OrderID: "tr_test", Subject: "Balance", Amount: "12.34",
+				ReturnURL:   "https://app.example.com/payment/result",
+				BillingInfo: &payment.BillingInfo{Name: "Buyer", Email: "payer@example.com"},
+			})
+			require.NoError(t, err)
+			require.Equal(t, "cs_test", result.TradeNo)
+			require.Empty(t, result.InvoiceID)
+		})
+	}
+}
+
+// TestStripeDocumentsWithInvoicingDisabled verifies both historical invoice
+// access and receipt fallback for a Checkout session without an invoice.
+func TestStripeDocumentsWithInvoicingDisabled(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/invoices/in_old", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"id":"in_old","hosted_invoice_url":"https://invoice.stripe.test/old"}`)
+	})
+	mux.HandleFunc("GET /v1/checkout/sessions/cs_new", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"id":"cs_new","payment_intent":"pi_new","invoice":null}`)
+	})
+	mux.HandleFunc("GET /v1/payment_intents/pi_new", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"id":"pi_new","latest_charge":{"id":"ch_new","receipt_url":"https://pay.stripe.test/receipt"}}`)
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	adapter := stripeHTTPFixture(t, server, map[string]string{"autoCreateInvoice": "false"})
+	invoice, err := adapter.GetPaymentDocument(t.Context(), "in_old", "")
+	require.NoError(t, err)
+	require.Equal(t, "https://invoice.stripe.test/old", invoice.URL)
+	receipt, err := adapter.GetPaymentDocument(t.Context(), "", "cs_new")
+	require.NoError(t, err)
+	require.Equal(t, "receipt", receipt.Type)
+	require.Equal(t, "https://pay.stripe.test/receipt", receipt.URL)
+}
+
+// TestStripeCheckoutSessionUsesDashboardPaymentMethods builds
 // a hosted session with local customer, email, order and expiry data. It
 // checks absent method and customer-update instructions plus invoice, intent,
 // URL, line-item and expansion parameters.
-func TestBuildStripeCheckoutSessionCreateParamsUsesDashboardPaymentMethods(t *testing.T) {
+func TestStripeCheckoutSessionUsesDashboardPaymentMethods(t *testing.T) {
 	t.Parallel()
 
 	// Use whole-second fixture precision to match the Unix-second session
 	// parameter.
 	expiresAt := time.Now().Add(2 * time.Hour).UTC().Truncate(time.Second)
-	params := buildStripeCheckoutSessionCreateParams("cus_123", payment.CreatePaymentRequest{
+	adapter := &Stripe{instanceID: "42"}
+	params := adapter.buildCheckoutSessionCreateParams("cus_123", payment.CreatePaymentRequest{
 		OrderID:   "sub2_order_123",
 		Subject:   "TokenRouter Balance",
 		ReturnURL: "https://app.example.com/payment/result?order_id=101",
@@ -142,7 +224,7 @@ func TestBuildStripeCheckoutSessionCreateParamsUsesDashboardPaymentMethods(t *te
 		BillingInfo: &payment.BillingInfo{
 			Email: "payer@example.com",
 		},
-	}, 1292, "42", "CNY")
+	}, 1292, "CNY")
 
 	if params.Customer == nil || *params.Customer != "cus_123" {
 		t.Fatalf("customer = %#v, want cus_123", params.Customer)
@@ -939,7 +1021,7 @@ func TestStripeRefundRetainsUnknownOutcome(t *testing.T) {
 				})
 			}))
 			defer server.Close()
-			adapter := stripeRefundHTTPFixture(server)
+			adapter := stripeHTTPFixture(t, server, nil)
 			_, err := adapter.Refund(t.Context(), payment.RefundRequest{TradeNo: "pi_fixture", OrderID: "fixture", Amount: "42.60"})
 			require.Error(t, err)
 			require.Equal(t, tc.wantUnknown, errors.Is(err, payment.ErrRefundOutcomeUnknown))
@@ -990,7 +1072,7 @@ func TestStripeQueryRefundMatchesExactOperation(t *testing.T) {
 				_, _ = io.WriteString(w, tc.response)
 			}))
 			defer server.Close()
-			adapter := stripeRefundHTTPFixture(server)
+			adapter := stripeHTTPFixture(t, server, nil)
 			response, err := adapter.QueryRefund(t.Context(), payment.RefundQueryRequest{
 				TradeNo: "pi_fixture", Currency: "CNY", Amount: "42.60",
 				RefundID: tc.refundID, EarliestCreatedAt: time.Unix(1000, 500),
@@ -1011,16 +1093,19 @@ func TestStripeQueryRefundMatchesExactOperation(t *testing.T) {
 	}
 }
 
-// stripeRefundHTTPFixture routes Stripe SDK requests to the local test server.
-func stripeRefundHTTPFixture(server *httptest.Server) *Stripe {
+// stripeHTTPFixture routes Stripe SDK requests to the local test server.
+func stripeHTTPFixture(t *testing.T, server *httptest.Server, options map[string]string) *Stripe {
+	t.Helper()
+	config := map[string]string{"currency": "CNY", "secretKey": "sk_test_fixture"}
+	maps.Copy(config, options)
+	adapter, err := NewStripe("42", config)
+	require.NoError(t, err)
 	backend := stripe.GetBackendWithConfig(stripe.APIBackend, &stripe.BackendConfig{
 		HTTPClient:        server.Client(),
 		URL:               stripe.String(server.URL),
 		MaxNetworkRetries: stripe.Int64(0),
 	})
-	return &Stripe{
-		config:      map[string]string{"currency": "CNY"},
-		initialized: true,
-		sc:          stripe.NewClient("sk_test_fixture", stripe.WithBackends(&stripe.Backends{API: backend})),
-	}
+	adapter.sc = stripe.NewClient(config["secretKey"], stripe.WithBackends(&stripe.Backends{API: backend}))
+	adapter.initialized = true
+	return adapter
 }

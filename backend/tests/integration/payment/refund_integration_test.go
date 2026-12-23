@@ -7,14 +7,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
-	stripe "github.com/stripe/stripe-go/v85"
 
 	dbent "github.com/TokenFlux/TokenRouter/ent"
 	"github.com/TokenFlux/TokenRouter/ent/paymentauditlog"
@@ -72,22 +70,6 @@ func refundOrderFixture(t *testing.T, status string) (*dbent.Client, *payment.Re
 	return c, s, o
 }
 
-// refundStripeFixture routes the process-wide Stripe API backend to a local
-// server using h and zero configured network retries. Cleanup restores the
-// preceding backend before closing the server; cases serialize this global
-// override.
-func refundStripeFixture(t *testing.T, h http.HandlerFunc) {
-	t.Helper()
-	server := httptest.NewServer(h)
-	t.Cleanup(server.Close)
-	// Capture the process-wide backend before substituting the local
-	// provider server; its later cleanup restores that backend before the
-	// earlier server-close callback runs.
-	original := stripe.GetBackend(stripe.APIBackend)
-	stripe.SetBackend(stripe.APIBackend, stripe.GetBackendWithConfig(stripe.APIBackend, &stripe.BackendConfig{URL: stripe.String(server.URL), HTTPClient: server.Client(), MaxNetworkRetries: stripe.Int64(0)}))
-	t.Cleanup(func() { stripe.SetBackend(stripe.APIBackend, original) })
-}
-
 // refundFailAudit installs a PostgreSQL insert trigger rejecting one order and
 // action with a fixture error. DDL uses integrationDB, so c is unused; callers
 // supply the fixed fixture action because its text is interpolated into SQL.
@@ -132,7 +114,7 @@ func TestStaleRefundFailureOverwritesSuccess(t *testing.T) {
 	entered := make(chan struct{})
 	release := make(chan struct{})
 	var calls atomic.Int32
-	refundStripeFixture(t, func(w http.ResponseWriter, r *http.Request) {
+	stripeAPIFixture(t, func(w http.ResponseWriter, r *http.Request) {
 		status := "succeeded"
 		if calls.Add(1) == 1 {
 			close(entered)
@@ -178,7 +160,7 @@ func TestStaleRefundFailureOverwritesSuccess(t *testing.T) {
 func TestPendingRefundAuditLossSkipsDeduction(t *testing.T) {
 	ctx := context.Background()
 	c, s, o := refundOrderFixture(t, payment.OrderStatusCompleted)
-	refundStripeFixture(t, func(w http.ResponseWriter, r *http.Request) {
+	stripeAPIFixture(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.Method == http.MethodPost {
 			// Return a pending provider refund while discarding
@@ -224,7 +206,7 @@ func TestPendingRefundAuditLossSkipsDeduction(t *testing.T) {
 func TestImmediateRefundAuditFailureIsNotReported(t *testing.T) {
 	ctx := context.Background()
 	c, s, o := refundOrderFixture(t, payment.OrderStatusCompleted)
-	refundStripeFixture(t, func(w http.ResponseWriter, r *http.Request) {
+	stripeAPIFixture(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		// Return the configured local refund status while discarding
 		// response-write errors; assertions in the caller inspect
@@ -254,7 +236,7 @@ func TestRefundPreparationAuditFailureStopsChannel(t *testing.T) {
 	ctx := context.Background()
 	c, s, o := refundOrderFixture(t, payment.OrderStatusCompleted)
 	var calls atomic.Int32
-	refundStripeFixture(t, func(w http.ResponseWriter, r *http.Request) {
+	stripeAPIFixture(t, func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
 		w.Header().Set("Content-Type", "application/json")
 		// Return the configured local refund status while discarding
@@ -284,7 +266,7 @@ func TestRefundPreparedRecoveryDoesNotRepeatChannelOrDeduction(t *testing.T) {
 	ctx := context.Background()
 	c, s, o := refundOrderFixture(t, payment.OrderStatusCompleted)
 	var refunds atomic.Int32
-	refundStripeFixture(t, func(w http.ResponseWriter, r *http.Request) {
+	stripeAPIFixture(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.Method == http.MethodPost {
 			refunds.Add(1)
@@ -343,7 +325,7 @@ func TestRefundMissingRecoveryRequiresManualVerification(t *testing.T) {
 			ctx := context.Background()
 			c, s, o := refundOrderFixture(t, status)
 			var calls atomic.Int32
-			refundStripeFixture(t, func(w http.ResponseWriter, r *http.Request) {
+			stripeAPIFixture(t, func(w http.ResponseWriter, r *http.Request) {
 				calls.Add(1)
 				http.Error(w, "must not query", http.StatusInternalServerError)
 			})
@@ -366,7 +348,7 @@ func TestRefundInvalidPreparedFactsRequireManualVerification(t *testing.T) {
 			ctx := context.Background()
 			c, s, o := refundOrderFixture(t, payment.OrderStatusCompleted)
 			var calls atomic.Int32
-			refundStripeFixture(t, func(w http.ResponseWriter, r *http.Request) {
+			stripeAPIFixture(t, func(w http.ResponseWriter, r *http.Request) {
 				calls.Add(1)
 				w.Header().Set("Content-Type", "application/json")
 				// Return the configured local refund status
@@ -428,7 +410,7 @@ func TestRefundRepeatedAttemptsPreserveFactsWithUniqueAction(t *testing.T) {
 		})
 	}
 	var calls atomic.Int32
-	refundStripeFixture(t, func(w http.ResponseWriter, r *http.Request) {
+	stripeAPIFixture(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		// Reject the first two explicit refund attempts and accept the
 		// third so the retained unique-action record must hold both

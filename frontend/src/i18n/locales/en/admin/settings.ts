@@ -1253,6 +1253,9 @@ export default {
       customMethodUpstreamType: 'Upstream type',
       customMethodDisplayName: 'Display name',
       customMethodDisplayNamePlaceholder: 'e.g. Credit card',
+      stripeAutoCreateInvoice: 'Automatically generate invoices',
+      stripeAutoCreateInvoiceHint:
+        'Stripe creates an invoice after payment. Turn this off for all active Stripe instances to skip the billing form. Receipts remain available. Changes apply only to new orders.',
       stripeWebhookHint: 'Configure the following URL as a Webhook endpoint in Stripe Dashboard:',
       stripeWebhookApiVersionHint:
         'Set this Webhook endpoint API version to match the integrated Stripe SDK. Recommended: {version}. A mismatch can cause webhook parsing errors.',

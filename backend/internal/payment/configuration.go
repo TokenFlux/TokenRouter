@@ -310,6 +310,8 @@ type MethodLimits struct {
 	DailyLimit  float64 `json:"daily_limit"` // widest configured daily cap
 	SingleMin   float64 `json:"single_min"`  // widest configured order minimum
 	SingleMax   float64 `json:"single_max"`  // widest configured order maximum
+	// BillingInfoRequired is true if any eligible instance needs buyer invoice details.
+	BillingInfoRequired bool `json:"billing_info_required"`
 }
 
 // MethodFeeConfig records whether a visible method overrides the legacy
@@ -347,7 +349,7 @@ type CreateProviderInstanceRequest struct {
 	// Config is supplied to validation and plaintext serialization. EasyPay
 	// display-name preparation can mutate this map before a later validation
 	// error returns to its caller.
-	Config map[string]string `json:"config" jsonschema:"Adapter-specific string key/value configuration. easypay: apiBase, pid, pkey, notifyUrl, returnUrl, paymentMode, cid*, customMethods; epusdt: apiBase, pid, secretKey, currency (CNY/USD), notifyUrl; infini: apiBase, keyId, privateKey, webhookSecret, currency, payMethods (1,2,3,5,6), merchantAlias, acceptLatePayment; alipay: appId, privateKey, publicKey/alipayPublicKey, notifyUrl, returnUrl, paymentMode; wxpay: appId, mchId, privateKey, apiV3Key, certSerial, publicKey, publicKeyId, notifyUrl; stripe: secretKey, publishableKey, webhookSecret, currency; airwallex: clientId, apiKey, webhookSecret, apiBase, countryCode, currency, accountId, descriptor."`
+	Config map[string]string `json:"config" jsonschema:"Adapter-specific string key/value configuration. easypay: apiBase, pid, pkey, notifyUrl, returnUrl, paymentMode, cid*, customMethods; epusdt: apiBase, pid, secretKey, currency (CNY/USD), notifyUrl; infini: apiBase, keyId, privateKey, webhookSecret, currency, payMethods (1,2,3,5,6), merchantAlias, acceptLatePayment; alipay: appId, privateKey, publicKey/alipayPublicKey, notifyUrl, returnUrl, paymentMode; wxpay: appId, mchId, privateKey, apiV3Key, certSerial, publicKey, publicKeyId, notifyUrl; stripe: secretKey, publishableKey, webhookSecret, currency, autoCreateInvoice (true/false, defaults to true); airwallex: clientId, apiKey, webhookSecret, apiBase, countryCode, currency, accountId, descriptor."`
 	// requested method support labels.
 	SupportedTypes []string `json:"supported_types"`
 	// requested checkout eligibility flag.
