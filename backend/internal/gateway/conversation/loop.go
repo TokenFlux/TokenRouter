@@ -23,24 +23,16 @@ type Ports interface {
 	Acquire() bool
 	Release()
 	Forward() Outcome
-	RecoveryPorts
-	ResultPorts
-}
 
-// RecoveryPorts exposes the HTTP replay guard and provider health effects.
-type RecoveryPorts interface {
 	RetryReady(*failover.AttemptFailure) bool
 	Switched(*failover.AttemptFailure, int, int)
 	failover.TempUnscheduler[*failover.AttemptFailure]
-}
 
-// ResultPorts renders terminal errors and snapshots accepted results before
-// the request-scoped HTTP state can be reused.
-type ResultPorts interface {
 	SelectionFailure(error, int, *failover.AttemptFailure)
 	Exhausted(*failover.AttemptFailure)
 	OtherFailure(error)
 	Success()
+	// Complete snapshots accepted results before the request-scoped HTTP state can be reused.
 	Complete()
 	Completed(int)
 }
