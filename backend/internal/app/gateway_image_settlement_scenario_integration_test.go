@@ -106,6 +106,7 @@ func TestGatewayImageSettlement(t *testing.T) {
 		failover                bool
 		status                  int
 		streamError             bool
+		disconnect              bool
 	}{
 		{
 			name: "gemini_to_images", provider: imagesProvider, path: "/v1beta/models/" + openAI + ":generateContent",
@@ -143,6 +144,11 @@ func TestGatewayImageSettlement(t *testing.T) {
 			name: "grok_empty_then_success", provider: grokProvider, path: "/v1beta/models/" + grok + ":generateContent",
 			request: gen, response: one, wireField: "resolution", wireValue: "1k",
 			tier: "1K", source: "input", cost: 0.04, failover: true, status: 200,
+		},
+		{
+			name: "grok_client_delivery", provider: grokProvider, path: "/v1beta/models/" + grok + ":generateContent",
+			request: gen, response: fmt.Sprintf(`{"data":[{"b64_json":"%s","size":"1024x1024"}]}`, labImagePNG),
+			wireField: "resolution", wireValue: "1k", tier: "1K", source: "input", cost: 0.04, status: 200, disconnect: true,
 		},
 		{
 			name: "partial_grok", provider: grokProvider, path: imagesPath,
@@ -218,7 +224,13 @@ func TestGatewayImageSettlement(t *testing.T) {
 			req.Header.Set("Authorization", "Bearer "+lab.APIKey)
 			req.Header.Set("Content-Type", "application/json")
 			rec := httptest.NewRecorder()
-			lab.ServeHTTP(rec, req)
+			if tc.disconnect {
+				client := &disconnectedImageClient{ResponseRecorder: rec}
+				lab.ServeHTTP(client, req)
+				require.True(t, client.attempted)
+			} else {
+				lab.ServeHTTP(rec, req)
+			}
 			require.Equal(t, tc.status, rec.Code, "%.250s", rec.Body.String())
 			require.NotContains(t, rec.Body.String(), "[DONE]")
 			if tc.streamError {

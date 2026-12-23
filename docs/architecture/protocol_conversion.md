@@ -89,7 +89,8 @@
 - 跨协议参考图支持上传文件、内联 data URL 与 `inlineData`。远程 URL、厂商文件 ID、蒙版、动画、指定多张和预览均须有兼容路线。转换不主动下载用户输入。上游输出 URL 走[隔离下载](../interfaces/openai_upstream.md#images_url_backfill)。
 - 跨协议生图按最终图片交付。过滤预览、思考图和重复完成事件，保留真实 MIME、尺寸、质量及用量。Images 返回 Base64 或 data URL，Gemini 返回内联媒体。文本目标才将图片降级为 Markdown。
 - 单图转换与创作台按文件实际格式检查尺寸和容器边界。Gemini 从首候选末尾选取有效非思考图，OpenAI 和 Grok 优先使用有效内联图片，缺失时可安全回填输出 URL。单图最多计一张，损坏文件不作为有效成图。
-- 取得成图后，传输、解码、容量或交付失败均不得重新生图。保留已观察用量和完成张数。缓存读取仅在归一化时从包含缓存的输入中扣除一次，图片缓存为缓存读取的子集。创作台资金行为见[任务生命周期](../domains/creative_studio.md#creative_task_lifecycle)。
+- 取得成图后，传输、解码、容量或交付失败均不得重新生图。网关保留已观察用量和完成张数。即使上游未报告 token 用量，已确认的成图也只提交一次结算。模型估算张数不能单独证明成图。
+- 缓存读取仅在归一化时从包含缓存的输入中扣除一次，图片缓存为缓存读取的子集。创作台资金行为见[任务生命周期](../domains/creative_studio.md#creative_task_lifecycle)。
 
 <a id="extension_mechanisms"></a>
 ## 扩展机制与防滥用规则

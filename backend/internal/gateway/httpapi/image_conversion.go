@@ -168,6 +168,9 @@ func imageCompletion(req *ir.Request, diag *images.AttemptDiagnostics, model, en
 	if diag.Response != nil {
 		out.ImageCount = max(out.ImageCount, 1)
 	}
+	// Conversion counts only observed outputs, including a completed image
+	// whose URL could not be downloaded. Model estimates never reach this path.
+	out.ImageReceipt = out.ImageCount > 0
 	if len(diag.ImageOutputSizes) == 1 {
 		out.ImageOutputSize = diag.ImageOutputSizes[0]
 	}

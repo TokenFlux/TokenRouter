@@ -28,6 +28,20 @@ import (
 
 const labImagePNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
 
+// disconnectedImageClient fails only when the gateway attempts to deliver the image.
+type disconnectedImageClient struct {
+	*httptest.ResponseRecorder
+	attempted bool
+}
+
+func (c *disconnectedImageClient) Write(data []byte) (int, error) {
+	if bytes.Contains(data, []byte(labImagePNG)) {
+		c.attempted = true
+		return 0, io.ErrClosedPipe
+	}
+	return c.ResponseRecorder.Write(data)
+}
+
 // TestProtocolLabImageConversion verifies real HTTP through the two entry
 // families, including edit selection from an earlier model response.
 func TestProtocolLabImageConversion(t *testing.T) {
@@ -360,6 +374,46 @@ func TestProtocolLabImageReceipts(t *testing.T) {
 				require.Equal(t, []int{13, 6, 9, 4, 42, 39}, []int{log.InputTokens, log.CacheReadTokens, log.ImageInputTokens, log.ImageCacheReadTokens, log.OutputTokens, log.ImageOutputTokens})
 			})
 		}
+	}
+}
+
+// TestProtocolLabImageDeliveryFailure verifies that an image receipt alone
+// triggers one settlement even when the converted response cannot be written.
+func TestProtocolLabImageDeliveryFailure(t *testing.T) {
+	for _, action := range []string{"generateContent", "streamGenerateContent"} {
+		t.Run(action, func(t *testing.T) {
+			var calls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				calls.Add(1)
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = fmt.Fprintf(w, `{"data":[{"b64_json":"%s"}]}`, labImagePNG)
+			}))
+			defer server.Close()
+			opts := labOptions{AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolGeminiGenerateContent}, MaxProviderSwitches: 1}
+			for _, id := range []int64{101, 102} {
+				opts.Providers = append(opts.Providers, labProvider{
+					ID: id, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey,
+					Model: "gpt-image-2", BaseURL: server.URL, EnabledProtocols: []protocol.ProtocolID{protocol.ProtocolImagesGenerations},
+				})
+			}
+			lab := newProtocolLabRouter(t, opts)
+			req := httptest.NewRequest(http.MethodPost, "/v1beta/models/gpt-image-2:"+action, strings.NewReader(`{"contents":[{"parts":[{"text":"draw"}]}],"generationConfig":{"responseModalities":["IMAGE"]}}`))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Authorization", "Bearer "+lab.APIKey)
+			client := &disconnectedImageClient{ResponseRecorder: httptest.NewRecorder()}
+			lab.ServeHTTP(client, req)
+			require.True(t, client.attempted, client.Body.String())
+			require.EqualValues(t, 1, calls.Load())
+			require.Eventually(t, func() bool { return len(lab.UsageLogs()) > 0 }, 2*time.Second, 10*time.Millisecond)
+			logs := lab.UsageLogs()
+			require.Len(t, logs, 1)
+			require.Equal(t, 1, logs[0].ImageCount)
+			require.Zero(t, logs[0].InputTokens)
+			require.Zero(t, logs[0].OutputTokens)
+			lab.settlements.mu.Lock()
+			defer lab.settlements.mu.Unlock()
+			require.Len(t, lab.settlements.commands, 1)
+		})
 	}
 }
 
