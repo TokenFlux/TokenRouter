@@ -11,6 +11,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/sse"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/deepseek"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/gemini"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/grok"
@@ -38,10 +39,10 @@ type systemUsageObserver struct {
 	buffer        []byte              // incomplete transient frame bytes
 	sse           bool                // response uses SSE framing
 	wire          protocol.ProtocolID // upstream envelope, independent of selected provider
-	event         string              // SSE label for the current data block
+	decoder       *sse.Decoder        // SSE framing state shared with the preview reader
 	qoderObserved bool                // valid COSY content or usage before a clean EOF
 	identified    bool                // inspected the first nonblank response byte
-	discarding    bool                // current frame exceeded limit
+	discarding    bool                // nonstreaming document exceeded the byte limit
 	image         bool                // dedicated image generation endpoint
 	ended         bool                // original reader reached EOF or error
 	terminal      bool                // protocol completion was observed
@@ -70,13 +71,9 @@ type systemUsageObserver struct {
 	deepSeekUnits     float64 // verified billable DeepSeek tool units
 }
 
-// consume retains incomplete response frames and parses complete SSE lines.
-// The caller serializes reads and invokes finish when the original reader ends;
-// nonstreaming JSON stays buffered until that completion step. A frame can span
-// several reads without losing its prefix or merging separate newline frames.
-// An oversized SSE line is discarded through its newline, allowing later usage
-// to survive while marking the observation partial. Nonstreaming JSON has no
-// recovery boundary and is discarded as a whole if it exceeds the limit.
+// consume accepts arbitrary transport chunks. SSE parsing recovers at the next
+// blank delimiter after overflow. A buffered JSON document has no such boundary.
+// @project-doc docs/operations/provider_maintenance.md#provider_probe_usage
 func (o *systemUsageObserver) consume(data []byte) {
 	if o.deepSeekTool == "tts" {
 		// Binary WAV audio is never parsed as JSON; retain at most 64 prefix bytes
@@ -97,6 +94,9 @@ func (o *systemUsageObserver) consume(data []byte) {
 		}
 	}
 	if !o.sse {
+		// Whitespace may have arrived alone while the transport still
+		// suggested SSE. A subsequent JSON document owns completion.
+		o.decoder = nil
 		if o.discarding {
 			return
 		}
@@ -110,42 +110,26 @@ func (o *systemUsageObserver) consume(data []byte) {
 		o.buffer = append(o.buffer, data...)
 		return
 	}
-	for len(data) > 0 {
-		index := bytes.IndexByte(data, '\n')
-		line := data
-		if index >= 0 {
-			line = data[:index]
-		}
-		if !o.discarding {
-			if len(o.buffer)+len(line) > systemUsageFrameLimit {
-				// Discard the entire oversized line, including prefixes received
-				// earlier, so a suffix cannot masquerade as a new usage event.
+	if o.decoder == nil {
+		o.decoder = sse.NewDecoder(sse.ReaderOptions{MaxFrameBytes: systemUsageFrameLimit, EmitEmptyErrorEvent: true})
+		// A mislabeled JSON response can start with whitespace in a prior
+		// read. Preserve those bytes when identifying it as SSE.
+		if len(o.buffer) != 0 {
+			if err := o.decoder.Feed(o.buffer, o.observeFrame); err != nil {
 				o.truncated = true
-				o.discarding = true
-				o.buffer = nil
-			} else {
-				o.buffer = append(o.buffer, line...)
 			}
+			o.buffer = nil
 		}
-		if index < 0 {
-			return
-		}
-		if !o.discarding {
-			o.line(o.buffer)
-		}
-		o.buffer = o.buffer[:0]
-		o.discarding = false
-		data = data[index+1:]
+	}
+	if err := o.decoder.Feed(data, o.observeFrame); err != nil {
+		o.truncated = true
 	}
 }
 
-// finish finalizes parsing after the original reader returns an ending error.
-// The caller passes any simultaneously returned bytes through consume first,
-// allowing a clean EOF fragment to supply the last SSE event or JSON document.
-// Other read errors retain prior counters as partial evidence and do not promote
-// an unfinished buffer. Nonstreaming completion requires a recognized result
-// envelope, not merely valid JSON. Transient buffered content is released before
-// the owner applies the observation to its usage row.
+// finish handles the final bytes after the caller consumes a read returning
+// both data and an error. An interrupted stream can still carry a valid JSON
+// usage frame, but its counters are necessarily partial. A nonstreaming body
+// must reach clean EOF and contain a recognizable response envelope.
 func (o *systemUsageObserver) finish(err error) {
 	o.ended = true
 	if o.deepSeekTool != "" {
@@ -169,15 +153,20 @@ func (o *systemUsageObserver) finish(err error) {
 	if !errors.Is(err, io.EOF) {
 		o.truncated = true
 	}
-	if errors.Is(err, io.EOF) && !o.discarding && len(bytes.TrimSpace(o.buffer)) > 0 {
-		if o.sse {
-			o.line(o.buffer)
-		} else {
-			o.frame(o.buffer)
-			if gjson.ValidBytes(o.buffer) {
-				data := gjson.ParseBytes(o.buffer)
-				o.terminal = o.terminal || data.Get("choices").IsArray() || data.Get("content").IsArray() || data.Get("output").IsArray() || data.Get("candidates").IsArray() || data.Get("answers").IsObject() || o.failed || (o.image && o.imageCount > 0)
-			}
+	if o.decoder != nil {
+		frame, emitted, decodeErr := o.decoder.Finish(err)
+		o.decoder = nil
+		if decodeErr != nil {
+			o.truncated = true
+		}
+		if emitted {
+			o.observeFrame(frame)
+		}
+	} else if !o.sse && errors.Is(err, io.EOF) && !o.discarding && len(bytes.TrimSpace(o.buffer)) > 0 {
+		o.frame("", o.buffer)
+		if gjson.ValidBytes(o.buffer) {
+			data := gjson.ParseBytes(o.buffer)
+			o.terminal = o.terminal || data.Get("choices").IsArray() || data.Get("content").IsArray() || data.Get("output").IsArray() || data.Get("candidates").IsArray() || data.Get("answers").IsObject() || o.failed || (o.image && o.imageCount > 0)
 		}
 	}
 	if errors.Is(err, io.EOF) && o.qoderObserved {
@@ -186,21 +175,13 @@ func (o *systemUsageObserver) finish(err error) {
 	o.buffer = nil
 }
 
-// line associates a named SSE error with its own data even when the JSON
-// payload does not repeat the event name.
-func (o *systemUsageObserver) line(raw []byte) {
-	line := bytes.TrimSpace(raw)
-	switch {
-	case len(line) == 0:
-		o.event = ""
-	case bytes.HasPrefix(line, []byte("event:")):
-		o.event = string(bytes.TrimSpace(line[len("event:"):]))
-		if o.event == "error" {
-			o.failed = true
-		}
-	default:
-		o.frame(systemDataPayload(line))
+// observeFrame accepts a complete SSE event. A bare named error is a failure
+// even without a JSON diagnostic.
+func (o *systemUsageObserver) observeFrame(frame sse.Frame) {
+	if strings.TrimSpace(frame.Event) == "error" {
+		o.failed = true
 	}
+	o.frame(frame.Event, bytes.TrimSpace(frame.Data))
 }
 
 // frame extracts terminal evidence, model identity, and cumulative usage.
@@ -211,7 +192,7 @@ func (o *systemUsageObserver) line(raw []byte) {
 // empty usage object cannot become an explicit free request. Errors do not erase
 // earlier counters. Gemini's response wrapper is removed before its shared
 // decoder runs, and image outputs are counted independently of token presence.
-func (o *systemUsageObserver) frame(raw []byte) {
+func (o *systemUsageObserver) frame(event string, raw []byte) {
 	if len(raw) == 0 {
 		return
 	}
@@ -221,7 +202,7 @@ func (o *systemUsageObserver) frame(raw []byte) {
 		}
 		return
 	}
-	data, facts, valid := protocol.ParseEvent(o.wire, o.event, raw)
+	data, facts, valid := protocol.ParseEvent(o.wire, event, raw)
 	if !valid {
 		o.truncated = true
 		return

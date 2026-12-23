@@ -500,3 +500,67 @@ func TestNewReaderWithOptions(t *testing.T) {
 	require.False(t, nilReader.Scan())
 	require.NoError(t, nilReader.Err())
 }
+
+// TestDecoderMatchesReader verifies push and pull consumers share the same
+// event fields, delimiters, EOF behavior and transport failure policy.
+func TestDecoderMatchesReader(t *testing.T) {
+	for _, tc := range []struct {
+		name, wire string
+		err        error
+		opts       ReaderOptions
+	}{
+		{"fragmented BOM and mixed newlines", "\ufeffdata: {\r\n: ping\nevent: delta\ndata: \"value\":1}\r\n\r\ndata: 尾", io.EOF, ReaderOptions{}},
+		{"bare error", "event: error\n\nevent: ignored\r\n\r\ndata: {}", io.EOF, ReaderOptions{EmitEmptyErrorEvent: true}},
+		{"strict EOF", "data: {\ndata: }", io.EOF, ReaderOptions{RequireBlankLine: true}},
+		{"transport error", "data: {}\n\ndata: {\ndata: }", io.ErrUnexpectedEOF, ReaderOptions{}},
+		{"strict transport error", "data: {\ndata: }", io.ErrUnexpectedEOF, ReaderOptions{DropUnterminatedOnError: true}},
+		{"exact limit", "\ufeffdata: {}\r\n\r\ndata: []", io.EOF, ReaderOptions{MaxFrameBytes: len("data: {}\n")}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			want, wantErr := collectFrames(t, NewReaderWithOptions(&errTailReader{prefix: []byte(tc.wire), err: tc.err}, tc.opts))
+			for n := 1; n <= len(tc.wire); n++ {
+				var got []Frame
+				emit := func(f Frame) { got = append(got, f) }
+				decoder := NewDecoder(tc.opts)
+				raw := []byte(tc.wire)
+				for i := 0; i < len(raw); i += n {
+					require.NoError(t, decoder.Feed(raw[i:min(i+n, len(raw))], emit))
+				}
+				tail, ok, err := decoder.Finish(tc.err)
+				if ok {
+					emit(tail)
+				}
+				require.ErrorIs(t, err, wantErr)
+				require.Equal(t, want, got, "chunk size=%d", n)
+			}
+		})
+	}
+}
+
+// TestDecoderDropsWholeOversizedEvent checks that a suffix cannot become a
+// new event before a blank line, even when a CRLF delimiter spans two reads.
+func TestDecoderDropsWholeOversizedEvent(t *testing.T) {
+	for _, prefix := range []string{
+		"data: " + strings.Repeat("x", 64) + "\r\n",
+		"event: x\ndata: x\n",
+	} {
+		raw := []byte(prefix + "data: fake\r\n\r\r\ndata: fake\r\n\r\ndata: ok\n\n")
+		for n := 1; n <= len(raw); n++ {
+			decoder := NewDecoder(ReaderOptions{MaxFrameBytes: 12})
+			var got []Frame
+			overflows := 0
+			for i := 0; i < len(raw); i += n {
+				err := decoder.Feed(raw[i:min(i+n, len(raw))], func(f Frame) { got = append(got, f) })
+				if err != nil {
+					require.ErrorIs(t, err, ErrFrameTooLarge)
+					overflows++
+				}
+			}
+			_, ok, err := decoder.Finish(io.EOF)
+			require.NoError(t, err)
+			require.False(t, ok)
+			require.Equal(t, 1, overflows)
+			require.Equal(t, []Frame{{Data: []byte("ok")}}, got, "chunk size=%d", n)
+		}
+	}
+}

@@ -86,14 +86,25 @@ type ReaderOptions struct {
 // goroutine. Its zero value is exhausted and returns false from Scan and nil
 // from Err.
 type Reader struct {
-	// br, maxBytes, and framing flags hold the buffered source stream, per-frame
-	// byte limit, and optional termination policies. Termination clears br so
-	// completed or failed readers release buffer memory and never read again.
-	br                      *bufio.Reader // buffered source byte stream
-	maxBytes                int           // maximum accumulated bytes per frame
-	emitEmptyErrorEvent     bool          // dispatch bare event: error frames with empty data
-	dropUnterminatedOnError bool          // skip unterminated frames on non-EOF read errors
-	requireBlankLine        bool          // ignore unterminated frames lacking a blank line at EOF
+	br      *bufio.Reader
+	decoder Decoder
+
+	// current, err, and finished expose the outcome of the latest Scan call.
+	// Each true Scan populates current with an owned Data slice, while false
+	// clears current and leaves err holding any non-EOF read or size failure.
+	current  Frame // latest complete frame selected by Scan
+	err      error // retained non-EOF read error or ErrFrameTooLarge
+	finished bool  // whether scanning has reached EOF or a terminal failure
+}
+
+// Decoder accepts arbitrary chunks from a caller that already owns the read
+// loop. Reader uses the same state machine for its pull interface. One decoder
+// belongs to one stream and must be initialized with NewDecoder.
+type Decoder struct {
+	maxBytes                int  // maximum accumulated bytes per frame
+	emitEmptyErrorEvent     bool // dispatch bare event: error frames with empty data
+	dropUnterminatedOnError bool // skip unterminated frames on non-EOF read errors
+	requireBlankLine        bool // ignore unterminated frames lacking a blank line at EOF
 
 	// started, line, event, data, hasData, and frameBytes track the pending frame
 	// across chunk boundaries. Blank delimiters reset event, data, hasData, and
@@ -105,12 +116,10 @@ type Reader struct {
 	hasData    bool   // whether the pending frame saw at least one data field
 	frameBytes int    // bytes charged to the pending frame so far
 
-	// current, err, and finished expose the outcome of the latest Scan call.
-	// Each true Scan populates current with an owned Data slice, while false
-	// clears current and leaves err holding any non-EOF read or size failure.
-	current  Frame // latest complete frame selected by Scan
-	err      error // retained non-EOF read error or ErrFrameTooLarge
-	finished bool  // whether scanning has reached EOF or a terminal failure
+	// After overflow, an observer can resume at the next blank delimiter.
+	// skipLine remembers if even an empty suffix belongs to the rejected line.
+	skipFrame bool
+	skipLine  bool
 }
 
 // Append formats f as a complete LF-delimited SSE frame appended to dst and
@@ -208,6 +217,20 @@ func appendMultilineFrame(dst []byte, hasEvent bool, cleanEvent string, data []b
 	}
 }
 
+// NewDecoder creates a bounded decoder with the same framing policy as Reader.
+func NewDecoder(opts ReaderOptions) *Decoder {
+	limit := opts.MaxFrameBytes
+	if limit <= 0 {
+		limit = DefaultMaxFrameBytes
+	}
+	return &Decoder{
+		maxBytes:                limit,
+		emitEmptyErrorEvent:     opts.EmitEmptyErrorEvent,
+		dropUnterminatedOnError: opts.DropUnterminatedOnError,
+		requireBlankLine:        opts.RequireBlankLine,
+	}
+}
+
 // NewReader constructs a Reader over r using DefaultMaxFrameBytes as the
 // per-frame byte limit. A nil r yields an exhausted Reader whose Scan returns
 // false and Err returns nil; callers retain responsibility for closing r.
@@ -227,32 +250,16 @@ func NewReaderLimit(r io.Reader, maxFrameBytes int) *Reader {
 // Nonpositive MaxFrameBytes values select DefaultMaxFrameBytes, and a nil r
 // yields an exhausted Reader; callers serialize access and close r when done.
 func NewReaderWithOptions(r io.Reader, opts ReaderOptions) *Reader {
-	maxFrameBytes := opts.MaxFrameBytes
-	if maxFrameBytes <= 0 {
-		maxFrameBytes = DefaultMaxFrameBytes
-	}
+	decoder := NewDecoder(opts)
 	if r == nil {
-		return &Reader{
-			maxBytes:                maxFrameBytes,
-			emitEmptyErrorEvent:     opts.EmitEmptyErrorEvent,
-			dropUnterminatedOnError: opts.DropUnterminatedOnError,
-			requireBlankLine:        opts.RequireBlankLine,
-			finished:                true,
-		}
+		return &Reader{decoder: *decoder, finished: true}
 	}
-	// Cap the read buffer near small frame limits so tests and tight bounds do
-	// not prefetch far past an overflowing frame while keeping bufio's minimum.
+	// Keep prefetch small when callers choose a small frame limit.
 	bufSize := readerBufferSize
-	if maxFrameBytes < readerBufferSize-2 {
-		bufSize = max(maxFrameBytes+2, minReaderBufferSize)
+	if decoder.maxBytes < readerBufferSize-2 {
+		bufSize = max(decoder.maxBytes+2, minReaderBufferSize)
 	}
-	return &Reader{
-		br:                      bufio.NewReaderSize(r, bufSize),
-		maxBytes:                maxFrameBytes,
-		emitEmptyErrorEvent:     opts.EmitEmptyErrorEvent,
-		dropUnterminatedOnError: opts.DropUnterminatedOnError,
-		requireBlankLine:        opts.RequireBlankLine,
-	}
+	return &Reader{br: bufio.NewReaderSize(r, bufSize), decoder: *decoder}
 }
 
 // Scan advances to the next nonempty SSE frame and reports whether Frame holds
@@ -273,41 +280,28 @@ func NewReaderWithOptions(r io.Reader, opts ReaderOptions) *Reader {
 // recording the read error for Err, matching gateway usage recovery on dropped
 // connections.
 func (r *Reader) Scan() bool {
-	if r.finished || r.br == nil {
-		r.current = Frame{}
-		return false
-	}
-
-	for {
+	r.current = Frame{}
+	for !r.finished && r.br != nil {
 		fragment, readErr := r.br.ReadSlice('\n')
-		if errors.Is(readErr, bufio.ErrBufferFull) {
-			if !r.appendPendingFragment(fragment) {
-				return false
-			}
-			continue
+		if readErr != nil && !errors.Is(readErr, bufio.ErrBufferFull) {
+			r.br = nil
+			r.finished = true
+			frame, ok, err := r.decoder.finish(fragment, readErr)
+			r.current, r.err = frame, err
+			return ok
 		}
-
-		rawLine := fragment
-		if len(r.line) > 0 {
-			r.line = append(r.line, fragment...)
-			rawLine = r.line
+		frame, ok, err := r.decoder.fragment(fragment)
+		if err != nil {
+			r.br = nil
+			r.err, r.finished = err, true
+			return false
 		}
-
-		if readErr == nil {
-			frame, emitted, withinLimit := r.consumeTerminatedLine(rawLine)
-			r.line = r.line[:0]
-			if !withinLimit {
-				return false
-			}
-			if emitted {
-				r.current = frame
-				return true
-			}
-			continue
+		if ok {
+			r.current = frame
+			return true
 		}
-
-		return r.finishAtReadEnd(rawLine, readErr)
 	}
+	return false
 }
 
 // Frame returns the complete frame selected by the most recent true Scan call.
@@ -326,93 +320,134 @@ func (r *Reader) Err() error {
 	return r.err
 }
 
-// appendPendingFragment buffers an incomplete physical line chunk when it can
-// still fit within the remaining frame budget. When the chunk already exceeds
-// that budget plus delimiter slack, it marks the reader failed with
-// ErrFrameTooLarge and returns false.
-func (r *Reader) appendPendingFragment(fragment []byte) bool {
-	remaining := r.maxBytes - r.frameBytes
-	// Allow one byte for a trailing CR that may pair with the next chunk's LF,
-	// plus three bytes on the first line before UTF-8 BOM stripping runs.
+// Feed consumes a chunk and delivers each complete frame synchronously. On
+// overflow it discards the whole affected frame, resumes at the next blank
+// line and returns ErrFrameTooLarge after processing the remaining bytes.
+// Call Finish once after the last chunk, including a chunk returned with EOF.
+func (r *Decoder) Feed(data []byte, emit func(Frame)) error {
+	var firstErr error
+	for len(data) > 0 {
+		n := bytes.IndexByte(data, '\n') + 1
+		if n == 0 {
+			n = len(data)
+		}
+		frame, ok, err := r.fragment(data[:n])
+		data = data[n:]
+		if err != nil && firstErr == nil {
+			firstErr = err
+		}
+		if ok {
+			emit(frame)
+		}
+	}
+	return firstErr
+}
+
+// fragment consumes at most one physical line, possibly split between reads.
+// Both reader modes charge ignored fields and normalized newlines against
+// the same budget. Only a CR and the first UTF-8 BOM may exceed that budget.
+func (r *Decoder) fragment(raw []byte) (Frame, bool, error) {
+	terminated := len(raw) > 0 && raw[len(raw)-1] == '\n'
+	if terminated {
+		raw = raw[:len(raw)-1]
+	}
+	if r.skipFrame {
+		// Only LF or a single CR followed by LF can resynchronize the stream.
+		// Retain at most the possible CR while discarding a rejected frame.
+		if len(raw) > 0 {
+			if len(r.line) == 0 && len(raw) == 1 && raw[0] == '\r' {
+				r.line = append(r.line, '\r')
+			} else {
+				r.skipLine = true
+			}
+		}
+		if terminated {
+			r.skipFrame, r.skipLine, r.line = r.skipLine, false, nil
+		}
+		return Frame{}, false, nil
+	}
+	if !r.fits(raw) {
+		return r.overflow(terminated)
+	}
+	if !terminated {
+		r.line = append(r.line, raw...)
+		return Frame{}, false, nil
+	}
+	if len(r.line) > 0 {
+		raw = append(r.line, raw...)
+		r.line = raw[:0]
+	}
+	line := r.normalizeLine(raw)
+	if len(line) == 0 {
+		r.frameBytes = 0
+		frame, ok := r.dispatch()
+		return frame, ok, nil
+	}
+	if len(line) >= r.maxBytes-r.frameBytes {
+		return r.overflow(true)
+	}
+	r.frameBytes += len(line) + 1
+	r.consumeField(line)
+	return Frame{}, false, nil
+}
+
+func (r *Decoder) fits(fragment []byte) bool {
 	slack := 1
 	if !r.started {
 		slack += len(utf8BOM)
 	}
-	if len(r.line)+len(fragment) > remaining+slack {
-		r.failTooLarge()
-		return false
-	}
-	r.line = append(r.line, fragment...)
-	return true
+	return len(r.line)+len(fragment)-slack <= r.maxBytes-r.frameBytes
 }
 
-// consumeTerminatedLine normalizes one LF-terminated physical line, enforces
-// the per-frame byte budget, and updates or dispatches the pending frame. It
-// returns false for withinLimit after recording ErrFrameTooLarge when the line
-// overflows the remaining frame budget.
-func (r *Reader) consumeTerminatedLine(rawLine []byte) (Frame, bool, bool) {
-	line := r.normalizeLine(rawLine[:len(rawLine)-1])
-	if len(line) == 0 {
-		r.frameBytes = 0
-		frame, ok := r.dispatch()
-		return frame, ok, true
-	}
-
-	// Charge one byte for the normalized line delimiter so many short data or
-	// comment lines cannot accumulate past the frame limit before a blank line.
-	if len(line) >= r.maxBytes-r.frameBytes {
-		r.failTooLarge()
-		return Frame{}, false, false
-	}
-	r.frameBytes += len(line) + 1
-	r.consumeField(line)
-	return Frame{}, false, true
+func (r *Decoder) overflow(terminated bool) (Frame, bool, error) {
+	r.line, r.data, r.event = nil, nil, ""
+	r.frameBytes, r.hasData = 0, false
+	r.started, r.skipFrame, r.skipLine = true, true, !terminated
+	return Frame{}, false, ErrFrameTooLarge
 }
 
-// finishAtReadEnd processes any unterminated trailing bytes at EOF or read
-// failure and releases internal reader buffers. It delivers a final frame at
-// normal EOF or when a connection failure leaves complete JSON in Data, while
-// retaining non-EOF read errors in r.err.
-func (r *Reader) finishAtReadEnd(rawLine []byte, readErr error) bool {
-	if len(rawLine) > 0 {
-		line := r.normalizeLine(rawLine)
+// Finish flushes the last frame under the configured EOF and read-error policy
+// and releases the pending buffers. A valid JSON tail can accompany a read error.
+func (r *Decoder) Finish(readErr error) (Frame, bool, error) {
+	return r.finish(nil, readErr)
+}
+
+func (r *Decoder) finish(raw []byte, readErr error) (Frame, bool, error) {
+	defer func() {
+		r.line, r.data, r.event = nil, nil, ""
+	}()
+	if errors.Is(readErr, io.EOF) {
+		readErr = nil
+	}
+	if r.skipFrame {
+		return Frame{}, false, readErr
+	}
+	if !r.fits(raw) {
+		return Frame{}, false, ErrFrameTooLarge
+	}
+	if len(r.line) > 0 {
+		raw = append(r.line, raw...)
+	}
+	if len(raw) > 0 {
+		line := r.normalizeLine(raw)
+		if len(line) > r.maxBytes-r.frameBytes {
+			return Frame{}, false, ErrFrameTooLarge
+		}
 		if len(line) > 0 {
-			if len(line) > r.maxBytes-r.frameBytes {
-				r.failTooLarge()
-				return false
-			}
-			r.frameBytes += len(line)
 			r.consumeField(line)
 		}
 	}
-
 	frame, ok := r.dispatch()
-	r.finished = true
-	r.line = nil
-	r.data = nil
-	r.br = nil
-	// Normal io.EOF ends the stream cleanly without reporting a reader error,
-	// whereas transport failures stay in r.err even if a final JSON frame ships.
-	if !errors.Is(readErr, io.EOF) {
-		r.err = readErr
+	if !ok || (readErr == nil && r.requireBlankLine) || (readErr != nil && (r.dropUnterminatedOnError || !json.Valid(frame.Data))) {
+		return Frame{}, false, readErr
 	}
-	// Connection drops can arrive after a complete final JSON event before its
-	// blank line; by default deliver valid JSON for usage/stop capture and drop
-	// truncated data unless caller options require strict termination.
-	if !ok ||
-		(r.err == nil && r.requireBlankLine) ||
-		(r.err != nil && (r.dropUnterminatedOnError || !json.Valid(frame.Data))) {
-		r.current = Frame{}
-		return false
-	}
-	r.current = frame
-	return true
+	return frame, true, readErr
 }
 
 // normalizeLine strips one optional trailing CR from lineWithoutLF and removes
 // a single leading UTF-8 BOM on the stream's first physical line. Later lines
 // leave any leading BOM bytes untouched in the field content.
-func (r *Reader) normalizeLine(lineWithoutLF []byte) []byte {
+func (r *Decoder) normalizeLine(lineWithoutLF []byte) []byte {
 	line := lineWithoutLF
 	if len(line) > 0 && line[len(line)-1] == '\r' {
 		line = line[:len(line)-1]
@@ -427,7 +462,7 @@ func (r *Reader) normalizeLine(lineWithoutLF []byte) []byte {
 // consumeField updates pending event or data state from one normalized nonblank
 // line. Leading-colon comments, colon-free lines, and unrecognized SSE fields
 // are ignored after their bytes have been counted toward the frame limit.
-func (r *Reader) consumeField(line []byte) {
+func (r *Decoder) consumeField(line []byte) {
 	if line[0] == ':' {
 		return
 	}
@@ -452,7 +487,7 @@ func (r *Reader) consumeField(line []byte) {
 // nonempty, and returns false otherwise. Every call resets event, data, and
 // hasData so an empty or comment-only frame never leaks its event label into
 // the next frame.
-func (r *Reader) dispatch() (Frame, bool) {
+func (r *Decoder) dispatch() (Frame, bool) {
 	var frame Frame
 	ok := len(r.data) > 0 || (r.emitEmptyErrorEvent && strings.TrimSpace(r.event) == "error")
 	if ok {
@@ -467,19 +502,4 @@ func (r *Reader) dispatch() (Frame, bool) {
 	}
 	r.hasData = false
 	return frame, ok
-}
-
-// failTooLarge records ErrFrameTooLarge, marks the reader finished, and clears
-// all buffered frame state and the underlying bufio.Reader reference. Later
-// Scan calls return false immediately without reading more bytes.
-func (r *Reader) failTooLarge() {
-	r.err = ErrFrameTooLarge
-	r.finished = true
-	r.line = nil
-	r.event = ""
-	r.data = nil
-	r.hasData = false
-	r.frameBytes = 0
-	r.current = Frame{}
-	r.br = nil
 }

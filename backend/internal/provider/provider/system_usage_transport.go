@@ -1,7 +1,6 @@
 package provider
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -441,18 +440,6 @@ func systemRequestDimensions(req *http.Request, fallback string) systemRequestMe
 		deepSeekTool: deepSeekTool,
 		ttsChars:     ttsChars,
 	}
-}
-
-// systemDataPayload removes an SSE data prefix without retaining content.
-// Empty lines and other event fields are ignored by the usage observer.
-// Returned payload bytes alias the supplied line and are consumed synchronously
-// before that frame buffer is reused.
-func systemDataPayload(line []byte) []byte {
-	line = bytes.TrimSpace(line)
-	if !bytes.HasPrefix(line, []byte("data:")) {
-		return nil
-	}
-	return bytes.TrimSpace(bytes.TrimPrefix(line, []byte("data:")))
 }
 
 // record submits an immutable observation without extending a probe's health
