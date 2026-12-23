@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
+	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -26,7 +27,7 @@ import (
 // from failover-eligible rate limits and Grok-only search counter bindings.
 
 // deepSeekToolStubTransport satisfies httpclient.UpstreamTransport for unit
-// testing DeepSeekToolsExecutor.Forward without real network IO.
+// testing Executor.Forward without real network IO.
 type deepSeekToolStubTransport struct {
 	do func(req *http.Request) (*http.Response, error) // injected round-trip callback
 }
@@ -45,16 +46,16 @@ func (s deepSeekToolStubTransport) DoWithTLS(req *http.Request, _ string, _ int6
 // and route-to-protocol lookup for all five standalone DeepSeek tool endpoints.
 // Every /v1/tools/* and /tools/* route must also reject composite API keys.
 func TestDeepSeekToolsRouteAndCompositeGuards(t *testing.T) {
-	require.Equal(t, EndpointDeepSeekSearch, NormalizeInboundEndpoint("/v1/tools/search"))
-	require.Equal(t, EndpointDeepSeekSearch, NormalizeInboundEndpoint("/tools/search"))
-	require.Equal(t, EndpointDeepSeekFetch, NormalizeInboundEndpoint("/v1/tools/fetch"))
-	require.Equal(t, EndpointDeepSeekFetch, NormalizeInboundEndpoint("/tools/fetch"))
-	require.Equal(t, EndpointDeepSeekOCR, NormalizeInboundEndpoint("/v1/tools/ocr"))
-	require.Equal(t, EndpointDeepSeekOCR, NormalizeInboundEndpoint("/tools/ocr"))
-	require.Equal(t, EndpointDeepSeekTTS, NormalizeInboundEndpoint("/v1/tools/tts"))
-	require.Equal(t, EndpointDeepSeekTTS, NormalizeInboundEndpoint("/tools/tts"))
-	require.Equal(t, EndpointDeepSeekASR, NormalizeInboundEndpoint("/v1/tools/asr"))
-	require.Equal(t, EndpointDeepSeekASR, NormalizeInboundEndpoint("/tools/asr"))
+	require.Equal(t, gatewayhttp.EndpointDeepSeekSearch, gatewayhttp.NormalizeInboundEndpoint("/v1/tools/search"))
+	require.Equal(t, gatewayhttp.EndpointDeepSeekSearch, gatewayhttp.NormalizeInboundEndpoint("/tools/search"))
+	require.Equal(t, gatewayhttp.EndpointDeepSeekFetch, gatewayhttp.NormalizeInboundEndpoint("/v1/tools/fetch"))
+	require.Equal(t, gatewayhttp.EndpointDeepSeekFetch, gatewayhttp.NormalizeInboundEndpoint("/tools/fetch"))
+	require.Equal(t, gatewayhttp.EndpointDeepSeekOCR, gatewayhttp.NormalizeInboundEndpoint("/v1/tools/ocr"))
+	require.Equal(t, gatewayhttp.EndpointDeepSeekOCR, gatewayhttp.NormalizeInboundEndpoint("/tools/ocr"))
+	require.Equal(t, gatewayhttp.EndpointDeepSeekTTS, gatewayhttp.NormalizeInboundEndpoint("/v1/tools/tts"))
+	require.Equal(t, gatewayhttp.EndpointDeepSeekTTS, gatewayhttp.NormalizeInboundEndpoint("/tools/tts"))
+	require.Equal(t, gatewayhttp.EndpointDeepSeekASR, gatewayhttp.NormalizeInboundEndpoint("/v1/tools/asr"))
+	require.Equal(t, gatewayhttp.EndpointDeepSeekASR, gatewayhttp.NormalizeInboundEndpoint("/tools/asr"))
 
 	for path, expectedProto := range map[string]protocol.ProtocolID{
 		"/tools/search": protocol.ProtocolDeepSeekSearch,
@@ -63,7 +64,7 @@ func TestDeepSeekToolsRouteAndCompositeGuards(t *testing.T) {
 		"/tools/tts":    protocol.ProtocolDeepSeekTTS,
 		"/tools/asr":    protocol.ProtocolDeepSeekASR,
 	} {
-		protoID, ok := ProtocolForRoute(http.MethodPost, path)
+		protoID, ok := gatewayhttp.ProtocolForRoute(http.MethodPost, path)
 		require.True(t, ok)
 		require.Equal(t, expectedProto, protoID)
 	}
@@ -75,16 +76,16 @@ func TestDeepSeekToolsRouteAndCompositeGuards(t *testing.T) {
 		"/v1/tools/tts", "/tools/tts",
 		"/v1/tools/asr", "/tools/asr",
 	} {
-		require.True(t, IsCompositeKeyUnsupportedEndpoint(http.MethodPost, path))
-		require.True(t, IsOpenAICompositeEndpoint(path))
+		require.True(t, gatewayhttp.IsCompositeKeyUnsupportedEndpoint(http.MethodPost, path))
+		require.True(t, gatewayhttp.IsOpenAICompositeEndpoint(path))
 	}
 }
 
-// TestDeepSeekToolsExecutorForwardPolicies runs DeepSeekToolsExecutor.Forward
+// TestExecutorForwardPolicies runs Executor.Forward
 // across HTTP 200 JSON and WAV replies, terminal client/media errors, and
 // failover-eligible 401/429 responses. Client errors pass through directly,
 // whereas 429 and custom stop-scheduling 401 responses return UpstreamFailoverError.
-func TestDeepSeekToolsExecutorForwardPolicies(t *testing.T) {
+func TestExecutorForwardPolicies(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	execProvider := &gatewayprovider.ExecutionProvider{
 		Record: provider.Record{
@@ -109,7 +110,7 @@ func TestDeepSeekToolsExecutorForwardPolicies(t *testing.T) {
 		c, _ := gin.CreateTestContext(rec)
 		c.Request = httptest.NewRequest(http.MethodPost, "/v1/tools/search", nil)
 
-		exec := &DeepSeekToolsExecutor{
+		exec := &Executor{
 			Transport: deepSeekToolStubTransport{
 				do: func(req *http.Request) (*http.Response, error) {
 					require.Equal(t, "https://api.deepseek.com/v1/tools/search", req.URL.String())
@@ -135,7 +136,7 @@ func TestDeepSeekToolsExecutorForwardPolicies(t *testing.T) {
 		c, _ := gin.CreateTestContext(rec)
 		c.Request = httptest.NewRequest(http.MethodPost, "/v1/tools/tts", nil)
 
-		exec := &DeepSeekToolsExecutor{
+		exec := &Executor{
 			Transport: deepSeekToolStubTransport{
 				do: func(req *http.Request) (*http.Response, error) {
 					require.Equal(t, "https://api.deepseek.com/v1/tools/tts", req.URL.String())
@@ -164,7 +165,7 @@ func TestDeepSeekToolsExecutorForwardPolicies(t *testing.T) {
 			c, _ := gin.CreateTestContext(rec)
 			c.Request = httptest.NewRequest(http.MethodPost, "/v1/tools/fetch", nil)
 
-			exec := &DeepSeekToolsExecutor{
+			exec := &Executor{
 				Transport: deepSeekToolStubTransport{
 					do: func(_ *http.Request) (*http.Response, error) {
 						return &http.Response{
@@ -191,7 +192,7 @@ func TestDeepSeekToolsExecutorForwardPolicies(t *testing.T) {
 		c, _ := gin.CreateTestContext(rec)
 		c.Request = httptest.NewRequest(http.MethodPost, "/v1/tools/ocr", nil)
 
-		exec := &DeepSeekToolsExecutor{
+		exec := &Executor{
 			Transport: deepSeekToolStubTransport{
 				do: func(_ *http.Request) (*http.Response, error) {
 					return &http.Response{
@@ -224,7 +225,7 @@ func TestDeepSeekToolsExecutorForwardPolicies(t *testing.T) {
 		c, _ := gin.CreateTestContext(rec)
 		c.Request = httptest.NewRequest(http.MethodPost, "/v1/tools/search", nil)
 
-		exec := &DeepSeekToolsExecutor{
+		exec := &Executor{
 			Transport: deepSeekToolStubTransport{
 				do: func(_ *http.Request) (*http.Response, error) {
 					return &http.Response{
@@ -252,7 +253,7 @@ func TestDeepSeekToolsExecutorForwardPolicies(t *testing.T) {
 		c.Request = httptest.NewRequest(http.MethodPost, "/v1/tools/search", nil)
 
 		called := false
-		exec := &DeepSeekToolsExecutor{
+		exec := &Executor{
 			Transport: deepSeekToolStubTransport{
 				do: func(_ *http.Request) (*http.Response, error) {
 					called = true
@@ -285,7 +286,7 @@ func TestDeepSeekToolsExecutorForwardPolicies(t *testing.T) {
 		c, _ := gin.CreateTestContext(rec)
 		c.Request = httptest.NewRequest(http.MethodPost, "/v1/tools/search", nil)
 
-		exec := &DeepSeekToolsExecutor{
+		exec := &Executor{
 			Transport: deepSeekToolStubTransport{
 				do: func(_ *http.Request) (*http.Response, error) {
 					return &http.Response{
@@ -335,7 +336,7 @@ func TestGrokNativeSearchCounterIsolation(t *testing.T) {
 	c, _ := gin.CreateTestContext(rec)
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
 
-	out := &OpenAIResponseOutput{}
+	out := &gatewayhttp.OpenAIResponseOutput{}
 	grokProvider := &gatewayprovider.ExecutionProvider{Record: provider.Record{ID: 1, Platform: capability.PlatformGrok, Type: capability.ProviderTypeAPIKey}}
 	deepSeekProvider := &gatewayprovider.ExecutionProvider{Record: provider.Record{ID: 2, Platform: capability.PlatformDeepseek, Type: capability.ProviderTypeAPIKey}}
 

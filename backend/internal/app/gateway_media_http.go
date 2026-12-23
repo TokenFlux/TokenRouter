@@ -71,7 +71,7 @@ func provideGenerationHTTP(
 
 func provideOperationHTTP(
 	op attemptsupport.Operation, generation *generationhttp.Handler,
-	systemOne *gatewayhttp.SystemOneExecutor, deepSeekTools *gatewayhttp.DeepSeekToolsExecutor,
+	systemOne *systemonehttp.Executor, deepSeekTools *deepseekhttp.Executor,
 	auxiliary *gatewayhttp.OpenAIAuxiliary, grok *gatewayhttp.GrokExecutor,
 	credentials *gatewayhttp.RequestCredentialExecutor, search *searchhttp.Handler,
 ) gatewayhttp.OperationRoutes {

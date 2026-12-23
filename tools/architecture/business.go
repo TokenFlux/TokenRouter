@@ -81,12 +81,12 @@ var (
 	// Production access to technical services, wire formats and other modules'
 	// APIs is scoped to the source role. Test-only access never flows back.
 	packageImports = map[string]dependencySet{
-		"gateway/systemone/httpapi":     {Production: "apikey apikey/httpapi billing egress moderation ops protocol/openai protocol/systemone provider routing upstream", Tests: "billing/testkit identity infra/httpclient scheduler"},
+		"gateway/systemone/httpapi":     {Production: "apikey apikey/httpapi billing egress egress/provider infra/httpclient moderation ops protocol protocol/openai protocol/systemone provider provider/provider routing upstream upstream/jev", Tests: "billing/testkit identity scheduler"},
 		"gateway/searchtools/httpapi":   {Production: "apikey apikey/httpapi billing moderation protocol/wirejson provider scheduler upstream/grok", Tests: "identity modelcatalog/provider routing"},
 		"gateway/realtime/httpapi":      {Production: "apikey apikey/httpapi egress provider upstream upstream/grok", Tests: "billing routing scheduler"},
 		"gateway/inference/httpapi":     {Production: "apikey apikey/httpapi billing egress protocol/wirejson provider routing", Tests: "identity scheduler"},
 		"gateway/generation/httpapi":    {Production: "apikey apikey/httpapi billing egress moderation protocol protocol/ir provider routing scheduler upstream upstream/grok upstream/openai", Tests: "billing/testkit"},
-		"gateway/deepseektools/httpapi": {Production: "apikey apikey/httpapi billing egress moderation protocol provider scheduler upstream/deepseek", Tests: ""},
+		"gateway/deepseektools/httpapi": {Production: "apikey apikey/httpapi billing egress egress/provider infra/httpclient infra/httpclient/tlsfingerprint moderation ops protocol provider provider/provider scheduler upstream upstream/deepseek"},
 		"gateway/audio/httpapi":         {Production: "apikey apikey/httpapi billing egress moderation protocol/wirejson provider", Tests: ""},
 		"gateway/counting/httpapi":      {Production: "apikey apikey/httpapi billing protocol protocol/convert protocol/ir protocol/openai protocol/wirejson provider routing scheduler upstream upstream/gemini usage", Tests: "identity infra/httpclient infra/httpclient/tlsfingerprint provider/provider"},
 		"gateway/conversation/httpapi":  {Production: "apikey apikey/httpapi billing egress moderation ops protocol protocol/codec/generatecontent protocol/gemini protocol/ir protocol/openai protocol/wirejson provider routing scheduler upstream upstream/openai usage", Tests: "billing/testkit identity upstream/anthropic"},

@@ -99,7 +99,7 @@ func (s *OpenAIRequests) responseOptions(ctx context.Context, c *gin.Context, pr
 		ApplyFingerprint: func(headers http.Header) { ApplyStagedCodexFingerprintHeaders(c, provider.View(), headers) },
 		OverrideHeaders:  gatewaytransport.BindExecutionHeadersWithModel(ctx, provider, upstreamModel),
 		FinalizeProviderHeaders: func(headers http.Header) {
-			gatewaytransport.FinalizeRequestHeaders(provider, targetURL, clientHeaderReader(c), headers)
+			gatewaytransport.FinalizeRequestHeaders(provider, targetURL, ClientHeaderReader(c), headers)
 		},
 		BetaFeatures: func(headers http.Header) {
 			ApplyOpenAICodexBetaFeatures(c, provider != nil && provider.View().IsOpenAIOAuthLike(), headers)

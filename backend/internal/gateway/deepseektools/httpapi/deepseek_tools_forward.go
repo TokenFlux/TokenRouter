@@ -12,6 +12,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	egressprovider "github.com/TokenFlux/TokenRouter/internal/egress/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
+	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/transport"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
@@ -38,8 +39,8 @@ import (
 // DeepSeek's balance cooldown and failover, while 429 and non-Fetch 404 fail
 // over without applying global model cooldowns.
 
-// DeepSeekToolsExecutor runs one standalone DeepSeek tool attempt.
-type DeepSeekToolsExecutor struct {
+// Executor runs one standalone DeepSeek tool attempt.
+type Executor struct {
 	// Transport executes upstream HTTP requests for selected DeepSeek providers.
 	// Forward fails locally with HTTP 503 when Transport is nil.
 	Transport httpclient.UpstreamTransport
@@ -71,10 +72,10 @@ type DeepSeekToolsExecutor struct {
 // UpstreamFailoverError, and tool 429 or non-Fetch 404 responses fail over
 // without applying global model cooldowns. Transport errors on active requests
 // return a 502 UpstreamFailoverError.
-func (s *DeepSeekToolsExecutor) Forward(ctx context.Context, c *gin.Context, target *gatewayprovider.ExecutionProvider, kind deepseek.ToolKind, prepared deepseek.PreparedToolRequest) (deepseek.ToolResult, error) {
+func (s *Executor) Forward(ctx context.Context, c *gin.Context, target *gatewayprovider.ExecutionProvider, kind deepseek.ToolKind, prepared deepseek.PreparedToolRequest) (deepseek.ToolResult, error) {
 	var result deepseek.ToolResult
 	if s == nil || s.Transport == nil {
-		DefaultOpenAIErrorOutput().WriteError(c, http.StatusServiceUnavailable, "api_error", "DeepSeek tools execution is not configured")
+		gatewayhttp.DefaultOpenAIErrorOutput().WriteError(c, http.StatusServiceUnavailable, "api_error", "DeepSeek tools execution is not configured")
 		return result, errors.New("DeepSeek tools execution is not configured")
 	}
 	if target == nil || target.Record.Platform != capability.PlatformDeepseek || target.Record.Type != capability.ProviderTypeAPIKey {
@@ -94,8 +95,8 @@ func (s *DeepSeekToolsExecutor) Forward(ctx context.Context, c *gin.Context, tar
 	}
 	endpointURL := deepseek.ToolEndpointURL(base, kind)
 	logicalModel := kind.LogicalModel()
-	SetOpsUpstreamModel(c, logicalModel)
-	SetActualUpstreamEndpoint(c, kind.EndpointPath())
+	gatewayhttp.SetOpsUpstreamModel(c, logicalModel)
+	gatewayhttp.SetActualUpstreamEndpoint(c, kind.EndpointPath())
 
 	proxy := ""
 	if selected.Record.ProxyID != nil && selected.Record.Proxy != nil {
@@ -119,7 +120,7 @@ func (s *DeepSeekToolsExecutor) Forward(ctx context.Context, c *gin.Context, tar
 		Enter:             s.Enter,
 		ApplyHeaders: func(h http.Header) {
 			transport.ApplyExecutionHeadersWithModel(ctx, selected, logicalModel, h)
-			transport.FinalizeRequestHeaders(selected, endpointURL, clientHeaderReader(c), h)
+			transport.FinalizeRequestHeaders(selected, endpointURL, gatewayhttp.ClientHeaderReader(c), h)
 		},
 		Do: func(req *http.Request) (*http.Response, error) {
 			return s.Transport.DoWithTLS(req, proxy, selected.Record.ID, selected.Record.Concurrency, tlsProfile)
@@ -129,14 +130,14 @@ func (s *DeepSeekToolsExecutor) Forward(ctx context.Context, c *gin.Context, tar
 		},
 	}
 
-	result, err = (deepseek.ToolExecutor{}).Execute(ctx, kind, toolTarget, prepared.Body, NewResponseSink(c))
+	result, err = (deepseek.ToolExecutor{}).Execute(ctx, kind, toolTarget, prepared.Body, gatewayhttp.NewResponseSink(c))
 	// Ops stores whole milliseconds, discarding submillisecond attempt timing.
-	SetOpsLatencyMs(c, OpsUpstreamLatencyMsKey, result.Duration.Milliseconds())
+	gatewayhttp.SetOpsLatencyMs(c, gatewayhttp.OpsUpstreamLatencyMsKey, result.Duration.Milliseconds())
 	if result.Served {
 		return result, err
 	}
 	if failure, ok := errors.AsType[*deepseek.HTTPError](err); ok {
-		AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
+		gatewayhttp.AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
 			RuleBody:           failure.Body,
 			Platform:           selected.Record.Platform,
 			ProviderID:         selected.Record.ID,
@@ -189,7 +190,7 @@ func (s *DeepSeekToolsExecutor) Forward(ctx context.Context, c *gin.Context, tar
 			return result, retryFailure
 		}
 		if healthDecision.ShouldReturnGenericError() {
-			DefaultOpenAIErrorOutput().WriteError(c, http.StatusInternalServerError, "upstream_error", "Upstream request failed")
+			gatewayhttp.DefaultOpenAIErrorOutput().WriteError(c, http.StatusInternalServerError, "upstream_error", "Upstream request failed")
 			return result, err
 		}
 		s.writeUpstreamError(c, selected.Record.Platform, failure)
@@ -205,16 +206,16 @@ func (s *DeepSeekToolsExecutor) Forward(ctx context.Context, c *gin.Context, tar
 // writeUpstreamError forwards a buffered DeepSeek tool error response after
 // copying filtered headers and checking administrator passthrough rules. Already
 // committed Gin writers return immediately without rewriting response bytes.
-func (s *DeepSeekToolsExecutor) writeUpstreamError(c *gin.Context, platform string, failure *deepseek.HTTPError) {
+func (s *Executor) writeUpstreamError(c *gin.Context, platform string, failure *deepseek.HTTPError) {
 	if c.Writer.Written() {
 		return
 	}
 	egressprovider.WriteFilteredHeaders(c.Writer.Header(), failure.Header, s.HeaderFilter)
-	if status, kind, message, matched := ApplyErrorPassthroughRule(c, platform, failure.Status, failure.Body, failure.Status, "upstream_error", "Upstream request failed"); matched {
+	if status, kind, message, matched := gatewayhttp.ApplyErrorPassthroughRule(c, platform, failure.Status, failure.Body, failure.Status, "upstream_error", "Upstream request failed"); matched {
 		// Remove Content-Encoding because the rewritten JSON error is uncompressed.
 		c.Header("Content-Type", "application/json; charset=utf-8")
 		c.Writer.Header().Del("Content-Encoding")
-		DefaultOpenAIErrorOutput().WriteError(c, status, kind, message)
+		gatewayhttp.DefaultOpenAIErrorOutput().WriteError(c, status, kind, message)
 		return
 	}
 	contentType := failure.Header.Get("Content-Type")
@@ -228,11 +229,11 @@ func (s *DeepSeekToolsExecutor) writeUpstreamError(c *gin.Context, platform stri
 // failover error when no response has been written yet. It preserves
 // Retry-After, applies administrator error passthrough rules, and records Ops
 // upstream error metadata.
-func WriteDeepSeekToolsFailoverExhausted(c *gin.Context, failure *failover.UpstreamFailoverError) {
+func writeFailoverExhausted(c *gin.Context, failure *failover.UpstreamFailoverError) {
 	if c.Writer.Written() {
 		return
 	}
-	CopyFailoverRetryAfter(c, http.Header(failure.ResponseHeaders))
+	gatewayhttp.CopyFailoverRetryAfter(c, http.Header(failure.ResponseHeaders))
 	status, kind, message := http.StatusBadGateway, "upstream_error", "Upstream request failed"
 	switch failure.StatusCode {
 	case http.StatusUnauthorized:
@@ -246,7 +247,7 @@ func WriteDeepSeekToolsFailoverExhausted(c *gin.Context, failure *failover.Upstr
 	case 500, 502, 503, 504:
 		message = "Upstream service temporarily unavailable"
 	}
-	status, kind, message, _ = ApplyErrorPassthroughRule(c, failure.ProviderPlatform(capability.PlatformDeepseek), failure.StatusCode, failure.ResponseBody, status, kind, message)
-	SetOpsUpstreamError(c, failure.StatusCode, upstream.ExtractErrorMessage(failure.ResponseBody), "")
-	DefaultOpenAIErrorOutput().WriteError(c, status, kind, message)
+	status, kind, message, _ = gatewayhttp.ApplyErrorPassthroughRule(c, failure.ProviderPlatform(capability.PlatformDeepseek), failure.StatusCode, failure.ResponseBody, status, kind, message)
+	gatewayhttp.SetOpsUpstreamError(c, failure.StatusCode, upstream.ExtractErrorMessage(failure.ResponseBody), "")
+	gatewayhttp.DefaultOpenAIErrorOutput().WriteError(c, status, kind, message)
 }

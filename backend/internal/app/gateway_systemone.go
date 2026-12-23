@@ -5,7 +5,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
-	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	systemonehttp "github.com/TokenFlux/TokenRouter/internal/gateway/systemone/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 )
@@ -21,8 +21,8 @@ import (
 // and request activity. activity is required; nil cfg selects the default
 // response-read limit, while positive configured bytes and copied URL-policy
 // hosts apply when supplied.
-func provideSystemOneExecutor(cfg *config.Config, transport httpclient.UpstreamTransport, headers *egress.CompiledHeaderFilter, health *provideradapter.UpstreamHealth, prices *billing.PriceResolver, activity *gatewayRequestActivity) *gatewayhttp.SystemOneExecutor {
-	executor := &gatewayhttp.SystemOneExecutor{
+func provideSystemOneExecutor(cfg *config.Config, transport httpclient.UpstreamTransport, headers *egress.CompiledHeaderFilter, health *provideradapter.UpstreamHealth, prices *billing.PriceResolver, activity *gatewayRequestActivity) *systemonehttp.Executor {
+	executor := &systemonehttp.Executor{
 		Transport:    transport,
 		HeaderFilter: headers,
 		Health:       health,

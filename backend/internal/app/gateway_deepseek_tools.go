@@ -4,7 +4,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	egressprovider "github.com/TokenFlux/TokenRouter/internal/egress/provider"
-	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	deepseekhttp "github.com/TokenFlux/TokenRouter/internal/gateway/deepseektools/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 )
@@ -20,8 +20,8 @@ import (
 // response header filter, upstream health service, and graceful-shutdown barrier.
 // A nil configuration retains DefaultUpstreamResponseReadMaxBytes and an
 // unconfigured URL allowlist policy.
-func provideDeepSeekToolsExecutor(cfg *config.Config, transport httpclient.UpstreamTransport, profiles *egressprovider.TLSProfiles, headers *egress.CompiledHeaderFilter, health *provideradapter.UpstreamHealth, activity *gatewayRequestActivity) *gatewayhttp.DeepSeekToolsExecutor {
-	executor := &gatewayhttp.DeepSeekToolsExecutor{
+func provideDeepSeekToolsExecutor(cfg *config.Config, transport httpclient.UpstreamTransport, profiles *egressprovider.TLSProfiles, headers *egress.CompiledHeaderFilter, health *provideradapter.UpstreamHealth, activity *gatewayRequestActivity) *deepseekhttp.Executor {
+	executor := &deepseekhttp.Executor{
 		Transport:    transport,
 		Profiles:     profiles,
 		HeaderFilter: headers,

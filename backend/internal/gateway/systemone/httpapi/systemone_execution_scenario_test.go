@@ -117,7 +117,7 @@ func (p *systemOnePoolRun) Complete(context.Context, upstream.AttemptResult) { p
 func TestSystemOnePoolRetryExecution(t *testing.T) {
 	transport := &systemOnePoolTransport{}
 	prices := testkit.ResolverWithCards(t, testkit.Calculator(nil, map[string]*pricing.ModelPricing{"jev-latest": {InputPricePerToken: 4.2e-8}}), nil)
-	executor := &gatewayhttp.SystemOneExecutor{Transport: transport, Pricing: &admission.ModelPricing{Resolver: prices}}
+	executor := &Executor{Transport: transport, Pricing: &admission.ModelPricing{Resolver: prices}}
 	runtime := &Handler{
 		Operation:        attemptsupport.Operation{CheckFunding: func(context.Context, *apikey.APIKey, *billing.UserSubscription, string, bool) error { return nil }},
 		ForwardSystemOne: executor.Forward,
@@ -156,7 +156,7 @@ func TestSystemOneMultipartRetryMapping(t *testing.T) {
 	for _, pool := range []bool{true, false} {
 		transport := &systemOnePoolTransport{}
 		prices := testkit.ResolverWithCards(t, testkit.Calculator(nil, map[string]*pricing.ModelPricing{"jev-latest": {InputPricePerToken: 4.2e-8}}), nil)
-		executor := &gatewayhttp.SystemOneExecutor{Transport: transport, Pricing: &admission.ModelPricing{Resolver: prices}}
+		executor := &Executor{Transport: transport, Pricing: &admission.ModelPricing{Resolver: prices}}
 		runtime := &Handler{
 			Operation:        attemptsupport.Operation{CheckFunding: func(context.Context, *apikey.APIKey, *billing.UserSubscription, string, bool) error { return nil }},
 			ForwardSystemOne: executor.Forward,

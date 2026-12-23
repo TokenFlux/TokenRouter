@@ -45,9 +45,9 @@ type openAIHTTPRoutingMemo struct {
 	tier       string                             // cloned top-level service_tier string from the cached body
 }
 
-// clientHeaderReader returns the inbound header reader used to finalize
+// ClientHeaderReader returns the inbound header reader used to finalize
 // provider identity, or nil when the context carries no HTTP request.
-func clientHeaderReader(c *gin.Context) func(string) string {
+func ClientHeaderReader(c *gin.Context) func(string) string {
 	if c == nil || c.Request == nil {
 		return nil
 	}

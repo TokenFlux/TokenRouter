@@ -239,7 +239,7 @@ func (s *OpenAIAuxiliary) forwardDeepSeekAlphaSearch(
 		Enter:      s.Enter,
 		ApplyHeaders: func(h http.Header) {
 			transport.ApplyExecutionHeadersWithModel(ctx, provider, upstreamModel, h)
-			transport.FinalizeRequestHeaders(provider, targetURL, clientHeaderReader(c), h)
+			transport.FinalizeRequestHeaders(provider, targetURL, ClientHeaderReader(c), h)
 		},
 		Do: func(req *http.Request) (*http.Response, error) {
 			return s.Requests.Transport.DoWithTLS(req, proxyURL, provider.Record.ID, provider.Record.Concurrency, s.Requests.TLSProfile(provider, tlsRouterMatch...))

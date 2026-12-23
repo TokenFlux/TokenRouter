@@ -238,7 +238,7 @@ func (p *systemOneRun) renderFailure(err error) {
 		return
 	}
 	if failure, ok := errors.AsType[*failover.UpstreamFailoverError](err); ok {
-		gatewayhttp.WriteSystemOneFailoverExhausted(p.c, failure)
+		writeFailoverExhausted(p.c, failure)
 		return
 	}
 	if p.h.Common.Support.HandleOpenAISelectionBusinessError(p.c, err, false) {

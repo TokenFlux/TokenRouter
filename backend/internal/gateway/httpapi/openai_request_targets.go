@@ -140,7 +140,7 @@ func (s *OpenAIRequests) SendChat(
 		},
 		FinalizeHeaders: func(headers http.Header) {
 			transport.ApplyExecutionHeadersWithModel(ctx, provider, wireModel, headers)
-			transport.FinalizeRequestHeaders(provider, targetURL, clientHeaderReader(c), headers)
+			transport.FinalizeRequestHeaders(provider, targetURL, ClientHeaderReader(c), headers)
 		},
 		Do: func(req *http.Request) (*http.Response, error) {
 			proxyURL := ""
@@ -202,7 +202,7 @@ func (s *OpenAIRequests) BuildAnthropic(ctx context.Context, c *gin.Context, pro
 	if err != nil {
 		return nil, nil, err
 	}
-	transport.FinalizeRequestHeaders(provider, targetURL, clientHeaderReader(c), req.Header)
+	transport.FinalizeRequestHeaders(provider, targetURL, ClientHeaderReader(c), req.Header)
 	return req, prepared, nil
 }
 

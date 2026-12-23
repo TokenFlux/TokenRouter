@@ -14,6 +14,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
+	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/transport"
@@ -46,8 +47,8 @@ import (
 // Content-Encoding so its headers describe the actual delivered
 // representation.
 
-// SystemOneExecutor combines pricing preflight, provider transport, and one Jev attempt.
-type SystemOneExecutor struct {
+// Executor combines pricing preflight, provider transport, and one Jev attempt.
+type Executor struct {
 	// Transport and Pricing.Resolver are checked before Forward prepares a
 	// provider request. Missing either dependency stops locally with a configured 503.
 	Transport httpclient.UpstreamTransport // shared provider HTTP transport
@@ -81,10 +82,10 @@ type SystemOneExecutor struct {
 // final output. Same-provider retry retains the larger of the shared delay and
 // Retry-After reset interval, and active transport failures can become a 502
 // failover signal.
-func (s *SystemOneExecutor) Forward(ctx context.Context, c *gin.Context, target *gatewayprovider.ExecutionProvider, body []byte) (upstream.AttemptResult, error) {
+func (s *Executor) Forward(ctx context.Context, c *gin.Context, target *gatewayprovider.ExecutionProvider, body []byte) (upstream.AttemptResult, error) {
 	var result upstream.AttemptResult
 	if s == nil || s.Pricing == nil || s.Pricing.Resolver == nil || s.Transport == nil {
-		WriteSystemOneError(c, http.StatusServiceUnavailable, "api_error", "", "", "SystemOne execution is not configured")
+		gatewayhttp.WriteSystemOneError(c, http.StatusServiceUnavailable, "api_error", "", "", "SystemOne execution is not configured")
 		return result, errors.New("SystemOne execution is not configured")
 	}
 	if target == nil || !slices.Contains(target.View().NativeProtocolOptions(), protocol.ProtocolSystemOne) {
@@ -106,7 +107,7 @@ func (s *SystemOneExecutor) Forward(ctx context.Context, c *gin.Context, target 
 		mapping = plan.Mapping()
 		requested = plan.Models().RequestedModel
 	}
-	key, _ := EffectiveAPIKey(c)
+	key, _ := gatewayhttp.EffectiveAPIKey(c)
 	var groupID *int64
 	if key != nil {
 		groupID = key.GroupID
@@ -115,8 +116,8 @@ func (s *SystemOneExecutor) Forward(ctx context.Context, c *gin.Context, target 
 	// upstream names separate so a priced alias cannot authorize an unpriced billing target.
 	billingModel := completion.OpenAIUsageBillingModel(&completion.Result{Model: request.Model, UpstreamModel: mapped}, mapping.ToUsageFields(requested, mapped))
 	if err = s.Pricing.Check(ctx, groupID, billingModel); err != nil {
-		MarkOpsClientBusinessLimited(c, OpsClientBusinessLimitedReasonLocalPolicyDenied)
-		WriteSystemOneError(c, 400, "invalid_request_error", "model_pricing_unavailable", "", admission.ModelPricingUnavailableMessage)
+		gatewayhttp.MarkOpsClientBusinessLimited(c, gatewayhttp.OpsClientBusinessLimitedReasonLocalPolicyDenied)
+		gatewayhttp.WriteSystemOneError(c, 400, "invalid_request_error", "model_pricing_unavailable", "", admission.ModelPricingUnavailableMessage)
 		return result, err
 	}
 	base, err := s.URLPolicy.Validate((provider.ProtocolTarget{Record: selected.View(), Protocol: protocol.ProtocolSystemOne}).BaseURL())
@@ -127,8 +128,8 @@ func (s *SystemOneExecutor) Forward(ctx context.Context, c *gin.Context, target 
 	if err != nil {
 		return result, err
 	}
-	SetOpsUpstreamModel(c, mapped)
-	SetActualUpstreamEndpoint(c, EndpointSystemOne)
+	gatewayhttp.SetOpsUpstreamModel(c, mapped)
+	gatewayhttp.SetActualUpstreamEndpoint(c, gatewayhttp.EndpointSystemOne)
 	proxy := ""
 	if selected.Record.Proxy != nil {
 		proxy = selected.Record.Proxy.URL()
@@ -139,7 +140,7 @@ func (s *SystemOneExecutor) Forward(ctx context.Context, c *gin.Context, target 
 		ContentType: contentType, ImagesOptIn: c.GetHeader(systemone.ImagesHeader),
 		ApplyHeaders: func(h http.Header) {
 			transport.ApplyExecutionHeadersWithModel(ctx, selected, mapped, h)
-			transport.FinalizeRequestHeaders(selected, jev.EndpointURL(base, "systemone"), clientHeaderReader(c), h)
+			transport.FinalizeRequestHeaders(selected, jev.EndpointURL(base, "systemone"), gatewayhttp.ClientHeaderReader(c), h)
 		},
 		Do: func(req *http.Request) (*http.Response, error) {
 			return s.Transport.Do(req, proxy, selected.Record.ID, selected.Record.Concurrency)
@@ -152,17 +153,17 @@ func (s *SystemOneExecutor) Forward(ctx context.Context, c *gin.Context, target 
 	if requested != mapped {
 		responseModel = requested
 	}
-	if clientModel, _, composite := GetCompositeModelFromContext(c); composite {
+	if clientModel, _, composite := gatewayhttp.GetCompositeModelFromContext(c); composite {
 		responseModel = clientModel
 	}
-	result, err = (jev.Executor{}).Execute(ctx, upstream.AttemptInput{Protocol: protocol.ProtocolSystemOne, Body: body, ResponseModel: responseModel, Target: t}, NewResponseSink(c))
+	result, err = (jev.Executor{}).Execute(ctx, upstream.AttemptInput{Protocol: protocol.ProtocolSystemOne, Body: body, ResponseModel: responseModel, Target: t}, gatewayhttp.NewResponseSink(c))
 	// Ops stores whole milliseconds, discarding submillisecond attempt timing.
-	SetOpsLatencyMs(c, OpsUpstreamLatencyMsKey, result.Duration.Milliseconds())
+	gatewayhttp.SetOpsLatencyMs(c, gatewayhttp.OpsUpstreamLatencyMsKey, result.Duration.Milliseconds())
 	if result.Served {
 		return result, err
 	}
 	if failure, ok := errors.AsType[*jev.HTTPError](err); ok {
-		AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
+		gatewayhttp.AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
 			RuleBody: failure.Body, Platform: selected.Record.Platform, ProviderID: selected.Record.ID, ProviderName: selected.Record.Name, UpstreamStatusCode: failure.Status, UpstreamRequestID: failure.Header.Get("x-request-id"), Kind: "upstream_error", Message: failure.Error(),
 		})
 		// A 422 describes this request's input validation. Present it directly
@@ -195,7 +196,7 @@ func (s *SystemOneExecutor) Forward(ctx context.Context, c *gin.Context, target 
 			return result, retryFailure
 		}
 		if decision.ShouldReturnGenericError() {
-			WriteSystemOneError(c, http.StatusInternalServerError, "upstream_error", "", "", "Upstream request failed")
+			gatewayhttp.WriteSystemOneError(c, http.StatusInternalServerError, "upstream_error", "", "", "Upstream request failed")
 			return result, err
 		}
 		s.writeUpstreamError(c, selected.Record.Platform, failure)
@@ -213,18 +214,18 @@ func (s *SystemOneExecutor) Forward(ctx context.Context, c *gin.Context, target 
 // copying. An already-written response is left alone; a matching administrator
 // rule writes uncompressed SystemOne JSON, while unmatched errors retain their
 // supplied body and Content-Type.
-func (s *SystemOneExecutor) writeUpstreamError(c *gin.Context, platform string, failure *jev.HTTPError) {
+func (s *Executor) writeUpstreamError(c *gin.Context, platform string, failure *jev.HTTPError) {
 	if c.Writer.Written() {
 		return
 	}
 	egressprovider.WriteFilteredHeaders(c.Writer.Header(), failure.Header, s.HeaderFilter)
-	if status, kind, message, matched := ApplyErrorPassthroughRule(c, platform, failure.Status, failure.Body, failure.Status, "upstream_error", "Upstream request failed"); matched {
+	if status, kind, message, matched := gatewayhttp.ApplyErrorPassthroughRule(c, platform, failure.Status, failure.Body, failure.Status, "upstream_error", "Upstream request failed"); matched {
 		// The replacement is uncompressed JSON. Remove the upstream encoding so
 		// clients decode these new bytes using their JSON representation instead of
 		// attempting the vendor response's compression.
 		c.Header("Content-Type", "application/json; charset=utf-8")
 		c.Writer.Header().Del("Content-Encoding")
-		WriteSystemOneError(c, status, kind, "", "", message)
+		gatewayhttp.WriteSystemOneError(c, status, kind, "", "", message)
 		return
 	}
 	contentType := failure.Header.Get("Content-Type")
@@ -238,11 +239,11 @@ func (s *SystemOneExecutor) writeUpstreamError(c *gin.Context, platform string, 
 // while the response is unwritten. It retains Retry-After, applies
 // status/message defaults then administrator response rules, and records the
 // original upstream failure for Ops.
-func WriteSystemOneFailoverExhausted(c *gin.Context, failure *failover.UpstreamFailoverError) {
+func writeFailoverExhausted(c *gin.Context, failure *failover.UpstreamFailoverError) {
 	if c.Writer.Written() {
 		return
 	}
-	CopyFailoverRetryAfter(c, http.Header(failure.ResponseHeaders))
+	gatewayhttp.CopyFailoverRetryAfter(c, http.Header(failure.ResponseHeaders))
 	status, kind, message := http.StatusBadGateway, "upstream_error", "Upstream request failed"
 	switch failure.StatusCode {
 	case http.StatusUnauthorized:
@@ -256,7 +257,7 @@ func WriteSystemOneFailoverExhausted(c *gin.Context, failure *failover.UpstreamF
 	case 500, 502, 503, 504:
 		message = "Upstream service temporarily unavailable"
 	}
-	status, kind, message, _ = ApplyErrorPassthroughRule(c, failure.ProviderPlatform(capability.PlatformJev), failure.StatusCode, failure.ResponseBody, status, kind, message)
-	SetOpsUpstreamError(c, failure.StatusCode, upstream.ExtractErrorMessage(failure.ResponseBody), "")
-	WriteSystemOneError(c, status, kind, "", "", message)
+	status, kind, message, _ = gatewayhttp.ApplyErrorPassthroughRule(c, failure.ProviderPlatform(capability.PlatformJev), failure.StatusCode, failure.ResponseBody, status, kind, message)
+	gatewayhttp.SetOpsUpstreamError(c, failure.StatusCode, upstream.ExtractErrorMessage(failure.ResponseBody), "")
+	gatewayhttp.WriteSystemOneError(c, status, kind, "", "", message)
 }
