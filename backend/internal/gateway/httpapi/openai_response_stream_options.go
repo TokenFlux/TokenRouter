@@ -162,7 +162,7 @@ func (p *OpenAIResponseOutput) sharedStreamOptions(ctx context.Context, c *gin.C
 			p.terminalEffects(c, provider, f, headers, model)
 		},
 		Failover: func(requestID string, body []byte, message string) error {
-			return p.NewStreamFailure(c, provider, passthrough, requestID, body, message)
+			return p.NewStreamPolicyFailure(c, provider, passthrough, requestID, nil, body, message)
 		},
 		FailoverWithModel: func(id string, f openai.StreamFailure, model string, headers http.Header) error {
 			return p.recoverStreamFailure(c, provider, passthrough, id, f, model, headers)

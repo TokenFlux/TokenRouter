@@ -502,45 +502,6 @@ func (p *OpenAIResponseOutput) RecordStreamError(
 	return message
 }
 
-// NewStreamFailure delegates stream failover construction with no
-// canonical-model override. The first optional response-header map is
-// considered by the builder; callers decide retry eligibility from commitment
-// and actual output before using the returned signal.
-func (p *OpenAIResponseOutput) NewStreamFailure(
-	c *gin.Context,
-	provider *gatewayprovider.ExecutionProvider,
-	passthrough bool,
-	upstreamRequestID string,
-	payload []byte,
-	message string,
-	responseHeaders ...http.Header,
-) *failover.UpstreamFailoverError {
-	return p.NewStreamFailureWithModel(c, provider, passthrough, upstreamRequestID, payload, message, "", responseHeaders...)
-}
-
-// NewStreamFailureWithModel delegates stream failover construction using the
-// canonical scheduling model and first optional headers. Missing headers pass
-// nil, and the shared builder applies terminal health effects before choosing
-// the final classified response body. This entry supplies no applied evidence.
-func (p *OpenAIResponseOutput) NewStreamFailureWithModel(
-	c *gin.Context,
-	provider *gatewayprovider.ExecutionProvider,
-	passthrough bool,
-	upstreamRequestID string,
-	payload []byte,
-	message string,
-	canonicalModel string,
-	responseHeaders ...http.Header,
-) *failover.UpstreamFailoverError {
-	var headers http.Header
-	if len(responseHeaders) > 0 && responseHeaders[0] != nil {
-		headers = responseHeaders[0]
-	}
-	return p.NewStreamPolicyFailureWithModel(
-		c, provider, passthrough, upstreamRequestID, headers, payload, message, nil, canonicalModel,
-	)
-}
-
 // NewStreamPolicyFailure delegates stream failure construction using captured
 // event evidence. The model-aware builder applies terminal provider effects
 // and computes retryability from the provider and event payload; callers with

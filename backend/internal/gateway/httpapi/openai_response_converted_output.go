@@ -280,7 +280,7 @@ func (p *OpenAIResponseOutput) ConvertedOptions(
 
 	if source == protocol.ProtocolAnthropicMessages {
 		opts.MissingTerminal = func(message string) error {
-			return p.NewStreamFailure(c, provider, false, requestID, nil, message)
+			return p.NewStreamPolicyFailure(c, provider, false, requestID, nil, nil, message)
 		}
 	}
 	if source == protocol.ProtocolOpenAIChatCompletions {
