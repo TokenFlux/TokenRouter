@@ -72,9 +72,9 @@ type Ports interface {
 	// classification; the loop leaves byte ownership and response emission
 	// with the adapter.
 	Forward(context.Context, Selection, []byte) Outcome
-	// Report records scheduling feedback after the attempt slot has been
-	// released. It receives optional result evidence, a success flag and the
-	// error, including failures whose output already changed.
+	// Report receives successful receipts or failed exchanges after slot
+	// release. A delivered rejection without a receipt or a canceled
+	// dispatch has no scheduling effect.
 	Report(context.Context, Selection, *gatewayexecution.Observation, bool, error)
 	// Complete submits successful request observations after slot release
 	// and scheduling feedback. The loop calls it only for a nonnil result; the
@@ -190,13 +190,22 @@ func (a *attempt) ExchangeRequest(ctx context.Context, selection Selection) Outc
 
 func (a *attempt) FinishRequest(ctx context.Context, selection Selection, outcome Outcome) (*failover.FailureInfo, error) {
 	a.ports.Observe(Event{Kind: "response", Elapsed: a.lastElapsed})
+	// The adapter can deliver an upstream rejection verbatim or through an
+	// administrator rule. Neither owns a receipt or a recovery decision.
+	if outcome.Err == nil && outcome.Result == nil {
+		a.stopSilently = true
+		return nil, nil
+	}
 	if outcome.Err == nil {
 		a.ports.Report(ctx, selection, outcome.Result, true, nil)
-		if outcome.Result != nil {
-			a.ports.Complete(ctx, selection, outcome.Result)
-		}
+		a.ports.Complete(ctx, selection, outcome.Result)
 		a.ports.Observe(Event{Kind: "completed", Provider: selection.Provider, Switches: a.switches})
 		a.completed = true
+		return nil, nil
+	}
+	if a.ports.ClientGone() || ctx.Err() != nil {
+		a.ports.Observe(Event{Kind: "forward_canceled", Provider: selection.Provider, Outcome: outcome})
+		a.stopSilently = true
 		return nil, nil
 	}
 	a.ports.Report(ctx, selection, outcome.Result, false, outcome.Err)
@@ -207,11 +216,6 @@ func (a *attempt) FinishRequest(ctx context.Context, selection Selection, outcom
 	if outcome.OutputChanged || !outcome.Failure.RetryNext {
 		a.terminal = &Failure{Stage: "exhausted", Outcome: outcome}
 		return nil, outcome.Err
-	}
-	if a.ports.ClientGone() {
-		a.ports.Observe(Event{Kind: "forward_canceled", Provider: selection.Provider, Outcome: outcome})
-		a.stopSilently = true
-		return nil, nil
 	}
 	a.last = outcome
 	return outcome.Failure, outcome.Err

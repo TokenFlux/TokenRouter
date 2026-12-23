@@ -20,6 +20,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	egressadapter "github.com/TokenFlux/TokenRouter/internal/egress/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/clientmeta"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
@@ -848,4 +849,36 @@ func TestIsOpenAIAlphaSearchEndpointUnsupported(t *testing.T) {
 	require.False(t, isOpenAIAlphaSearchEndpointUnsupported(apiKey, http.StatusBadRequest))
 	require.False(t, isOpenAIAlphaSearchEndpointUnsupported(oauth, http.StatusNotFound))
 	require.False(t, isOpenAIAlphaSearchEndpointUnsupported(nil, http.StatusNotFound))
+}
+
+// TestAlphaSearchDeliveredRejection verifies that presentation policy cannot
+// turn a client rejection into either a provider error or a successful search.
+func TestAlphaSearchDeliveredRejection(t *testing.T) {
+	for _, status := range []int{400, 422} {
+		t.Run(strconv.Itoa(status), func(t *testing.T) {
+			body := []byte(`{"model":"gpt-5.4","commands":{"search_query":[{"q":"news"}]}}`)
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/alpha/search", bytes.NewReader(body))
+			if status != 400 {
+				gatewayhttp.BindErrorPassthroughService(c, gatewaytestkit.ErrorRules([]*errorpolicy.ErrorPassthroughRule{{Enabled: true, ErrorCodes: []int{400}, MatchMode: errorpolicy.MatchModeAll, ResponseCode: &status, CustomMessage: new("mapped")}}))
+			}
+			raw := `{"error":{"message":"invalid search"}}`
+			transport := &auxiliaryHTTPRecorder{resp: &http.Response{StatusCode: 400, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(raw))}}
+			service := newAuxiliaryFixture(auxiliaryFixtureInputs{transport: transport})
+			target := gatewayprovider.NewExecutionProvider(&providercore.Record{ID: 7, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey, Credentials: map[string]any{"api_key": "fixture"}})
+			result, err := service.ForwardAlphaSearch(t.Context(), c, target, body)
+			require.NoError(t, err)
+			require.Nil(t, result)
+			require.Equal(t, status, rec.Code)
+			if status == 400 {
+				require.JSONEq(t, raw, rec.Body.String())
+			} else {
+				require.JSONEq(t, `{"error":{"type":"invalid_request_error","message":"mapped"}}`, rec.Body.String())
+			}
+			events := gatewayhttp.GetOpsUpstreamErrors(c)
+			require.Len(t, events, 1)
+			require.Equal(t, 400, events[0].UpstreamStatusCode)
+		})
+	}
 }

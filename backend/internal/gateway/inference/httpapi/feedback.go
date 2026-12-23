@@ -21,11 +21,6 @@ import (
 // feedback.go reports scheduling only after releasing the provider slot.
 
 func (p *request) Report(ctx context.Context, _ inference.Selection, result *gatewayexecution.Observation, success bool, err error) {
-	// Skip negative scheduler feedback when request cancellation ended the attempt
-	// so disconnected clients never degrade healthy providers.
-	if !success && ctx != nil && ctx.Err() != nil {
-		return
-	}
 	if p.selection == nil {
 		return
 	}
@@ -77,7 +72,11 @@ func (p *request) Observe(e inference.Event) {
 	case "select_canceled":
 		p.reqLog.Info("openai_"+p.name+".provider_select_aborted_client_disconnected", zap.Error(e.Outcome.Err))
 	case "forward_canceled":
-		p.reqLog.Info("openai_"+p.name+".failover_aborted_client_disconnected", zap.Int64("provider_id", e.Provider.ID), zap.Int("upstream_status", e.Outcome.Failure.StatusCode))
+		if e.Outcome.Failure != nil {
+			p.reqLog.Info("openai_"+p.name+".failover_aborted_client_disconnected", zap.Int64("provider_id", e.Provider.ID), zap.Int("upstream_status", e.Outcome.Failure.StatusCode))
+		} else {
+			p.reqLog.Info("openai_"+p.name+".client_disconnected", zap.Int64("provider_id", e.Provider.ID), zap.Error(e.Outcome.Err))
+		}
 	case "retry":
 		p.reqLog.Warn("openai_"+p.name+".same_provider_retry", zap.Int64("provider_id", e.Provider.ID), zap.Int("upstream_status", e.Outcome.Failure.StatusCode), zap.Int("retry_limit", e.RetryLimit), zap.Int("retry_count", e.RetryCount), zap.Duration("retry_delay", e.RetryDelay))
 	case "switch":

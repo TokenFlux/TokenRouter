@@ -122,20 +122,31 @@ func (s *InferenceExecutor) ForwardAlphaSearch(
 	}
 	gatewayhttp.SetOpsUpstreamModel(c, upstreamModel)
 
-	// PAT credentials select hosted web_search through the Responses
-	// builder, which converts alpha input and maps the successful Responses
-	// events back to search JSON.
-	if provider.View().IsOpenAIPersonalAccessToken() {
-		return s.forwardAlphaSearchViaResponsesWebSearch(ctx, c, provider, body, token, proxyURL, requestedModel, upstreamModel, tlsRouterMatch...)
+	// Native and hosted searches share dispatch, rejection handling and
+	// receipt capture. Only the wire request and successful payload differ.
+	hosted := provider.View().IsOpenAIPersonalAccessToken()
+	var req *http.Request
+	if hosted {
+		if upstreamModel == "" {
+			upstreamModel = requestedModel
+		}
+		responsesBody, buildErr := openai.BuildOpenAIAlphaSearchResponsesWebSearchBody(body, upstreamModel)
+		if buildErr != nil {
+			return nil, buildErr
+		}
+		req, err = s.buildOpenAIAlphaSearchResponsesWebSearchRequest(ctx, c, provider, body, responsesBody, token, tlsRouterMatch...)
+	} else {
+		req, err = s.buildOpenAIAlphaSearchRequest(ctx, c, provider, body, token, tlsRouterMatch...)
 	}
-
-	req, err := s.buildOpenAIAlphaSearchRequest(ctx, c, provider, body, token, tlsRouterMatch...)
 	if err != nil {
 		return nil, err
 	}
+	if hosted {
+		gatewayhttp.SetActualOpenAIUpstreamEndpoint(c, "/v1/responses")
+	}
 
 	target := &openai.AlphaSearchTarget{
-		ProviderID: provider.Record.ID, Request: req, ResponsesFallback: false, Model: upstreamModel, Enter: s.Enter,
+		ProviderID: provider.Record.ID, Request: req, ResponsesFallback: hosted, Model: upstreamModel, Enter: s.Enter,
 		Do: func(request *http.Request) (*http.Response, error) {
 			return s.Requests.Transport.DoWithTLS(request, proxyURL, provider.Record.ID, provider.Record.Concurrency, s.Requests.TLSProfile(provider, tlsRouterMatch...))
 		},
@@ -146,8 +157,8 @@ func (s *InferenceExecutor) ForwardAlphaSearch(
 		ReadBody: func(reader io.Reader) ([]byte, error) {
 			return gatewayhttp.ReadUpstreamResponseBody(reader, s.Output.Options.ReadLimit, c, gatewayhttp.OpenAIResponseTooLarge)
 		},
-		HTTPError: func(resp *http.Response, body []byte) error {
-			return s.alphaRejection(ctx, c, provider, requestedModel, resp, body, isOpenAIAlphaSearchEndpointUnsupported(provider, resp.StatusCode))
+		HTTPError: func(resp *http.Response, body []byte) (bool, error) {
+			return s.alphaRejection(ctx, c, provider, requestedModel, resp, body, !hosted && isOpenAIAlphaSearchEndpointUnsupported(provider, resp.StatusCode))
 		},
 		UpdateQuota: func(headers http.Header) {
 			s.CodexUsage.Headers(ctx, provider.Record.ID, headers)
@@ -163,7 +174,7 @@ func (s *InferenceExecutor) ForwardAlphaSearch(
 	// A handled upstream error may already have been forwarded. Without a
 	// successful search count, return no completion result for the outer
 	// per-call billing entry.
-	if result.SearchCount == 0 {
+	if !result.Served {
 		return nil, nil
 	}
 	output := &gatewayexecution.Observation{
@@ -173,6 +184,10 @@ func (s *InferenceExecutor) ForwardAlphaSearch(
 		ModelIdentity:   gatewayexecution.ModelIdentity{Model: requestedModel, UpstreamModel: upstreamModel},
 		Duration:        result.Duration,
 		ToolResult:      gatewayexecution.ToolResult{WebSearchCalls: 1},
+	}
+	if hosted {
+		output.UpstreamEndpoint = "/v1/responses"
+		output.ResponseHeaders = result.UpstreamHeaders.Clone()
 	}
 	return output, nil
 }
@@ -308,88 +323,9 @@ func (s *InferenceExecutor) forwardDeepSeekAlphaSearch(
 	return nil, err
 }
 
-// forwardAlphaSearchViaResponsesWebSearch executes a PAT search through
-// Responses web_search. The supplied alpha input becomes hosted-search input
-// sent to Codex. Empty upstream model uses the requested name; successful
-// conversion returns one search-call unit and Responses endpoint/header
-// metadata for outer completion.
-//
-// HTTP failures follow the shared search recovery rules. Native execution
-// closes its original response body even when error handling installs a replay
-// reader. Handled responses with no successful search return nil result,
-// leaving completion eligibility to the inference handler.
-func (s *InferenceExecutor) forwardAlphaSearchViaResponsesWebSearch(
-	ctx context.Context,
-	c *gin.Context,
-	provider *gatewayprovider.ExecutionProvider,
-	alphaBody []byte,
-	token string,
-	proxyURL string,
-	requestedModel string,
-	upstreamModel string,
-	tlsRouterMatch ...egress.TLSFingerprintRouterMatchResult,
-) (*gatewayexecution.Observation, error) {
-	if upstreamModel == "" {
-		upstreamModel = requestedModel
-	}
-	responsesBody, err := openai.BuildOpenAIAlphaSearchResponsesWebSearchBody(alphaBody, upstreamModel)
-	if err != nil {
-		return nil, err
-	}
-	req, err := s.buildOpenAIAlphaSearchResponsesWebSearchRequest(ctx, c, provider, alphaBody, responsesBody, token, tlsRouterMatch...)
-	if err != nil {
-		return nil, err
-	}
-	gatewayhttp.SetActualOpenAIUpstreamEndpoint(c, "/v1/responses")
-
-	target := &openai.AlphaSearchTarget{
-		ProviderID: provider.Record.ID, Request: req, ResponsesFallback: true, Model: upstreamModel, Enter: s.Enter,
-		Do: func(request *http.Request) (*http.Response, error) {
-			return s.Requests.Transport.DoWithTLS(request, proxyURL, provider.Record.ID, provider.Record.Concurrency, s.Requests.TLSProfile(provider, tlsRouterMatch...))
-		},
-		Latency: func(duration time.Duration) {
-			gatewayhttp.SetOpsLatencyMs(c, gatewayhttp.OpsUpstreamLatencyMsKey, duration.Milliseconds())
-		},
-		TransportError: func(err error) error { return s.Requests.Failure.Handle(ctx, c, provider, err, true) },
-		ReadBody: func(reader io.Reader) ([]byte, error) {
-			return gatewayhttp.ReadUpstreamResponseBody(reader, s.Output.Options.ReadLimit, c, gatewayhttp.OpenAIResponseTooLarge)
-		},
-		HTTPError: func(resp *http.Response, body []byte) error {
-			return s.alphaRejection(ctx, c, provider, requestedModel, resp, body, false)
-		},
-		UpdateQuota: func(headers http.Header) {
-			s.CodexUsage.Headers(ctx, provider.Record.ID, headers)
-		},
-		Headers: func(dst, src http.Header) {
-			WriteOpenAIPassthroughResponseHeaders(dst, src, s.Output.Headers)
-		},
-	}
-	result, err := (openai.AlphaSearchExecutor{}).Execute(ctx, upstream.AttemptInput{Protocol: protocol.ProtocolAlphaSearch, ResponseModel: requestedModel, Target: target}, gatewayhttp.ResponseSink{Writer: c.Writer})
-	if err != nil {
-		return nil, err
-	}
-	// A handled upstream error may already have been forwarded. Without a
-	// successful search count, return no completion result for the outer
-	// per-call billing entry.
-	if result.SearchCount == 0 {
-		return nil, nil
-	}
-	output := &gatewayexecution.Observation{
-		RequestAttempt:  result.RequestAttempt,
-		RequestID:       result.RequestID,
-		UpstreamHeaders: result.UpstreamHeaders,
-		ModelIdentity:   gatewayexecution.ModelIdentity{Model: requestedModel, UpstreamModel: upstreamModel},
-		Duration:        result.Duration,
-		ToolResult:      gatewayexecution.ToolResult{WebSearchCalls: 1},
-	}
-	output.UpstreamEndpoint = "/v1/responses"
-	output.ResponseHeaders = result.UpstreamHeaders.Clone()
-	return output, nil
-}
-
 // alphaRejection shares health and presentation between native and hosted
 // search. The executor relays original bytes only if no rule took ownership.
-func (s *InferenceExecutor) alphaRejection(ctx context.Context, c *gin.Context, provider *gatewayprovider.ExecutionProvider, model string, resp *http.Response, body []byte, unsupported bool) error {
+func (s *InferenceExecutor) alphaRejection(ctx context.Context, c *gin.Context, provider *gatewayprovider.ExecutionProvider, model string, resp *http.Response, body []byte, unsupported bool) (bool, error) {
 	status := resp.StatusCode
 	message := logredact.SanitizeUpstreamQueries(strings.TrimSpace(upstream.ExtractErrorMessage(body)))
 	gatewayhttp.SetOpsUpstreamError(c, status, message, "")
@@ -408,15 +344,15 @@ func (s *InferenceExecutor) alphaRejection(ctx context.Context, c *gin.Context, 
 			retained = resp.Header
 		}
 		policy := health.OpenAIFailoverPolicy{Health: s.Output.Health}
-		return policy.NewProviderFailureWithClassificationHeaders(provider, status, retained, resp.Header, body, message, disabled, retry)
+		return false, policy.NewProviderFailureWithClassificationHeaders(provider, status, retained, resp.Header, body, message, disabled, retry)
 	}
 	s.observeRejection(ctx, c, provider, resp, body, message, "http_error")
 	if code, kind, msg, matched := gatewayhttp.ApplyErrorPassthroughRule(c, provider.Record.Platform, status, body, status, "upstream_error", "Upstream request failed"); matched {
 		gatewayhttp.MarkResponseCommitted(c)
 		gatewayhttp.DefaultOpenAIErrorOutput().WriteError(c, code, kind, msg)
-		return fmt.Errorf("alpha search upstream rejection: %d", status)
+		return true, nil
 	}
-	return nil
+	return false, nil
 }
 
 // openAIAlphaSearchSchedulingModel returns the provider's canonical model for

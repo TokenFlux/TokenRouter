@@ -185,7 +185,9 @@ client_model
 <a id="account_selection_and_failover"></a>
 ## 提供商选择与故障转移
 
-向量与独立 Alpha 搜索在 `inference/httpapi` 准入，再由 `inference.Run` 共享尝试循环。每次释放提供商槽后才报告调度结果，成功的同一份观测用于完成交接。向量请求每次从原始报文重写模型。Alpha 搜索要求分组，准入后只改写一次，保留会话哈希与单独的同号重选预算。Web/X 搜索和工具模拟由 `searchtools` 处理。
+向量与独立 Alpha 搜索在 `inference/httpapi` 准入，再由 `inference.Run` 共享尝试循环。每次释放提供商槽后才报告调度结果，成功的同一份观测用于完成交接。向量请求每次从原始报文重写模型。Alpha 搜索要求分组，准入后只改写一次，保留会话哈希与单独的同号重选预算。重试次数为零时仍要在取得槽位后复核取消和截止时间。Web/X 搜索和工具模拟由 `searchtools` 处理。
+
+独立 Alpha 搜索在换号前按实际派发记录失败。原样交付和管理员规则改写的请求拒绝都不触发调度成功、冷却重置或计费。原生搜索与通过 Responses 执行的托管搜索共用这条规则。
 
 Messages 和 Responses 计数在 `counting/httpapi` 选择目标。Messages 采用只选不占槽的方式，禁止释放其他请求的共享会话。Responses 在带 `previous_response_id` 时校验续接能力，若选择器返回释放函数，在下一次重试前执行。计数只依赖 `TokenCounter` 的出站请求、输出与活动跟踪，不接收独立搜索的认证服务。
 

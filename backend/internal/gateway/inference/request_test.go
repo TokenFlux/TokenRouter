@@ -164,6 +164,7 @@ func TestEmbeddingsWaitCancellationAndExhaustion(t *testing.T) {
 		require.Nil(t, Run(context.Background(), nil, 3, ports))
 		require.Equal(t, 1, ports.released)
 		require.Zero(t, ports.switches)
+		require.Zero(t, ports.reported)
 	})
 	t.Run("limit", func(t *testing.T) {
 		failure := Outcome{Err: errors.New("switch"), Failure: &failover.FailureInfo{RetryNext: true}}

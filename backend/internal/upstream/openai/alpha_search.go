@@ -47,11 +47,13 @@ type AlphaSearchTarget struct {
 	// Latency observes time until Do returns and runs even on transport failure,
 	// before TransportError translates that failure for the caller.
 	Latency        func(time.Duration)
-	TransportError func(error) error                  // required transport failure translator
-	ReadBody       func(io.Reader) ([]byte, error)    // required response byte reader
-	HTTPError      func(*http.Response, []byte) error // required upstream status handler
-	UpdateQuota    func(http.Header)                  // required quota header observer
-	Headers        func(http.Header, http.Header)     // required downstream header copier
+	TransportError func(error) error               // required transport failure translator
+	ReadBody       func(io.Reader) ([]byte, error) // required response byte reader
+	// HTTPError returns true when the gateway has written its own rejection.
+	// A nil error with false requests the original upstream response.
+	HTTPError   func(*http.Response, []byte) (handled bool, err error)
+	UpdateQuota func(http.Header)              // required quota header observer
+	Headers     func(http.Header, http.Header) // required downstream header copier
 }
 
 // AlphaSearchExecutor performs standalone search or the prepared PAT Responses
@@ -132,17 +134,22 @@ func (AlphaSearchExecutor) Execute(ctx context.Context, input upstream.AttemptIn
 		return result, fmt.Errorf("read alpha search response: %w", err)
 	}
 	if resp.StatusCode >= http.StatusBadRequest {
-		if err := t.HTTPError(resp, body); err != nil {
+		handled, err := t.HTTPError(resp, body)
+		if err != nil {
 			return result, err
 		}
+		result.HTTPCommitted = handled
 	}
-	output := upstream.NewDeferredOutputContext(sink)
 	success := resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices
 	// PAT Responses errors do not publish inference quota headers; the standalone
 	// search path retains its header update after HTTPError accepts the response.
 	if !t.ResponsesFallback || success {
 		t.UpdateQuota(resp.Header)
 	}
+	if result.HTTPCommitted {
+		return result, nil
+	}
+	output := upstream.NewDeferredOutputContext(sink)
 	if t.ResponsesFallback && success {
 		converted, err := OpenAIAlphaSearchResponseFromResponsesSSE(body)
 		if err != nil {

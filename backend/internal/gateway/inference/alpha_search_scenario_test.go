@@ -133,10 +133,9 @@ func TestAlphaSearchSameProviderBudgetAndCanceledDelay(t *testing.T) {
 	require.Zero(t, p.completed)
 }
 
-// TestAlphaSearchOutputFailureAndUnbillableResponse returns a classified
-// error after output changes, then a nil-result success. It checks failure
-// reporting together with exhaustion and suppresses completion for successful
-// forwarding without search observations.
+// TestAlphaSearchOutputFailureAndUnbillableResponse distinguishes a failed
+// exchange from a rejection already delivered by the HTTP adapter. Only a
+// served request can reset cooldowns or count as a scheduler success.
 func TestAlphaSearchOutputFailureAndUnbillableResponse(t *testing.T) {
 	p := &alphaPortsStub{outcomes: []Outcome{{Err: errors.New("after output"), Failure: &failover.FailureInfo{}, OutputChanged: true}}}
 	failure := Run(context.Background(), nil, 3, p)
@@ -144,10 +143,12 @@ func TestAlphaSearchOutputFailureAndUnbillableResponse(t *testing.T) {
 	require.Equal(t, 1, p.reported)
 	require.Zero(t, p.switched)
 	require.Zero(t, p.completed)
-	p = &alphaPortsStub{outcomes: []Outcome{{}}}
-	require.Nil(t, Run(context.Background(), nil, 3, p))
-	require.Equal(t, 1, p.reported)
-	require.Zero(t, p.completed, "成功透传但无搜索计量不生成完成任务")
+	p = &alphaPortsStub{outcomes: []Outcome{{OutputChanged: true}}}
+	require.Nil(t, Run(t.Context(), nil, 3, p))
+	require.Equal(t, 1, p.released)
+	require.Zero(t, p.reported, "a handled rejection must not affect scheduler health")
+	require.Zero(t, p.completed)
+	require.Zero(t, p.switched)
 }
 
 func (p *alphaRetryLimitObserver) Select(context.Context, map[int64]struct{}) (Selection, bool, error) {
