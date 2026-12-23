@@ -11,6 +11,7 @@ import (
 	"github.com/tidwall/gjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
+	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/modeldisplay"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -51,7 +52,7 @@ func TestGeminiCatalogSingleHop(t *testing.T) {
 	for _, id := range []string{"b", "c", "wild-one"} {
 		backend.result.Models = append(backend.result.Models, routing.RequestableModel{ID: id, Protocols: []protocol.ProtocolID{protocol.ProtocolGeminiGenerateContent}})
 	}
-	handler := NewModelsHandler(backend, targetDescriptionCatalog{})
+	handler := NewHandler(backend.sources(), targetDescriptionCatalog{})
 	c, w := modelsContext()
 	handler.GeminiV1BetaListModels(c)
 	require.Equal(t, http.StatusOK, w.Code)
@@ -63,7 +64,7 @@ func TestGeminiCatalogSingleHop(t *testing.T) {
 		c, one := modelsContext()
 		c.Params = gin.Params{{Key: "model", Value: name[len("models/"):]}}
 		c.Request = httptest.NewRequest(http.MethodGet, "/v1beta/models/"+c.Param("model"), nil)
-		ApplyAPIKeyModelRedirect(c, key)
+		gatewayhttp.ApplyAPIKeyModelRedirect(c, key)
 		handler.GeminiV1BetaGetModel(c)
 		require.Equal(t, http.StatusOK, one.Code)
 		require.JSONEq(t, entry.Raw, one.Body.String())
@@ -71,7 +72,7 @@ func TestGeminiCatalogSingleHop(t *testing.T) {
 	c, w = modelsContext()
 	c.Params = gin.Params{{Key: "model", Value: "wild-unlisted"}}
 	c.Request = httptest.NewRequest(http.MethodGet, "/v1beta/models/"+c.Param("model"), nil)
-	ApplyAPIKeyModelRedirect(c, key)
+	gatewayhttp.ApplyAPIKeyModelRedirect(c, key)
 	handler.GeminiV1BetaGetModel(c)
 	require.Equal(t, http.StatusNotFound, w.Code)
 }
@@ -95,13 +96,13 @@ func TestGeminiSingleModelSelectsOnlyBoundTarget(t *testing.T) {
 		c, recorder := modelsContext()
 		c.Params = gin.Params{{Key: "model", Value: "/" + tc.name}}
 		c.Request = httptest.NewRequest(http.MethodGet, "/v1beta/models/"+tc.name, nil)
-		selected, err := ResolveCompositeAPIKeyRequest(c, &apikey.APIKeyService{}, p.key)
+		selected, err := gatewayhttp.ResolveCompositeAPIKeyRequest(c, &apikey.APIKeyService{}, p.key)
 		if err != nil {
-			AbortCompositeKeyGoogleError(c, err)
+			gatewayhttp.AbortCompositeKeyGoogleError(c, err)
 		} else {
-			ApplyAPIKeyModelRedirect(c, selected)
+			gatewayhttp.ApplyAPIKeyModelRedirect(c, selected)
 			p.key = selected
-			NewModelsHandler(p, &modelsCatalogStub{}).GeminiV1BetaGetModel(c)
+			NewHandler(p.sources(), &modelsCatalogStub{}).GeminiV1BetaGetModel(c)
 		}
 		require.Equal(t, tc.status, recorder.Code)
 		require.Zero(t, p.resolveCalls)
@@ -144,7 +145,7 @@ func TestGeminiListModelsSkipsAttributePrimingForNonGeminiCompositeBindings(t *t
 		},
 	}
 	c, recorder := modelsContext()
-	NewModelsHandler(openAIOnlyBackend, &modelsCatalogStub{}, attrSvc).GeminiV1BetaListModels(c)
+	NewHandler(openAIOnlyBackend.sources(), &modelsCatalogStub{}, attrSvc).GeminiV1BetaListModels(c)
 	require.Equal(t, http.StatusOK, recorder.Code)
 	require.Empty(t, attrRepo.batchedGroupIDs, "OpenAI-only composite bindings must not trigger ForGroups on /v1beta/models")
 
@@ -162,7 +163,7 @@ func TestGeminiListModelsSkipsAttributePrimingForNonGeminiCompositeBindings(t *t
 		},
 	}
 	cMixed, recorderMixed := modelsContext()
-	NewModelsHandler(mixedBackend, &modelsCatalogStub{}, attrSvc).GeminiV1BetaListModels(cMixed)
+	NewHandler(mixedBackend.sources(), &modelsCatalogStub{}, attrSvc).GeminiV1BetaListModels(cMixed)
 	require.Equal(t, http.StatusOK, recorderMixed.Code)
 	require.Equal(t, [][]int64{{20}}, attrRepo.batchedGroupIDs)
 	require.Contains(t, recorderMixed.Body.String(), "models/gm/gemini-2.5-pro")

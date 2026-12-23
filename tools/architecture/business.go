@@ -156,7 +156,8 @@ var (
 			Tests:      "audit billing/postgres ops routing testutil/rediscontainer",
 		},
 
-		"gateway/admin/httpapi": {Production: "egress server/adminapi", Tests: "settings settings/testkit"},
+		"gateway/modeldisplay/httpapi": {Production: "apikey billing routing modelcatalog protocol protocol/gemini protocol/openai protocol/grok upstream/gemini upstream/openai", Tests: "identity modelcatalog/provider provider/modelrules"},
+		"gateway/admin/httpapi":        {Production: "egress server/adminapi", Tests: "settings settings/testkit"},
 		"gateway/httpapi": {
 			Production: gatewayWire + " " + gatewayServices + " apikey/httpapi infra/httpclient/... upstream/deepseek upstream/jev upstream/openai/ws/... usage",
 			Tests:      "billing/testkit identity modelcatalog/provider protocol/testkit server/middleware settings settings/testkit team upstream/grok/testkit upstream/ollama",

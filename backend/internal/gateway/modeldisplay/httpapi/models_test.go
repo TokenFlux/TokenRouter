@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
+	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -44,22 +45,22 @@ func modelsContext() (*gin.Context, *httptest.ResponseRecorder) {
 func TestModelsBoundEmptyDoesNotFallBackOrConsume(t *testing.T) {
 	p := &modelsBackendStub{key: prefaceKey()}
 	c, w := modelsContext()
-	NewModelsHandler(p, &modelsCatalogStub{}).Models(c)
+	NewHandler(p.sources(), &modelsCatalogStub{}).Models(c)
 	require.Equal(t, 200, w.Code)
 	require.JSONEq(t, `{"object":"list","data":[]}`, w.Body.String())
-	require.Empty(t, p.paths)
+	require.Equal(t, 1, p.resolveCalls)
 }
 
 // TestGeminiModelsEmptyCapabilityDoesNotQueryUpstream supplies an empty
-// capability catalogue beside a configured upstream response. Gemini returns
+// capability catalogue without upstream dependencies. Gemini returns
 // an empty local list and never asks that upstream reader for resources.
 func TestGeminiModelsEmptyCapabilityDoesNotQueryUpstream(t *testing.T) {
-	p := &modelsBackendStub{key: prefaceKey(), response: &ModelHTTPResponse{StatusCode: 200, Body: []byte(`{"models":[{"name":"models/phantom"}]}`)}}
+	p := &modelsBackendStub{key: prefaceKey()}
 	c, w := modelsContext()
-	NewModelsHandler(p, &modelsCatalogStub{}).GeminiV1BetaListModels(c)
+	NewHandler(p.sources(), &modelsCatalogStub{}).GeminiV1BetaListModels(c)
 	require.Equal(t, 200, w.Code)
 	require.JSONEq(t, `{"models":[]}`, w.Body.String())
-	require.Empty(t, p.paths)
+	require.Equal(t, 1, p.resolveCalls)
 }
 
 // TestGeminiModelsUseUnifiedProtocolCapabilities mixes Responses-only,
@@ -67,17 +68,17 @@ func TestGeminiModelsEmptyCapabilityDoesNotQueryUpstream(t *testing.T) {
 // contains the concrete Gemini model and its eligible exact alias, with no
 // upstream query.
 func TestGeminiModelsUseUnifiedProtocolCapabilities(t *testing.T) {
-	p := &modelsBackendStub{key: prefaceKey(), selectErr: errors.New("must not select an upstream"), result: routing.RequestableModelsResult{Models: []routing.RequestableModel{
+	p := &modelsBackendStub{key: prefaceKey(), result: routing.RequestableModelsResult{Models: []routing.RequestableModel{
 		{ID: "gpt-5.4", Protocols: []protocol.ProtocolID{protocol.ProtocolOpenAIResponses}},
 		{ID: "gemini-2.5-flash", Protocols: []protocol.ProtocolID{protocol.ProtocolGeminiGenerateContent, protocol.ProtocolOpenAIResponses}},
 		{ID: "gemini-*", Protocols: []protocol.ProtocolID{protocol.ProtocolGeminiGenerateContent}},
 	}}}
 	p.key.ModelMapping = map[string]string{"my-model": "gemini-2.5-flash", "hidden": "gpt-5.4", "wild-*": "gemini-2.5-flash"}
 	c, w := modelsContext()
-	NewModelsHandler(p, &modelsCatalogStub{}).GeminiV1BetaListModels(c)
+	NewHandler(p.sources(), &modelsCatalogStub{}).GeminiV1BetaListModels(c)
 	require.Equal(t, 200, w.Code)
 	require.JSONEq(t, `{"models":[{"name":"models/gemini-2.5-flash"},{"name":"models/my-model","displayName":"my-model"}]}`, w.Body.String())
-	require.Empty(t, p.paths)
+	require.Equal(t, 1, p.resolveCalls)
 }
 
 // TestGeminiModelGetRequiresRequestableModel requests known, unknown and
@@ -90,10 +91,10 @@ func TestGeminiModelGetRequiresRequestableModel(t *testing.T) {
 			p := &modelsBackendStub{key: prefaceKey(), result: routing.RequestableModelsResult{Models: []routing.RequestableModel{{ID: "known", Protocols: []protocol.ProtocolID{protocol.ProtocolGeminiGenerateContent}}}}}
 			c, w := modelsContext()
 			c.Params = gin.Params{{Key: "model", Value: "/" + name}}
-			NewModelsHandler(p, &modelsCatalogStub{}).GeminiV1BetaGetModel(c)
+			NewHandler(p.sources(), &modelsCatalogStub{}).GeminiV1BetaGetModel(c)
 			want := map[string]int{"known": 200, "unknown": 404, "bad/model": 400}[name]
 			require.Equal(t, want, w.Code)
-			require.Empty(t, p.paths)
+			require.Zero(t, p.resolveCalls)
 		})
 	}
 }
@@ -107,7 +108,7 @@ func TestGeminiModelsCompositePermissionsAndForcedPlatform(t *testing.T) {
 	disabled := &routing.Group{ID: 2, Status: "active", AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolOpenAIResponses}}
 	p := &modelsBackendStub{forced: "antigravity", key: &apikey.APIKey{IsComposite: true, User: &identity.User{ID: 7}, CompositeGroups: []apikey.APIKeyCompositeGroup{{GroupID: 1, Prefix: "mixed", Group: allowed}, {GroupID: 2, Prefix: "text", Group: disabled}}}, byGroup: map[int64]routing.RequestableModelsResult{1: {Models: []routing.RequestableModel{{ID: "gemini-2.5-flash", Protocols: []protocol.ProtocolID{protocol.ProtocolGeminiGenerateContent}}}}, 2: {Models: []routing.RequestableModel{{ID: "gpt-5.4", Protocols: []protocol.ProtocolID{protocol.ProtocolOpenAIResponses}}}}}}
 	c, w := modelsContext()
-	handler := NewModelsHandler(p, &modelsCatalogStub{})
+	handler := NewHandler(p.sources(), &modelsCatalogStub{})
 	handler.GeminiV1BetaListModels(c)
 	require.Equal(t, 200, w.Code)
 	require.Contains(t, w.Body.String(), "models/mixed/gemini-2.5-flash")
@@ -115,7 +116,7 @@ func TestGeminiModelsCompositePermissionsAndForcedPlatform(t *testing.T) {
 	require.Equal(t, []string{"antigravity"}, p.resolvedPlatforms)
 	c, w = modelsContext()
 	p.key.Group = allowed
-	SetCompositeModelContext(c, "mixed/gemini-2.5-flash", "gemini-2.5-flash")
+	gatewayhttp.SetCompositeModelContext(c, "mixed/gemini-2.5-flash", "gemini-2.5-flash")
 	c.Params = gin.Params{{Key: "model", Value: "gemini-2.5-flash"}}
 	handler.GeminiV1BetaGetModel(c)
 	require.Equal(t, 200, w.Code)
@@ -131,6 +132,6 @@ func TestGeminiModelsCompositePermissionsAndForcedPlatform(t *testing.T) {
 func TestGeminiListPropagatesAttributeError(t *testing.T) {
 	p := &modelsBackendStub{key: prefaceKey(), result: routing.RequestableModelsResult{Restricted: true, Err: errors.New("attribute configuration unavailable")}}
 	c, w := modelsContext()
-	NewModelsHandler(p, &modelsCatalogStub{}).GeminiV1BetaListModels(c)
+	NewHandler(p.sources(), &modelsCatalogStub{}).GeminiV1BetaListModels(c)
 	require.Equal(t, http.StatusServiceUnavailable, w.Code, w.Body.String())
 }

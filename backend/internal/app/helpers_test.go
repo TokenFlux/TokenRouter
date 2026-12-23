@@ -56,6 +56,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/mediaentry"
 	httptestkit "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/textattempt"
+	modelhttp "github.com/TokenFlux/TokenRouter/internal/gateway/modeldisplay/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/moderationflow"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/promptpolicy"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
@@ -743,7 +744,7 @@ type routeTestHandlers struct {
 	// ModelsHTTP overrides model listing; a nil receiver is constructed
 	// with minimal model dependencies when TextEnabled is true for gateway
 	// route registration.
-	ModelsHTTP *gatewayhttp.ModelsHandler
+	ModelsHTTP *modelhttp.Handler
 	// Notification and unsubscribe receiver.
 	Notification *routenotification.Handler
 	// OpenAIEnabled constructs missing OpenAI text, WebSocket, media,
@@ -3462,10 +3463,10 @@ func newGatewayRoutesTestRouterWithOptions(cfg *config.Config, platform ...strin
 // supplied group and first optional models handler. Supply nonnil cfg for the
 // default token-count receiver and nonnil group for authentication's ID read;
 // nil and empty AllowedProtocols retain their distinct admission behavior.
-func newGatewayRoutesTestRouterWithGroup(cfg *config.Config, group *routing.Group, models ...*gatewayhttp.ModelsHandler) *gin.Engine {
+func newGatewayRoutesTestRouterWithGroup(cfg *config.Config, group *routing.Group, models ...*modelhttp.Handler) *gin.Engine {
 	router := gin.New()
 
-	var modelsHTTP *gatewayhttp.ModelsHandler
+	var modelsHTTP *modelhttp.Handler
 	if len(models) > 0 {
 		modelsHTTP = models[0]
 	}
@@ -3986,7 +3987,7 @@ func RegisterGatewayRoutes(
 	}
 	modelsHTTP := h.ModelsHTTP
 	if modelsHTTP == nil && h.TextEnabled {
-		modelsHTTP = provideModelsHTTP(nil, nil, nil, nil, nil, nil)
+		modelsHTTP = provideModelsHTTP(nil, nil, nil, nil)
 	}
 	mediaHTTP, auxiliaryHTTP, searchHTTP := h.MediaHTTP, h.AuxiliaryHTTP, h.SearchHTTP
 	if h.OpenAIEnabled {
@@ -5804,7 +5805,7 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 		"deepseek-chat", "deepseek-flash", "deepseek-reasoner", "deepseek-v4-pro",
 		"grok-4.5", "ultimate", "auto", "qwen3.8-max", "glm-5.3",
 	)
-	modelsHTTP := modelsHTTP(modelsCatalog, catalogue, geminiRuntime, activity, geminiChoices, readers.Attributes)
+	modelsHTTP := modelsHTTP(modelsCatalog, catalogue, activity, readers.Attributes)
 
 	commonOpenAI := provideTransportBindings(
 		source.Responses, keys, resources, gatewayhttp.NewBoundCyberHandler(source.Blocks, nil, moderationflow.Runtime{Recorder: recorders.OpenAI, Blocks: source.Blocks, Tasks: fixtureCyberTasks{source}}),

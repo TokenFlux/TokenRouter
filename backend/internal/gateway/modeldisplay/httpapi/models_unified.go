@@ -26,7 +26,7 @@ func compositeModelItems(items []listedModel) []gin.H {
 
 // publicMetadata reads vendor metadata using the one-hop target. With no
 // known display name an alias must not expose an internal target ID.
-func (h *ModelsHandler) publicMetadata(item listedModel) modeldisplay.OpenAIModel {
+func (h *Handler) publicMetadata(item listedModel) modeldisplay.OpenAIModel {
 	model := h.catalog.Model(item.target.ID)
 	model.ID = item.id
 	if model.DisplayName == item.target.ID {
@@ -39,7 +39,7 @@ func (h *ModelsHandler) publicMetadata(item listedModel) modeldisplay.OpenAIMode
 }
 
 // unifiedModelItems preserves configured order, including xAI effort choices.
-func (h *ModelsHandler) unifiedModelItems(items []listedModel) []gin.H {
+func (h *Handler) unifiedModelItems(items []listedModel) []gin.H {
 	out := make([]gin.H, 0, len(items))
 	for _, item := range items {
 		model := h.publicMetadata(item)
@@ -68,7 +68,7 @@ func (m listedModel) grok() bool {
 }
 
 // writePlatformModels keeps the existing platform-specific response shapes.
-func (h *ModelsHandler) writePlatformModels(c *gin.Context, platform string, items []listedModel) {
+func (h *Handler) writePlatformModels(c *gin.Context, platform string, items []listedModel) {
 	out := make([]any, 0, len(items))
 	for _, item := range items {
 		model := h.publicMetadata(item)

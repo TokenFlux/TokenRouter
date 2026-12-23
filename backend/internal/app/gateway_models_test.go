@@ -22,6 +22,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/modeldisplay"
+	modelhttp "github.com/TokenFlux/TokenRouter/internal/gateway/modeldisplay/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
@@ -215,7 +216,7 @@ func TestGeminiV1BetaCustomListCannotInventProviders(t *testing.T) {
 	c, _ := gin.CreateTestContext(rec)
 	c.Request = httptest.NewRequest(http.MethodGet, "/v1beta/models", nil)
 	c.Set(string(keyhttp.ContextKeyAPIKey), &apikey.APIKey{Group: &routing.Group{ID: 42, AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolGeminiGenerateContent}, ModelsListConfig: accessview.GroupModelsListConfig{Enabled: true, Models: []string{"gemini-2.5-pro"}}}})
-	provideModelsHTTP(nil, nil, nil, nil, nil, nil).GeminiV1BetaListModels(c)
+	provideModelsHTTP(nil, nil, nil, nil).GeminiV1BetaListModels(c)
 	require.Equal(t, 200, rec.Code)
 	require.JSONEq(t, `{"models":[]}`, rec.Body.String())
 }
@@ -334,7 +335,7 @@ func (s *gatewayModelsProviderRepoStub) ListSchedulableByGroupID(ctx context.Con
 
 // newGatewayModelsHandlerForTest delegates local model HTTP construction
 // without supplied pricing rules.
-func newGatewayModelsHandlerForTest(repo modelHTTPProviderRows) *gatewayhttp.ModelsHandler {
+func newGatewayModelsHandlerForTest(repo modelHTTPProviderRows) *modelhttp.Handler {
 	return newGatewayModelsHandlerWithPricingConfigForTest(repo, nil)
 }
 
@@ -342,7 +343,7 @@ func newGatewayModelsHandlerForTest(repo modelHTTPProviderRows) *gatewayhttp.Mod
 // offline attributes, and display metadata. Nil repo leaves Read unset; absent
 // pricing service constructs permissive group protocol reads, while a supplied
 // service replaces those model-policy inputs.
-func newGatewayModelsHandlerWithPricingConfigForTest(repo modelHTTPProviderRows, modelConfigs *routing.PricingConfigService) *gatewayhttp.ModelsHandler {
+func newGatewayModelsHandlerWithPricingConfigForTest(repo modelHTTPProviderRows, modelConfigs *routing.PricingConfigService) *modelhttp.Handler {
 	var read func(context.Context, *int64) ([]routing.CatalogueProvider, error)
 	if repo != nil {
 		read = func(ctx context.Context, id *int64) ([]routing.CatalogueProvider, error) {
@@ -366,7 +367,7 @@ func newGatewayModelsHandlerWithPricingConfigForTest(repo modelHTTPProviderRows,
 		pricingConfigPort = modelConfigs
 	}
 	catalogue := &routing.RequestableCatalogue{Read: read, Resolver: routing.RequestableResolver{GroupPolicies: pricingConfigPort, Warn: slog.Warn}, Warn: slog.Warn}
-	return modelsHTTP(gatewayModelCatalogFixture(), catalogue, nil, nil, nil, &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: catalogtest.OfflineView}})
+	return modelsHTTP(gatewayModelCatalogFixture(), catalogue, nil, &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: catalogtest.OfflineView}})
 }
 
 // newGatewayModelsPricingConfigServiceForTest binds one configuration to the
@@ -439,7 +440,7 @@ func TestAntigravityModelsWithoutCatalogueReturnsEmpty(t *testing.T) {
 		"missing":            "not-requestable",
 	}})
 
-	provideModelsHTTP(nil, nil, nil, nil, nil, nil).AntigravityModels(c)
+	provideModelsHTTP(nil, nil, nil, nil).AntigravityModels(c)
 
 	require.Equal(t, http.StatusOK, recorder.Code)
 	var got gatewayModelsResponseForTest

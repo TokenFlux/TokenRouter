@@ -10,6 +10,7 @@ import (
 	creativehttp "github.com/TokenFlux/TokenRouter/internal/creative/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	modelhttp "github.com/TokenFlux/TokenRouter/internal/gateway/modeldisplay/httpapi"
 	wshttp "github.com/TokenFlux/TokenRouter/internal/gateway/ws/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/idempotency"
 	identityhttp "github.com/TokenFlux/TokenRouter/internal/identity/httpapi"
@@ -113,7 +114,7 @@ func provideGatewayRouteMount(eCountTokensHTTP *gatewayhttp.CountTokensHandler,
 	textHTTP *gatewayhttp.TextHandler,
 	eOpenAITokensHTTP *gatewayhttp.OpenAITokensHandler,
 	eResponsesWSHTTP *wshttp.ResponsesWSHandler,
-	eModelsHTTP *gatewayhttp.ModelsHandler,
+	eModelsHTTP *modelhttp.Handler,
 	eMediaHTTP *gatewayhttp.MediaHandler,
 	eAuxiliaryHTTP *gatewayhttp.AuxiliaryHandler,
 	eSearchHTTP *gatewayhttp.SearchHandler,
@@ -132,7 +133,7 @@ func provideGatewayRouteMount(eCountTokensHTTP *gatewayhttp.CountTokensHandler,
 func bindGatewayEndpoints(
 	rules *errorpolicy.ErrorPassthroughService,
 	counts *gatewayhttp.CountTokensHandler, textHTTP *gatewayhttp.TextHandler, tokens *gatewayhttp.OpenAITokensHandler,
-	responsesWS gin.HandlerFunc, models *gatewayhttp.ModelsHandler, media *gatewayhttp.MediaHandler,
+	responsesWS gin.HandlerFunc, models *modelhttp.Handler, media *gatewayhttp.MediaHandler,
 	auxiliary *gatewayhttp.AuxiliaryHandler, search *gatewayhttp.SearchHandler, usage gin.HandlerFunc,
 ) gatewayhttp.RouteEndpoints {
 	return gatewayhttp.RouteEndpoints{

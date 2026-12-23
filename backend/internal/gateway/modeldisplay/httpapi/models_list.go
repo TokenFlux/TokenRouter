@@ -91,7 +91,7 @@ func codexCatalogMode(c *gin.Context) catalogMode {
 
 // bindings authorizes groups before prefetch or provider reads. Single
 // resource lookup must never enumerate unrelated composite groups.
-func (h *ModelsHandler) bindings(c *gin.Context, key *apikey.APIKey, q modelQuery) []modelBinding {
+func (h *Handler) bindings(c *gin.Context, key *apikey.APIKey, q modelQuery) []modelBinding {
 	if key == nil {
 		return []modelBinding{{}}
 	}
@@ -114,9 +114,9 @@ func (h *ModelsHandler) bindings(c *gin.Context, key *apikey.APIKey, q modelQuer
 
 // resolveModelList resolves each participating group once. Catalog-specific
 // filtering never removes ordinary entries from a dual-format response.
-func (h *ModelsHandler) resolveModelList(c *gin.Context, key *apikey.APIKey, q modelQuery) (*modelList, error) {
+func (h *Handler) resolveModelList(c *gin.Context, key *apikey.APIKey, q modelQuery) (*modelList, error) {
 	list := &modelList{mode: q.mode, codex: []codexModel{}}
-	if !h.backend.Available() {
+	if h.backend.Catalogue == nil {
 		if q.mode != standardCatalog {
 			return nil, errors.New("model catalog is unavailable")
 		}
@@ -178,7 +178,7 @@ func (h *ModelsHandler) resolveModelList(c *gin.Context, key *apikey.APIKey, q m
 
 // groupModels builds the immutable target index before applying any Key
 // redirects. Only concrete names from the group or exact aliases are public.
-func (h *ModelsHandler) groupModels(ctx context.Context, key *apikey.APIKey, binding modelBinding, q modelQuery) ([]listedModel, error) {
+func (h *Handler) groupModels(ctx context.Context, key *apikey.APIKey, binding modelBinding, q modelQuery) ([]listedModel, error) {
 	group := binding.group
 	var groupID *int64
 	if group != nil {
@@ -186,13 +186,13 @@ func (h *ModelsHandler) groupModels(ctx context.Context, key *apikey.APIKey, bin
 	}
 	var result routing.RequestableModelsResult
 	if q.resource == nil {
-		result = h.backend.Resolve(ctx, groupID, q.platform)
+		result = h.backend.Catalogue.ResolveRequestableModels(ctx, groupID, q.platform)
 	} else {
 		selected := []string{q.resource.source}
 		if q.resource.target != q.resource.source {
 			selected = append(selected, q.resource.target)
 		}
-		result = h.backend.ResolveSelected(ctx, groupID, q.platform, selected)
+		result = h.backend.Catalogue.ResolveSelectedModels(ctx, groupID, q.platform, selected)
 	}
 	if result.Err != nil {
 		return nil, result.Err
@@ -248,7 +248,7 @@ func (h *ModelsHandler) groupModels(ctx context.Context, key *apikey.APIKey, bin
 
 // attachModelAttributes computes the standard presentation once per target.
 // Aliases read that immutable result, regardless of their display order.
-func (h *ModelsHandler) attachModelAttributes(ctx context.Context, groupID *int64, items []listedModel) error {
+func (h *Handler) attachModelAttributes(ctx context.Context, groupID *int64, items []listedModel) error {
 	if h.attributes == nil || groupID == nil {
 		if source, ok := h.catalog.(interface {
 			ModelAttributes(string) modelcatalog.Attributes

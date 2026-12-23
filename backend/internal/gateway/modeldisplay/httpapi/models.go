@@ -1,7 +1,6 @@
 package httpapi
 
 import (
-	"context"
 	"net/http"
 	"strings"
 
@@ -9,6 +8,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
+	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/modeldisplay"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -29,72 +29,12 @@ import (
 // while deduplication retains the first occurrence. Metadata lookup supplies
 // display fields after eligibility has been established.
 
-// ModelsBackend supplies request identity and model eligibility for HTTP
-// catalogue responses.
-type ModelsBackend interface {
-	// Access returns the current request Key and its presence flag.
-	// Implementations can supply request-local storage; handlers inspect the
-	// returned pointer before using group, alias or funding information.
-	Access(*gin.Context) (*apikey.APIKey, bool)
-	// ForcedPlatform returns the optional platform restriction supplied by route
-	// middleware. A false presence flag or blank name allows ordinary list
-	// resolution across platforms; a supplied platform constrains its candidate
-	// scope.
-	ForcedPlatform(*gin.Context) (string, bool)
-	// Available reports whether configured model eligibility resolution is
-	// currently bound.
-	Available() bool
-	// Resolve validates finite configured candidates for the supplied group and
-	// optional platform. A nil group permits the implementation's unbound
-	// catalogue scope; failure can produce an empty restricted result.
-	Resolve(context.Context, *int64, string) routing.RequestableModelsResult
-	// ResolveSelected validates only the supplied concrete names under one group
-	// and platform. Single-resource callers pass a requested name and possible
-	// exact alias target, keeping their lookup separate from complete list
-	// enumeration.
-	ResolveSelected(context.Context, *int64, string, []string) routing.RequestableModelsResult
-	// PreferredSubscription returns the selected subscription eligible for
-	// catalogue filtering. Subscription-only composite display requires a nonnil
-	// result with a true presence flag before considering any bound group.
-	PreferredSubscription(*gin.Context) (*billing.UserSubscription, bool)
-	// SelectGemini obtains a model resource reader for the supplied group.
-	SelectGemini(context.Context, *int64) (GeminiModelReader, error)
-	// HasAntigravity reports whether the supplied group has Antigravity provider
-	// candidates.
-	HasAntigravity(context.Context, *int64) (bool, error)
-	// CapacityLimited marks request telemetry for unavailable scheduler
-	// candidates. Other errors leave that capacity classification unchanged,
-	// allowing callers to separate a local model-policy failure from the absence
-	// of usable providers.
-	CapacityLimited(*gin.Context, error)
-	// SafeModelSegment reports whether a model name is permitted as one URL
-	// segment.
-	SafeModelSegment(string) bool
-}
-
-// GeminiModelReader reads buffered model resources through a selected
-// execution target.
-type GeminiModelReader interface {
-	// Read performs a buffered model query at the supplied path under ctx. The
-	// response can accompany an error, so callers handle both observations
-	// according to their HTTP presentation policy.
-	Read(context.Context, string) (*ModelHTTPResponse, error)
-}
-
-// ModelHTTPResponse holds buffered status, headers and bytes from a model
-// query.
-type ModelHTTPResponse struct {
-	StatusCode int         // upstream HTTP response status
-	Headers    http.Header // buffered upstream response headers
-	Body       []byte      // buffered upstream response bytes
-}
-
-// ModelsHandler combines configured model eligibility with protocol-specific
+// Handler combines configured model eligibility with protocol-specific
 // list and resource presentation.
-type ModelsHandler struct {
-	RequestLifetime // application active-request barrier binding
+type Handler struct {
+	gatewayhttp.RequestLifetime // application active-request barrier binding
 
-	backend ModelsBackend        // identity and eligibility operations
+	backend Sources              // identity and eligibility operations
 	catalog modeldisplay.Catalog // protocol display metadata lookup
 	// attributes resolves group display overrides when supplied. A nil service
 	// leaves standard lists to use the optional catalogue attributes capability.
@@ -127,12 +67,12 @@ type grokModelListItem struct {
 	CreatedAt string `json:"created_at"`
 }
 
-// NewModelsHandler binds eligibility and metadata providers for HTTP
+// NewHandler binds eligibility and metadata providers for HTTP
 // catalogue requests. The first optional attribute service supplies group
 // display overrides; additional values are ignored and missing or nil values
 // leave that service disabled.
-func NewModelsHandler(backend ModelsBackend, catalog modeldisplay.Catalog, attributes ...*routing.ModelAttributeService) *ModelsHandler {
-	result := &ModelsHandler{backend: backend, catalog: catalog}
+func NewHandler(backend Sources, catalog modeldisplay.Catalog, attributes ...*routing.ModelAttributeService) *Handler {
+	result := &Handler{backend: backend, catalog: catalog}
 	if len(attributes) > 0 {
 		result.attributes = attributes[0]
 	}
@@ -142,7 +82,7 @@ func NewModelsHandler(backend ModelsBackend, catalog modeldisplay.Catalog, attri
 // Models resolves the local catalogue once for both standard discovery
 // and optional Codex metadata. Forced-platform endpoints retain their
 // existing presentation.
-func (h *ModelsHandler) Models(c *gin.Context) {
+func (h *Handler) Models(c *gin.Context) {
 	done, accepted := h.BeginRequest(c, "openai")
 	if !accepted {
 		return
@@ -151,7 +91,7 @@ func (h *ModelsHandler) Models(c *gin.Context) {
 	c.Header("Cache-Control", "private, no-store")
 	key, _ := h.backend.Access(c)
 	var platform string
-	if forced, ok := h.backend.ForcedPlatform(c); ok {
+	if forced, ok := h.backend.ReadPlatform(c); ok {
 		platform = strings.TrimSpace(forced)
 	}
 	mode := standardCatalog
@@ -160,12 +100,12 @@ func (h *ModelsHandler) Models(c *gin.Context) {
 	}
 	list, err := h.resolveModelList(c, key, modelQuery{platform: platform, mode: mode})
 	if err != nil {
-		DefaultOpenAIErrorOutput().WriteStreamingErrorWithCode(c, http.StatusServiceUnavailable, "api_error", "MODEL_ATTRIBUTES_UNAVAILABLE", err.Error(), false, false)
+		gatewayhttp.DefaultOpenAIErrorOutput().WriteStreamingErrorWithCode(c, http.StatusServiceUnavailable, "api_error", "MODEL_ATTRIBUTES_UNAVAILABLE", err.Error(), false, false)
 		return
 	}
 	if mode == explicitCodexCatalog {
 		if !list.enabled {
-			DefaultOpenAIErrorOutput().WriteStreamingErrorWithCode(c, http.StatusForbidden, "permission_error", "CODEX_MODEL_CATALOG_DISABLED", "Codex model catalog is disabled for this API key's groups", false, false)
+			gatewayhttp.DefaultOpenAIErrorOutput().WriteStreamingErrorWithCode(c, http.StatusForbidden, "permission_error", "CODEX_MODEL_CATALOG_DISABLED", "Codex model catalog is disabled for this API key's groups", false, false)
 			return
 		}
 		c.JSON(http.StatusOK, gin.H{"models": list.codex})
@@ -189,7 +129,7 @@ func (h *ModelsHandler) Models(c *gin.Context) {
 // resolved presentation path. Missing catalogue support and an empty unbound
 // result still produce an empty list. No synthetic platform model is
 // introduced to fill a failed or absent resolution.
-func (h *ModelsHandler) AntigravityModels(c *gin.Context) {
+func (h *Handler) AntigravityModels(c *gin.Context) {
 	done, accepted := h.BeginRequest(c, "openai")
 	if !accepted {
 		return
@@ -201,9 +141,9 @@ func (h *ModelsHandler) AntigravityModels(c *gin.Context) {
 	list, err := h.resolveModelList(c, apiKey, modelQuery{platform: capability.PlatformAntigravity})
 	if err != nil {
 		if apiKey != nil && apiKey.IsComposite {
-			DefaultOpenAIErrorOutput().WriteStreamingErrorWithCode(c, http.StatusServiceUnavailable, "api_error", "MODEL_ATTRIBUTES_UNAVAILABLE", err.Error(), false, false)
+			gatewayhttp.DefaultOpenAIErrorOutput().WriteStreamingErrorWithCode(c, http.StatusServiceUnavailable, "api_error", "MODEL_ATTRIBUTES_UNAVAILABLE", err.Error(), false, false)
 		} else {
-			DefaultOpenAIErrorOutput().WriteAnthropicStreamingError(c, http.StatusServiceUnavailable, "api_error", err.Error(), false)
+			gatewayhttp.DefaultOpenAIErrorOutput().WriteAnthropicStreamingError(c, http.StatusServiceUnavailable, "api_error", err.Error(), false)
 		}
 		return
 	}
@@ -218,11 +158,11 @@ func (h *ModelsHandler) AntigravityModels(c *gin.Context) {
 // filtering and a readiness flag. Other billing modes return nil and true;
 // subscription mode requires a present nonnil backend subscription before
 // bindings can be displayed.
-func (h *ModelsHandler) CompositePreferredSubscription(c *gin.Context, apiKey *apikey.APIKey) (*billing.UserSubscription, bool) {
+func (h *Handler) CompositePreferredSubscription(c *gin.Context, apiKey *apikey.APIKey) (*billing.UserSubscription, bool) {
 	if apikey.APIKeyEffectiveBillingMode(apiKey) != billing.APIKeyBillingModeSubscription {
 		return nil, true
 	}
-	subscription, ok := h.backend.PreferredSubscription(c)
+	subscription, ok := preferredSubscription(c)
 	if !ok || subscription == nil {
 		return nil, false
 	}

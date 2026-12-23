@@ -3,7 +3,6 @@ package generatecontent
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -11,7 +10,6 @@ import (
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
-	egressadapter "github.com/TokenFlux/TokenRouter/internal/egress/provider"
 	"github.com/TokenFlux/TokenRouter/internal/egress/urlpolicy"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
@@ -28,7 +26,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	gemininative "github.com/TokenFlux/TokenRouter/internal/upstream/gemini"
-	geminicli "github.com/TokenFlux/TokenRouter/internal/upstream/gemini/codeassist"
 )
 
 // gemini_attempts.go executes native Gemini actions and shared exchange retries,
@@ -457,40 +454,6 @@ func (s *Gemini) upstreamErrorDetail(body []byte) string {
 		maxBytes = 2048
 	}
 	return logredact.TruncateUTF8(string(body), maxBytes)
-}
-
-// ForwardAIStudioGET reads one selected-provider model resource through the
-// native model reader. Nil provider returns an error; transport and token
-// callbacks use current provider inputs, and response headers follow the
-// injected filter.
-func (s *Gemini) ForwardAIStudioGET(ctx context.Context, provider *gatewayprovider.ExecutionProvider, path string) (*gemininative.HTTPResult, error) {
-	if provider == nil {
-		return nil, errors.New("provider is nil")
-	}
-	options := gemininative.ModelGetOptions{
-		Mode:        gemininative.CredentialMode(provider.Record.Type),
-		BaseURL:     func() string { return provider.View().GetGeminiBaseURL(geminicli.AIStudioBaseURL) },
-		APIKey:      func() string { return provider.View().GetCredential("api_key") },
-		ValidateURL: s.validateUpstreamBaseURL,
-		Enter:       s.Enter,
-		Do: func(req *http.Request) (*http.Response, error) {
-			proxy := ""
-			if provider.Record.ProxyID != nil && provider.Record.Proxy != nil {
-				proxy = provider.Record.Proxy.URL()
-			}
-			return s.Transport.Do(req, proxy, provider.Record.ID, provider.Record.Concurrency)
-		},
-		FilterHeaders: func(header http.Header) http.Header {
-			return egressadapter.FilterHeaders(header, s.HeaderFilter)
-		},
-		ApplyHeaders: gatewayprovider.BindExecutionHeaders(ctx, provider),
-	}
-	if s.Tokens != nil {
-		options.Token = func(ctx context.Context) (string, error) {
-			return gatewayprovider.ExecutionToken(ctx, s.Tokens, provider)
-		}
-	}
-	return gemininative.ReadAIStudioModel(ctx, path, options)
 }
 
 // applyGeminiUpstreamErrorPolicy selects explicit policy before the default

@@ -127,6 +127,11 @@ func locate(filename string) location {
 		l.module = strings.Join(parts[:2], "/")
 	}
 	l.leaf = nearest(dir, leafDependencies)
+	// A separately registered HTTP child consumes the pure display values.
+	// Its parent remains closed to all HTTP and provider dependencies.
+	if l.leaf == "internal/gateway/modeldisplay" && gatewayHTTPBusiness(dir) == "modeldisplay" {
+		l.leaf = ""
+	}
 	l.platform = nearest(dir, platformDependencies)
 	_, registered := technicalDependencies[l.module]
 	if !registered && !isBusiness(l.module) && l.module != "internal/app" && l.module != "cmd" && l.module != "tests" {
@@ -262,6 +267,11 @@ func (l location) projectImport(target string) string {
 		return "业务代码不能反向依赖应用装配层"
 	}
 	if !l.test && l.role != "fixture" {
+		// Model discovery resolves the local catalogue. No selection or
+		// provider exchange is needed even for a Gemini resource lookup.
+		if gatewayHTTPBusiness(l.dir) == "modeldisplay" && within(target, "internal/gateway/provider") {
+			return "模型列表和详情只能查询本地目录"
+		}
 		if to := gatewayHTTPBusiness(target); to != "" && within(l.dir, "internal/gateway") && gatewayHTTPBusiness(l.dir) != to {
 			return "业务 HTTP 处理器只能由本业务或应用装配层调用"
 		}

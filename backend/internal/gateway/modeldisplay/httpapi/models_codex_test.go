@@ -8,12 +8,12 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
+	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
@@ -26,17 +26,6 @@ import (
 
 // models_codex_test.go verifies the public catalog and the actual encoder
 // capabilities required to select a model through a particular Key.
-
-// subscribedCatalog binds an authoritative plan to the ordinary model fixture.
-type subscribedCatalog struct {
-	*modelsBackendStub
-	subscription *billing.UserSubscription // requested subscription, possibly revoked
-}
-
-// PreferredSubscription returns only the plan available for this Key.
-func (p subscribedCatalog) PreferredSubscription(*gin.Context) (*billing.UserSubscription, bool) {
-	return p.subscription, p.subscription != nil
-}
 
 // codingTarget supplies a final service identity independently of the public ID.
 func codingTarget(model string) modelrules.Target {
@@ -60,7 +49,7 @@ func codingListRequest(p *modelsBackendStub, service *routing.ModelAttributeServ
 	c.Request = httptest.NewRequest(http.MethodGet, path, nil)
 	c.Request.Header.Set("User-Agent", ua)
 	c.Request.Header.Set("Originator", originator)
-	NewModelsHandler(p, gatewayprovider.ModelDisplayCatalogue{}, service).Models(c)
+	NewHandler(p.sources(), gatewayprovider.ModelDisplayCatalogue{}, service).Models(c)
 	return w
 }
 
@@ -213,7 +202,8 @@ func TestCodexCatalogComposite(t *testing.T) {
 		c, w := modelsContext()
 		c.Request.URL.RawQuery = "client_version=0.177.4"
 		c.Request.Header.Set("Originator", "codex_cli_rs")
-		NewModelsHandler(subscribedCatalog{p, plan}, gatewayprovider.ModelDisplayCatalogue{}, service).Models(c)
+		c.Set(gatewayhttp.ContextKeyAPIKeyBilling, &billing.APIKeyBillingContext{Mode: billing.APIKeyBillingModeSubscription, Subscription: plan})
+		NewHandler(p.sources(), gatewayprovider.ModelDisplayCatalogue{}, service).Models(c)
 		require.Equal(t, http.StatusOK, w.Code)
 		require.False(t, gjson.Get(w.Body.String(), "models").Exists())
 		require.NotContains(t, w.Body.String(), "on/m")
