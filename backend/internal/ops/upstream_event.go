@@ -220,18 +220,23 @@ func (e *OpsInsertErrorLogInput) captureAttempts() {
 func attemptMessage(ev *OpsUpstreamErrorEvent) string {
 	const limit = 512
 	text := strings.TrimSpace(ev.Message)
-	if ev.Stage == ErrorPhaseProviderAuth || text == "" || strings.HasPrefix(text, "{") || strings.HasPrefix(text, "[") {
+	if ev.Stage == ErrorPhaseProviderAuth || text == "" || strings.HasPrefix(text, "sk-") || strings.HasPrefix(text, "{") || strings.HasPrefix(text, "[") {
 		return strings.Clone(logredact.TruncateUTF8(ev.Reason, 128))
 	}
 	text = logredact.TruncateUTF8(text, limit)
-	if strings.ContainsAny(text, ":=?&") {
-		lower := strings.ToLower(text)
-		for _, marker := range []string{"authorization", "cookie", "private_key", "prompt:", "prompt="} {
-			if strings.Contains(lower, marker) {
-				return strings.Clone(logredact.TruncateUTF8(ev.Reason, 128))
-			}
+	// Strip invalid text before inspecting markers so separators cannot
+	// hide a credential in the normalized search string.
+	text = strings.ToValidUTF8(strings.ReplaceAll(text, "\x00", ""), "")
+	lower := strings.ToLower(text)
+	for _, marker := range []string{"authorization", "bearer ", "cookie", "private_key", "prompt:", "prompt=", " sk-"} {
+		if strings.Contains(lower, marker) {
+			return strings.Clone(logredact.TruncateUTF8(ev.Reason, 128))
 		}
-		text = logredact.SanitizeUpstreamQueries(text)
 	}
-	return strings.Clone(logredact.TruncateUTF8(logredact.RedactText(text, "api_key", "token"), limit))
+	// Avoid running the credential regexes on a plain status description.
+	// Assignments need a delimiter and standalone tokens have a fixed prefix.
+	if strings.ContainsAny(text, ":=") || strings.Contains(text, "GOCSPX-") || strings.Contains(text, "AIza") {
+		text = logredact.RedactText(logredact.SanitizeUpstreamQueries(text), "api_key", "token")
+	}
+	return strings.Clone(logredact.TruncateUTF8(text, limit))
 }

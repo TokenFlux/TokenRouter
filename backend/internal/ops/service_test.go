@@ -840,3 +840,18 @@ func TestAttemptSearchSummaries(t *testing.T) {
 	entry.Attempts[0].Message = ""
 	require.Equal(t, int64(len(message)), size-estimateOpsErrorLogJobBytes(entry))
 }
+
+// The searchable projection is bounded and must also be valid PostgreSQL text.
+func TestAttemptMessageStorage(t *testing.T) {
+	for _, tc := range []struct{ input, want string }{
+		{"provider busy", "provider busy"},
+		{"rejected Bearer test-secret", ""},
+		{"upstream api_key=secret", "upstream api_key=***"},
+		{"GOCSPX-abcdefghijklmnopqrstuvwxyz", "GOCSPX-***"},
+		{"bad\x00wire\xff", "badwire"},
+		{"task-limit exceeded", "task-limit exceeded"},
+		{"Authorization\x00: Bearer private", ""},
+	} {
+		require.Equal(t, tc.want, attemptMessage(&OpsUpstreamErrorEvent{Message: tc.input}))
+	}
+}
