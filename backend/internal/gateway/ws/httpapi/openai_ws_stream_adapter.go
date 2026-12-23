@@ -241,7 +241,7 @@ func (p *wsStreamAdapter) GenericError(status int) error {
 // retain diagnostics after pooled frame storage or header views change.
 func (p *wsStreamAdapter) RawFailure(status int, headers map[string][]string, body []byte, retry bool) error {
 	p.observeFailover(status, body)
-	return &failover.UpstreamFailoverError{StatusCode: status, ResponseHeaders: upstream.CloneHeader(headers), ResponseBody: append([]byte(nil), body...), RetryableOnSameProvider: retry}
+	return &failover.UpstreamFailoverError{Platform: p.provider.Record.Platform, StatusCode: status, ResponseHeaders: upstream.CloneHeader(headers), ResponseBody: append([]byte(nil), body...), RetryableOnSameProvider: retry}
 }
 
 // Failure constructs the shared OpenAI upstream failure from status, headers,
@@ -250,7 +250,7 @@ func (p *wsStreamAdapter) RawFailure(status int, headers map[string][]string, bo
 // retained event bytes.
 func (p *wsStreamAdapter) Failure(status int, headers map[string][]string, body []byte, message string, retry bool) error {
 	p.observeFailover(status, body)
-	return health.NewOpenAIUpstreamFailure(status, headers, body, message, retry)
+	return health.NewOpenAIUpstreamFailure(p.provider, status, headers, body, message, retry)
 }
 
 // IsToken selects content-event labels for pooled relay diagnostic event counts.

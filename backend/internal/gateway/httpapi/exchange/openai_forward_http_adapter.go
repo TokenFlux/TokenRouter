@@ -109,7 +109,7 @@ func (s *OpenAIResponsesExecutor) nativeForwardHTTPOptions(ctx context.Context, 
 			if decision.ShouldReturnGenericError() {
 				return nil
 			}
-			return health.NewOpenAIUpstreamFailure(resp.StatusCode, resp.Header, payload, message, decision.RetryableOnSameProvider(health.ExecutionErrorPolicy(provider), resp.StatusCode))
+			return health.NewOpenAIUpstreamFailure(provider, resp.StatusCode, resp.Header, payload, message, decision.RetryableOnSameProvider(health.ExecutionErrorPolicy(provider), resp.StatusCode))
 		},
 		CompactFailover: func(resp *http.Response, payload []byte, message, model string) error {
 			gatewayhttp.AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{

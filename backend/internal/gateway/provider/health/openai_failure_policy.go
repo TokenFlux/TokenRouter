@@ -136,6 +136,7 @@ func IsOpenAIRequestBodyTooLargeError(statusCode int, upstreamMsg string, upstre
 // retaining provider-scope switching metadata. Callers keep the body stable
 // while the loop reads it and enforce attempt and output-start restrictions.
 func NewOpenAIUpstreamFailure(
+	target *gatewayprovider.ExecutionProvider,
 	statusCode int,
 	responseHeaders http.Header,
 	responseBody []byte,
@@ -149,6 +150,11 @@ func NewOpenAIUpstreamFailure(
 		ResponseHeaders:         responseHeaders.Clone(),
 		RetryableOnSameProvider: retryableOnSameProvider || requestScopedCapacity,
 		RequestScopedTransient:  requestScopedCapacity,
+	}
+	// Capture the actual origin before provider replacement. The inbound
+	// protocol cannot identify the platform for a scoped administrator rule.
+	if target != nil {
+		failoverErr.Platform = target.Record.Platform
 	}
 	// A proxy body-size refusal can differ between providers; select switching
 	// and retain 413 for the client after the request owner exhausts that recovery.
@@ -217,15 +223,13 @@ func (p OpenAIFailoverPolicy) NewProviderFailureWithClassificationHeaders(
 ) *failover.UpstreamFailoverError {
 	oauth429Retry := p.Health.RetryOAuth429(gatewayprovider.ExecutionRecord(provider), statusCode, shouldDisable, classificationHeaders, responseBody)
 	failoverErr := NewOpenAIUpstreamFailure(
+		provider,
 		statusCode,
 		responseHeaders,
 		responseBody,
 		upstreamMsg,
 		retryableOnSameProvider || oauth429Retry,
 	)
-	if provider != nil {
-		failoverErr.Platform = provider.Record.Platform
-	}
 	if shouldDisable {
 		failoverErr.ProviderBlocked = true
 		failoverErr.RetryableOnSameProvider = false

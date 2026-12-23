@@ -199,7 +199,7 @@ func TestOpenAIUpstreamAccessStateClassification(t *testing.T) {
 			require.True(t, health.ShouldFailoverOpenAIResponse(http.StatusForbidden, "", body))
 			require.True(t, shouldFailoverOpenAIPassthroughResponse(&gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Type: capability.ProviderTypeOAuth}}, http.StatusForbidden, body))
 
-			err := health.NewOpenAIUpstreamFailure(http.StatusForbidden, nil, body, "", true)
+			err := health.NewOpenAIUpstreamFailure(nil, http.StatusForbidden, nil, body, "", true)
 			require.True(t, err.IsCredentialFailure())
 			require.Equal(t, failover.GatewayFailureScopeProvider, err.Scope)
 			require.Equal(t, failover.OpenAIUpstreamAccessStateReason, err.Reason)
@@ -234,7 +234,7 @@ func TestOpenAIHTTPAccessStateDoesNotTrustBadRequestMessage(t *testing.T) {
 	require.False(t, health.ShouldFailoverOpenAIResponse(http.StatusBadRequest, "", body))
 	require.False(t, shouldFailoverOpenAIPassthroughResponse(&gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Type: capability.ProviderTypeOAuth}}, http.StatusBadRequest, body))
 
-	err := health.NewOpenAIUpstreamFailure(http.StatusBadRequest, nil, body, "", false)
+	err := health.NewOpenAIUpstreamFailure(nil, http.StatusBadRequest, nil, body, "", false)
 	require.False(t, err.IsCredentialFailure())
 }
 

@@ -272,6 +272,7 @@ func (p *OpenAIResponseOutput) convertedAnthropicStreamFailure(
 		}
 		return anthropic.ConvertedFailure{
 			Failover: gatewayhealth.NewOpenAIUpstreamFailure(
+				provider,
 				semanticStatus,
 				respHeaders,
 				payload,

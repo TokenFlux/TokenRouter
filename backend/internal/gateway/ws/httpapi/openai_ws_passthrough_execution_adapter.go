@@ -415,7 +415,7 @@ func (p *wsPassthroughAdapter) DialFailure(ctx context.Context, model string, re
 		return openAIWSGenericPolicyCloseError(result.Status)
 	}
 	if result.Status != 0 && decision.ShouldFailoverWithDefaults(health.ExecutionErrorPolicy(p.provider), result.Status, result.Status == http.StatusTooManyRequests, p.service.shouldFailoverOpenAIWSError(p.provider, result.Status, result.Body)) {
-		return health.NewOpenAIUpstreamFailure(result.Status, result.Headers, result.Body, upstreamcore.ExtractErrorMessage(result.Body), decision.RetryableOnSameProvider(health.ExecutionErrorPolicy(p.provider), result.Status))
+		return health.NewOpenAIUpstreamFailure(p.provider, result.Status, result.Headers, result.Body, upstreamcore.ExtractErrorMessage(result.Body), decision.RetryableOnSameProvider(health.ExecutionErrorPolicy(p.provider), result.Status))
 	}
 	return p.service.mapOpenAIWSPassthroughDialError(err, result.Status, result.Headers)
 }
@@ -515,6 +515,7 @@ func (p *wsPassthroughAdapter) BeforeWrite(ctx context.Context, routingModel str
 		) {
 			p.observeFailover(terminalPolicy.StatusCode, payload)
 			return health.NewOpenAIUpstreamFailure(
+				p.provider,
 				terminalPolicy.StatusCode,
 				handshakeHeaders,
 				payload,
@@ -551,6 +552,7 @@ func (p *wsPassthroughAdapter) BeforeWrite(ctx context.Context, routingModel str
 		)
 		p.observeFailover(errorStatus, payload)
 		return health.NewOpenAIUpstreamFailure(
+			p.provider,
 			errorStatus,
 			handshakeHeaders,
 			append([]byte(nil), payload...),

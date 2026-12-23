@@ -916,6 +916,7 @@ func (s *OpenAIWebSocketExecutor) proxyOpenAIWSHTTPBridgeTurn(
 		if !requestScopedError && decision.ShouldFailover(health.ExecutionErrorPolicy(provider), resp.StatusCode, defaultFailover) &&
 			(turn == 1 || resp.StatusCode == http.StatusTooManyRequests) {
 			return nil, health.NewOpenAIUpstreamFailure(
+				provider,
 				resp.StatusCode,
 				resp.Header,
 				respBody,

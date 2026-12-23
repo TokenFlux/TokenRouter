@@ -188,9 +188,7 @@ func (s *OpenAIImagesExecutor) resolveOpenAIImagesHTTPFailure(
 					retryableOnSameProvider,
 				)
 			}
-			failure := health.NewOpenAIUpstreamFailure(resp.StatusCode, resp.Header, body, upstreamMsg, retryableOnSameProvider)
-			failure.Platform = provider.Record.Platform
-			return failure
+			return health.NewOpenAIUpstreamFailure(provider, resp.StatusCode, resp.Header, body, upstreamMsg, retryableOnSameProvider)
 		},
 		Rewrite: func() (gatewaygeneration.ErrorResponse, bool) {
 			recordDiagnostics()

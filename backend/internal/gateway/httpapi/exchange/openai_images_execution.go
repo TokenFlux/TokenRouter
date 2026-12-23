@@ -285,7 +285,7 @@ func (s *OpenAIImagesExecutor) forwardOpenAIImagesAPIKey(
 						return (health.OpenAIFailoverPolicy{Health: s.Output.Health}).NewProviderFailure(provider, resp.StatusCode, resp.Header, respBody, upstreamMsg, shouldDisable, retryableOnSameProvider)
 					}
 					if health.IsOpenAIHTTPUpstreamAccessStateError(resp.StatusCode, upstreamMsg, respBody) {
-						return health.NewOpenAIUpstreamFailure(resp.StatusCode, resp.Header, respBody, upstreamMsg, retryableOnSameProvider)
+						return health.NewOpenAIUpstreamFailure(provider, resp.StatusCode, resp.Header, respBody, upstreamMsg, retryableOnSameProvider)
 					}
 					return &failover.UpstreamFailoverError{StatusCode: resp.StatusCode, ResponseBody: respBody, RetryableOnSameProvider: retryableOnSameProvider}
 				},

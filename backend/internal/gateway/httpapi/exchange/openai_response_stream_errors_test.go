@@ -409,7 +409,7 @@ func TestOpenAIHTTPAuthMessagesUseExistingStatusPolicies(t *testing.T) {
 func TestOpenAICapacityFailoverCarriesSafeTerminalResponse(t *testing.T) {
 	message := "Our servers are currently overloaded. Please try again later."
 	body := []byte(`{"error":{"code":"server_is_overloaded","message":"` + message + `"}}`)
-	err := gatewayhealth.NewOpenAIUpstreamFailure(http.StatusBadRequest, nil, body, message, false)
+	err := gatewayhealth.NewOpenAIUpstreamFailure(nil, http.StatusBadRequest, nil, body, message, false)
 
 	require.NotNil(t, err)
 	require.True(t, err.RequestScopedTransient)
@@ -612,6 +612,7 @@ func TestStreamFailedEventCapacityShedRetriesOnSameProvider(t *testing.T) {
 func TestOpenAIHTTPCapacityShedIsRequestScopedForOAuthProviders(t *testing.T) {
 	payload := []byte(`{"error":{"type":"server_error","message":"Our servers are currently overloaded. Please try again later."}}`)
 	failoverErr := gatewayhealth.NewOpenAIUpstreamFailure(
+		nil,
 		http.StatusBadRequest,
 		http.Header{"X-Request-Id": []string{"rid-http-capacity"}},
 		payload,

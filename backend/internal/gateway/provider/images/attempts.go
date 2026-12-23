@@ -444,21 +444,21 @@ func (d *Dependencies) resolveOpenAIHTTPResponseFailure(
 			var failoverErr *failover.UpstreamFailoverError
 			switch {
 			case health.IsOpenAIRequestBodyTooLargeError(resp.StatusCode, upstreamMsg, body):
-				failoverErr = health.NewOpenAIUpstreamFailure(resp.StatusCode, resp.Header, body, upstreamMsg, false)
+				failoverErr = health.NewOpenAIUpstreamFailure(target, resp.StatusCode, resp.Header, body, upstreamMsg, false)
 			case oauth && resp.StatusCode == http.StatusTooManyRequests:
 				failoverErr = (health.OpenAIFailoverPolicy{Health: d.OpenAIHealth}).NewProviderFailure(
 					target, resp.StatusCode, resp.Header, body, upstreamMsg, false, retrySame,
 				)
 			case !oauth && health.IsOpenAIHTTPUpstreamAccessStateError(resp.StatusCode, upstreamMsg, body):
-				failoverErr = health.NewOpenAIUpstreamFailure(resp.StatusCode, resp.Header, body, upstreamMsg, retrySame)
+				failoverErr = health.NewOpenAIUpstreamFailure(target, resp.StatusCode, resp.Header, body, upstreamMsg, retrySame)
 			default:
 				failoverErr = &failover.UpstreamFailoverError{
+					Platform:                target.Record.Platform,
 					StatusCode:              resp.StatusCode,
 					ResponseBody:            body,
 					RetryableOnSameProvider: retrySame,
 				}
 			}
-			failoverErr.Platform = target.Record.Platform
 			diag.FailoverErr = failoverErr
 			diag.Retryable = true
 			return failoverErr

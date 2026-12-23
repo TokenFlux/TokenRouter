@@ -358,6 +358,7 @@ func (s *OpenAIWebSocketExecutor) executeWSIngressAdapter(
 					s.shouldFailoverOpenAIWSError(provider, dialErr.StatusCode, dialErr.ResponseBody),
 				) {
 					return nil, health.NewOpenAIUpstreamFailure(
+						provider,
 						dialErr.StatusCode,
 						dialErr.ResponseHeaders,
 						dialErr.ResponseBody,

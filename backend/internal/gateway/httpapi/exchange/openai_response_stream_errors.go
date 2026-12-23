@@ -210,6 +210,7 @@ func (p *OpenAIResponseOutput) PassthroughError(
 		}
 		if decision.ShouldFailoverWithDefaults(health.ExecutionErrorPolicy(provider), resp.StatusCode, false, false) {
 			return health.NewOpenAIUpstreamFailure(
+				provider,
 				resp.StatusCode,
 				resp.Header,
 				body,
