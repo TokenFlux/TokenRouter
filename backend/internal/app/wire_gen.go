@@ -21,7 +21,7 @@ import (
 	postgres8 "github.com/TokenFlux/TokenRouter/internal/egress/postgres"
 	provider2 "github.com/TokenFlux/TokenRouter/internal/egress/provider"
 	rediscache6 "github.com/TokenFlux/TokenRouter/internal/egress/rediscache"
-	httpapi7 "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	httpapi7 "github.com/TokenFlux/TokenRouter/internal/gateway/admin/httpapi"
 	postgres10 "github.com/TokenFlux/TokenRouter/internal/gateway/postgres"
 	provider5 "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	rediscache8 "github.com/TokenFlux/TokenRouter/internal/gateway/rediscache"

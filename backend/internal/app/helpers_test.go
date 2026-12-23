@@ -45,6 +45,7 @@ import (
 	routeegress "github.com/TokenFlux/TokenRouter/internal/egress/httpapi"
 	egressadapter "github.com/TokenFlux/TokenRouter/internal/egress/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway"
+	gatewayadmin "github.com/TokenFlux/TokenRouter/internal/gateway/admin/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
@@ -657,7 +658,7 @@ type routeTestAdminHandlers struct {
 	// Usage dashboard administration routes.
 	Dashboard *routeusageadmin.DashboardHandler
 	// Error policy administration routes.
-	ErrorPassthrough *gatewayhttp.ErrorPassthroughHandler
+	ErrorPassthrough *gatewayadmin.ErrorPassthroughHandler
 	// Gemini OAuth administration routes.
 	GeminiOAuth *routeprovider.GeminiOAuthHandler
 	// Grok OAuth administration routes.
@@ -3830,7 +3831,7 @@ func registerScheduledTestRoutes(admin *gin.RouterGroup, h *routeTestHandlers) {
 // registerErrorPassthroughRoutes mounts error-policy administration using the
 // fixture's gateway receiver.
 func registerErrorPassthroughRoutes(admin *gin.RouterGroup, h *routeTestHandlers) {
-	gatewayhttp.RegisterErrorPassthroughRoutes(admin, h.Admin.ErrorPassthrough)
+	gatewayadmin.RegisterErrorPassthroughRoutes(admin, h.Admin.ErrorPassthrough)
 }
 
 // registerTLSFingerprintProfileRoutes mounts TLS profile administration using
@@ -3861,7 +3862,7 @@ func registerSettingsRoutes(admin *gin.RouterGroup, h *routeTestHandlers, stepUp
 	routecreative.RegisterCreativeSettingsRoutes(group, &routecreative.SettingsHandler{})
 	routeprovider.RegisterProviderSettingsRoutes(group, &routeprovider.RuntimeSettingsHandler{})
 	serverhttp.RegisterPanelSettingsRoutes(group, &serverhttp.PanelSettingsHandler{})
-	gatewayhttp.RegisterGatewaySettingsRoutes(group, &gatewayhttp.RuntimeSettingsHandler{})
+	gatewayadmin.RegisterGatewaySettingsRoutes(group, &gatewayadmin.RuntimeSettingsHandler{})
 	routenotification.RegisterSettingsRoutes(group, h.Notification)
 	routesearch.RegisterSettingsRoutes(group, h.Search)
 }

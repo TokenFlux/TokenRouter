@@ -5,7 +5,7 @@ package app
 import (
 	"github.com/google/wire"
 
-	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	gatewayadmin "github.com/TokenFlux/TokenRouter/internal/gateway/admin/httpapi"
 	gatewaypg "github.com/TokenFlux/TokenRouter/internal/gateway/postgres"
 	gatewayredis "github.com/TokenFlux/TokenRouter/internal/gateway/rediscache"
 )
@@ -57,10 +57,10 @@ var (
 		provideGatewayAdminRules,
 		provideGatewaySettings,
 		provideGatewayRuntimeReaders,
-		gatewayhttp.NewRuntimeSettingsHandler,
+		gatewayadmin.NewRuntimeSettingsHandler,
 	)
 
 	// gatewayErrorRulesProviders joins persisted error rules, their Redis cache,
 	// and administrator HTTP access in the gateway graph.
-	gatewayErrorRulesProviders = wire.NewSet(provideGatewayErrorRules, gatewaypg.NewErrorPassthroughRepository, gatewayredis.NewErrorPassthroughCache, gatewayhttp.NewErrorPassthroughHandler)
+	gatewayErrorRulesProviders = wire.NewSet(provideGatewayErrorRules, gatewaypg.NewErrorPassthroughRepository, gatewayredis.NewErrorPassthroughCache, gatewayadmin.NewErrorPassthroughHandler)
 )

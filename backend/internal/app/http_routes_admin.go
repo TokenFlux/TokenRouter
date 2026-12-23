@@ -10,7 +10,7 @@ import (
 	routebilling "github.com/TokenFlux/TokenRouter/internal/billing/httpapi"
 	routecreative "github.com/TokenFlux/TokenRouter/internal/creative/httpapi"
 	routeegress "github.com/TokenFlux/TokenRouter/internal/egress/httpapi"
-	routegateway "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	gatewayadmin "github.com/TokenFlux/TokenRouter/internal/gateway/admin/httpapi"
 	routeidentity "github.com/TokenFlux/TokenRouter/internal/identity/httpapi"
 	routemoderation "github.com/TokenFlux/TokenRouter/internal/moderation/httpapi"
 	routenotification "github.com/TokenFlux/TokenRouter/internal/notification/httpapi"
@@ -50,7 +50,7 @@ func provideAdminRouteMount(eAdminTLSFingerprintProfile *routeegress.TLSFingerpr
 	eAdminProviderManagement *routeprovider.ManagementHandler,
 	eAdminContentModeration *routemoderation.ContentModerationHandler,
 	eAdminAntigravityOAuth *routeprovider.AntigravityOAuthHandler,
-	eAdminErrorPassthrough *routegateway.ErrorPassthroughHandler,
+	eAdminErrorPassthrough *gatewayadmin.ErrorPassthroughHandler,
 	eAdminCodexInviteReset *routeprovider.CodexInviteResetHandler,
 	eAdminProviderArchive *routeprovider.ArchiveHandler,
 	eAdminUserAttribute *routeidentity.UserAttributeHandler,
@@ -73,7 +73,7 @@ func provideAdminRouteMount(eAdminTLSFingerprintProfile *routeegress.TLSFingerpr
 	eAdminSetting *routesettings.Handler,
 	ePreAggregation *routesettings.PreAggregationHandler,
 	eCreativeSettings *routecreative.SettingsHandler,
-	eGatewaySettings *routegateway.RuntimeSettingsHandler,
+	eGatewaySettings *gatewayadmin.RuntimeSettingsHandler,
 	eProviderSettings *routeprovider.RuntimeSettingsHandler,
 	ePanelSettings *serverhttp.PanelSettingsHandler,
 	eAdminSystem *routeops.SystemHandler,
@@ -192,7 +192,7 @@ func provideAdminRouteMount(eAdminTLSFingerprintProfile *routeegress.TLSFingerpr
 				routecreative.RegisterCreativeSettingsRoutes(adminSettings, eCreativeSettings)
 				routeprovider.RegisterProviderSettingsRoutes(adminSettings, eProviderSettings)
 				serverhttp.RegisterPanelSettingsRoutes(adminSettings, ePanelSettings)
-				routegateway.RegisterGatewaySettingsRoutes(adminSettings, eGatewaySettings)
+				gatewayadmin.RegisterGatewaySettingsRoutes(adminSettings, eGatewaySettings)
 				routenotification.RegisterSettingsRoutes(adminSettings, eNotification)
 				routesearch.RegisterSettingsRoutes(adminSettings, eSearch)
 			}
@@ -234,7 +234,7 @@ func provideAdminRouteMount(eAdminTLSFingerprintProfile *routeegress.TLSFingerpr
 
 			// Error passthrough rules.
 			{
-				routegateway.RegisterErrorPassthroughRoutes(admin, eAdminErrorPassthrough)
+				gatewayadmin.RegisterErrorPassthroughRoutes(admin, eAdminErrorPassthrough)
 			}
 
 			// TLS fingerprint profiles.

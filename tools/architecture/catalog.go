@@ -156,7 +156,6 @@ internal/infra/telemetry/logging internal/pkg/timezone internal/routing/postgres
 		"internal/gateway/clientmeta":  {Production: "internal/gateway/clientmeta internal/protocol internal/protocol/anthropic internal/protocol/openai", Tests: "internal/gateway/requeststate"},
 		"internal/gateway/execution": {Production: `internal/provider internal/apikey internal/billing internal/gateway/execution
 internal/gateway/requeststate internal/protocol internal/routing internal/upstream`},
-		"internal/gateway/httpapi/dto":      {Production: "internal/pkg/locale internal/gateway/httpapi/dto"},
 		"internal/gateway/modeldisplay":     {Production: "internal/gateway/modeldisplay internal/routing/capability"},
 		"internal/identity/authconfig":      {Production: "internal/identity/authconfig"},
 		"internal/identity/contact":         {Production: "internal/identity/contact"},
@@ -213,7 +212,7 @@ internal/routing/httpapi/dto internal/scheduler/policy`, Tests: "internal/billin
 		"internal/server/clientip/policy": {Production: "internal/server/clientip/policy"},
 		"internal/server/httpapi/dto":     {Production: "internal/server/httpapi/dto"},
 		"internal/server/httpconfig":      {Production: "internal/server/httpconfig"},
-		"internal/settings/httpapi/dto": {Production: `internal/gateway/ws internal/pkg/locale internal/provider internal/billing/httpapi internal/creative internal/gateway/httpapi/dto
+		"internal/settings/httpapi/dto": {Production: `internal/gateway/ws internal/pkg/locale internal/provider internal/billing/httpapi internal/creative
 internal/gateway/promptpolicy internal/identity internal/identity/httpapi/dto
 internal/payment internal/settings/httpapi/dto internal/site/content`},
 		"internal/site/httpapi/dto":               {Production: "internal/pkg/locale internal/site/content internal/site/httpapi/dto"},

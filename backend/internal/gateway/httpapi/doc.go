@@ -29,6 +29,6 @@
 //   - count_tokens*.go prepares Messages counts, dispatches the selected platform, and releases failed sessions.
 //   - ws*.go manages WebSocket connections, frames, and closure.
 //   - ops*.go, moderation.go, and cyber*.go handle observation, moderation, and policy blocking.
-//   - models*.go, search*.go, and runtime_settings.go expose model catalogs, search responses, and gateway settings.
+//   - search*.go handles standalone Web and X search requests.
 //   - wait.go, selected_provider_slot.go, and completion_submission.go manage concurrency waits, release, and completion submission.
 package httpapi

@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"github.com/TokenFlux/TokenRouter/internal/gateway"
 	"github.com/TokenFlux/TokenRouter/internal/server/adminapi"
 )
 
@@ -122,6 +123,6 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Sensitive:   true,
 		Response:    "json",
 		BrowserPath: "/admin/settings",
-		Input:       adminapi.Arguments("/api/v1/admin/settings/rectifier", []string{}, (*UpdateRectifierSettingsRequest)(nil)),
+		Input:       adminapi.Arguments("/api/v1/admin/settings/rectifier", []string{}, (*gateway.RectifierSettings)(nil)),
 	}),
 }
