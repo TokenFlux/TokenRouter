@@ -9,7 +9,6 @@ import (
 	coderws "github.com/coder/websocket"
 	"github.com/stretchr/testify/require"
 
-	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayws "github.com/TokenFlux/TokenRouter/internal/gateway/ws"
 )
 
@@ -23,10 +22,10 @@ import (
 // remains an upstream failure: client-ending classification is false and
 // provider reporting is true.
 func TestOpenAIWSIngressEndedByClient_GoingAwayWithoutCancellationStillReported(t *testing.T) {
-	err := gatewayhttp.NewOpenAIWSClientCloseError(
-		coderws.StatusGoingAway, "upstream going away", errors.New("upstream closed session"))
+	err := gatewayws.NewClientCloseError(
+		int(coderws.StatusGoingAway), "upstream going away", errors.New("upstream closed session"))
 
-	require.False(t, gatewayhttp.ResponsesWSEndedByClient(err, gatewayhttp.ResponsesWSCloseInfo(err)))
+	require.False(t, ResponsesWSEndedByClient(err, ResponsesWSCloseInfo(err)))
 	require.True(t, gatewayws.EntryShouldReportFailure(err), "真实上游故障仍须归因提供商")
 }
 
@@ -41,14 +40,14 @@ func TestOpenAIWSIngressEndedByClient_AbnormalClosuresStillReportProviderFailure
 	}{
 		{
 			name: "upstream_policy_violation",
-			err: gatewayhttp.NewOpenAIWSClientCloseError(
-				coderws.StatusPolicyViolation, "upstream websocket authentication failed",
+			err: gatewayws.NewClientCloseError(
+				int(coderws.StatusPolicyViolation), "upstream websocket authentication failed",
 				errors.New("upstream rejected credentials")),
 		},
 		{
 			name: "upstream_internal_error",
-			err: gatewayhttp.NewOpenAIWSClientCloseError(
-				coderws.StatusInternalError, "upstream websocket proxy failed", nil),
+			err: gatewayws.NewClientCloseError(
+				int(coderws.StatusInternalError), "upstream websocket proxy failed", nil),
 		},
 		{
 			name: "bare_abnormal_closure",
@@ -68,7 +67,7 @@ func TestOpenAIWSIngressEndedByClient_AbnormalClosuresStillReportProviderFailure
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			require.False(t, gatewayhttp.ResponsesWSEndedByClient(tc.err, gatewayhttp.ResponsesWSCloseInfo(tc.err)))
+			require.False(t, ResponsesWSEndedByClient(tc.err, ResponsesWSCloseInfo(tc.err)))
 			require.True(t, gatewayws.EntryShouldReportFailure(tc.err))
 		})
 	}

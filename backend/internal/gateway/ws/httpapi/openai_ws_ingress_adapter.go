@@ -6,11 +6,8 @@ import (
 	"errors"
 	"time"
 
-	coderws "github.com/coder/websocket"
-
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
-	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/transport"
 	gatewayws "github.com/TokenFlux/TokenRouter/internal/gateway/ws"
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
@@ -187,12 +184,6 @@ func (*wsIngressAdapter) IsDisconnect(err error) bool {
 func (*wsIngressAdapter) IsFailover(err error) bool {
 	var value *failover.UpstreamFailoverError
 	return errors.As(err, &value) && value != nil
-}
-
-// CloseError constructs an HTTP WS close instruction retaining the supplied
-// status and cause.
-func (*wsIngressAdapter) CloseError(status int, reason string, err error) error {
-	return gatewayhttp.NewOpenAIWSClientCloseError(coderws.StatusCode(status), reason, err)
 }
 
 // Log sends an ingress session diagnostic to the configured WS information

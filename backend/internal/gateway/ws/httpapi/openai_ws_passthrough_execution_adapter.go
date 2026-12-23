@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	coderws "github.com/coder/websocket"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
 
@@ -569,12 +568,6 @@ func (p *wsPassthroughAdapter) BeforeWrite(ctx context.Context, routingModel str
 func (p *wsPassthroughAdapter) RelayClose(exit gatewayws.RelayExit, completed int) (int, string, bool) {
 	status, reason, ok := openAIWSPassthroughRelayClientClose(openaiwsv2.RelayExit{Stage: exit.Stage, Err: exit.Err, Graceful: exit.Graceful, WroteDownstream: exit.WroteDownstream}, completed)
 	return int(status), reason, ok
-}
-
-// CloseError constructs the HTTP adapter's WS close instruction around the
-// supplied cause.
-func (p *wsPassthroughAdapter) CloseError(status int, reason string, err error) error {
-	return gatewayhttp.NewOpenAIWSClientCloseError(coderws.StatusCode(status), reason, err)
 }
 
 // FirstOutputFailure delegates timeout observation and provider feedback to

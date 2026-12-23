@@ -14,6 +14,7 @@
 //   - openai_ws_forwarder_ingress.go: client connections and per-turn forwarding.
 //
 // File groups:
+//   - ws_*.go: session headers, failure events, and close diagnostics.
 //   - openai_ws_executor.go and openai_ws_forwarder.go: executor construction
 //     and turn parameters.
 //   - openai_ws_ingress_adapter.go and openai_ws_ingress_execution_adapter.go:

@@ -8,6 +8,7 @@ import (
 	coderws "github.com/coder/websocket"
 
 	gatewayws "github.com/TokenFlux/TokenRouter/internal/gateway/ws"
+	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 )
 
 // ws_close_diagnostics.go extracts WebSocket close evidence for diagnostic
@@ -41,12 +42,26 @@ func SummarizeWSCloseErrorForLog(err error) (string, string) {
 }
 
 // ResponsesWSCloseInfo extracts the gateway-selected client close instruction
-// through wrapped errors. Present is true only for OpenAIWSClientCloseError;
+// through wrapped errors. Present is true only for gatewayws.ClientCloseError;
 // other error types return empty information and may still contain
 // network-library close evidence.
 func ResponsesWSCloseInfo(err error) gatewayws.EntryClose {
-	if closed, ok := errors.AsType[*OpenAIWSClientCloseError](err); ok {
-		return gatewayws.EntryClose{Status: int(closed.StatusCode()), Reason: closed.Reason(), Present: true}
+	if closed, ok := errors.AsType[*gatewayws.ClientCloseError](err); ok && closed != nil {
+		return gatewayws.EntryClose{Status: closed.Status, Reason: closed.Reason, Present: true}
 	}
 	return gatewayws.EntryClose{}
+}
+
+// CloseResponsesWS attempts a close handshake with a trimmed reason capped at
+// 120 bytes. Nil connections are ignored. It discards handshake errors and
+// invokes immediate closure afterward. The bounded reason ends on a UTF-8 boundary.
+func CloseResponsesWS(conn *coderws.Conn, status coderws.StatusCode, reason string) {
+	if conn == nil {
+		return
+	}
+	reason = logredact.TruncateUTF8Value(reason, 120)
+	// Attempt the protocol close first, then immediate closure even after
+	// handshake failure so teardown does not depend on peer cooperation.
+	_ = conn.Close(status, reason)
+	_ = conn.CloseNow()
 }

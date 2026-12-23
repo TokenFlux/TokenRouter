@@ -12,8 +12,12 @@ import (
 	coderws "github.com/coder/websocket"
 	"github.com/stretchr/testify/require"
 
+	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	gatewayws "github.com/TokenFlux/TokenRouter/internal/gateway/ws"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 )
+
+// ws_client_read_scenario_test.go covers the control close in responses_ws.go.
 
 // TestReadOpenAIWSClientMessage_ControlCloseFrames drives idle expiry,
 // missing-first-message expiry and ingress lease loss through a real WebSocket
@@ -69,11 +73,11 @@ func TestReadOpenAIWSClientMessage_ControlCloseFrames(t *testing.T) {
 				// Signal after acceptance so lease cancellation tests target the reader
 				// control phase and the client can observe its selected close handshake.
 				close(readStarted)
-				_, _, err = ReadOpenAIWSClientMessage(
+				_, _, err = gatewayws.ReadClientMessage(
 					controlCtx,
-					conn,
+					gatewayhttp.WSClientFrames{Conn: conn},
 					tt.timeout,
-					tt.timeoutStatus,
+					int(tt.timeoutStatus),
 					tt.timeoutReason,
 				)
 				serverResult <- err
@@ -102,10 +106,10 @@ func TestReadOpenAIWSClientMessage_ControlCloseFrames(t *testing.T) {
 			// a reader that remains blocked after transport shutdown.
 			select {
 			case serverErr := <-serverResult:
-				var closeErr *OpenAIWSClientCloseError
+				var closeErr *gatewayws.ClientCloseError
 				require.ErrorAs(t, serverErr, &closeErr)
-				require.Equal(t, tt.wantStatus, closeErr.StatusCode())
-				require.Equal(t, tt.wantReason, closeErr.Reason())
+				require.Equal(t, tt.wantStatus, coderws.StatusCode(closeErr.Status))
+				require.Equal(t, tt.wantReason, closeErr.Reason)
 			case <-time.After(time.Second):
 				t.Fatal("server read goroutine did not exit after close handshake")
 			}
@@ -130,7 +134,7 @@ func TestReadOpenAIWSClientMessage_ParentCancellationStillJoinsRead(t *testing.T
 		// Signal transport readiness before parent cancellation so the client
 		// can receive the control close while the background reader remains active.
 		close(readStarted)
-		_, _, err = ReadOpenAIWSClientMessage(controlCtx, conn, 0, 0, "")
+		_, _, err = gatewayws.ReadClientMessage(controlCtx, gatewayhttp.WSClientFrames{Conn: conn}, 0, 0, "")
 		serverResult <- err
 	}))
 	defer server.Close()

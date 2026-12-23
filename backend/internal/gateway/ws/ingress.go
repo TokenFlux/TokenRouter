@@ -864,7 +864,7 @@ func (s *IngressSession) Run(ctx context.Context, firstMessage []byte) error {
 						))
 					}
 					resetSessionLease(true)
-					return p.CloseError(
+					return NewClientCloseError(
 						1008,
 						"upstream continuation connection is unavailable; please restart the conversation",
 						pingErr,
@@ -1160,7 +1160,7 @@ func (s *IngressSession) parseContinuation(body []byte, turn int, parent string,
 		if bridge && previous != parent {
 			requested, _ := s.Hooks.Chain.Lookup(previous)
 			if last.Effective != requested.Effective {
-				return ClientPayload{}, s.Port.CloseError(1008, "reasoning history unavailable for this response, replay the full input", nil)
+				return ClientPayload{}, NewClientCloseError(1008, "reasoning history unavailable for this response, replay the full input", nil)
 			}
 		}
 		return s.Port.Parse(body, true, turn)
@@ -1181,11 +1181,11 @@ func (s *IngressSession) parseContinuation(body []byte, turn int, parent string,
 	// Validate the original shape before adding an inferred field. Otherwise
 	// a byte patch could hide an ambiguous key from the normal parser.
 	if err := wirejson.ValidateRequestObject(body); err != nil {
-		return ClientPayload{}, s.Port.CloseError(1008, "invalid websocket request payload", err)
+		return ClientPayload{}, NewClientCloseError(1008, "invalid websocket request payload", err)
 	}
 	anchored, err := s.Codec.SetPrevious(body, parent)
 	if err != nil {
-		return ClientPayload{}, s.Port.CloseError(1008, "cannot restore tool continuation", err)
+		return ClientPayload{}, NewClientCloseError(1008, "cannot restore tool continuation", err)
 	}
 	return s.Port.Parse(anchored, true, turn)
 }

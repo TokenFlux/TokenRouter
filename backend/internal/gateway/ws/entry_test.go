@@ -12,9 +12,9 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
-	"github.com/TokenFlux/TokenRouter/internal/moderation"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/requestcontext"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -24,7 +24,7 @@ import (
 // errKeyLimitRetry drives the fixture's first-attempt failure so tests can
 // observe one Key reservation retained while entry selects a replacement
 // provider.
-var errKeyLimitRetry = errors.New("retry provider")
+var errKeyLimitRetry = &failover.UpstreamFailoverError{StatusCode: 502, Scope: failover.GatewayFailureScopeRequest}
 
 // keyLimitEntry records turn admission and slot lifetime while substituting
 // execution dependencies.
@@ -91,19 +91,11 @@ type codexCaptureEntry struct {
 	captureTarget  *codexCaptureTarget // target capturing Run first-frame bytes
 }
 
-// fixtureCloseError carries a client close status and reason back through
-// RunEntry's CloseInfo lookup during turn-callback rejection tests.
-type fixtureCloseError struct {
-	status int    // WebSocket close code
-	reason string // client-visible close reason
-	cause  error  // wrapped underlying admission error
-}
-
 type currentTurnRetryEntry struct {
 	*keyLimitEntry
 	reportedModels []string
 	switchCount    int
-	closedFailover *EntryFailure
+	closedFailover *failover.UpstreamFailoverError
 	nextID         int64
 }
 
@@ -138,12 +130,12 @@ func (p *keyLimitEntry) CaptureCyber([]byte) EntryCyberSnapshot { return EntryCy
 // Moderate returns nil so these Key admission fixtures pass local moderation.
 // Entry interprets that absent decision as permission to continue, letting the
 // tests reach reservation and provider callbacks.
-func (p *keyLimitEntry) Moderate(context.Context, string, []byte) *moderation.Decision { return nil }
+func (p *keyLimitEntry) Moderate(context.Context, string, []byte) *ClientCloseError { return nil }
 
-// BlockedSession returns empty for every fixture payload before provider
+// RejectBlockedSession returns empty for every fixture payload before provider
 // selection. Entry therefore skips blocked-session event and close handling,
 // leaving each scenario to reach its scripted admission outcome.
-func (p *keyLimitEntry) BlockedSession(context.Context, []byte) string { return "" }
+func (p *keyLimitEntry) RejectBlockedSession(context.Context, string, []byte) bool { return false }
 
 // Plan returns the configured group mapping with the fixture execution context.
 func (p *keyLimitEntry) Plan(ctx context.Context, _ string) (context.Context, routing.GroupMappingResult) {
@@ -169,14 +161,6 @@ func (p *keyLimitEntry) AcquireUser(context.Context) (func(), bool, error) {
 func (p *keyLimitEntry) AcquireProvider(context.Context, int64, int) (func(), bool, error) {
 	return func() {}, true, nil
 }
-
-// LoadSubscription performs no funding setup because the fixture supplies
-// unconditional eligibility.
-func (p *keyLimitEntry) LoadSubscription() {}
-
-// Platform selects OpenAI so entry follows the fixture's ordinary compatible
-// text path.
-func (p *keyLimitEntry) Platform() string { return "openai" }
 
 // Eligibility admits initial fixture funding without introducing unrelated
 // service dependencies.
@@ -213,7 +197,7 @@ func (p *keyLimitEntry) ValidateOwner(context.Context, string) (bool, error) { r
 
 // Isolate admits continuation and session hashes in entry fixtures that do not
 // exercise cross-group session isolation storage.
-func (p *keyLimitEntry) Isolate(context.Context, string, string) error { return nil }
+func (p *keyLimitEntry) Isolate(context.Context, string, string) *ClientCloseError { return nil }
 
 // BindSticky accepts fixture affinity writes without invoking an external
 // session store.
@@ -223,34 +207,17 @@ func (p *keyLimitEntry) BindSticky(context.Context, string, int64) error { retur
 // marker.
 func (p *keyLimitEntry) ClearCyber() {}
 
-// Error returns the wrapped cause message or the fixture close reason text.
-func (e fixtureCloseError) Error() string {
-	if e.cause != nil {
-		return e.cause.Error()
-	}
-	return e.reason
-}
-
-// Unwrap returns the underlying error carried by this close instruction.
-func (e fixtureCloseError) Unwrap() error { return e.cause }
-
 // Close records the selected status and reason for assertions on entry rejection.
 func (p *keyLimitEntry) Close(status int, reason string) {
 	p.closed = status
 	p.closeReason = reason
 }
 
-// CloseError wraps the supplied status, reason, and cause so CloseInfo can
-// deliver the selected close presentation when Run returns the error.
-func (p *keyLimitEntry) CloseError(status int, reason string, err error) error {
-	return fixtureCloseError{status: status, reason: reason, cause: err}
-}
-
 // CloseInfo extracts close instructions produced by CloseError or recognizes
 // the fixture's Key RPM failure as a 1013 close instruction.
 func (p *keyLimitEntry) CloseInfo(err error) EntryClose {
-	if closeErr, ok := errors.AsType[fixtureCloseError](err); ok {
-		return EntryClose{Status: closeErr.status, Reason: closeErr.reason, Present: true}
+	if closeErr, ok := errors.AsType[*ClientCloseError](err); ok {
+		return EntryClose{Status: closeErr.Status, Reason: closeErr.Reason, Present: true}
 	}
 	if errors.Is(err, apikey.ErrKeyRPMExceeded) {
 		return EntryClose{Status: 1013, Reason: err.Error(), Present: true}
@@ -290,16 +257,6 @@ func (p *keyLimitEntry) AcquireKey(ctx context.Context) (context.Context, func()
 // or affinity inputs do not alter fixture selection.
 func (p *keyLimitEntry) Select(context.Context, string, string, string, map[int64]struct{}, bool, bool, string) (*EntrySelection, EntryDecision, error) {
 	return &EntrySelection{Provider: &EntryProvider{ProviderSnapshot: provider.ProviderSnapshot{ID: 1, Concurrency: 1, Type: "apikey"}}, Acquired: true, ReleaseFunc: func() {}, Target: p.target}, EntryDecision{}, nil
-}
-
-// Failover recognizes the retry sentinel and permits replacement without
-// provider-failure feedback. Other errors return false; this fixture drives
-// entry's reservation retention using only its first-attempt scripted retry.
-func (p *keyLimitEntry) Failover(err error) (*EntryFailure, bool) {
-	if errors.Is(err, errKeyLimitRetry) {
-		return &EntryFailure{Err: err, RetryNext: true}, true
-	}
-	return nil, false
 }
 
 // Credential admits fixture provider execution without requiring a stored
@@ -416,7 +373,7 @@ func TestEntryKeyLimits(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			p := &keyLimitEntry{t: t, mode: mode}
 			p.target = &keyLimitTarget{root: p}
-			RunEntry(context.Background(), p, EntryInput{Key: &EntryKey{ID: 1}, MaxProviderSwitches: 1}, nil, []byte(`{"model":"test","type":"response.create"}`))
+			RunEntry(context.Background(), p, EntryInput{Platform: "openai", Key: &EntryKey{ID: 1}, MaxProviderSwitches: 1}, nil, []byte(`{"model":"test","type":"response.create"}`))
 			require.Zero(t, p.active)
 			if mode == "two_turns" {
 				require.Equal(t, 2, p.acquired)
@@ -446,7 +403,7 @@ func TestEntryClientDisconnectKeepsUpstream(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		p := &keyLimitEntry{t: t, mode: "client_disconnect", cancelClient: cancel}
 		p.target = &keyLimitTarget{root: p}
-		RunEntry(ctx, p, EntryInput{Key: &EntryKey{ID: 1}}, nil, []byte(`{"model":"test","type":"response.create"}`))
+		RunEntry(ctx, p, EntryInput{Platform: "openai", Key: &EntryKey{ID: 1}}, nil, []byte(`{"model":"test","type":"response.create"}`))
 		require.Zero(t, p.active)
 	})
 }
@@ -479,7 +436,7 @@ func TestEntryImageSelectionSharesTurnAttributes(t *testing.T) {
 	base := &keyLimitEntry{t: t}
 	base.target = &keyLimitTarget{root: base}
 	entry := &imageSelectionEntry{keyLimitEntry: base}
-	RunEntry(root, entry, EntryInput{Key: &EntryKey{ID: 1}, Codex: true}, nil, []byte(`{"model":"driver","type":"response.create","tools":[{"type":"image_generation","model":"canvas"}]}`))
+	RunEntry(root, entry, EntryInput{Platform: "openai", Key: &EntryKey{ID: 1}, Codex: true}, nil, []byte(`{"model":"driver","type":"response.create","tools":[{"type":"image_generation","model":"canvas"}]}`))
 	require.NotNil(t, entry.selected)
 	require.NotSame(t, routing.ModelAttributesFromContext(root), entry.selected)
 	require.Zero(t, base.active)
@@ -495,7 +452,7 @@ func TestRunEntryRejectsDuplicateAndCaseVariantFirstFrame(t *testing.T) {
 	} {
 		p := &keyLimitEntry{t: t}
 		p.target = &keyLimitTarget{root: p}
-		RunEntry(context.Background(), p, EntryInput{Key: &EntryKey{ID: 1}}, nil, []byte(firstFrame))
+		RunEntry(context.Background(), p, EntryInput{Platform: "openai", Key: &EntryKey{ID: 1}}, nil, []byte(firstFrame))
 		require.Equal(t, 1008, p.closed, firstFrame)
 		require.Zero(t, p.acquired, firstFrame)
 		require.Zero(t, p.attempts, firstFrame)
@@ -520,7 +477,7 @@ func TestRunEntryNormalizesCodexStandaloneFunctionCallOutput(t *testing.T) {
 	codexTarget := &codexCaptureTarget{keyLimitTarget: &keyLimitTarget{root: codexBase}}
 	codexBase.target = codexTarget.keyLimitTarget
 	codexEntry := &codexCaptureEntry{keyLimitEntry: codexBase, captureTarget: codexTarget}
-	RunEntry(context.Background(), codexEntry, EntryInput{Key: &EntryKey{ID: 1}, Codex: true}, nil, firstFrame)
+	RunEntry(context.Background(), codexEntry, EntryInput{Platform: "openai", Key: &EntryKey{ID: 1}, Codex: true}, nil, firstFrame)
 	require.Contains(t, string(codexTarget.captured), `"role":"user"`)
 	require.NotContains(t, string(codexTarget.captured), `"function_call_output"`)
 
@@ -528,7 +485,7 @@ func TestRunEntryNormalizesCodexStandaloneFunctionCallOutput(t *testing.T) {
 	plainTarget := &codexCaptureTarget{keyLimitTarget: &keyLimitTarget{root: plainBase}}
 	plainBase.target = plainTarget.keyLimitTarget
 	plainEntry := &codexCaptureEntry{keyLimitEntry: plainBase, captureTarget: plainTarget}
-	RunEntry(context.Background(), plainEntry, EntryInput{Key: &EntryKey{ID: 1}, Codex: false}, nil, firstFrame)
+	RunEntry(context.Background(), plainEntry, EntryInput{Platform: "openai", Key: &EntryKey{ID: 1}, Codex: false}, nil, firstFrame)
 	require.Contains(t, string(plainTarget.captured), `"function_call_output"`)
 }
 
@@ -557,7 +514,7 @@ func TestEntryPersistentDenial(t *testing.T) {
 		`{"type":"response.create","model":"gpt-6.3-astra","tools":[{"type":"clock"}],"reasoning":{"experimental":{"persistent":{"deadline":"24h"}}}}`,
 	} {
 		p := &keyLimitEntry{t: t}
-		in := EntryInput{Key: &EntryKey{ID: 1, Group: &EntryGroup{OpenAIPersistentDisabled: true}}, Codex: true}
+		in := EntryInput{Platform: "openai", Key: &EntryKey{ID: 1, Group: &EntryGroup{OpenAIPersistentDisabled: true}}, Codex: true}
 		RunEntry(t.Context(), p, in, nil, []byte(frame))
 		require.True(t, p.denied)
 		require.Equal(t, 1008, p.closed)
@@ -572,7 +529,7 @@ func TestEntryPersistentDenial(t *testing.T) {
 	RunEntry(
 		t.Context(),
 		invalid,
-		EntryInput{Key: &EntryKey{ID: 1, Group: &EntryGroup{}}, Codex: true},
+		EntryInput{Platform: "openai", Key: &EntryKey{ID: 1, Group: &EntryGroup{}}, Codex: true},
 		nil,
 		[]byte(`{"type":"response.create","model":"gpt-6.3-astra","background":true,"reasoning":{"effort":"disabled"}}`),
 	)
@@ -587,7 +544,7 @@ func TestEntryPersistentDenial(t *testing.T) {
 	RunEntry(
 		t.Context(),
 		revoked,
-		EntryInput{Key: &EntryKey{ID: 1, Group: &EntryGroup{}}, Codex: true},
+		EntryInput{Platform: "openai", Key: &EntryKey{ID: 1, Group: &EntryGroup{}}, Codex: true},
 		nil,
 		[]byte(`{"type":"response.create","model":"gpt-6.3-astra","input":[{"type":"configuration_update","reasoning":{"effort":"disabled"}}]}`),
 	)
@@ -601,7 +558,7 @@ func TestEntryPersistentDenial(t *testing.T) {
 func TestEntryGroupEffortDenial(t *testing.T) {
 	p := &keyLimitEntry{t: t, mappedModel: "coding"}
 	group := &EntryGroup{EffortPolicy: routing.ReasoningEffortPolicy{Max: "medium", OverLimit: "deny", Mappings: []accessview.ReasoningEffortMapping{{Model: "coding", From: "medium", To: "high"}}}}
-	in := EntryInput{Key: &EntryKey{ID: 1, Group: group}, Codex: true}
+	in := EntryInput{Platform: "openai", Key: &EntryKey{ID: 1, Group: group}, Codex: true}
 	RunEntry(t.Context(), p, in, nil, []byte(`{"type":"response.create","model":"client","reasoning":{"effort":"low"},"input":[{"type":"configuration_update","reasoning":{"effort":"medium"}}]}`))
 	require.True(t, p.denied)
 	require.Equal(t, 1008, p.closed)
@@ -624,14 +581,9 @@ func (e *currentTurnRetryEntry) Select(context.Context, string, string, string, 
 	}, EntryDecision{}, nil
 }
 
-func (e *currentTurnRetryEntry) Failover(err error) (*EntryFailure, bool) {
-	if errors.Is(err, errKeyLimitRetry) {
-		return &EntryFailure{Err: err, StatusCode: 502, ReportScheduleFailure: true, RetryNext: true}, true
-	}
-	return nil, false
+func (e *currentTurnRetryEntry) CloseFailover(f *failover.UpstreamFailoverError) {
+	e.closedFailover = f
 }
-
-func (e *currentTurnRetryEntry) CloseFailover(f *EntryFailure) { e.closedFailover = f }
 
 func (t *currentTurnRetryTarget) MappedModel(_ context.Context, model string) string { return model }
 
@@ -645,11 +597,11 @@ func (t *currentTurnRetryTarget) Run(_ context.Context, _ ClientSocket, _ []byte
 	t.entry.attempts++
 	if t.entry.attempts == 1 {
 		return &CurrentTurnFailoverError{
-			cause:        errKeyLimitRetry,
+			cause:        &failover.UpstreamFailoverError{StatusCode: 502, Scope: failover.GatewayFailureScopeProvider},
 			retryPayload: []byte(`{"type":"response.create","model":"turn-two"}`),
 		}
 	}
-	return errKeyLimitRetry
+	return &failover.UpstreamFailoverError{StatusCode: 502, Scope: failover.GatewayFailureScopeProvider}
 }
 
 // TestEntryFailoverPreservesGroupMappingOnCurrentTurnRetry verifies that a
@@ -659,7 +611,7 @@ func TestEntryFailoverPreservesGroupMappingOnCurrentTurnRetry(t *testing.T) {
 	base := &keyLimitEntry{t: t}
 	entry := &currentTurnRetryEntry{keyLimitEntry: base}
 	in := EntryInput{
-		Key:                 &EntryKey{ID: 1, Group: &EntryGroup{}},
+		Platform: "openai", Key: &EntryKey{ID: 1, Group: &EntryGroup{}},
 		MaxProviderSwitches: 1,
 	}
 	RunEntry(t.Context(), entry, in, nil, []byte(`{"type":"response.create","model":"turn-one"}`))

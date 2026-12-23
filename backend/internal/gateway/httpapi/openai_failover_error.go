@@ -82,7 +82,7 @@ func WriteOpenAIFailoverExhausted(c *gin.Context, failure *OpenAIFailoverError, 
 			CopyFailoverRetryAfter(c, failure.Headers)
 		}
 		var rule *errorpolicy.ErrorPassthroughRule
-		out, rule = selectFailure(c, rules, failure.Platform, failure.Status, failure.Body, out)
+		out, rule = SelectFailure(c, rules, failure.Platform, failure.Status, failure.Body, out)
 		if rule != nil && hooks.ApplyRuleObservation != nil {
 			hooks.ApplyRuleObservation(c, rule)
 		}

@@ -9,20 +9,19 @@ import (
 
 	coderws "github.com/coder/websocket"
 	"github.com/gin-gonic/gin"
-	"github.com/tidwall/gjson"
 	"go.uber.org/zap"
 
+	keyhttp "github.com/TokenFlux/TokenRouter/internal/apikey/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/clientmeta"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayws "github.com/TokenFlux/TokenRouter/internal/gateway/ws"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
-	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 	"github.com/TokenFlux/TokenRouter/internal/server/clientip"
 )
 
 // responses_ws.go upgrades authenticated Responses requests and hands
-// validated first frames to session entry.
+// the first text or binary frame to session entry.
 // An authenticated HTTP request reserves an ingress connection allowance
 // before upgrading to Responses WebSocket. The allowance can renew
 // independently of the client transport and cancel the control context when
@@ -31,8 +30,7 @@ import (
 // connection.
 //
 // The original client context is retained separately from the lease context
-// and passed to the turn loop for downstream delivery. First-frame validation
-// finishes before RunEntry selects a provider. Deferred transport cleanup and
+// and passed to the turn loop for downstream delivery. RunEntry validates JSON before selecting a provider. Deferred transport cleanup and
 // lease release cover every return after acquisition, while the request
 // lifetime barrier stays active through the complete session.
 
@@ -50,61 +48,13 @@ type ResponsesWSOptions struct {
 	MaxProviderSwitches            int                // entry provider switch budget
 }
 
-// ResponsesWSCall passes authenticated entry metadata and the upgraded transport
-// to the backend that constructs per-session operations for RunEntry.
-type ResponsesWSCall struct {
-	Key     *gatewayws.EntryKey    // authenticated entry Key view
-	Subject gatewayws.EntrySubject // authenticated user concurrency data
-	// Conn remains owned by ResponsesWebSocket, which closes it when RunEntry
-	// returns. Entry operations may read, write, or send close instructions meanwhile.
-	Conn   *coderws.Conn
-	Logger *zap.Logger // request-scoped session diagnostic logger
-	// ClientIP: resolved client IP. UserAgent: trimmed User-Agent header.
-	ClientIP, UserAgent string
-}
-
-// ResponsesWSBackend connects HTTP authentication, diagnostics, and entry construction
-// to the handler before and after the WebSocket upgrade.
-type ResponsesWSBackend interface {
-	// Access reads the Key already authenticated by request middleware. False
-	// rejects the request before upgrade; the returned entry view supplies the Key
-	// ID, group, and policy data used by RunEntry.
-	Access(*gin.Context) (*gatewayws.EntryKey, bool)
-	// Transport records the inbound WebSocket transport for request diagnostics
-	// before upgrade.
-	Transport(*gin.Context)
-	// Error writes an OpenAI HTTP error before the WebSocket upgrade. Calls use
-	// the supplied status, kind, and message; once upgraded, the handler presents
-	// failures through close frames instead.
-	Error(*gin.Context, int, string, string)
-	// Dependencies checks whether the injected services needed by this entry are
-	// available. False means it has already handled the HTTP failure, so the
-	// handler returns before capacity acquisition and upgrade.
-	Dependencies(*gin.Context, *zap.Logger) bool
-	// SummarizeRead extracts printable close status and reason labels from a
-	// first-frame failure.
-	SummarizeRead(error) (string, string)
-	// Entry constructs operations for the authenticated, upgraded session and its
-	// captured client metadata. The handler retains connection cleanup ownership
-	// and invokes RunEntry with the resulting operations and first frame.
-	Entry(*gin.Context, ResponsesWSCall) gatewayws.EntryPorts
-}
-
 // ResponsesWSHandler owns upgrade and ingress-lease cleanup around the gateway
 // entry loop for each accepted HTTP request.
 type ResponsesWSHandler struct {
 	gatewayhttp.RequestLifetime // application request lifetime barrier
 
-	options     ResponsesWSOptions             // constructor supplied entry limits
-	backend     ResponsesWSBackend             // HTTP and session entry operations
-	concurrency *gatewayhttp.ConcurrencyHelper // ingress capacity lease provider
-}
-
-// NewResponsesWSHandler retains options and the required backend and
-// concurrency services. It constructs no transports or leases; callers bind
-// RequestLifetime before serving requests when shutdown tracking is required.
-func NewResponsesWSHandler(options ResponsesWSOptions, backend ResponsesWSBackend, concurrency *gatewayhttp.ConcurrencyHelper) *ResponsesWSHandler {
-	return &ResponsesWSHandler{options: options, backend: backend, concurrency: concurrency}
+	options  ResponsesWSOptions
+	bindings Bindings
 }
 
 // ResponsesWebSocket upgrades an authenticated request and runs its first
@@ -127,22 +77,23 @@ func (h *ResponsesWSHandler) ResponsesWebSocket(c *gin.Context) {
 	defer done()
 
 	if !gatewayhttp.IsResponsesWSUpgrade(c.Request) {
-		h.backend.Error(c, http.StatusUpgradeRequired, "invalid_request_error", "WebSocket upgrade required (Upgrade: websocket)")
+		gatewayhttp.DefaultOpenAIErrorOutput().WriteError(c, http.StatusUpgradeRequired, "invalid_request_error", "WebSocket upgrade required (Upgrade: websocket)")
 		return
 	}
-	h.backend.Transport(c)
+	gatewayhttp.SetOpenAIClientTransport(c, gatewayhttp.OpenAIClientTransportWS)
 
-	apiKey, ok := h.backend.Access(c)
-	if !ok {
-		h.backend.Error(c, http.StatusUnauthorized, "authentication_error", "Invalid API key")
+	key, ok := keyhttp.GetAPIKeyFromContext(c)
+	if !ok || key == nil {
+		gatewayhttp.DefaultOpenAIErrorOutput().WriteError(c, http.StatusUnauthorized, "authentication_error", "Invalid API key")
 		return
 	}
 	subject, ok := authctx.GetAuthSubjectFromContext(c)
 	if !ok {
-		h.backend.Error(c, http.StatusInternalServerError, "api_error", "User context not found")
+		gatewayhttp.DefaultOpenAIErrorOutput().WriteError(c, http.StatusInternalServerError, "api_error", "User context not found")
 		return
 	}
 
+	apiKey := h.entryKey(key)
 	reqLog := gatewayhttp.RequestLogger(
 		c,
 		"handler.openai_gateway.responses_ws",
@@ -151,7 +102,7 @@ func (h *ResponsesWSHandler) ResponsesWebSocket(c *gin.Context) {
 		zap.Any("group_id", apiKey.GroupID),
 		zap.Bool("openai_ws_mode", true),
 	)
-	if !h.backend.Dependencies(c, reqLog) {
+	if !h.bindings.Dependencies.Ensure(c, reqLog) {
 		return
 	}
 	reqLog.Info("openai.websocket_ingress_started")
@@ -169,17 +120,17 @@ func (h *ResponsesWSHandler) ResponsesWebSocket(c *gin.Context) {
 		options.FirstMessageTimeout = time.Duration(value.ClientFirstMessageTimeoutSeconds) * time.Second
 	}
 	maxIngressConnections := options.MaxIngressConnectionsPerAPIKey
-	ingressLease, ingressLeaseAcquired, ingressLeaseErr := h.concurrency.AcquireOpenAIWSIngressLease(ctx, apiKey.ID, maxIngressConnections)
+	ingressLease, ingressLeaseAcquired, ingressLeaseErr := h.bindings.Resources.Concurrency.AcquireOpenAIWSIngressLease(ctx, apiKey.ID, maxIngressConnections)
 	if ingressLeaseErr != nil {
 		reqLog.Error("openai.websocket_ingress_lease_acquire_failed", zap.Error(ingressLeaseErr))
-		h.backend.Error(c, http.StatusServiceUnavailable, "service_unavailable", "WebSocket ingress capacity is temporarily unavailable")
+		gatewayhttp.DefaultOpenAIErrorOutput().WriteError(c, http.StatusServiceUnavailable, "service_unavailable", "WebSocket ingress capacity is temporarily unavailable")
 		return
 	}
 	if !ingressLeaseAcquired {
 		reqLog.Info("openai.websocket_ingress_capacity_rejected", zap.Int("max_ingress_connections_per_api_key", maxIngressConnections))
 		// Tell capacity-rejected clients to wait five seconds before reconnecting.
 		c.Header("Retry-After", "5")
-		h.backend.Error(c, http.StatusTooManyRequests, "rate_limit_error", "Too many open WebSocket connections, please retry later")
+		gatewayhttp.DefaultOpenAIErrorOutput().WriteError(c, http.StatusTooManyRequests, "rate_limit_error", "Too many open WebSocket connections, please retry later")
 		return
 	}
 	if ingressLease != nil {
@@ -223,10 +174,10 @@ func (h *ResponsesWSHandler) ResponsesWebSocket(c *gin.Context) {
 	if err != nil {
 		if errors.Is(context.Cause(ctx), scheduler.ErrOpenAIWSIngressLeaseLost) {
 			reqLog.Warn("openai.websocket_ingress_lease_lost_before_first_message", zap.Error(err))
-			gatewayhttp.CloseResponsesWS(wsConn, coderws.StatusTryAgainLater, "websocket ingress capacity lease lost; please reconnect")
+			CloseResponsesWS(wsConn, coderws.StatusTryAgainLater, "websocket ingress capacity lease lost; please reconnect")
 			return
 		}
-		closeStatus, closeReason := h.backend.SummarizeRead(err)
+		closeStatus, closeReason := SummarizeWSCloseErrorForLog(err)
 		reqLog.Warn("openai.websocket_read_first_message_failed",
 			zap.Error(err),
 			zap.String("client_ip", clientIP),
@@ -234,20 +185,21 @@ func (h *ResponsesWSHandler) ResponsesWebSocket(c *gin.Context) {
 			zap.String("close_reason", closeReason),
 			zap.Duration("read_timeout", firstMessageTimeout),
 		)
-		gatewayhttp.CloseResponsesWS(wsConn, coderws.StatusPolicyViolation, "missing first response.create message")
+		CloseResponsesWS(wsConn, coderws.StatusPolicyViolation, "missing first response.create message")
 		return
 	}
 	firstTurnStartedAt := time.Now()
 	if msgType != int(coderws.MessageText) && msgType != int(coderws.MessageBinary) {
-		gatewayhttp.CloseResponsesWS(wsConn, coderws.StatusPolicyViolation, "unsupported websocket message type")
-		return
-	}
-	if !gjson.ValidBytes(firstMessage) || wirejson.ValidateRequestObject(firstMessage) != nil {
-		gatewayhttp.CloseResponsesWS(wsConn, coderws.StatusPolicyViolation, "invalid JSON payload")
+		CloseResponsesWS(wsConn, coderws.StatusPolicyViolation, "unsupported websocket message type")
 		return
 	}
 
-	subjectView := gatewayws.EntrySubject{UserID: subject.UserID, Concurrency: subject.Concurrency}
-	ports := h.backend.Entry(c, ResponsesWSCall{Key: apiKey, Subject: subjectView, Conn: wsConn, Logger: reqLog, ClientIP: clientIP, UserAgent: userAgent})
-	gatewayws.RunEntry(ctx, ports, gatewayws.EntryInput{Logger: reqLog, Key: apiKey, Subject: subjectView, ClientLifecycleContext: clientLifecycleCtx, FirstTurnStartedAt: firstTurnStartedAt, ClientIP: clientIP, UserAgent: userAgent, Codex: clientmeta.IsCodexOfficialClientByHeaders(c.GetHeader("User-Agent"), c.GetHeader("originator")) || h.options.ForceCodexCLI, MaxProviderSwitches: h.options.MaxProviderSwitches}, gatewayhttp.WSClientFrames{Conn: wsConn}, firstMessage)
+	entry := h.entry(c, key, subject, wsConn, reqLog, clientIP, userAgent)
+	gatewayws.RunEntry(ctx, entry, gatewayws.EntryInput{
+		Logger: reqLog, Key: apiKey, SubjectID: subject.UserID,
+		Platform:               gatewayhttp.OpenAICompatibleRequestPlatform(key),
+		ClientLifecycleContext: clientLifecycleCtx, FirstTurnStartedAt: firstTurnStartedAt,
+		Codex:               clientmeta.IsCodexOfficialClientByHeaders(userAgent, c.GetHeader("originator")) || h.options.ForceCodexCLI,
+		MaxProviderSwitches: options.MaxProviderSwitches,
+	}, gatewayhttp.WSClientFrames{Conn: wsConn}, firstMessage)
 }

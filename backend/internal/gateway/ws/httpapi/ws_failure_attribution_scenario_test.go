@@ -8,7 +8,6 @@ import (
 	coderws "github.com/coder/websocket"
 	"github.com/stretchr/testify/require"
 
-	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayws "github.com/TokenFlux/TokenRouter/internal/gateway/ws"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
@@ -25,19 +24,19 @@ import (
 func TestShouldReportOpenAIWSProxyProviderFailure(t *testing.T) {
 	t.Run("本地模型路由拒绝不惩罚提供商", func(t *testing.T) {
 		routingErr := errors.New("model is not supported by the selected websocket provider")
-		err := fmt.Errorf("wrapped ingress turn: %w", gatewayhttp.NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, gatewayws.EntryLocalRoutingReason("gpt-unsupported"), gatewayws.EntryLocalRoutingCause(routingErr)))
+		err := fmt.Errorf("wrapped ingress turn: %w", gatewayws.NewClientCloseError(int(coderws.StatusPolicyViolation), gatewayws.EntryLocalRoutingReason("gpt-unsupported"), gatewayws.EntryLocalRoutingCause(routingErr)))
 
 		require.False(t, gatewayws.EntryShouldReportFailure(err))
 		require.ErrorIs(t, err, routingErr)
-		var closeErr *gatewayhttp.OpenAIWSClientCloseError
+		var closeErr *gatewayws.ClientCloseError
 		require.ErrorAs(t, err, &closeErr)
-		require.Equal(t, coderws.StatusPolicyViolation, closeErr.StatusCode())
-		require.Equal(t, "model gpt-unsupported is not available for this websocket group or provider", closeErr.Reason())
+		require.Equal(t, coderws.StatusPolicyViolation, coderws.StatusCode(closeErr.Status))
+		require.Equal(t, "model gpt-unsupported is not available for this websocket group or provider", closeErr.Reason)
 	})
 
 	t.Run("上游策略错误仍惩罚提供商", func(t *testing.T) {
-		err := gatewayhttp.NewOpenAIWSClientCloseError(
-			coderws.StatusPolicyViolation,
+		err := gatewayws.NewClientCloseError(
+			int(coderws.StatusPolicyViolation),
 			"upstream websocket authentication failed",
 			errors.New("upstream rejected credentials"),
 		)
@@ -46,8 +45,8 @@ func TestShouldReportOpenAIWSProxyProviderFailure(t *testing.T) {
 
 	t.Run("分组推理超限拒绝不惩罚提供商", func(t *testing.T) {
 		overLimit := &routing.ReasoningEffortOverLimitError{Requested: "high", Max: "low"}
-		err := gatewayhttp.NewOpenAIWSClientCloseError(
-			coderws.StatusPolicyViolation,
+		err := gatewayws.NewClientCloseError(
+			int(coderws.StatusPolicyViolation),
 			overLimit.Error(),
 			overLimit,
 		)

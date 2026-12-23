@@ -222,8 +222,8 @@ func (s *OpenAIWebSocketExecutor) proxyResponsesWebSocketV2Passthrough(
 // WroteDownstream flag therefore prevent a later idle upstream failure from
 // being presented as a new initial provider attempt.
 func openAIWSPassthroughRelayClientClose(exit openaiwsv2.RelayExit, completedTurns int) (coderws.StatusCode, string, bool) {
-	if closeErr, ok := errors.AsType[*gatewayhttp.OpenAIWSClientCloseError](exit.Err); ok {
-		return closeErr.StatusCode(), closeErr.Reason(), true
+	if closeErr, ok := errors.AsType[*gatewayws.ClientCloseError](exit.Err); ok {
+		return coderws.StatusCode(closeErr.Status), closeErr.Reason, true
 	}
 	if _, ok := errors.AsType[*gatewayws.ActiveTurnTimeoutError](exit.Err); ok {
 		return coderws.StatusGoingAway, "upstream websocket read timeout; please reconnect", true
@@ -302,29 +302,29 @@ func (s *OpenAIWebSocketExecutor) mapOpenAIWSPassthroughDialError(
 		return err
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
-		return gatewayhttp.NewOpenAIWSClientCloseError(
-			coderws.StatusTryAgainLater,
+		return gatewayws.NewClientCloseError(
+			int(coderws.StatusTryAgainLater),
 			"upstream websocket connect timeout",
 			wrappedErr,
 		)
 	}
 	if statusCode == http.StatusTooManyRequests {
-		return gatewayhttp.NewOpenAIWSClientCloseError(
-			coderws.StatusTryAgainLater,
+		return gatewayws.NewClientCloseError(
+			int(coderws.StatusTryAgainLater),
 			"upstream websocket is busy, please retry later",
 			wrappedErr,
 		)
 	}
 	if statusCode == http.StatusUnauthorized || statusCode == http.StatusForbidden {
-		return gatewayhttp.NewOpenAIWSClientCloseError(
-			coderws.StatusPolicyViolation,
+		return gatewayws.NewClientCloseError(
+			int(coderws.StatusPolicyViolation),
 			"upstream websocket authentication failed",
 			wrappedErr,
 		)
 	}
 	if statusCode >= http.StatusBadRequest && statusCode < http.StatusInternalServerError {
-		return gatewayhttp.NewOpenAIWSClientCloseError(
-			coderws.StatusPolicyViolation,
+		return gatewayws.NewClientCloseError(
+			int(coderws.StatusPolicyViolation),
 			"upstream websocket handshake rejected",
 			wrappedErr,
 		)

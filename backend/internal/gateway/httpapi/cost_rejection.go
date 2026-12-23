@@ -44,7 +44,7 @@ func WriteAPICostRejectedError(c *gin.Context, source protocol.ProtocolID, err e
 		writeGoogleErrorBody(c, status, body)
 		return
 	}
-	errType := apiCostErrorType(status)
+	errType := APICostErrorType(status)
 	if source == protocol.ProtocolImagesGenerations || source == protocol.ProtocolImagesEdits {
 		// An earlier attempt can have committed HTTP 200 with JSON whitespace.
 		// Only actual SSE commitment changes the error framing.
@@ -65,8 +65,8 @@ func WriteAPICostRejectedError(c *gin.Context, source protocol.ProtocolID, err e
 	MarkResponseCommitted(c)
 }
 
-// apiCostErrorType classifies preflight failures for HTTP and WS clients.
-func apiCostErrorType(status int) string {
+// APICostErrorType classifies preflight failures for HTTP and WS clients.
+func APICostErrorType(status int) string {
 	switch status {
 	case http.StatusTooManyRequests:
 		return "rate_limit_error"

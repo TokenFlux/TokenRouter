@@ -2,7 +2,6 @@ package ws
 
 import (
 	"context"
-	"errors"
 	"sync/atomic"
 	"time"
 )
@@ -23,11 +22,7 @@ import (
 // clientFrameConn adapts client transport with idle control and response
 // metadata restoration.
 type clientFrameConn struct {
-	// closeError and closedError supply adapter-specific failure forms. ReadFrame
-	// and WriteFrame require a nonnil wrapper even when its inner connection is
-	// missing.
-	closeError  func(int, string, error) error // typed close error constructor
-	closedError error                          // missing transport error value
+	closedError error // missing transport error value
 	// normalizeCompleted is called for every downstream text frame and must be
 	// supplied. Optional model and tool restorers run afterward on that normalized
 	// payload.
@@ -50,11 +45,8 @@ type clientFrameConn struct {
 // policyFrameConn synchronously filters frames around an existing bidirectional
 // relay connection.
 type policyFrameConn struct {
-	// closeError is required when filter can return a block. ReadFrame and
-	// WriteFrame require a nonnil wrapper even when inner is missing.
-	closeError  func(int, string, error) error // policy close error constructor
-	closedError error                          // missing inner connection error
-	inner       FrameConn                      // wrapped synchronous frame connection
+	closedError error     // missing inner connection error
+	inner       FrameConn // wrapped synchronous frame connection
 	// filter may replace inbound bytes, report a policy block, or return an error.
 	// onBlock runs for a block before ReadFrame returns its close instruction.
 	filter func(msgType int, payload []byte) ([]byte, *PolicyBlocked, error) // inbound policy evaluation callback
@@ -97,7 +89,7 @@ func (c *policyFrameConn) ReadFrame(ctx context.Context) (int, []byte, error) {
 		if c.onBlock != nil {
 			c.onBlock(blocked)
 		}
-		return msgType, nil, c.closeError(1008, blocked.Message, blocked)
+		return msgType, nil, NewClientCloseError(1008, blocked.Message, blocked)
 	}
 	return msgType, updated, nil
 }
@@ -131,8 +123,7 @@ func (c *policyFrameConn) Close() error {
 
 // ReadFrame waits under the stored control context and inter-turn idle budget.
 // A nonnil wrapper is required; the activity flag delays timer arming until
-// completion, and typed control-close results use the injected error
-// constructor.
+// completion. Typed close errors retain the original cancellation cause.
 func (c *clientFrameConn) ReadFrame(ctx context.Context) (int, []byte, error) {
 	if c == nil || c.conn == nil {
 		return TextFrame, nil, c.closedError
@@ -145,7 +136,7 @@ func (c *clientFrameConn) ReadFrame(ctx context.Context) (int, []byte, error) {
 	if c.idleTimeout != nil {
 		idleTimeout = c.idleTimeout()
 	}
-	msgType, payload, err := ReadClientMessageWithTimeoutStart(
+	return ReadClientMessageWithTimeoutStart(
 		controlCtx,
 		c.conn,
 		idleTimeout,
@@ -154,10 +145,6 @@ func (c *clientFrameConn) ReadFrame(ctx context.Context) (int, []byte, error) {
 		c.interTurnStarted,
 		func() bool { return c.waitingForNextTurn.Load() },
 	)
-	if closeErr, ok := errors.AsType[*ClientCloseError](err); ok {
-		err = c.closeError(closeErr.Status, closeErr.Reason, closeErr.Cause)
-	}
-	return msgType, payload, err
 }
 
 // markTurnStarted clears the waiting flag after a response.create reservation

@@ -255,16 +255,6 @@ func (*passthroughReplayTestPort) RelayClose(RelayExit, int) (int, string, bool)
 	return 0, "", false
 }
 
-// CloseError returns the non-nil underlying err when supplied by policy checks.
-// Nil causes fall back to a fresh error constructed from reason so close
-// rejections always return a non-nil error.
-func (*passthroughReplayTestPort) CloseError(_ int, reason string, err error) error {
-	if err != nil {
-		return err
-	}
-	return errors.New(reason)
-}
-
 // FirstOutputFailure returns a descriptive timeout error if armed deadlines expire.
 func (*passthroughReplayTestPort) FirstOutputFailure(context.Context, Deadline, map[string][]string) error {
 	return errors.New("first output timeout")

@@ -2162,7 +2162,7 @@ func TestOpenAIWSHTTPBridgeAcceptsFirstFrameAboveLegacy16MiB(t *testing.T) {
 			return
 		}
 		if msgType != coderws.MessageText && msgType != coderws.MessageBinary {
-			errCh <- gatewayhttp.NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, "unexpected client websocket message type", nil)
+			errCh <- ws.NewClientCloseError(int(coderws.StatusPolicyViolation), "unexpected client websocket message type", nil)
 			return
 		}
 
@@ -2317,7 +2317,7 @@ func TestOpenAIWSHTTPBridgeKeepsContinuationFramesOnHTTPWithoutPreviousResponseI
 			return
 		}
 		if msgType != coderws.MessageText && msgType != coderws.MessageBinary {
-			errCh <- gatewayhttp.NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, "unexpected client websocket message type", nil)
+			errCh <- ws.NewClientCloseError(int(coderws.StatusPolicyViolation), "unexpected client websocket message type", nil)
 			return
 		}
 
@@ -2473,10 +2473,10 @@ func TestOpenAIWSHTTPBridge_IdleTimeoutClosesClientSession(t *testing.T) {
 
 	select {
 	case proxyErr := <-errCh:
-		var closeErr *gatewayhttp.OpenAIWSClientCloseError
+		var closeErr *ws.ClientCloseError
 		require.ErrorAs(t, proxyErr, &closeErr)
-		require.Equal(t, coderws.StatusNormalClosure, closeErr.StatusCode())
-		require.Equal(t, "websocket idle timeout", closeErr.Reason())
+		require.Equal(t, coderws.StatusNormalClosure, coderws.StatusCode(closeErr.Status))
+		require.Equal(t, "websocket idle timeout", closeErr.Reason)
 	case <-time.After(4 * time.Second):
 		t.Fatal("timed out waiting for idle HTTP bridge session to close")
 	}

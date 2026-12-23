@@ -67,7 +67,7 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 	defer abortSession()
 	requestRecords := newEntryRequestRecords(ctx)
 	defer requestRecords.close()
-	apiKey, subject, reqLog := in.Key, in.Subject, in.Logger
+	apiKey, reqLog := in.Key, in.Logger
 	if reqLog == nil {
 		reqLog = zap.NewNop()
 	}
@@ -172,17 +172,13 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 	}
 	storeCyber(1, firstCyber)
 
-	if decision := p.Moderate(ctx, reqModel, firstMessage); decision != nil && decision.Blocked {
-		p.ModerationError(ctx, decision)
-		p.Close(1008, decision.Message)
+	if rejection := p.Moderate(ctx, reqModel, firstMessage); rejection != nil {
+		p.Close(rejection.Status, rejection.Reason)
 		return
 	}
 	// Check explicit and derived session blocks before provider admission, so a
 	// previously blocked conversation ends before reserving upstream resources.
-	if cyberBlockKey := p.BlockedSession(ctx, firstMessage); cyberBlockKey != "" {
-		p.BlockedError(ctx)
-		p.Close(1008, p.BlockedMessage())
-		p.BlockedOps(reqModel, cyberBlockKey)
+	if p.RejectBlockedSession(ctx, reqModel, firstMessage) {
 		return
 	}
 
@@ -262,8 +258,7 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 		return true
 	}
 
-	p.LoadSubscription()
-	requestPlatform := p.Platform()
+	requestPlatform := in.Platform
 	if err := p.Eligibility(ctx); err != nil {
 		reqLog.Info("openai.websocket_billing_eligibility_check_failed", zap.Error(err))
 		p.Close(1008, "billing check failed")
@@ -317,22 +312,20 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 
 	sessionHash := p.SessionHash(
 		firstMessage,
-		EntryFallbackSeed(subject.UserID, apiKey.ID, apiKey.GroupID),
+		EntryFallbackSeed(in.SubjectID, apiKey.ID, apiKey.GroupID),
 	)
 	var cyberBlockedThisConn atomic.Bool
 	explicitSessionHash := p.ExplicitHash(firstMessage)
 	if explicitSessionHash != "" {
 		if err := p.Isolate(ctx, "openai", explicitSessionHash); err != nil {
-			p.IsolationError(ctx, err)
-			p.Close(1008, p.IsolationReason(err))
+			p.Close(err.Status, err.Reason)
 			return
 		}
 	}
 	if previousResponseID != "" {
 		previousResponseHash := scheduler.DeriveSessionHash(previousResponseID)
 		if err := p.Isolate(ctx, "openai_previous_response", previousResponseHash); err != nil {
-			p.IsolationError(ctx, err)
-			p.Close(1008, p.IsolationReason(err))
+			p.Close(err.Status, err.Reason)
 			return
 		}
 		owned, ownershipErr := p.ValidateOwner(ctx, previousResponseID)
@@ -346,17 +339,17 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 		}
 	}
 	ctx = p.Guardian(ctx, firstMessage, reqModel)
-	failoverState := failover.NewFailoverState[*EntryFailure](max(in.MaxProviderSwitches, 0))
+	failoverState := failover.NewFailoverState[*failover.UpstreamFailoverError](max(in.MaxProviderSwitches, 0))
 	wsAttemptMessage := append([]byte(nil), firstMessage...)
 	selectionModel := reqModel
 	// Provider replacement releases its slot before another selection but
 	// preserves the logical request's Key reservation; shared FailoverState
 	// enforces cancellation, Retry-After windows, and the switch budget.
-	handleWSFailover := func(selection *EntrySelection, provider *EntryProvider, failoverErr *EntryFailure) bool {
+	handleWSFailover := func(selection *EntrySelection, provider *EntryProvider, failoverErr *failover.UpstreamFailoverError) bool {
 		if ctx.Err() != nil {
 			return false
 		}
-		if failoverErr.ReportScheduleFailure {
+		if failover.IsProviderFault(failoverErr, failoverErr.StatusCode) {
 			selection.Target.Report(selection.Target.MappedModel(initialSchedulingCtx, groupMappingWS.MappedModel), false, nil)
 		}
 		releaseProviderSlot()
@@ -463,7 +456,7 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 			if ctx.Err() != nil {
 				return
 			}
-			if failoverErr, ok := p.Failover(err); ok {
+			if failoverErr, ok := errors.AsType[*failover.UpstreamFailoverError](err); ok && failoverErr != nil {
 				if handleWSFailover(selection, provider, failoverErr) {
 					continue
 				}
@@ -537,7 +530,7 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 				}
 				turnFeatures, err := chain.Inspect(payload)
 				if err != nil {
-					return "", p.CloseError(1008, err.Error(), err)
+					return "", NewClientCloseError(1008, err.Error(), err)
 				}
 				attemptRecords.setFeatures(turn, turnFeatures)
 				turnCtx, redirectedModel := p.Redirect(attemptRecords.context(ctx, turn), requestedModel)
@@ -552,7 +545,7 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 
 				if turnImageIntent && apiKey.Group != nil && !apiKey.Group.ImagesAllowed {
 					p.FeatureDenied()
-					return "", p.CloseError(
+					return "", NewClientCloseError(
 						1008,
 						gatewayimage.ImageGenerationPermissionMessage,
 						nil,
@@ -567,7 +560,7 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 				turnCapability := turnImageIntent && requestPlatform == "openai"
 				routingModel, resolveErr := selection.Target.ResolveRouting(turnCtx, redirectedModel, turnCapability, mappedPayload)
 				if resolveErr != nil {
-					return "", p.CloseError(1008, EntryLocalRoutingErrorReason(redirectedModel, resolveErr), EntryLocalRoutingCause(resolveErr))
+					return "", NewClientCloseError(1008, EntryLocalRoutingErrorReason(redirectedModel, resolveErr), EntryLocalRoutingCause(resolveErr))
 				}
 				return routingModel, nil
 			},
@@ -578,20 +571,20 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 					return payload, nil
 				}
 				if err := wirejson.ValidateRequestObject(payload); err != nil {
-					return payload, p.CloseError(1008, "invalid websocket request payload", err)
+					return payload, NewClientCloseError(1008, "invalid websocket request payload", err)
 				}
 				turnFeatures, err := chain.Inspect(payload)
 				if err != nil {
-					return payload, p.CloseError(1008, err.Error(), err)
+					return payload, NewClientCloseError(1008, err.Error(), err)
 				}
 				if turnFeatures.Persistent && !apiKey.Group.AllowsOpenAIPersistent() {
 					p.PolicyDenied()
-					return payload, p.CloseError(1008, PersistentReasoningDisabledReason, ErrPersistentReasoningDisabled)
+					return payload, NewClientCloseError(1008, PersistentReasoningDisabledReason, ErrPersistentReasoningDisabled)
 				}
 				attemptRecords.setFeatures(turn, turnFeatures)
 				rewrittenPayload, rewriteErr := modeltrace.RewriteAPIKeyAdditionalModels(payload, apiKey.ModelMapping)
 				if rewriteErr != nil {
-					return payload, p.CloseError(1008, "invalid websocket tool model", rewriteErr)
+					return payload, NewClientCloseError(1008, "invalid websocket tool model", rewriteErr)
 				}
 				payload = rewrittenPayload
 				payloadPreviousResponseID := strings.TrimSpace(gjson.GetBytes(payload, "previous_response_id").String())
@@ -605,18 +598,16 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 				_, model = p.Redirect(ctx, model)
 				snapshot := p.CaptureCyber(payload)
 				storeCyber(turn, snapshot)
-				if decision := p.Moderate(ctx, model, payload); decision != nil && decision.Blocked {
-					p.ModerationError(ctx, decision)
-					return payload, p.CloseError(1008, decision.Message, nil)
+				if rejection := p.Moderate(ctx, model, payload); rejection != nil {
+					return payload, rejection
 				}
 				if payloadPreviousResponseID != "" {
 					if wire.ClassifyOpenAIPreviousResponseIDKind(payloadPreviousResponseID) == "message_id" {
-						return payload, p.CloseError(1008, "previous_response_id must be a response.id (resp_*), not a message id", nil)
+						return payload, NewClientCloseError(1008, "previous_response_id must be a response.id (resp_*), not a message id", nil)
 					}
 					previousResponseHash := scheduler.DeriveSessionHash(payloadPreviousResponseID)
 					if err := p.Isolate(ctx, "openai_previous_response", previousResponseHash); err != nil {
-						p.IsolationError(ctx, err)
-						return payload, p.CloseError(1008, p.IsolationReason(err), err)
+						return payload, err
 					}
 					// Responses produced earlier on this socket already belong to its
 					// authenticated user; check shared group ownership for any external ID.
@@ -627,14 +618,13 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 						}
 						if !owned {
 							reqLog.Warn("openai.websocket_request_validation_failed", zap.String("reason", "previous_response_owner_mismatch"))
-							return payload, p.CloseError(1008, "previous_response_id is not available for this user", nil)
+							return payload, NewClientCloseError(1008, "previous_response_id is not available for this user", nil)
 						}
 					}
 				}
 				if explicitHash := p.ExplicitHash(payload); explicitHash != "" {
 					if err := p.Isolate(ctx, "openai", explicitHash); err != nil {
-						p.IsolationError(ctx, err)
-						return payload, p.CloseError(1008, p.IsolationReason(err), err)
+						return payload, err
 					}
 				}
 				return payload, nil
@@ -642,7 +632,7 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 			BeforeTurn: func(turn int) error {
 				_ = attemptRecords.context(contextForAttempt(), turn)
 				if cyberBlockedThisConn.Load() {
-					return p.CloseError(1008, p.BlockedMessage(), nil)
+					return NewClientCloseError(1008, p.BlockedMessage(), nil)
 				}
 				if turn == 1 {
 					return nil
@@ -653,10 +643,10 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 				releaseTurnSlots()
 				userReleaseFunc, userAcquired, err := p.AcquireUser(ctx)
 				if err != nil {
-					return p.CloseError(1011, "failed to acquire user concurrency slot", err)
+					return NewClientCloseError(1011, "failed to acquire user concurrency slot", err)
 				}
 				if !userAcquired {
-					return p.CloseError(1013, "too many concurrent requests, please retry later", nil)
+					return NewClientCloseError(1013, "too many concurrent requests, please retry later", nil)
 				}
 				// After waiting for the user slot, reauthenticate identity, protocol
 				// permission, and funding before Key or provider admission; release that
@@ -668,9 +658,9 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 					}
 					if errors.Is(err, ErrPersistentReasoningDisabled) {
 						p.PolicyDenied()
-						return p.CloseError(1008, PersistentReasoningDisabledReason, err)
+						return NewClientCloseError(1008, PersistentReasoningDisabledReason, err)
 					}
-					return p.CloseError(1008, "API key or billing eligibility changed; reconnect required", err)
+					return NewClientCloseError(1008, "API key or billing eligibility changed; reconnect required", err)
 				}
 				// Key admission follows successful reauthorization. If later provider
 				// acquisition fails, deferred connection cleanup releases this Key
@@ -686,13 +676,13 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 					if userReleaseFunc != nil {
 						userReleaseFunc()
 					}
-					return p.CloseError(1011, "failed to acquire provider concurrency slot", err)
+					return NewClientCloseError(1011, "failed to acquire provider concurrency slot", err)
 				}
 				if !providerAcquired {
 					if userReleaseFunc != nil {
 						userReleaseFunc()
 					}
-					return p.CloseError(1013, "provider is busy, please retry later", nil)
+					return NewClientCloseError(1013, "provider is busy, please retry later", nil)
 				}
 				currentUserRelease = scheduler.WrapRelease(ctx, scheduler.ReleaseOnCancel, userReleaseFunc)
 				currentProviderRelease = scheduler.WrapRelease(ctx, scheduler.ReleaseOnCancel, providerReleaseFunc)
@@ -717,8 +707,8 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 				// Record retry classification before releasing the Key reservation: a
 				// failed attempt that can select another provider retains the same logical
 				// turn identity and allowance.
-				turnFailover, requestRetry := p.Failover(turnErr)
-				requestRetry = requestRetry && turnFailover != nil && turnFailover.RetryNext
+				turnFailover, _ := errors.AsType[*failover.UpstreamFailoverError](turnErr)
+				requestRetry := turnFailover.ShouldRetryNextProvider()
 				requestCtx := attemptRecords.finish(contextForAttempt(), capture, provider.ID, provider.Platform, turnErr != nil && requestRetry)
 				if turnErr == nil || !requestRetry {
 					releaseKey()
@@ -830,7 +820,7 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 			if IsSessionPreemptedError(err) {
 				return
 			}
-			if failoverErr, ok := p.Failover(err); ok {
+			if failoverErr, ok := errors.AsType[*failover.UpstreamFailoverError](err); ok && failoverErr != nil {
 				// Extract later-turn replay separately from initial request bytes; an empty
 				// recognized current-turn payload closes the request rather than repeating
 				// an earlier turn.

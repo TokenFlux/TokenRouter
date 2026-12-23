@@ -77,8 +77,8 @@ func resolveOpenAIWSTurnModels(provider *gatewayprovider.ExecutionProvider, hook
 		routingModel = strings.TrimSpace(resolved)
 	}
 	if routingModel == "" {
-		return "", "", gatewayhttp.NewOpenAIWSClientCloseError(
-			coderws.StatusPolicyViolation,
+		return "", "", gatewayws.NewClientCloseError(
+			int(coderws.StatusPolicyViolation),
 			"model is required in response.create payload",
 			nil,
 		)

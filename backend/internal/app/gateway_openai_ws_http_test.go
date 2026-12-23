@@ -307,7 +307,7 @@ func TestOpsWebSocketCredentialFailoverExhaustedIsRecorded(t *testing.T) {
 			Stage: string(failover.GatewayFailureStageProviderAuth), Scope: string(failover.GatewayFailureScopeProvider),
 			Reason: string(failover.GrokCredentialReasonRevoked), Message: "Grok OAuth credentials require provider action",
 		}})
-		closeOpenAIWSFailoverExhausted(c, nil, &failover.UpstreamFailoverError{
+		wshttp.CloseResponsesWSFailure(c, nil, &failover.UpstreamFailoverError{
 			Stage:              failover.GatewayFailureStageProviderAuth,
 			Scope:              failover.GatewayFailureScopeProvider,
 			Reason:             failover.GrokCredentialReasonRevoked,
@@ -2666,11 +2666,4 @@ func TestOpenAIResponsesWebSocket_LocalWarmupBindsOwnerWithoutProviderAffinity(t
 		}
 	}
 	require.Equal(t, "", <-httpPrevCh)
-}
-
-// closeOpenAIWSFailoverExhausted presents a provider failure through the shared
-// WebSocket close helper. It delegates error classification to
-// FailoverPresentation and records stream failure in Ops even when conn is nil.
-func closeOpenAIWSFailoverExhausted(c *gin.Context, conn *coderws.Conn, err *failover.UpstreamFailoverError) {
-	gatewayhttp.CloseResponsesWSFailure(c, conn, wshttp.FailoverPresentation(err), gatewayhttp.MarkOpsStreamFailure)
 }

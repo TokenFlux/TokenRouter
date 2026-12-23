@@ -17,7 +17,6 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
-	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/tierpolicy"
@@ -937,7 +936,7 @@ func (c *openAIWSPolicyEnforcingFrameConn) runtime() gatewayws.FrameConn {
 			writeFilter: writeFilter,
 			onBlock:     block,
 			closeError: func(status int, reason string, err error) error {
-				return gatewayhttp.NewOpenAIWSClientCloseError(coderws.StatusCode(status), reason, err)
+				return gatewayws.NewClientCloseError(status, reason, err)
 			},
 			closedError: openai.ErrWSConnClosed,
 		}

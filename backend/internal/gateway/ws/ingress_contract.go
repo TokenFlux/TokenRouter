@@ -317,9 +317,6 @@ type IngressPort interface {
 	// IsFailover recognizes a provider failure requiring entry-level
 	// replacement-provider selection.
 	IsFailover(error) bool
-	// CloseError constructs the client close instruction around a session failure
-	// cause.
-	CloseError(int, string, error) error
 	// Log records an ingress session diagnostic through the adapter's configured
 	// logger.
 	Log(string)

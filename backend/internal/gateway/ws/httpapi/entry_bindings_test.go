@@ -12,6 +12,7 @@ import (
 	coderws "github.com/coder/websocket"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	keyhttp "github.com/TokenFlux/TokenRouter/internal/apikey/httpapi"
@@ -25,8 +26,10 @@ import (
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
+	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	gatewayws "github.com/TokenFlux/TokenRouter/internal/gateway/ws"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
+	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
@@ -112,7 +115,7 @@ func TestAuthorizeTurn(t *testing.T) {
 				}
 				return nil
 			}}}
-			adapter.call.ClientIP = "192.0.2.1"
+			adapter.clientIP = "192.0.2.1"
 			err := adapter.AuthorizeTurn(context.Background())
 			if name == "allowed" {
 				require.NoError(t, err)
@@ -251,8 +254,9 @@ func TestEntryAccessKeepsProjectionIndependentAndLazy(t *testing.T) {
 	key := &apikey.APIKey{ID: 9, UserID: 7, Key: "fixture-key", ModelMapping: map[string]string{"alias": "original"}, Group: &routing.Group{ReasoningEffortMappings: []accessview.ReasoningEffortMapping{{}}}} // returned current authenticated Key
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Set(string(keyhttp.ContextKeyAPIKey), key)
-	view, ok := (openAIWSHTTPBackend{bindings: Bindings{Keys: reader}}).Access(c)
+	admitted, ok := keyhttp.GetAPIKeyFromContext(c)
 	require.True(t, ok)
+	view := (&ResponsesWSHandler{bindings: Bindings{Keys: reader}}).entryKey(admitted)
 	require.True(t, view.RefreshFastPolicy)
 	require.Zero(t, reader.calls)
 	view.ModelMapping["alias"] = "changed"
@@ -356,7 +360,7 @@ func TestWSTurnCostGuardUsesCurrentAutoGrant(t *testing.T) {
 			rejected <- err
 			return
 		}
-		adapter.call.Conn = conn
+		adapter.conn = conn
 		_, err = target.ResolveRouting(r.Context(), model, false, nil)
 		rejected <- err
 		adapter.Close(1008, gatewayws.EntryLocalRoutingErrorReason(model, err))
@@ -426,7 +430,7 @@ func TestAuthorizeTurnPersistentRevocation(t *testing.T) {
 }
 
 // TestFailoverPresentationAndEntryErrorPassthrough verifies GC-10 and GC-13
-// WS bindings: FailoverPresentation preserves Platform/ResponseBody, Entry
+// WS bindings. Error classification preserves Platform/ResponseBody, entry
 // binds ErrorPassthroughService, Failover propagates Policy and IsProviderFault,
 // and MappedModel reads the supplied turn context.
 func TestFailoverPresentationAndEntryErrorPassthrough(t *testing.T) {
@@ -437,31 +441,29 @@ func TestFailoverPresentationAndEntryErrorPassthrough(t *testing.T) {
 		Stage:        failover.GatewayFailureStageInference,
 		Scope:        failover.GatewayFailureScopeProvider,
 	}
-	pres := FailoverPresentation(upstreamErr)
-	require.NotNil(t, pres)
-	require.Equal(t, "openai", pres.Platform)
-	require.Equal(t, []byte(`{"error":"bad"}`), pres.ResponseBody)
+	policy := upstreamErr.RetryFailure()
+	require.NotNil(t, policy)
+	require.True(t, failover.IsProviderFault(upstreamErr, upstreamErr.StatusCode))
+	reqScoped := &failover.UpstreamFailoverError{StatusCode: 502, Scope: failover.GatewayFailureScopeRequest}
+	require.False(t, failover.IsProviderFault(reqScoped, reqScoped.StatusCode))
 
-	adapter := &openAIWSEntryAdapter{}
-	ef, ok := adapter.Failover(upstreamErr)
-	require.True(t, ok)
-	require.NotNil(t, ef.Policy)
-	require.True(t, ef.ReportScheduleFailure)
-
-	reqScoped, ok := adapter.Failover(&failover.UpstreamFailoverError{
-		StatusCode: 502,
-		Scope:      failover.GatewayFailureScopeRequest,
-	})
-	require.True(t, ok)
-	require.False(t, reqScoped.ReportScheduleFailure)
-
-	rules := &errorpolicy.ErrorPassthroughService{}
+	rule := gatewaytestkit.NonFailoverRule(502, "bad", 422, "reduced")
+	rule.Platforms = []string{"openai"}
+	rules := gatewaytestkit.ErrorRules([]*errorpolicy.ErrorPassthroughRule{rule})
+	t.Cleanup(rules.Stop)
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Request = httptest.NewRequest(http.MethodGet, "/v1/responses", nil)
-	backend := openAIWSHTTPBackend{bindings: Bindings{
+	handler := ResponsesWSHandler{bindings: Bindings{
 		Resources: &gatewayhttp.AttemptResources{Rules: rules},
 	}}
-	_ = backend.Entry(c, ResponsesWSCall{})
+	entry := handler.entry(c, nil, authctx.AuthSubject{}, nil, zap.NewNop(), "", "")
+	entry.CloseFailover(upstreamErr)
+	observed, ok := gatewayhttp.GetOpsStreamError(c)
+	require.True(t, ok)
+	require.Equal(t, 422, observed.IntendedStatus)
+	require.Equal(t, "reduced", observed.Message)
+	require.Equal(t, "openai", upstreamErr.Platform)
+	require.Equal(t, []byte(`{"error":"bad"}`), upstreamErr.ResponseBody)
 	require.Same(t, rules, gatewayhttp.BoundErrorPassthroughService(c))
 
 	target := &openAIWSEntryTarget{

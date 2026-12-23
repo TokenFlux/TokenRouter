@@ -635,8 +635,8 @@ func TestWSResponseCreate_IngressBlockSendsErrorEventAndSkipsUpstream(t *testing
 		// Send the returned policy close status through a graceful handshake, as RunEntry does.
 		// CloseNow alone tears down TCP before the client can observe the close status.
 		// The second client read below checks for status 1008.
-		if closeErr, ok := errors.AsType[*gatewayhttp.OpenAIWSClientCloseError](proxyErr); ok {
-			_ = conn.Close(closeErr.StatusCode(), closeErr.Reason())
+		if closeErr, ok := errors.AsType[*ws.ClientCloseError](proxyErr); ok {
+			_ = conn.Close(websocket.StatusCode(closeErr.Status), closeErr.Reason)
 		}
 		serverErrCh <- proxyErr
 	}))
@@ -677,9 +677,9 @@ func TestWSResponseCreate_IngressBlockSendsErrorEventAndSkipsUpstream(t *testing
 	case serverErr := <-serverErrCh:
 		// The handler receives the typed close error used to send the policy close frame.
 		require.Error(t, serverErr)
-		var closeErr *gatewayhttp.OpenAIWSClientCloseError
-		require.True(t, errors.As(serverErr, &closeErr), "block 应返回 OpenAIWSClientCloseError，得到 %T: %v", serverErr, serverErr)
-		require.Equal(t, websocket.StatusPolicyViolation, closeErr.StatusCode())
+		var closeErr *ws.ClientCloseError
+		require.True(t, errors.As(serverErr, &closeErr), "block 应返回 ws.ClientCloseError，得到 %T: %v", serverErr, serverErr)
+		require.Equal(t, websocket.StatusPolicyViolation, websocket.StatusCode(closeErr.Status))
 	case <-time.After(5 * time.Second):
 		t.Fatal("等待 ingress 关闭超时")
 	}
@@ -1141,9 +1141,9 @@ func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_LeaseLossSendsRe
 
 	select {
 	case serverErr := <-serverErrCh:
-		var clientCloseErr *gatewayhttp.OpenAIWSClientCloseError
+		var clientCloseErr *ws.ClientCloseError
 		require.ErrorAs(t, serverErr, &clientCloseErr)
-		require.Equal(t, websocket.StatusTryAgainLater, clientCloseErr.StatusCode())
+		require.Equal(t, websocket.StatusTryAgainLater, websocket.StatusCode(clientCloseErr.Status))
 		require.ErrorIs(t, serverErr, scheduler.ErrOpenAIWSIngressLeaseLost)
 	case <-time.After(3 * time.Second):
 		t.Fatal("等待 ingress 租约丢失读协程退出超时")
@@ -1243,10 +1243,10 @@ func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_IdleTimeoutRelea
 
 	select {
 	case proxyErr := <-serverErrCh:
-		var closeErr *gatewayhttp.OpenAIWSClientCloseError
+		var closeErr *ws.ClientCloseError
 		require.ErrorAs(t, proxyErr, &closeErr)
-		require.Equal(t, websocket.StatusNormalClosure, closeErr.StatusCode())
-		require.Equal(t, "websocket idle timeout", closeErr.Reason())
+		require.Equal(t, websocket.StatusNormalClosure, websocket.StatusCode(closeErr.Status))
+		require.Equal(t, "websocket idle timeout", closeErr.Reason)
 	case <-time.After(4 * time.Second):
 		t.Fatal("timed out waiting for idle ingress session to close")
 	}
@@ -1709,10 +1709,10 @@ func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_CodexImageBridge
 
 	select {
 	case serverErr := <-serverErrCh:
-		var closeErr *gatewayhttp.OpenAIWSClientCloseError
+		var closeErr *ws.ClientCloseError
 		require.ErrorAs(t, serverErr, &closeErr)
-		require.Equal(t, websocket.StatusPolicyViolation, closeErr.StatusCode())
-		require.Contains(t, closeErr.Reason(), "parallel_tool_calls to be a boolean")
+		require.Equal(t, websocket.StatusPolicyViolation, websocket.StatusCode(closeErr.Status))
+		require.Contains(t, closeErr.Reason, "parallel_tool_calls to be a boolean")
 	case <-time.After(5 * time.Second):
 		t.Fatal("等待 ingress websocket 结束超时")
 	}
@@ -4323,10 +4323,10 @@ func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_StoreDisabledPre
 	select {
 	case serverErr := <-serverErrCh:
 		require.Error(t, serverErr)
-		var closeErr *gatewayhttp.OpenAIWSClientCloseError
+		var closeErr *ws.ClientCloseError
 		require.ErrorAs(t, serverErr, &closeErr)
-		require.Equal(t, websocket.StatusPolicyViolation, closeErr.StatusCode())
-		require.Contains(t, closeErr.Reason(), "upstream continuation connection is unavailable")
+		require.Equal(t, websocket.StatusPolicyViolation, websocket.StatusCode(closeErr.Status))
+		require.Contains(t, closeErr.Reason, "upstream continuation connection is unavailable")
 	case <-time.After(5 * time.Second):
 		t.Fatal("等待 ingress websocket 结束超时")
 	}
@@ -4469,10 +4469,10 @@ func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_StoreDisabledPre
 	select {
 	case serverErr := <-serverErrCh:
 		require.Error(t, serverErr)
-		var closeErr *gatewayhttp.OpenAIWSClientCloseError
+		var closeErr *ws.ClientCloseError
 		require.ErrorAs(t, serverErr, &closeErr)
-		require.Equal(t, websocket.StatusPolicyViolation, closeErr.StatusCode())
-		require.Contains(t, closeErr.Reason(), "upstream continuation connection is unavailable")
+		require.Equal(t, websocket.StatusPolicyViolation, websocket.StatusCode(closeErr.Status))
+		require.Contains(t, closeErr.Reason, "upstream continuation connection is unavailable")
 	case <-time.After(5 * time.Second):
 		t.Fatal("等待 ingress websocket 结束超时")
 	}
@@ -5081,10 +5081,10 @@ func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_PreviousResponse
 
 	select {
 	case serverErr := <-serverErrCh:
-		var closeErr *gatewayhttp.OpenAIWSClientCloseError
+		var closeErr *ws.ClientCloseError
 		require.ErrorAs(t, serverErr, &closeErr)
-		require.Equal(t, websocket.StatusPolicyViolation, closeErr.StatusCode())
-		require.Equal(t, "invalid websocket request payload", closeErr.Reason())
+		require.Equal(t, websocket.StatusPolicyViolation, websocket.StatusCode(closeErr.Status))
+		require.Equal(t, "invalid websocket request payload", closeErr.Reason)
 	case <-time.After(5 * time.Second):
 		t.Fatal("等待 ingress websocket 结束超时")
 	}
@@ -5186,10 +5186,10 @@ func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_RejectsMessageID
 	select {
 	case serverErr := <-serverErrCh:
 		require.Error(t, serverErr)
-		var closeErr *gatewayhttp.OpenAIWSClientCloseError
+		var closeErr *ws.ClientCloseError
 		require.ErrorAs(t, serverErr, &closeErr)
-		require.Equal(t, websocket.StatusPolicyViolation, closeErr.StatusCode())
-		require.Contains(t, closeErr.Reason(), "previous_response_id must be a response.id")
+		require.Equal(t, websocket.StatusPolicyViolation, websocket.StatusCode(closeErr.Status))
+		require.Contains(t, closeErr.Reason, "previous_response_id must be a response.id")
 	case <-time.After(5 * time.Second):
 		t.Fatal("等待 ingress websocket 结束超时")
 	}
@@ -7821,18 +7821,18 @@ func startPassthroughLifecycleServerWithHooks(
 		}
 		defer func() { _ = conn.CloseNow() }()
 
-		msgType, firstMessage, err := gatewayhttp.ReadOpenAIWSClientMessage(
+		msgType, firstMessage, err := ws.ReadClientMessage(
 			controlCtx,
-			conn,
+			gatewayhttp.WSClientFrames{Conn: conn},
 			3*time.Second,
-			websocket.StatusPolicyViolation,
+			int(websocket.StatusPolicyViolation),
 			"missing first response.create message",
 		)
 		if err != nil {
 			serverErr <- err
 			return
 		}
-		if msgType != websocket.MessageText {
+		if msgType != int(websocket.MessageText) {
 			serverErr <- errors.New("first message was not text")
 			return
 		}
@@ -8051,7 +8051,7 @@ func TestPassthroughLifecycle_CloseReasonTruncationPreservesUTF8(t *testing.T) {
 	// Put a three-byte rune across the close-reason cap so truncation discards
 	// that rune while retaining all preceding ASCII bytes for the close frame.
 	originalReason := strings.Repeat("a", 119) + "界"
-	upstream.Fail(gatewayhttp.NewOpenAIWSClientCloseError(websocket.StatusPolicyViolation, originalReason, errors.New("policy rejected")))
+	upstream.Fail(ws.NewClientCloseError(int(websocket.StatusPolicyViolation), originalReason, errors.New("policy rejected")))
 
 	server, serverErr := startPassthroughLifecycleServer(
 		t,
@@ -8207,10 +8207,10 @@ func TestPassthroughLifecycle_ActiveTurnInactivityUsesReadTimeout(t *testing.T) 
 	require.Equal(t, "upstream websocket read timeout; please reconnect", websocketCloseErr.Reason)
 	select {
 	case err := <-serverErr:
-		var closeErr *gatewayhttp.OpenAIWSClientCloseError
+		var closeErr *ws.ClientCloseError
 		require.ErrorAs(t, err, &closeErr)
-		require.Equal(t, websocket.StatusGoingAway, closeErr.StatusCode())
-		require.Equal(t, "upstream websocket read timeout; please reconnect", closeErr.Reason())
+		require.Equal(t, websocket.StatusGoingAway, websocket.StatusCode(closeErr.Status))
+		require.Equal(t, "upstream websocket read timeout; please reconnect", closeErr.Reason)
 	case <-time.After(2500 * time.Millisecond):
 		t.Fatal("passthrough active turn remained unbounded after upstream activity stopped")
 	}
@@ -8283,10 +8283,10 @@ func TestPassthroughLifecycle_RejectsOverlappingResponseCreate(t *testing.T) {
 	require.Equal(t, "overlapping response.create is not supported", websocketCloseErr.Reason)
 	select {
 	case err := <-serverErr:
-		var closeErr *gatewayhttp.OpenAIWSClientCloseError
+		var closeErr *ws.ClientCloseError
 		require.ErrorAs(t, err, &closeErr)
-		require.Equal(t, websocket.StatusPolicyViolation, closeErr.StatusCode())
-		require.Equal(t, "overlapping response.create is not supported", closeErr.Reason())
+		require.Equal(t, websocket.StatusPolicyViolation, websocket.StatusCode(closeErr.Status))
+		require.Equal(t, "overlapping response.create is not supported", closeErr.Reason)
 	case <-time.After(3 * time.Second):
 		t.Fatal("overlapping response.create did not terminate passthrough")
 	}
@@ -8380,10 +8380,10 @@ func TestPassthroughLifecycle_TerminalSwitchesToInterTurnIdleTimeout(t *testing.
 
 	select {
 	case err := <-serverErr:
-		var closeErr *gatewayhttp.OpenAIWSClientCloseError
+		var closeErr *ws.ClientCloseError
 		require.ErrorAs(t, err, &closeErr)
-		require.Equal(t, websocket.StatusNormalClosure, closeErr.StatusCode())
-		require.Equal(t, "websocket idle timeout", closeErr.Reason())
+		require.Equal(t, websocket.StatusNormalClosure, websocket.StatusCode(closeErr.Status))
+		require.Equal(t, "websocket idle timeout", closeErr.Reason)
 	case <-time.After(3 * time.Second):
 		t.Fatal("passthrough terminal turn did not use inter-turn idle timeout")
 	}
@@ -8439,10 +8439,10 @@ func TestPassthroughLifecycle_ResponseCreatedTimeoutClosesWithoutFailover(t *tes
 	case err := <-serverErr:
 		var failoverErr *failover.UpstreamFailoverError
 		require.NotErrorAs(t, err, &failoverErr)
-		var closeErr *gatewayhttp.OpenAIWSClientCloseError
+		var closeErr *ws.ClientCloseError
 		require.ErrorAs(t, err, &closeErr)
-		require.Equal(t, websocket.StatusGoingAway, closeErr.StatusCode())
-		require.Equal(t, "upstream produced no semantic output; please reconnect", closeErr.Reason())
+		require.Equal(t, websocket.StatusGoingAway, websocket.StatusCode(closeErr.Status))
+		require.Equal(t, "upstream produced no semantic output; please reconnect", closeErr.Reason)
 	case <-time.After(2500 * time.Millisecond):
 		t.Fatal("response.created timeout did not close the passthrough connection")
 	}
@@ -8483,9 +8483,9 @@ func TestPassthroughLifecycle_SecondTurnTimeoutIsNotFailoverSafe(t *testing.T) {
 	case err := <-serverErr:
 		var failoverErr *failover.UpstreamFailoverError
 		require.NotErrorAs(t, err, &failoverErr, "handler must not replay the initial request on another provider for a later-turn timeout")
-		var closeErr *gatewayhttp.OpenAIWSClientCloseError
+		var closeErr *ws.ClientCloseError
 		require.ErrorAs(t, err, &closeErr)
-		require.Equal(t, websocket.StatusGoingAway, closeErr.StatusCode())
+		require.Equal(t, websocket.StatusGoingAway, websocket.StatusCode(closeErr.Status))
 	case <-time.After(2500 * time.Millisecond):
 		t.Fatal("second turn first semantic output was left unbounded")
 	}

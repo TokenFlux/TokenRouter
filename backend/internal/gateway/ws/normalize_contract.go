@@ -125,9 +125,6 @@ type RequestPort interface {
 	// returns a close instruction. The adapter owns its downstream timeout and
 	// ignores write failure, so event delivery is best effort.
 	WriteBlocked(context.Context, []byte)
-	// CloseError constructs the adapter's typed WebSocket close instruction and
-	// retained cause.
-	CloseError(int, string, error) error
 	// Log records the provider-specific normalization decisions supplied by the
 	// caller.
 	Log(string)

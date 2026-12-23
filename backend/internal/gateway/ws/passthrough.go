@@ -99,7 +99,7 @@ func (s *PassthroughSession) Run(ctx context.Context, clientConn ClientSocket, f
 	if p.IsLite(firstClientMessage) {
 		liteFirstMessage, liteErr := p.NormalizeLite(firstClientMessage)
 		if liteErr != nil {
-			return p.CloseError(1008, liteErr.Error(), liteErr)
+			return NewClientCloseError(1008, liteErr.Error(), liteErr)
 		}
 		firstClientMessage = liteFirstMessage
 	}
@@ -110,7 +110,7 @@ func (s *PassthroughSession) Run(ctx context.Context, clientConn ClientSocket, f
 	}
 	next, policyErr := p.Reasoning(firstClientMessage, firstRequestModel)
 	if policyErr != nil {
-		return p.CloseError(1008, policyErr.Error(), policyErr)
+		return NewClientCloseError(1008, policyErr.Error(), policyErr)
 	}
 	firstClientMessage = next
 	requestModel := strings.TrimSpace(gjson.GetBytes(firstClientMessage, "model").String())
@@ -167,7 +167,7 @@ func (s *PassthroughSession) Run(ctx context.Context, clientConn ClientSocket, f
 	}
 	storeCapturedSessionModels(requestModel, firstRoutingModel, firstUpstreamModel)
 
-	firstClientMessage, resolveModelErr = replaceRequestModel(firstClientMessage, "response.create", firstUpstreamModel, p.CloseError)
+	firstClientMessage, resolveModelErr = replaceRequestModel(firstClientMessage, "response.create", firstUpstreamModel)
 	if resolveModelErr != nil {
 		return resolveModelErr
 	}
@@ -198,7 +198,7 @@ func (s *PassthroughSession) Run(ctx context.Context, clientConn ClientSocket, f
 	// preparation receives this selected provider's namespace for session reuse.
 	providerScopedFirst, providerScoped, scopeErr := p.ScopeIdentity(firstClientMessage)
 	if scopeErr != nil {
-		return p.CloseError(1008, "invalid websocket identity metadata", scopeErr)
+		return NewClientCloseError(1008, "invalid websocket identity metadata", scopeErr)
 	}
 	if providerScoped {
 		firstClientMessage = providerScopedFirst
@@ -218,7 +218,7 @@ func (s *PassthroughSession) Run(ctx context.Context, clientConn ClientSocket, f
 			_ = clientConn.Write(writeCtx, TextFrame, eventBytes)
 			cancelWrite()
 		}
-		return p.CloseError(1008, blocked.Message, blocked)
+		return NewClientCloseError(1008, blocked.Message, blocked)
 	}
 	firstClientMessage = updatedFirst
 
@@ -247,7 +247,7 @@ func (s *PassthroughSession) Run(ctx context.Context, clientConn ClientSocket, f
 	// retains pre-replay bytes and turn one captures native_replay diagnostics.
 	preparedFirstOutbound, replayErr := prepareOutboundNativeReplay(turnContext(1), p, o.ProviderID, firstUpstreamModel, firstClientMessage)
 	if replayErr != nil {
-		return p.CloseError(1008, "invalid websocket request payload", replayErr)
+		return NewClientCloseError(1008, "invalid websocket request payload", replayErr)
 	}
 	if err := p.PrepareDial(ctx, firstClientMessage, promptCacheKey); err != nil {
 		return err
@@ -318,7 +318,7 @@ func (s *PassthroughSession) Run(ctx context.Context, clientConn ClientSocket, f
 
 	turnLifecycle := NewTurnLifecycle(true)
 	clientFrameConn := &clientFrameConn{
-		closeError: p.CloseError, closedError: p.ClosedError(), normalizeCompleted: p.NormalizeCompleted,
+		closedError: p.ClosedError(), normalizeCompleted: p.NormalizeCompleted,
 		conn:                 clientConn,
 		controlCtx:           ctx,
 		interTurnIdleTimeout: o.InterTurnIdleTimeout,
@@ -341,8 +341,8 @@ func (s *PassthroughSession) Run(ctx context.Context, clientConn ClientSocket, f
 		},
 	}
 	policyClientConn := &policyFrameConn{
-		closeError: p.CloseError, closedError: p.ClosedError(),
-		inner: clientFrameConn,
+		closedError: p.ClosedError(),
+		inner:       clientFrameConn,
 		// The client-to-upstream goroutine owns this filter.
 		// Upstream callbacks also read session models through the atomic snapshots.
 		filter: func(msgType int, payload []byte) (out []byte, blocked *PolicyBlocked, filterErr error) {
@@ -350,7 +350,7 @@ func (s *PassthroughSession) Run(ctx context.Context, clientConn ClientSocket, f
 				return payload, nil, nil
 			}
 			if err := wirejson.ValidateRequestObject(payload); err != nil {
-				return payload, nil, p.CloseError(1008, "invalid websocket request payload", err)
+				return payload, nil, NewClientCloseError(1008, "invalid websocket request payload", err)
 			}
 			// Apply user replacements before later-frame policy checks, so moderation
 			// and provider normalization inspect the content selected for forwarding.
@@ -373,7 +373,7 @@ func (s *PassthroughSession) Run(ctx context.Context, clientConn ClientSocket, f
 				// releases only that provisional reservation.
 				if !turnLifecycle.BeginResponseCreate(clientFrameConn.markTurnStarted) {
 					err := errors.New("overlapping response.create is not supported")
-					return payload, nil, p.CloseError(1008, err.Error(), err)
+					return payload, nil, NewClientCloseError(1008, err.Error(), err)
 				}
 				defer func() {
 					if !acceptedTurn {
@@ -385,13 +385,13 @@ func (s *PassthroughSession) Run(ctx context.Context, clientConn ClientSocket, f
 				if o.OAuth {
 					aliasedBody, aliasErr := p.AliasTools(payload)
 					if aliasErr != nil {
-						return payload, nil, p.CloseError(1008, aliasErr.Error(), aliasErr)
+						return payload, nil, NewClientCloseError(1008, aliasErr.Error(), aliasErr)
 					}
 					payload = aliasedBody
 				}
 				responsesLite := isResponseCreate && p.IsLite(payload)
 				if normalized, compatibilityChanged, normalizeErr := p.Compatibility(payload, responsesLite); normalizeErr != nil {
-					return payload, nil, p.CloseError(1008, "invalid websocket request payload", normalizeErr)
+					return payload, nil, NewClientCloseError(1008, "invalid websocket request payload", normalizeErr)
 				} else if compatibilityChanged {
 					payload = normalized
 				}
@@ -401,7 +401,7 @@ func (s *PassthroughSession) Run(ctx context.Context, clientConn ClientSocket, f
 					// this marked request.
 					litePayload, liteErr := p.NormalizeLite(payload)
 					if liteErr != nil {
-						return payload, nil, p.CloseError(1008, liteErr.Error(), liteErr)
+						return payload, nil, NewClientCloseError(1008, liteErr.Error(), liteErr)
 					}
 					payload = litePayload
 				}
@@ -411,7 +411,7 @@ func (s *PassthroughSession) Run(ctx context.Context, clientConn ClientSocket, f
 			if isResponseCreate || eventType == "session.update" {
 				providerScopedPayload, providerScoped, scopeErr := p.ScopeIdentity(payload)
 				if scopeErr != nil {
-					return payload, nil, p.CloseError(1008, "invalid websocket identity metadata", scopeErr)
+					return payload, nil, NewClientCloseError(1008, "invalid websocket identity metadata", scopeErr)
 				}
 				if providerScoped {
 					payload = providerScopedPayload
@@ -425,7 +425,7 @@ func (s *PassthroughSession) Run(ctx context.Context, clientConn ClientSocket, f
 				requestModelForPolicy := usageMeta.RequestModelForFrame(payload)
 				next, policyErr := p.Reasoning(payload, requestModelForPolicy)
 				if policyErr != nil {
-					return payload, nil, p.CloseError(1008, policyErr.Error(), policyErr)
+					return payload, nil, NewClientCloseError(1008, policyErr.Error(), policyErr)
 				}
 				payload = next
 			}
@@ -463,7 +463,7 @@ func (s *PassthroughSession) Run(ctx context.Context, clientConn ClientSocket, f
 				if resolveErr != nil {
 					return payload, nil, resolveErr
 				}
-				payload, resolveErr = replaceRequestModel(payload, eventType, upstreamModel, p.CloseError)
+				payload, resolveErr = replaceRequestModel(payload, eventType, upstreamModel)
 				if resolveErr != nil {
 					return payload, nil, resolveErr
 				}
@@ -477,7 +477,7 @@ func (s *PassthroughSession) Run(ctx context.Context, clientConn ClientSocket, f
 					if resolveErr != nil {
 						return payload, nil, resolveErr
 					}
-					payload, resolveErr = replaceRequestModel(payload, eventType, upstreamModel, p.CloseError)
+					payload, resolveErr = replaceRequestModel(payload, eventType, upstreamModel)
 					if resolveErr != nil {
 						return payload, nil, resolveErr
 					}
@@ -500,7 +500,7 @@ func (s *PassthroughSession) Run(ctx context.Context, clientConn ClientSocket, f
 				// cleanly and accepted turns record native_replay diagnostics on their scope.
 				preparedOutbound, replayErr := prepareOutboundNativeReplay(turnContext(turnNo), p, o.ProviderID, model, out)
 				if replayErr != nil {
-					return payload, nil, p.CloseError(1008, "invalid websocket request payload", replayErr)
+					return payload, nil, NewClientCloseError(1008, "invalid websocket request payload", replayErr)
 				}
 				if hooks != nil && hooks.BeforeTurn != nil {
 					if err := hooks.BeforeTurn(turnNo); err != nil {
@@ -815,7 +815,7 @@ func (s *PassthroughSession) Run(ctx context.Context, clientConn ClientSocket, f
 		// transport close reports an error.
 		_ = clientConn.Close(status, reason)
 		_ = clientConn.CloseNow()
-		return p.CloseError(status, reason, cause)
+		return NewClientCloseError(status, reason, cause)
 	}
 
 	result := &gatewayexecution.Observation{
@@ -892,7 +892,7 @@ func (s *PassthroughSession) Run(ctx context.Context, clientConn ClientSocket, f
 		} else {
 			// Entry's ordinary replay retains the first request. A later timeout closes
 			// the session because sending those bytes again would repeat turn one.
-			relayErr = p.CloseError(
+			relayErr = NewClientCloseError(
 				1001,
 				"upstream produced no semantic output; please reconnect",
 				firstOutputTimeoutErr,
@@ -900,14 +900,14 @@ func (s *PassthroughSession) Run(ctx context.Context, clientConn ClientSocket, f
 		}
 	}
 	if activeTurnTimeoutErr, ok := errors.AsType[*ActiveTurnTimeoutError](relayErr); ok {
-		relayErr = p.CloseError(
+		relayErr = NewClientCloseError(
 			1001,
 			"upstream websocket read timeout; please reconnect",
 			activeTurnTimeoutErr,
 		)
 	}
 	if relayExit.Stage == "idle_timeout" {
-		relayErr = p.CloseError(
+		relayErr = NewClientCloseError(
 			1008,
 			"client websocket idle timeout",
 			relayErr,
@@ -938,9 +938,9 @@ func (s *PassthroughSession) Run(ctx context.Context, clientConn ClientSocket, f
 
 // replaceRequestModel writes model into session.model for session.update and
 // top-level model otherwise. The caller supplies the resolved provider
-// identifier and closeError constructor; mutation failure returns a local
+// identifier; mutation failure returns a local
 // invalid-payload close instruction.
-func replaceRequestModel(payload []byte, eventType, model string, closeError func(int, string, error) error) ([]byte, error) {
+func replaceRequestModel(payload []byte, eventType, model string) ([]byte, error) {
 	path := "model"
 	// Session updates place their model inside session; patch that location so
 	// the provider default follows the event's schema rather than a root field.
@@ -949,7 +949,7 @@ func replaceRequestModel(payload []byte, eventType, model string, closeError fun
 	}
 	out, err := sjson.SetBytes(payload, path, model)
 	if err != nil {
-		return nil, closeError(1008, "invalid websocket request payload", err)
+		return nil, NewClientCloseError(1008, "invalid websocket request payload", err)
 	}
 	return out, nil
 }

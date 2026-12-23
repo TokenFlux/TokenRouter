@@ -135,14 +135,14 @@ func (s *OpenAIWebSocketExecutor) buildOpenAIWSHeaders(
 	routingModel string,
 	routingServiceTier string,
 	routerMatch ...egress.TLSFingerprintRouterMatchResult,
-) (http.Header, gatewayhttp.OpenAIWSSessionHeaderResolution, error) {
-	var sessionResolution gatewayhttp.OpenAIWSSessionHeaderResolution
+) (http.Header, OpenAIWSSessionHeaderResolution, error) {
+	var sessionResolution OpenAIWSSessionHeaderResolution
 	headers, err := openaiws.BuildWSHeaders(ctx, openaiws.WSHeaderOptions{
 		AgentIdentity: provider != nil && provider.View().IsOpenAIAgentIdentity(), Token: token,
 		TurnState: turnState, TurnMetadata: turnMetadata,
 
 		ResolveSession: func() (string, string) {
-			sessionResolution = gatewayhttp.ResolveOpenAIWSSessionHeaders(c, promptCacheKey)
+			sessionResolution = ResolveOpenAIWSSessionHeaders(c, promptCacheKey)
 			return sessionResolution.SessionID, sessionResolution.ConversationID
 		},
 		InboundHeaders: func() http.Header {

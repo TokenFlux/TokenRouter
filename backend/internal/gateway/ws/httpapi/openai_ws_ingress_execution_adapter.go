@@ -120,7 +120,7 @@ func (s *OpenAIWebSocketExecutor) executeWSIngressAdapter(
 	wsDecision := s.Selection.ResolveTransport(provider)
 	forceHTTPBridge := provider.Record.Platform == capability.PlatformGrok || provider.Route.Execution().ResponsesOverHTTP()
 	if !forceHTTPBridge && s.shouldBridgeOpenAIWSPassthroughFirstMessage(provider, firstClientMessage) && !responsesWSHTTPBridgeAllowed(c, provider) {
-		return gatewayhttp.NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, "request exceeds the websocket size threshold and HTTP conversion is not allowed", nil)
+		return gatewayws.NewClientCloseError(int(coderws.StatusPolicyViolation), "request exceeds the websocket size threshold and HTTP conversion is not allowed", nil)
 	}
 	ingressMode := provider.View().ResponsesWSConnectionMode()
 	// Dedicated mode has one transport for the conversation; choose allowed
@@ -206,24 +206,24 @@ func (s *OpenAIWebSocketExecutor) executeWSIngressAdapter(
 
 	readClientMessage := func() ([]byte, error) {
 		idleTimeout := s.openAIWSIngressInterTurnIdleTimeout()
-		msgType, payload, readErr := gatewayhttp.ReadOpenAIWSClientMessage(
+		msgType, payload, readErr := gatewayws.ReadClientMessage(
 			ctx,
-			clientConn,
+			gatewayhttp.WSClientFrames{Conn: clientConn},
 			idleTimeout,
-			coderws.StatusNormalClosure,
+			int(coderws.StatusNormalClosure),
 			"websocket idle timeout",
 		)
 		if readErr != nil {
-			var closeErr *gatewayhttp.OpenAIWSClientCloseError
-			if errors.As(readErr, &closeErr) && closeErr.StatusCode() == coderws.StatusNormalClosure {
+			var closeErr *gatewayws.ClientCloseError
+			if errors.As(readErr, &closeErr) && coderws.StatusCode(closeErr.Status) == coderws.StatusNormalClosure {
 				transport.LogOpenAIWSModeInfo("ingress_ws_inter_turn_idle_timeout provider_id=%d timeout_seconds=%d", provider.Record.ID, int(idleTimeout.Seconds()))
 			}
 			return nil, readErr
 		}
-		if msgType != coderws.MessageText && msgType != coderws.MessageBinary {
-			return nil, gatewayhttp.NewOpenAIWSClientCloseError(
-				coderws.StatusPolicyViolation,
-				fmt.Sprintf("unsupported websocket client message type: %s", msgType.String()),
+		if msgType != int(coderws.MessageText) && msgType != int(coderws.MessageBinary) {
+			return nil, gatewayws.NewClientCloseError(
+				int(coderws.StatusPolicyViolation),
+				fmt.Sprintf("unsupported websocket client message type: %s", coderws.MessageType(msgType).String()),
 				nil,
 			)
 		}
@@ -366,15 +366,15 @@ func (s *OpenAIWebSocketExecutor) executeWSIngressAdapter(
 				}
 			}
 			if errors.Is(acquireErr, openai.ErrOpenAIWSPreferredConnUnavailable) {
-				return nil, gatewayhttp.NewOpenAIWSClientCloseError(
-					coderws.StatusPolicyViolation,
+				return nil, gatewayws.NewClientCloseError(
+					int(coderws.StatusPolicyViolation),
 					"upstream continuation connection is unavailable; please restart the conversation",
 					acquireErr,
 				)
 			}
 			if errors.Is(acquireErr, context.DeadlineExceeded) || errors.Is(acquireErr, openai.ErrOpenAIWSConnQueueFull) {
-				return nil, gatewayhttp.NewOpenAIWSClientCloseError(
-					coderws.StatusTryAgainLater,
+				return nil, gatewayws.NewClientCloseError(
+					int(coderws.StatusTryAgainLater),
 					"upstream websocket is busy, please retry later",
 					acquireErr,
 				)

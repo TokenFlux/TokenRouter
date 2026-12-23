@@ -271,8 +271,8 @@ func (s *OpenAIWebSocketExecutor) shouldFailoverOpenAIWSError(provider *gatewayp
 // transport action; the entry or relay controller presents the generic reason
 // and closes the client when it receives this error.
 func openAIWSGenericPolicyCloseError(statusCode int) error {
-	return gatewayhttp.NewOpenAIWSClientCloseError(
-		coderws.StatusInternalError,
+	return ws.NewClientCloseError(
+		int(coderws.StatusInternalError),
 		"Upstream gateway error", ws.NewGenericPolicyError(statusCode),
 	)
 }

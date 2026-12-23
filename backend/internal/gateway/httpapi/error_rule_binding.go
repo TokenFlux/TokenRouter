@@ -84,7 +84,7 @@ func ApplyErrorPassthroughRule(
 	defaultErrType string,
 	defaultErrMsg string,
 ) (status int, errType string, errMsg string, matched bool) {
-	out, rule := selectFailure(c, BoundErrorPassthroughService(c), platform, upstreamStatus, responseBody, errorpolicy.Response{Status: defaultStatus, Type: defaultErrType, Message: defaultErrMsg})
+	out, rule := SelectFailure(c, BoundErrorPassthroughService(c), platform, upstreamStatus, responseBody, errorpolicy.Response{Status: defaultStatus, Type: defaultErrType, Message: defaultErrMsg})
 	ApplyOpsErrorRuleObservation(c, rule)
 	return out.Status, out.Type, out.Message, rule != nil
 }
@@ -152,9 +152,9 @@ func activePolicy(c *gin.Context, platform string, status int) *attemptPolicy {
 	return &state.policy
 }
 
-// selectFailure reuses the source match even when provider recovery supplied a
+// SelectFailure reuses the source match even when provider recovery supplied a
 // sanitized envelope. Administrative actions never change the source evidence.
-func selectFailure(c *gin.Context, rules ErrorRuleMatcher, platform string, status int, body []byte, fallback errorpolicy.Response) (errorpolicy.Response, *errorpolicy.ErrorPassthroughRule) {
+func SelectFailure(c *gin.Context, rules ErrorRuleMatcher, platform string, status int, body []byte, fallback errorpolicy.Response) (errorpolicy.Response, *errorpolicy.ErrorPassthroughRule) {
 	if svc, ok := rules.(*errorpolicy.ErrorPassthroughService); rules == nil || (ok && svc == nil) {
 		return fallback, nil
 	}
