@@ -41,6 +41,6 @@ describe('latencyBuckets', () => {
     const boundaries = defaultLatencyBucketBoundaries()
     expect(areDefaultLatencyBucketBoundaries(boundaries)).toBe(true)
     boundaries[0] = 999
-    expect(defaultLatencyBucketBoundaries()).toEqual([100, 200, 500, 1000, 2000])
+    expect(defaultLatencyBucketBoundaries()).toEqual([3000, 6000, 10000, 15000, 30000])
   })
 })

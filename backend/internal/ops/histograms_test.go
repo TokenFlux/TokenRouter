@@ -37,7 +37,7 @@ func (s *latencyHistogramRepoStub) GetLatencyHistogram(_ context.Context, _ *Ops
 // cutoffs, and malformed cutoff lists. It checks accepted values and rejection
 // of wrong counts, zero thresholds, duplicates, and values above one day.
 func TestNormalizeOpsLatencyBucketBoundariesMS(t *testing.T) {
-	require.Equal(t, []int64{100, 200, 500, 1000, 2000}, DefaultOpsLatencyBucketBoundariesMS())
+	require.Equal(t, []int64{3000, 6000, 10000, 15000, 30000}, DefaultOpsLatencyBucketBoundariesMS())
 
 	valid := []int64{1000, 2000, 5000, 10000, 20000}
 	normalized, err := NormalizeOpsLatencyBucketBoundariesMS(valid)

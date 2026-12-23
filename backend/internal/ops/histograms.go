@@ -24,7 +24,8 @@ const (
 // defaultOpsLatencyBucketBoundariesMS holds the five default millisecond
 // cutoffs. Consumers obtain a copy through DefaultOpsLatencyBucketBoundariesMS
 // before changing them.
-var defaultOpsLatencyBucketBoundariesMS = []int64{100, 200, 500, 1000, 2000}
+// @project-doc docs/operations/ops_monitoring_and_alerting.md#request_duration_histogram
+var defaultOpsLatencyBucketBoundariesMS = []int64{3000, 6000, 10000, 15000, 30000}
 
 // DefaultOpsLatencyBucketBoundariesMS returns an independent copy of the
 // default millisecond cutoffs. Callers can change the returned slice without

@@ -118,7 +118,7 @@ func TestParseOpsTokenStatsFilter_InvalidParams(t *testing.T) {
 func TestParseOpsLatencyBucketBoundaries(t *testing.T) {
 	defaults, err := parseOpsLatencyBucketBoundaries("")
 	require.NoError(t, err)
-	require.Equal(t, []int64{100, 200, 500, 1000, 2000}, defaults)
+	require.Equal(t, []int64{3000, 6000, 10000, 15000, 30000}, defaults)
 
 	custom, err := parseOpsLatencyBucketBoundaries("1000, 2000,5000,10000,20000")
 	require.NoError(t, err)

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { defineComponent, nextTick } from 'vue'
 import { mount } from '@vue/test-utils'
 import OpsLatencyChart from '../OpsLatencyChart.vue'
+import { defaultLatencyBucketBoundaries } from '../../latencyBuckets'
 
 // OpsLatencyChart.spec.ts checks histogram boundary editing through the mounted
 // settings controls. Chart rendering and dialog chrome are stubbed, while real
@@ -56,7 +57,6 @@ function mountChart() {
     props: {
       latencyData: null,
       loading: false,
-      bucketBoundaries: [100, 200, 500, 1000, 2000],
     },
     global: {
       stubs: {
@@ -70,6 +70,49 @@ function mountChart() {
 }
 
 describe('OpsLatencyChart', () => {
+  // Use the response metadata for all six labels, even while a different
+  // selection is loading. Fractional seconds keep the server's millisecond labels.
+  it('整秒分桶用秒展示，毫秒分桶保留原有精度', async () => {
+    const wrapper = mountChart()
+    const sample = {
+      start_time: '',
+      end_time: '',
+      platform: '',
+      bucket_boundaries_ms: defaultLatencyBucketBoundaries(),
+      total_requests: 6,
+      buckets: [
+        '0-3000ms',
+        '3000-6000ms',
+        '6000-10000ms',
+        '10000-15000ms',
+        '15000-30000ms',
+        '30000ms+',
+      ].map((range) => ({ range, count: 1 })),
+    }
+    const custom = [100, 200, 500, 1000, 2000]
+    await wrapper.setProps({ latencyData: sample, bucketBoundaries: custom, loading: true })
+    const chart = wrapper.getComponent({ name: 'DoughnutChartStub' })
+    expect(chart.props('data').labels).toEqual([
+      '0–3 s',
+      '3–6 s',
+      '6–10 s',
+      '10–15 s',
+      '15–30 s',
+      '≥30 s',
+    ])
+    const labels = ['0-100ms', '100-200ms', '200-500ms', '500-1000ms', '1000-2000ms', '2000ms+']
+    await wrapper.setProps({
+      loading: false,
+      latencyData: {
+        ...sample,
+        bucket_boundaries_ms: custom,
+        buckets: labels.map((range) => ({ range, count: 1 })),
+      },
+    })
+    expect(chart.props('data').labels).toEqual(labels)
+    wrapper.unmount()
+  })
+
   // The user enters five ascending custom duration boundaries in the settings
   // dialog. Applying the draft must emit the numeric sequence and close the
   // editor afterward.
@@ -104,9 +147,9 @@ describe('OpsLatencyChart', () => {
     const inputValues = wrapper
       .findAll<HTMLInputElement>('input')
       .map((input) => input.element.value)
-    expect(inputValues).toEqual(['100', '200', '500', '1000', '2000'])
+    expect(inputValues).toEqual(defaultLatencyBucketBoundaries().map(String))
 
     await wrapper.get('[data-test="latency-boundary-apply"]').trigger('click')
-    expect(wrapper.emitted('update:bucketBoundaries')).toEqual([[[100, 200, 500, 1000, 2000]]])
+    expect(wrapper.emitted('update:bucketBoundaries')).toEqual([[defaultLatencyBucketBoundaries()]])
   })
 })

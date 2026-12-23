@@ -5,7 +5,8 @@
 
 // DEFAULT_LATENCY_BUCKET_BOUNDARIES supplies the five millisecond cutoffs used
 // when no valid preference exists.
-export const DEFAULT_LATENCY_BUCKET_BOUNDARIES = [100, 200, 500, 1000, 2000] as const
+// @project-doc docs/operations/ops_monitoring_and_alerting.md#request_duration_histogram
+export const DEFAULT_LATENCY_BUCKET_BOUNDARIES = [3000, 6000, 10000, 15000, 30000] as const
 // MAX_LATENCY_BUCKET_BOUNDARY_MS caps each histogram boundary at one day
 // expressed in milliseconds.
 export const MAX_LATENCY_BUCKET_BOUNDARY_MS = 86_400_000
