@@ -105,11 +105,7 @@ func resolveConvertedFailure(c *gin.Context, platform string, status int, payloa
 	if out.Status == http.StatusBadGateway {
 		out.Type = defaultType
 	}
-	if status == http.StatusRequestEntityTooLarge {
-		out.Message = errorpolicy.PayloadLimitMessage(message)
-	} else if safe := errorpolicy.SafeMessage(message); safe != "" {
-		out.Message = safe
-	}
+	out.Message = responseFailureMessage(status, message)
 	body := openAIStreamFailedEventPassthroughBody(payload, message)
 	st, kind, msg, matched := ApplyErrorPassthroughRule(c, platform, status, body, out.Status, out.Type, out.Message)
 	if matched {

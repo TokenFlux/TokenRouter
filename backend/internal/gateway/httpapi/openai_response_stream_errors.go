@@ -356,6 +356,18 @@ func openAIStreamFailedEventPassthroughBody(payload []byte, failedMessage string
 	return body
 }
 
+// responseFailureMessage keeps diagnostics out of public HTTP and WebSocket
+// errors. A size rejection can disclose only a recognized capacity hint.
+func responseFailureMessage(status int, message string) string {
+	if status == http.StatusRequestEntityTooLarge {
+		return errorpolicy.PayloadLimitMessage(message)
+	}
+	if safe := errorpolicy.SafeMessage(message); safe != "" {
+		return safe
+	}
+	return errorpolicy.Rejection(status).Message
+}
+
 // ApplyOpenAIStreamFailedErrorRule selects an early client rejection after
 // recovery has been declined. No body bytes have reached the client yet.
 func ApplyOpenAIStreamFailedErrorRule(c *gin.Context, platform string, failure openai.StreamFailure) (status int, errType string, errMsg string, matched bool) {
@@ -363,6 +375,9 @@ func ApplyOpenAIStreamFailedErrorRule(c *gin.Context, platform string, failure o
 	ruleBody := openAIStreamFailedEventPassthroughBody(payload, failedMessage)
 	upstreamStatus := failure.Status
 	fallback := errorpolicy.Rejection(upstreamStatus)
+	if upstreamStatus == http.StatusRequestEntityTooLarge {
+		fallback.Message = errorpolicy.PayloadLimitMessage(failedMessage)
+	}
 	status, kind, msg, matched := ApplyErrorPassthroughRule(c, platform, upstreamStatus, ruleBody, fallback.Status, fallback.Type, fallback.Message)
 	explicit := failure.EventStatus != 0
 	early := (explicit || upstreamStatus == http.StatusRequestEntityTooLarge) && openai.StreamRequestRejection(upstreamStatus, payload, failedMessage)
@@ -667,10 +682,14 @@ func streamFailureProjection(c *gin.Context, provider *gatewayprovider.Execution
 		message, status := f.Message, f.Status
 		out, matched := resolveConvertedFailure(c, provider.Record.Platform, status, source, message, "upstream_error")
 		if !matched {
-			return delivery
+			// Native events can expose the original numeric category. Converted
+			// clients use a gateway fallback for some provider errors.
+			out.Status, out.Type = status, errorpolicy.ClientType(status)
 		}
-		SetOpsUpstreamError(c, status, message, "")
-		MarkOpsStreamFailure(c, out.Type, MapResponsesErrorCode(out.Type), out.Message, out.Status)
-		return projectFailureFields(delivery, status, out, true)
+		if matched || errorpolicy.RequestRejection(status) {
+			SetOpsUpstreamError(c, status, message, "")
+			MarkOpsStreamFailure(c, out.Type, MapResponsesErrorCode(out.Type), out.Message, out.Status)
+		}
+		return projectFailureFields(delivery, status, out, matched || f.EventStatus != 0)
 	}
 }

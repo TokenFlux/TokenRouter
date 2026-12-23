@@ -155,31 +155,6 @@ func ReadPassthroughStreaming(ctx context.Context, resp *http.Response, c *upstr
 		pendingLines = pendingLines[:0]
 		return true
 	}
-	// A retained bare error can end without response.failed; settle pending
-	// provider effects and emit a failed terminal before final stream flushing.
-	ensureResponseFailedTerminal := func() {
-		if !lifecycle.HasUnresolvedBareError() || failureDelivered {
-			return
-		}
-		options.RecordError(upstreamRequestID, lifecycle.failure)
-		lifecycle.FlushBareErrorSideEffects(func(payload []byte, message string) {
-			options.TerminalSideEffects(lifecycle.failure, resp.Header, mappedModel)
-		})
-		if clientDisconnected || !writePendingLines() {
-			return
-		}
-		publishResponseID()
-		if _, err := fmt.Fprint(w, options.BuildOpenAIResponseFailedSSE(responseID, originalModel, options.projectFailure(lifecycle.failure, lifecycle.bareErrorPayload), lifecycle.failedMessage)); err != nil {
-			clientDisconnected = true
-			return
-		}
-		lifecycle.MarkBareErrorSynthesized()
-		clientOutputStarted = true
-		failureDelivered = true
-		flushPending = true
-		flushPendingOutput()
-	}
-
 	scanner := bufio.NewScanner(resp.Body)
 	maxLineSize := options.MaxLineSize
 	scanBuf := httpclient.GetSSEScannerBuf64K()
@@ -397,7 +372,23 @@ func ReadPassthroughStreaming(ctx context.Context, resp *http.Response, c *upstr
 			break
 		}
 	}
-	ensureResponseFailedTerminal()
+	// Decide unresolved errors before releasing any buffered preamble.
+	if lifecycle.HasUnresolvedBareError() && !failureDelivered {
+		if err := options.resolveHeldFailure(lifecycle, upstreamRequestID, mappedModel, resp.Header, clientOutputStarted || clientDisconnected); err != nil {
+			return resultWithUsage(), err
+		}
+		if !clientDisconnected && writePendingLines() {
+			publishResponseID()
+			terminal := options.BuildOpenAIResponseFailedSSE(responseID, originalModel, options.projectFailure(lifecycle.failure, lifecycle.bareErrorPayload), lifecycle.failedMessage)
+			if _, err := fmt.Fprint(w, terminal); err != nil {
+				clientDisconnected = true
+			} else {
+				lifecycle.MarkBareErrorSynthesized()
+				flushPending = true
+				flushPendingOutput()
+			}
+		}
+	}
 	if err := documentScanner.Err(); err != nil {
 		// Terminal success takes precedence over a later scan failure, retaining
 		// observed usage and clearing disconnect policy instead of reclassifying the

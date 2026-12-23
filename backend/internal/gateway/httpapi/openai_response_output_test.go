@@ -3920,3 +3920,86 @@ func installDownstreamKeepaliveTest(t *testing.T, c *gin.Context, interval time.
 	t.Cleanup(w.close)
 	return w.close
 }
+
+// TestResponsesFailureDelivery exercises the actual writers on both sides of
+// commitment. Only a terminal bare error may select the client rejection.
+func TestResponsesFailureDelivery(t *testing.T) {
+	const (
+		delta   = `data: {"type":"response.output_text.delta","delta":"hello"}` + "\n\n"
+		bare    = `data: {"type":"error","error":{"status_code":413,"type":"rate_limit_error","code":"rate_limit_exceeded","message":"too large. projects/internal-demo Authorization: Bearer fake-key"}}` + "\n\n"
+		failed  = `data: {"type":"response.failed","sequence_number":2,"response":{"id":"resp_size","status":"failed","error":{"status_code":413,"type":"rate_limit_error","code":"rate_limit_exceeded","message":"too large. projects/internal-demo Authorization: Bearer fake-key"},"usage":{"input_tokens":6,"output_tokens":2}}}` + "\n\n"
+		aliases = `data: {"type":"response.failed","message":"projects/internal-demo Authorization: Bearer fake-key","code":"rate_limit_exceeded","response":{"id":"resp_size","error":{"status_code":413,"message":"too large"}}}` + "\n\n"
+		done    = "data: [DONE]\n\n"
+	)
+	for _, path := range []string{"oauth", "passthrough", "api_key"} {
+		for _, tc := range []struct {
+			name, frames  string
+			rule, started bool
+		}{
+			{"bare", bare + done, false, false},
+			{"bare EOF", strings.TrimRight(bare, "\n"), false, false},
+			{"bare rule", "event: error\n" + bare + done, true, false},
+			{"failed", failed, false, false},
+			{"failed rule", failed, true, false},
+			{"failed after output", delta + failed, false, true},
+			{"aliases after output", delta + aliases, true, true},
+			{"bare after output", delta + bare + done, true, true},
+		} {
+			t.Run(path+"/"+tc.name, func(t *testing.T) {
+				rec := httptest.NewRecorder()
+				c, _ := gin.CreateTestContext(rec)
+				c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+				status := http.StatusRequestEntityTooLarge
+				message := errorpolicy.Rejection(status).Message
+				if tc.rule {
+					status, message = http.StatusUnprocessableEntity, "Reduce the input"
+					rules := gatewaytestkit.ErrorRules([]*errorpolicy.ErrorPassthroughRule{gatewaytestkit.NonFailoverRule(413, "too large", status, message)})
+					t.Cleanup(rules.Stop)
+					BindErrorPassthroughService(c, rules)
+				}
+				target := &gatewayprovider.ExecutionProvider{Record: providercore.Record{ID: 123, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey}}
+				if path == "oauth" {
+					target.Record.Type = capability.ProviderTypeOAuth
+				}
+				resp := &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(tc.frames))}
+				fixture := newResponsesFixture(responsesFixtureInputs{})
+				ctx := c.Request.Context()
+				var result *responseupstream.StreamingResult
+				var err error
+				if path == "passthrough" {
+					out := upstreamcore.NewOutputContext(NewResponseSink(c))
+					result, err = responseupstream.ReadPassthroughStreaming(ctx, resp, out, fixture.Output.PassthroughOptions(ctx, c, target), time.Now(), "model", "model")
+				} else {
+					result, err = fixture.Output.ReadStreamObservation(ctx, resp, c, target, time.Now(), "model", "model", "")
+				}
+				require.Error(t, err)
+				var retry *failover.UpstreamFailoverError
+				require.False(t, errors.As(err, &retry))
+				body := rec.Body.String()
+				require.NotContains(t, body, "fake-key")
+				require.NotContains(t, body, "projects/")
+				require.NotContains(t, body, "rate_limit")
+				require.Equal(t, 1, strings.Count(body, message))
+				require.Contains(t, body, `"type":"invalid_request_error"`)
+				require.Len(t, GetOpsUpstreamErrors(c), 1)
+				if !tc.started {
+					require.Equal(t, status, rec.Code)
+					require.Contains(t, rec.Header().Get("Content-Type"), "application/json")
+					require.JSONEq(t, fmt.Sprintf(`{"error":{"type":"invalid_request_error","message":%q}}`, message), body)
+					return
+				}
+				require.Equal(t, http.StatusOK, rec.Code)
+				require.Contains(t, body, "hello")
+				require.Contains(t, body, fmt.Sprintf(`"status_code":%d`, status))
+				require.NotContains(t, body, "[DONE]")
+				if tc.frames == delta+failed {
+					require.Contains(t, body, "resp_size")
+					require.Contains(t, body, `"sequence_number":2`)
+					require.NotContains(t, body, `"usage"`)
+					require.Equal(t, 6, result.Usage.InputTokens)
+					require.Equal(t, 2, result.Usage.OutputTokens)
+				}
+			})
+		}
+	}
+}

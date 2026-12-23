@@ -56,6 +56,14 @@ func BuildOpenAIResponseFailedSSE(responseID, model string, source []byte, fallb
 	if errorType := strings.TrimSpace(gjson.GetBytes(source, "error.type").String()); errorType != "" {
 		errorBody["type"] = errorType
 	}
+	// The gateway has already selected public fields for this event. Preserve
+	// its numeric rejection and compatible parameter through synthesis.
+	if status := openai.ExplicitEventStatus(source); status != 0 {
+		errorBody["status_code"] = status
+	}
+	if param := gjson.GetBytes(source, "error.param"); param.Type == gjson.String && param.Str != "" {
+		errorBody["param"] = param.Str
+	}
 	response := map[string]any{
 		"id":     responseID,
 		"object": "response",
@@ -63,8 +71,7 @@ func BuildOpenAIResponseFailedSSE(responseID, model string, source []byte, fallb
 		"status": "failed",
 		"error":  errorBody,
 	}
-	// The event map contains strings and nested string maps, whose JSON encoding
-	// cannot fail for unsupported values or cycles introduced by caller data.
+	// The event contains only strings, integers and maps built above.
 	body, _ := json.Marshal(map[string]any{"type": "response.failed", "response": response})
 	return "data: " + string(body) + "\n\n"
 }

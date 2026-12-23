@@ -559,24 +559,6 @@ func ReadStreamingResponse(ctx context.Context, resp *http.Response, c *upstream
 		}
 		clientOutputStarted = true
 	}
-	synthesizeBareErrorFailure := func() bool {
-		if !lifecycle.HasUnresolvedBareError() || clientDisconnected {
-			return false
-		}
-		options.RecordError(upstreamRequestID, lifecycle.failure)
-		lifecycle.FlushBareErrorSideEffects(func(payload []byte, message string) {
-			options.TerminalSideEffects(lifecycle.failure, resp.Header, mappedModel)
-		})
-		applyAttemptResponseHeaders()
-		if _, err := writePendingString(options.BuildOpenAIResponseFailedSSE(responseID, originalModel, options.projectFailure(lifecycle.failure, lifecycle.bareErrorPayload), lifecycle.failedMessage)); err != nil {
-			handlePendingWriteError(err)
-			return false
-		}
-		lifecycle.MarkBareErrorSynthesized()
-		sawTerminalEvent = true
-		failureDelivered = true
-		return true
-	}
 	var flushHeartbeatFrames func()
 	finalizeStream := func() (*StreamingResult, error) {
 		if flushHeartbeatFrames != nil {
@@ -588,7 +570,23 @@ func ReadStreamingResponse(ctx context.Context, resp *http.Response, c *upstream
 			// for another line.
 			completeGuardedEvent(true)
 		}
-		synthesizeBareErrorFailure()
+		if lifecycle.HasUnresolvedBareError() && !clientDisconnected && !failureDelivered {
+			if err := options.resolveHeldFailure(lifecycle, upstreamRequestID, mappedModel, resp.Header, clientOutputStarted); err != nil {
+				return resultWithUsage(), err
+			}
+			applyAttemptResponseHeaders()
+			terminal := options.BuildOpenAIResponseFailedSSE(responseID, originalModel, options.projectFailure(lifecycle.failure, lifecycle.bareErrorPayload), lifecycle.failedMessage)
+			if _, err := writePendingString(terminal); err != nil {
+				handlePendingWriteError(err)
+				if streamEarlyErr != nil {
+					return resultWithUsage(), streamEarlyErr
+				}
+			} else {
+				lifecycle.MarkBareErrorSynthesized()
+				sawTerminalEvent = true
+				failureDelivered = true
+			}
+		}
 		if sawTerminalEvent && !lifecycle.sawFailedEvent {
 			options.ClearDisconnect()
 		}
@@ -1074,10 +1072,6 @@ func ReadStreamingResponse(ctx context.Context, resp *http.Response, c *upstream
 					return resultWithUsage(), options.IdleFailover(streamInterval)
 				}
 			}
-			if synthesizeBareErrorFailure() {
-				flushPending("Client disconnected during bare error timeout flush, returning collected usage")
-				return resultWithUsage(), fmt.Errorf("upstream response failed: %s", lifecycle.failedMessage)
-			}
 			sendErrorEvent("stream_timeout")
 			return resultWithUsage(), fmt.Errorf("stream data interval timeout")
 
@@ -1088,17 +1082,12 @@ func ReadStreamingResponse(ctx context.Context, resp *http.Response, c *upstream
 				stopFirstOutputTimer()
 				continue
 			}
-			if synthesizeBareErrorFailure() {
-				flushPending("Client disconnected during bare error first-output timeout flush, returning collected usage")
-				_ = resp.Body.Close()
-				for ev := range events {
-					markEventProcessed(ev)
-				}
-				return resultWithUsage(), fmt.Errorf("upstream response failed: %s", lifecycle.failedMessage)
-			}
 			_ = resp.Body.Close()
 			for ev := range events {
 				markEventProcessed(ev)
+			}
+			if lifecycle.HasUnresolvedBareError() && !clientDisconnected {
+				return finalizeStream()
 			}
 			return resultWithUsage(), options.FirstOutputError(startTime, originalModel, reasoningEffort,
 				firstOutputTimeout, "semantic_output", resp.Header,
@@ -1128,6 +1117,25 @@ func (options StreamOptions) resolveFailure(lifecycle *responseStreamLifecycleTr
 	if lifecycle.suppressCurrentEvent {
 		return nil
 	}
+	return options.recordTerminalFailure(id, f, started)
+}
+
+// resolveHeldFailure runs only when an authoritative terminal can no longer
+// replace the withheld error. Recovery was already decided on arrival.
+func (options StreamOptions) resolveHeldFailure(lifecycle *responseStreamLifecycleTracker, id, model string, headers http.Header, started bool) error {
+	f := lifecycle.failure
+	lifecycle.FlushBareErrorSideEffects(func([]byte, string) {
+		options.TerminalSideEffects(f, headers, model)
+	})
+	if hit, _, _ := DetectOpenAICyberPolicy(f.Payload); hit {
+		return nil
+	}
+	return options.recordTerminalFailure(id, f, options.ClientOutputStarted(started))
+}
+
+// recordTerminalFailure binds the original event before deciding whether an
+// uncommitted stream can return an HTTP rejection instead of a failed frame.
+func (options StreamOptions) recordTerminalFailure(id string, f StreamFailure, started bool) error {
 	options.RecordError(id, f)
 	if !started {
 		if status, kind, message, ok := options.ErrorRule(f); ok {

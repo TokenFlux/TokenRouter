@@ -6,11 +6,12 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	upstreamopenai "github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
+
+// ws_failure_frame.go projects terminal errors for WebSocket and Responses SSE.
 
 // ProjectWebSocketFailure selects a single turn response. The observation
 // retains the original event number even when the delivered status changes.
@@ -29,13 +30,15 @@ func ProjectWebSocketFailure(rules *errorpolicy.ErrorPassthroughService, platfor
 	if rules != nil {
 		rule = rules.MatchRule(platform, status, body)
 	}
-	selection := rule.Resolve(status, failure.Message, errorpolicy.Response{Status: status, Type: errorpolicy.ClientType(status), Message: failure.Message})
-	frame := projectFailureFields(body, status, selection, rule != nil)
+	fallback := errorpolicy.Response{Status: status, Type: errorpolicy.ClientType(status), Message: responseFailureMessage(status, failure.Message)}
+	selection := rule.Resolve(status, failure.Message, fallback)
+	numeric := rule != nil || failure.EventStatus != 0
+	frame := projectFailureFields(body, status, selection, numeric)
 	if rule != nil {
 		failure.SkipMonitoring = rule.SkipMonitoring
 		failure.SkipSLA = rule.SkipSLA
 	}
-	if rule != nil || errorpolicy.RequestRejection(status) {
+	if numeric || errorpolicy.RequestRejection(status) || selection.Message != failure.Message {
 		if selection.Status != status || !errorpolicy.CodeCompatible(status, failure.Code, failure.ErrType) {
 			failure.Code = selection.Type
 		}
@@ -79,50 +82,74 @@ func ObserveWebSocketDelivery(c *gin.Context, event string, body []byte, wire in
 	}
 }
 
-// projectFailureFields preserves the envelope identity and compatible
-// details while replacing conflicting fields on a copy of the event.
-func projectFailureFields(body []byte, upstreamStatus int, selection errorpolicy.Response, matched bool) []byte {
-	status, kind, text := selection.Status, selection.Type, selection.Message
-	if !matched && !errorpolicy.RequestRejection(status) {
+// projectFailureFields rebuilds the client envelope whenever an error needs
+// normalization. Keep only protocol identity and compatible machine details.
+// Patching individual fields would leave duplicated diagnostics and retry
+// hints at the event root or inside the Response object.
+func projectFailureFields(body []byte, upstreamStatus int, selection errorpolicy.Response, numeric bool) []byte {
+	root := gjson.ParseBytes(body)
+	failed := root.Get("type").String() == "response.failed"
+	original := root.Get("error")
+	if failed && root.Get("response.error").IsObject() {
+		original = root.Get("response.error")
+	}
+	status := selection.Status
+	// Preserve native provider errors with no mapping or diagnostic changes.
+	aliases := root.Get("message").Exists() || root.Get("code").Exists() || (root.Get("error").Exists() && root.Get("response.error").Exists())
+	if !numeric && !errorpolicy.RequestRejection(status) && !aliases && original.Get("message").String() == selection.Message {
 		return body
 	}
-	path := "error"
-	if gjson.GetBytes(body, "type").String() == "response.failed" {
-		path = "response.error"
+	fields := map[string]any{"type": selection.Type, "code": selection.Type, "message": selection.Message}
+	if numeric {
+		fields["status_code"] = status
 	}
-	original := gjson.GetBytes(body, path)
-	originalType := original.Get("type").String()
 	code := original.Get("code").String()
-	compatible := status == upstreamStatus && errorpolicy.CodeCompatible(status, code, originalType)
-	if !matched && originalType == kind && compatible {
-		return body
-	}
-	fields := map[string]any{"type": kind, "code": kind, "status_code": status, "message": text}
-	if compatible {
-		if code != "" {
-			fields["code"] = code
-		}
-		if param := original.Get("param").String(); param != "" {
-			fields["param"] = param
+	if status == upstreamStatus && errorpolicy.CodeCompatible(status, code, original.Get("type").String()) {
+		for _, key := range []string{"code", "param"} {
+			if value := original.Get(key); value.Type == gjson.String && value.Str != "" && errorpolicy.SafeMessage(value.Str) == value.Str {
+				fields[key] = value.Str
+			}
 		}
 	}
-	out, err := sjson.SetBytes(body, path, fields)
-	// Some intermediaries duplicate status or error at the event root.
-	// Keep the response lifecycle string ("failed") and replace numeric
-	// aliases only on the copy already selected for delivery.
-	if err == nil && path == "response.error" && gjson.GetBytes(body, "error").Exists() {
-		out, err = sjson.SetBytes(out, "error", fields)
+	event := failureIdentity(root)
+	if root.Get("status_code").Exists() {
+		event["status_code"] = status
 	}
-	if err == nil && gjson.GetBytes(body, "status_code").Exists() {
-		out, err = sjson.SetBytes(out, "status_code", status)
+	if failed {
+		event["type"] = "response.failed"
+		response := failureIdentity(root.Get("response"))
+		response["status"] = "failed"
+		response["error"] = fields
+		event["response"] = response
+		if errorpolicy.ValidStatus(int(root.Get("status").Int())) {
+			event["status"] = status
+		}
+	} else {
+		event["type"] = "error"
+		if numeric {
+			event["status"] = status
+		}
+		event["error"] = fields
 	}
-	if err == nil && (path == "error" || errorpolicy.ValidStatus(int(gjson.GetBytes(body, "status").Int()))) {
-		out, err = sjson.SetBytes(out, "status", status)
-	}
-	if err != nil {
-		out, _ = json.Marshal(map[string]any{"type": "error", "status": status, "error": fields})
-	}
+	out, _ := json.Marshal(event)
 	return out
+}
+
+// failureIdentity retains only scalar lifecycle and correlation fields.
+func failureIdentity(source gjson.Result) map[string]any {
+	fields := make(map[string]any)
+	for _, key := range []string{"id", "event_id", "response_id", "object", "model", "created_at", "sequence_number"} {
+		value := source.Get(key)
+		switch value.Type {
+		case gjson.String:
+			if errorpolicy.SafeMessage(value.Str) == value.Str {
+				fields[key] = value.Str
+			}
+		case gjson.Number:
+			fields[key] = value.Int()
+		}
+	}
+	return fields
 }
 
 // WebSocketFailureObservation extracts Ops error attributes for a delivered

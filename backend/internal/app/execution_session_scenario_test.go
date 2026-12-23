@@ -61,7 +61,7 @@ func (r executionRoute) socketExchange(t *testing.T, scenario string) {
 	}
 	completed := fmt.Sprintf(`{"type":"response.completed","response":{"id":"resp_matrix","object":"response","status":"completed","model":%q,"output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"matrix-proof"}]}],"usage":{"input_tokens":7,"output_tokens":3,"total_tokens":10}}}`, model)
 	if reject {
-		completed = `{"type":"error","status":413,"error":{"type":"invalid_request_error","status_code":413,"message":"Request body too large"}}`
+		completed = `{"type":"error","status":413,"error":{"type":"invalid_request_error","code":"rate_limit_exceeded","status_code":413,"message":"Request body too large. projects/private-fixture"},"message":"projects/private-fixture"}`
 	}
 	if paired {
 		completed = `{"type":"response.failed","response":{"id":"resp_a","status":"failed","error":{"type":"invalid_request_error","status_code":422,"message":"first"}}}`
@@ -149,6 +149,8 @@ func (r executionRoute) socketExchange(t *testing.T, scenario string) {
 		_, body, readErr := client.Read(ctx)
 		if !native && r.platform == capability.PlatformOpenAI {
 			// An exhausted first-turn HTTP bridge closes without replaying the request.
+			require.Error(t, readErr)
+			require.NotContains(t, readErr.Error(), "private-fixture")
 			if scenario == "rewrite" {
 				require.Equal(t, websocket.StatusTryAgainLater, websocket.CloseStatus(readErr))
 				require.ErrorContains(t, readErr, "Retry later")
@@ -158,11 +160,15 @@ func (r executionRoute) socketExchange(t *testing.T, scenario string) {
 			}
 		} else {
 			require.NoError(t, readErr)
+			require.NotContains(t, string(body), "private-fixture")
+			require.NotContains(t, string(body), "rate_limit_exceeded")
 			if len(rules) > 0 {
 				require.Contains(t, string(body), "Retry later")
 				require.Contains(t, string(body), "rate_limit_error")
 			} else {
-				require.Contains(t, string(body), "Request body too large")
+				require.Contains(t, string(body), "Request payload is too large")
+				require.Contains(t, string(body), "invalid_request_error")
+				require.NotContains(t, string(body), "rate_limit_error")
 			}
 		}
 		if paired {
