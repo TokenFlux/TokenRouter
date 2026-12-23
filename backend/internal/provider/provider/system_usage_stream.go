@@ -164,10 +164,7 @@ func (o *systemUsageObserver) finish(err error) {
 		}
 	} else if !o.sse && errors.Is(err, io.EOF) && !o.discarding && len(bytes.TrimSpace(o.buffer)) > 0 {
 		o.frame("", o.buffer)
-		if gjson.ValidBytes(o.buffer) {
-			data := gjson.ParseBytes(o.buffer)
-			o.terminal = o.terminal || data.Get("choices").IsArray() || data.Get("content").IsArray() || data.Get("output").IsArray() || data.Get("candidates").IsArray() || data.Get("answers").IsObject() || o.failed || (o.image && o.imageCount > 0)
-		}
+		o.terminal = o.terminal || o.failed || (o.image && o.imageCount > 0)
 	}
 	if errors.Is(err, io.EOF) && o.qoderObserved {
 		o.terminal = true
@@ -210,6 +207,10 @@ func (o *systemUsageObserver) frame(event string, raw []byte) {
 	typeName := facts.Type
 	o.failed = o.failed || facts.Failed || facts.Incomplete
 	o.terminal = o.terminal || facts.Completed || facts.Failed || facts.Incomplete || typeName == "image_generation.completed"
+	if !o.sse {
+		o.terminal = o.terminal || data.Get("choices").IsArray() || data.Get("content").IsArray() ||
+			data.Get("output").IsArray() || data.Get("candidates").IsArray() || data.Get("answers").IsObject()
+	}
 	// The storage field permits sixteen characters. Restricting protocol tier
 	// labels to sixteen bytes also fits that bound without storing malformed objects.
 	for _, path := range []string{"response.service_tier", "service_tier"} {
