@@ -160,6 +160,10 @@ var (
 			Production: gatewayWire + " " + gatewayServices + " apikey/httpapi infra/httpclient/... upstream/deepseek upstream/jev upstream/openai/ws/... usage",
 			Tests:      "billing/testkit identity modelcatalog/provider protocol/testkit server/middleware settings settings/testkit team upstream/grok/testkit upstream/ollama",
 		},
+		"gateway/ws/httpapi": {
+			Production: gatewayWire + " " + gatewayServices + " apikey/httpapi infra/httpclient/... upstream/deepseek upstream/jev upstream/openai/ws/... usage",
+			Tests:      "billing/testkit identity modelcatalog/provider protocol/testkit server/middleware settings settings/testkit team upstream/grok/testkit upstream/ollama",
+		},
 		"gateway/httpapi/testkit": {Production: "scheduler"},
 		"gateway/provider": {
 			Production: gatewayWire + " " + gatewayServices + " identity search settings protocol/qoder upstream/bedrock upstream/gemini/codeassist upstream/ollama upstream/opencode upstream/vertex",
@@ -226,8 +230,8 @@ func (l location) businessScope(owner, dir string) string {
 	if l.role == "fixture" || dir == owner {
 		return dir
 	}
-	if within(dir, "gateway/ws/httpapi") {
-		return "gateway/httpapi"
+	if op := gatewayHTTPBusiness(l.dir); op != "" {
+		return "gateway/" + op + "/httpapi"
 	}
 	if l.role == "core" && owner != "gateway" && owner != "settings" && !within(dir, "ops/maintenance") {
 		return owner

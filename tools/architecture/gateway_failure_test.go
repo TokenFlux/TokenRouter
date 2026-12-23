@@ -19,7 +19,7 @@ func TestGatewayFailureOwnership(t *testing.T) {
 		if strings.HasSuffix(src.Path, "_test.go") {
 			continue
 		}
-		monitor := strings.HasPrefix(src.Path, "internal/ops/") || strings.HasPrefix(src.Path, "internal/gateway/httpapi/ops_")
+		monitor := strings.HasPrefix(src.Path, "internal/ops/") || (strings.HasPrefix(src.Path, "internal/gateway/") && strings.HasPrefix(filepath.Base(src.Path), "ops_"))
 		recovery := strings.HasPrefix(src.Path, "internal/gateway/failover/")
 		if !monitor && !recovery {
 			continue

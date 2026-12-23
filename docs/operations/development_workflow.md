@@ -109,6 +109,7 @@ docker compose -f deploy/docker-compose.dev.yml up --build
 | `scheduler` | 评分、排序、会话与等待不依赖旧实体、Gin 或存储客户端；`scheduler/rediscache/codec` 维护缓存编解码格式，详见[提供商调度与缓存一致性](../architecture/provider_scheduling_and_cache.md) |
 | `payment`、`promotion` | `payment` 根包不直接依赖 Ent、config 或 Wire；计费核心依赖与套餐、身份 HTTP 适配权限按来源角色分开声明 |
 | 纯规则包 | `pricing`、`capability`、`clientmeta` 等仅用白名单标准库（含 `crypto/sha256`、`encoding/binary`、`iter`），禁止文件或网络读取 |
+| 网关业务 HTTP 适配 | `gateway/<业务>/httpapi` 按业务单独授予依赖。业务核心和其他处理器都不能反向导入，具体入口由 `app` 绑定到统一路由。共用中间件和响应写入保持独立 |
 | `gateway/provider/transport` | 传输测试随本包运行，不继承旧 repository 测试许可 |
 
 ## 编码约定

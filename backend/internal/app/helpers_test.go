@@ -4010,7 +4010,7 @@ func RegisterGatewayRoutes(
 	if h.PublicUsage != nil {
 		publicUsage = h.PublicUsage.Usage
 	}
-	gatewayhttp.RegisterGatewayRoutes(r, gatewayhttp.RouteEndpoints{CountTokens: countTokensHTTP, Text: textHTTP, OpenAITokens: openAITokensHTTP, ResponsesWS: responsesWSHTTP.ResponsesWebSocket, Models: modelsHTTP, Media: mediaHTTP, Auxiliary: auxiliaryHTTP, Search: searchHTTP, PublicUsage: publicUsage}, legacyRouteMiddleware(apiKeyAuth, apiKeyService, subscriptionService, opsService, cfg))
+	gatewayhttp.RegisterGatewayRoutes(r, bindGatewayEndpoints(nil, countTokensHTTP, textHTTP, openAITokensHTTP, responsesWSHTTP.ResponsesWebSocket, modelsHTTP, mediaHTTP, auxiliaryHTTP, searchHTTP, publicUsage), legacyRouteMiddleware(apiKeyAuth, apiKeyService, subscriptionService, opsService, cfg))
 }
 
 // CheckKey returns billing-service unavailability for every token-count fixture
@@ -5886,18 +5886,7 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 		router.Use(gatewayhttp.OpsErrorLoggerMiddleware(opts.Ops, opts.OpsQueue, gatewayhttp.OpsObservationAccess{}))
 	}
 
-	gatewayhttp.RegisterGatewayRoutes(router, gatewayhttp.RouteEndpoints{
-		Rules:        errorRules,
-		CountTokens:  countTokensHTTP,
-		Text:         textHTTP,
-		OpenAITokens: openAITokensHTTP,
-		ResponsesWS:  endpoints.ResponsesWebSocket,
-		Models:       modelsHTTP,
-		Media:        mediaHTTP,
-		Auxiliary:    auxiliaryHTTP,
-		Search:       searchHTTP,
-		PublicUsage:  publicUsage,
-	}, middleware)
+	gatewayhttp.RegisterGatewayRoutes(router, bindGatewayEndpoints(errorRules, countTokensHTTP, textHTTP, openAITokensHTTP, endpoints.ResponsesWebSocket, modelsHTTP, mediaHTTP, auxiliaryHTTP, searchHTTP, publicUsage), middleware)
 
 	lab.Engine = router
 	return lab

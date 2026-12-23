@@ -28,10 +28,7 @@ func TestAntigravityModelsMountsStandardMiddleware(t *testing.T) {
 	noop := func(c *gin.Context) { c.Next() }
 
 	engine := gin.New()
-	RegisterGatewayRoutes(engine, RouteEndpoints{
-		Text:   &TextHandler{},
-		Models: &ModelsHandler{},
-	}, RouteMiddleware{
+	RegisterGatewayRoutes(engine, RouteEndpoints{AntigravityModels: noop}, RouteMiddleware{
 		BodyLimit:             record("bodyLimit"),
 		TextBodyLimit:         noop,
 		ClientRequestID:       record("clientRequestID"),

@@ -122,7 +122,49 @@ func provideGatewayRouteMount(eCountTokensHTTP *gatewayhttp.CountTokensHandler,
 	rules *errorpolicy.ErrorPassthroughService,
 ) gatewayRouteMount {
 	return func(r *gin.Engine) {
-		gatewayhttp.RegisterGatewayRoutes(r, gatewayhttp.RouteEndpoints{Rules: rules, CountTokens: eCountTokensHTTP, Text: textHTTP, OpenAITokens: eOpenAITokensHTTP, ResponsesWS: eResponsesWSHTTP.ResponsesWebSocket, Models: eModelsHTTP, Media: eMediaHTTP, Auxiliary: eAuxiliaryHTTP, Search: eSearchHTTP, PublicUsage: ePublicUsage.Usage}, options)
+		endpoints := bindGatewayEndpoints(rules, eCountTokensHTTP, textHTTP, eOpenAITokensHTTP, eResponsesWSHTTP.ResponsesWebSocket, eModelsHTTP, eMediaHTTP, eAuxiliaryHTTP, eSearchHTTP, ePublicUsage.Usage)
+		gatewayhttp.RegisterGatewayRoutes(r, endpoints, options)
+	}
+}
+
+// bindGatewayEndpoints keeps the public route table independent of handler
+// types. Integration fixtures use these same method values and aliases.
+func bindGatewayEndpoints(
+	rules *errorpolicy.ErrorPassthroughService,
+	counts *gatewayhttp.CountTokensHandler, textHTTP *gatewayhttp.TextHandler, tokens *gatewayhttp.OpenAITokensHandler,
+	responsesWS gin.HandlerFunc, models *gatewayhttp.ModelsHandler, media *gatewayhttp.MediaHandler,
+	auxiliary *gatewayhttp.AuxiliaryHandler, search *gatewayhttp.SearchHandler, usage gin.HandlerFunc,
+) gatewayhttp.RouteEndpoints {
+	return gatewayhttp.RouteEndpoints{
+		Rules: rules, ResponsesWS: responsesWS, PublicUsage: usage,
+		Messages:               textHTTP.Messages,
+		ChatCompletions:        textHTTP.ChatCompletions,
+		Responses:              textHTTP.Responses,
+		GeminiV1BetaModels:     textHTTP.GeminiV1BetaModels,
+		CountTokens:            counts.CountTokens,
+		ResponsesInputTokens:   tokens.ResponsesInputTokens,
+		Models:                 models.Models,
+		GeminiV1BetaGetModel:   models.GeminiV1BetaGetModel,
+		GeminiV1BetaListModels: models.GeminiV1BetaListModels,
+		AntigravityModels:      models.AntigravityModels,
+		Images:                 media.Images,
+		GrokVideoGeneration:    media.GrokVideoGeneration,
+		GrokVideoStatus:        media.GrokVideoStatus,
+		GrokVideoContent:       media.GrokVideoContent,
+		GrokVideoEdit:          media.GrokVideoEdit,
+		GrokVideoExtension:     media.GrokVideoExtension,
+		SystemOne:              auxiliary.SystemOne,
+		Embeddings:             auxiliary.Embeddings,
+		AlphaSearch:            auxiliary.AlphaSearch,
+		DeepSeekSearch:         auxiliary.DeepSeekSearch,
+		DeepSeekFetch:          auxiliary.DeepSeekFetch,
+		DeepSeekOCR:            auxiliary.DeepSeekOCR,
+		DeepSeekASR:            auxiliary.DeepSeekASR,
+		DeepSeekTTS:            auxiliary.DeepSeekTTS,
+		GrokVoice:              auxiliary.GrokVoice,
+		GrokRealtime:           auxiliary.GrokRealtime,
+		WebSearch:              search.WebSearch,
+		XSearch:                search.XSearch,
 	}
 }
 

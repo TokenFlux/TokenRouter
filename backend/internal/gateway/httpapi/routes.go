@@ -26,18 +26,47 @@ import (
 // Antigravity routes install their platform restriction before credential
 // admission.
 
-// RouteEndpoints collects gateway HTTP handlers and externally supplied endpoint functions.
+// RouteEndpoints binds only dispatch functions. Application assembly owns
+// concrete handlers and their dependencies, including the request lifetime.
 type RouteEndpoints struct {
-	Rules        *errorpolicy.ErrorPassthroughService // shared across all upstream-facing routes
-	CountTokens  *CountTokensHandler                  // Messages token-count HTTP handler
-	Text         *TextHandler                         // unified OpenAI text handler
-	OpenAITokens *OpenAITokensHandler                 // OpenAI token preflight handler
-	ResponsesWS  gin.HandlerFunc                      // Responses WebSocket ingress handler
-	Models       *ModelsHandler                       // client model catalogue handler
-	Media        *MediaHandler                        // image and video HTTP handlers
-	Auxiliary    *AuxiliaryHandler                    // auxiliary and voice HTTP handlers
-	Search       *SearchHandler                       // standalone Web and X handlers
-	PublicUsage  gin.HandlerFunc                      // authenticated public usage lookup handler
+	Rules       *errorpolicy.ErrorPassthroughService
+	ResponsesWS gin.HandlerFunc
+	PublicUsage gin.HandlerFunc
+
+	Messages           gin.HandlerFunc
+	ChatCompletions    gin.HandlerFunc
+	Responses          gin.HandlerFunc
+	GeminiV1BetaModels gin.HandlerFunc
+
+	CountTokens gin.HandlerFunc
+
+	ResponsesInputTokens gin.HandlerFunc
+
+	Models                 gin.HandlerFunc
+	GeminiV1BetaGetModel   gin.HandlerFunc
+	GeminiV1BetaListModels gin.HandlerFunc
+	AntigravityModels      gin.HandlerFunc
+
+	Images              gin.HandlerFunc
+	GrokVideoGeneration gin.HandlerFunc
+	GrokVideoStatus     gin.HandlerFunc
+	GrokVideoContent    gin.HandlerFunc
+	GrokVideoEdit       gin.HandlerFunc
+	GrokVideoExtension  gin.HandlerFunc
+
+	SystemOne      gin.HandlerFunc
+	Embeddings     gin.HandlerFunc
+	AlphaSearch    gin.HandlerFunc
+	DeepSeekSearch gin.HandlerFunc
+	DeepSeekFetch  gin.HandlerFunc
+	DeepSeekOCR    gin.HandlerFunc
+	DeepSeekASR    gin.HandlerFunc
+	DeepSeekTTS    gin.HandlerFunc
+	GrokVoice      func(*gin.Context, string)
+	GrokRealtime   gin.HandlerFunc
+
+	WebSearch gin.HandlerFunc
+	XSearch   gin.HandlerFunc
 }
 
 // RegisterGatewayRoutes installs gateway endpoint families with ordered
@@ -77,10 +106,6 @@ func RegisterGatewayRoutes(engine *gin.Engine, endpoints RouteEndpoints, options
 	withGroupClientProtocol := guards.WithGroupClientProtocol
 	requireExtendedProtocol := guards.RequireExtendedProtocol
 	requireGeminiGenerateContentProtocol := guards.RequireGeminiGenerateContentProtocol
-	countTokensHTTP := endpoints.CountTokens
-	textHTTP, responsesWSHTTP := endpoints.Text, endpoints.ResponsesWS
-	modelsHTTP := endpoints.Models
-	mediaHTTP, auxiliaryHTTP, searchHTTP := endpoints.Media, endpoints.Auxiliary, endpoints.Search
 	bodyLimit := options.BodyLimit
 	textBodyLimit := options.TextBodyLimit
 	clientRequestID := options.ClientRequestID
@@ -94,21 +119,22 @@ func RegisterGatewayRoutes(engine *gin.Engine, endpoints RouteEndpoints, options
 	requireGroupAnthropic := options.RequireGroupAnthropic
 	requireGroupGoogle := options.RequireGroupGoogle
 
-	responsesInputTokensHandler := func(c *gin.Context) { endpoints.OpenAITokens.ResponsesInputTokens(c) }
-	// Forced-platform aliases are carried through to the count_tokens handler.
+	voiceHandler := func(endpoint string) gin.HandlerFunc {
+		return func(c *gin.Context) {
+			endpoints.GrokVoice(c, endpoint)
+		}
+	}
+	customVoicePathHandler := func(c *gin.Context) {
+		endpoints.GrokVoice(c, grokCustomVoiceEndpoint(c))
+	}
+	responsesHandler := func(c *gin.Context) {
+		if IsOpenAIResponsesInputTokensRequestPath(c) {
+			endpoints.ResponsesInputTokens(c)
+			return
+		}
+		endpoints.Responses(c)
+	}
 
-	// Count requests consume the Messages permission even though their helper
-	// entry performs preflight counting instead of generating or billing an answer.
-	countTokensProtocolGate := func(c *gin.Context) { messagesProtocolGate(c) }
-	countTokensHandler := func(c *gin.Context) { countTokensHTTP.CountTokens(c) }
-	imagesHandler := func(c *gin.Context) { mediaHTTP.Images(c) }
-	videoGenerationHandler := func(c *gin.Context) { mediaHTTP.GrokVideoGeneration(c) }
-	videoStatusHandler := func(c *gin.Context) { mediaHTTP.GrokVideoStatus(c) }
-	videoContentHandler := func(c *gin.Context) { mediaHTTP.GrokVideoContent(c) }
-	videoEditHandler := func(c *gin.Context) { mediaHTTP.GrokVideoEdit(c) }
-	videoExtensionHandler := func(c *gin.Context) { mediaHTTP.GrokVideoExtension(c) }
-
-	responsesWebSocketHandler := func(c *gin.Context) { responsesWSHTTP(c) }
 	// Responses subpaths are appended to the upstream endpoint, so reject malformed paths
 	// before scheduling or forwarding. The validation is shared with
 	// IsForwardableOpenAIResponsesRequestPath in responses_path.go.
@@ -138,82 +164,56 @@ func RegisterGatewayRoutes(engine *gin.Engine, endpoints RouteEndpoints, options
 	gateway.Use(requireGroupAnthropic, requireExtendedProtocol)
 	{
 		// Text routes fix the client protocol; provider selection determines platform execution.
-		gateway.POST("/messages", messagesProtocolGate, textHTTP.Messages)
+		gateway.POST("/messages", messagesProtocolGate, endpoints.Messages)
 		// The count_tokens handler bridges OpenAI upstream, estimates Grok locally,
 		// and handles other Anthropic-compatible platforms.
-		gateway.POST("/messages/count_tokens", countTokensProtocolGate, countTokensHandler)
-		gateway.GET("/models", modelsHTTP.Models)
+		gateway.POST("/messages/count_tokens", messagesProtocolGate, endpoints.CountTokens)
+		gateway.GET("/models", endpoints.Models)
 		gateway.GET("/usage", endpoints.PublicUsage)
 		// Responses execution uses the selected provider's capabilities.
-		gateway.POST("/responses", responsesProtocolGate, func(c *gin.Context) {
-			if IsOpenAIResponsesInputTokensRequestPath(c) {
-				responsesInputTokensHandler(c)
-				return
-			}
-			textHTTP.Responses(c)
-		})
-		gateway.POST("/responses/*subpath", guardResponsesSubpath(withGroupClientProtocol(wireprotocol.ProtocolOpenAIResponses, GroupClientProtocolErrorOpenAI, func(c *gin.Context) {
-			if IsOpenAIResponsesInputTokensRequestPath(c) {
-				responsesInputTokensHandler(c)
-				return
-			}
-			textHTTP.Responses(c)
-		})))
-		gateway.POST("/alpha/search", textBodyLimit, auxiliaryHTTP.AlphaSearch)
-		gateway.POST("/tools/search", textBodyLimit, auxiliaryHTTP.DeepSeekSearch)
-		gateway.POST("/tools/fetch", textBodyLimit, auxiliaryHTTP.DeepSeekFetch)
-		gateway.POST("/tools/ocr", auxiliaryHTTP.DeepSeekOCR)
-		gateway.POST("/tools/tts", textBodyLimit, auxiliaryHTTP.DeepSeekTTS)
-		gateway.POST("/tools/asr", auxiliaryHTTP.DeepSeekASR)
-		gateway.GET("/responses", responsesWebSocketHandler)
+		gateway.POST("/responses", responsesProtocolGate, responsesHandler)
+		gateway.POST("/responses/*subpath", guardResponsesSubpath(withGroupClientProtocol(wireprotocol.ProtocolOpenAIResponses, GroupClientProtocolErrorOpenAI, responsesHandler)))
+		gateway.POST("/alpha/search", textBodyLimit, endpoints.AlphaSearch)
+		gateway.POST("/tools/search", textBodyLimit, endpoints.DeepSeekSearch)
+		gateway.POST("/tools/fetch", textBodyLimit, endpoints.DeepSeekFetch)
+		gateway.POST("/tools/ocr", endpoints.DeepSeekOCR)
+		gateway.POST("/tools/tts", textBodyLimit, endpoints.DeepSeekTTS)
+		gateway.POST("/tools/asr", endpoints.DeepSeekASR)
+		gateway.GET("/responses", endpoints.ResponsesWS)
 		// Chat Completions execution uses the selected provider's capabilities.
-		gateway.POST("/chat/completions", chatCompletionsProtocolGate, func(c *gin.Context) { textHTTP.ChatCompletions(c) })
-		gateway.POST("/systemone", textBodyLimit, func(c *gin.Context) { auxiliaryHTTP.SystemOne(c) })
-		gateway.POST("/embeddings", textBodyLimit, func(c *gin.Context) { auxiliaryHTTP.Embeddings(c) })
-		gateway.POST("/images/generations", imagesHandler)
-		gateway.POST("/images/edits", imagesHandler)
+		gateway.POST("/chat/completions", chatCompletionsProtocolGate, endpoints.ChatCompletions)
+		gateway.POST("/systemone", textBodyLimit, endpoints.SystemOne)
+		gateway.POST("/embeddings", textBodyLimit, endpoints.Embeddings)
+		gateway.POST("/images/generations", endpoints.Images)
+		gateway.POST("/images/edits", endpoints.Images)
 
 		// OpenAI-compatible clients can create video tasks through /videos; the Grok forwarder
 		// maps this alias to xAI's /videos/generations endpoint.
-		gateway.POST("/videos", videoGenerationHandler)
-		gateway.POST("/videos/generations", videoGenerationHandler)
-		gateway.POST("/videos/edits", videoEditHandler)
-		gateway.POST("/videos/extensions", videoExtensionHandler)
-		gateway.GET("/videos/generations/:request_id/content", videoContentHandler)
-		gateway.GET("/videos/edits/:request_id/content", videoContentHandler)
-		gateway.GET("/videos/extensions/:request_id/content", videoContentHandler)
-		gateway.GET("/videos/generations/:request_id", videoStatusHandler)
-		gateway.GET("/videos/edits/:request_id", videoStatusHandler)
-		gateway.GET("/videos/extensions/:request_id", videoStatusHandler)
-		gateway.GET("/videos/:request_id", videoStatusHandler)
-		gateway.GET("/videos/:request_id/content", videoContentHandler)
+		gateway.POST("/videos", endpoints.GrokVideoGeneration)
+		gateway.POST("/videos/generations", endpoints.GrokVideoGeneration)
+		gateway.POST("/videos/edits", endpoints.GrokVideoEdit)
+		gateway.POST("/videos/extensions", endpoints.GrokVideoExtension)
+		gateway.GET("/videos/generations/:request_id/content", endpoints.GrokVideoContent)
+		gateway.GET("/videos/edits/:request_id/content", endpoints.GrokVideoContent)
+		gateway.GET("/videos/extensions/:request_id/content", endpoints.GrokVideoContent)
+		gateway.GET("/videos/generations/:request_id", endpoints.GrokVideoStatus)
+		gateway.GET("/videos/edits/:request_id", endpoints.GrokVideoStatus)
+		gateway.GET("/videos/extensions/:request_id", endpoints.GrokVideoStatus)
+		gateway.GET("/videos/:request_id", endpoints.GrokVideoStatus)
+		gateway.GET("/videos/:request_id/content", endpoints.GrokVideoContent)
 
 		// xAI Voice requests use the Grok platform for HTTP TTS/STT and realtime WebSocket.
-		voiceHandler := func(endpoint string) gin.HandlerFunc {
-			return func(c *gin.Context) {
-				auxiliaryHTTP.GrokVoice(c, endpoint)
-			}
-		}
 		gateway.POST("/tts", voiceHandler("tts"))
 		gateway.POST("/stt", voiceHandler("stt"))
 		gateway.POST("/custom-voices", voiceHandler("custom-voices"))
-		customVoicePathHandler := func(c *gin.Context) {
-			auxiliaryHTTP.GrokVoice(c, grokCustomVoiceEndpoint(c))
-		}
 		gateway.GET("/custom-voices", voiceHandler("custom-voices"))
 		gateway.GET("/custom-voices/:voice_id/audio", customVoicePathHandler)
 		gateway.GET("/custom-voices/:voice_id", customVoicePathHandler)
 		gateway.PATCH("/custom-voices/:voice_id", customVoicePathHandler)
 		gateway.DELETE("/custom-voices/:voice_id", customVoicePathHandler)
-		gateway.GET("/realtime", func(c *gin.Context) {
-			auxiliaryHTTP.GrokRealtime(c)
-		})
-		gateway.POST("/web_search", func(c *gin.Context) {
-			searchHTTP.WebSearch(c)
-		})
-		gateway.POST("/x_search", func(c *gin.Context) {
-			searchHTTP.XSearch(c)
-		})
+		gateway.GET("/realtime", endpoints.GrokRealtime)
+		gateway.POST("/web_search", endpoints.WebSearch)
+		gateway.POST("/x_search", endpoints.XSearch)
 	}
 
 	// The Gemini SDK and CLI use the native /v1beta endpoints.
@@ -225,88 +225,67 @@ func RegisterGatewayRoutes(engine *gin.Engine, endpoints RouteEndpoints, options
 	gemini.Use(options.GoogleAPIKeyAuth)
 	gemini.Use(requireGroupGoogle)
 	{
-		gemini.GET("/models", modelsHTTP.GeminiV1BetaListModels)
-		gemini.GET("/models/*model", modelsHTTP.GeminiV1BetaGetModel)
+		gemini.GET("/models", endpoints.GeminiV1BetaListModels)
+		gemini.GET("/models/*model", endpoints.GeminiV1BetaGetModel)
 		// Capture the whole model/action suffix because Gemini places a colon
 		// inside its segment and Gin otherwise interprets it as a route parameter marker.
-		gemini.POST("/models/*modelAction", requireGeminiGenerateContentProtocol, textHTTP.GeminiV1BetaModels)
+		gemini.POST("/models/*modelAction", requireGeminiGenerateContentProtocol, endpoints.GeminiV1BetaModels)
 	}
 
 	// Responses aliases without /v1 use the same provider selection and execution.
-	responsesHandler := func(c *gin.Context) {
-		if IsOpenAIResponsesInputTokensRequestPath(c) {
-			responsesInputTokensHandler(c)
-			return
-		}
-		textHTTP.Responses(c)
-	}
 	r.POST("/responses", bodyLimit, clientRequestID, TextRequestTiming(), downstreamKeepalive, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, responsesProtocolGate, responsesHandler)
 	r.POST("/responses/*subpath", bodyLimit, clientRequestID, TextRequestTiming(), downstreamKeepalive, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, guardResponsesSubpath(withGroupClientProtocol(wireprotocol.ProtocolOpenAIResponses, GroupClientProtocolErrorOpenAI, responsesHandler)))
-	r.POST("/alpha/search", textBodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, auxiliaryHTTP.AlphaSearch)
-	r.POST("/tools/search", textBodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, auxiliaryHTTP.DeepSeekSearch)
-	r.POST("/tools/fetch", textBodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, auxiliaryHTTP.DeepSeekFetch)
-	r.POST("/tools/ocr", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, auxiliaryHTTP.DeepSeekOCR)
-	r.POST("/tools/tts", textBodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, auxiliaryHTTP.DeepSeekTTS)
-	r.POST("/tools/asr", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, auxiliaryHTTP.DeepSeekASR)
-	r.GET("/responses", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, responsesWebSocketHandler)
+	r.POST("/alpha/search", textBodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, endpoints.AlphaSearch)
+	r.POST("/tools/search", textBodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, endpoints.DeepSeekSearch)
+	r.POST("/tools/fetch", textBodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, endpoints.DeepSeekFetch)
+	r.POST("/tools/ocr", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, endpoints.DeepSeekOCR)
+	r.POST("/tools/tts", textBodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, endpoints.DeepSeekTTS)
+	r.POST("/tools/asr", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, endpoints.DeepSeekASR)
+	r.GET("/responses", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, endpoints.ResponsesWS)
 	// Codex clients use /models for the same local catalogue served by /v1/models.
-	r.GET("/models", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, modelsHTTP.Models)
-	r.POST("/messages/count_tokens", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, countTokensProtocolGate, countTokensHandler)
+	r.GET("/models", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, endpoints.Models)
+	r.POST("/messages/count_tokens", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, messagesProtocolGate, endpoints.CountTokens)
 	codexDirect := r.Group("/backend-api/codex")
 	codexDirect.Use(bodyLimit, clientRequestID, TextRequestTiming(), downstreamKeepalive, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol)
 	{
 		codexDirect.POST("/responses", responsesProtocolGate, responsesHandler)
 		codexDirect.POST("/responses/*subpath", guardResponsesSubpath(withGroupClientProtocol(wireprotocol.ProtocolOpenAIResponses, GroupClientProtocolErrorOpenAI, responsesHandler)))
-		codexDirect.POST("/alpha/search", textBodyLimit, auxiliaryHTTP.AlphaSearch)
-		codexDirect.GET("/responses", responsesWebSocketHandler)
+		codexDirect.POST("/alpha/search", textBodyLimit, endpoints.AlphaSearch)
+		codexDirect.GET("/responses", endpoints.ResponsesWS)
 	}
 	// Chat Completions aliases without /v1 use the same provider selection and execution.
-	r.POST("/chat/completions", bodyLimit, clientRequestID, TextRequestTiming(), downstreamKeepalive, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, chatCompletionsProtocolGate, func(c *gin.Context) { textHTTP.ChatCompletions(c) })
-	r.POST("/embeddings", textBodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, func(c *gin.Context) { auxiliaryHTTP.Embeddings(c) })
-	r.POST("/images/generations", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, imagesHandler)
-	r.POST("/images/edits", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, imagesHandler)
+	r.POST("/chat/completions", bodyLimit, clientRequestID, TextRequestTiming(), downstreamKeepalive, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, chatCompletionsProtocolGate, endpoints.ChatCompletions)
+	r.POST("/embeddings", textBodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, endpoints.Embeddings)
+	r.POST("/images/generations", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, endpoints.Images)
+	r.POST("/images/edits", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, endpoints.Images)
 	// Bare video creation aliases share the generation control and handler with
 	// /v1/videos, while status and content routes retain task ownership checks.
-	r.POST("/videos", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, videoGenerationHandler)
-	r.POST("/videos/generations", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, videoGenerationHandler)
-	r.POST("/videos/edits", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, videoEditHandler)
-	r.POST("/videos/extensions", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, videoExtensionHandler)
-	r.GET("/videos/generations/:request_id/content", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, videoContentHandler)
-	r.GET("/videos/edits/:request_id/content", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, videoContentHandler)
-	r.GET("/videos/extensions/:request_id/content", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, videoContentHandler)
-	r.GET("/videos/generations/:request_id", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, videoStatusHandler)
-	r.GET("/videos/edits/:request_id", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, videoStatusHandler)
-	r.GET("/videos/extensions/:request_id", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, videoStatusHandler)
-	r.GET("/videos/:request_id", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, videoStatusHandler)
-	r.GET("/videos/:request_id/content", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, videoContentHandler)
+	r.POST("/videos", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, endpoints.GrokVideoGeneration)
+	r.POST("/videos/generations", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, endpoints.GrokVideoGeneration)
+	r.POST("/videos/edits", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, endpoints.GrokVideoEdit)
+	r.POST("/videos/extensions", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, endpoints.GrokVideoExtension)
+	r.GET("/videos/generations/:request_id/content", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, endpoints.GrokVideoContent)
+	r.GET("/videos/edits/:request_id/content", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, endpoints.GrokVideoContent)
+	r.GET("/videos/extensions/:request_id/content", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, endpoints.GrokVideoContent)
+	r.GET("/videos/generations/:request_id", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, endpoints.GrokVideoStatus)
+	r.GET("/videos/edits/:request_id", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, endpoints.GrokVideoStatus)
+	r.GET("/videos/extensions/:request_id", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, endpoints.GrokVideoStatus)
+	r.GET("/videos/:request_id", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, endpoints.GrokVideoStatus)
+	r.GET("/videos/:request_id/content", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, endpoints.GrokVideoContent)
 
-	rootVoiceHandler := func(endpoint string) gin.HandlerFunc {
-		return func(c *gin.Context) {
-			auxiliaryHTTP.GrokVoice(c, endpoint)
-		}
-	}
-	r.POST("/tts", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, rootVoiceHandler("tts"))
-	r.POST("/stt", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, rootVoiceHandler("stt"))
-	r.POST("/custom-voices", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, rootVoiceHandler("custom-voices"))
-	rootCustomVoicePathHandler := func(c *gin.Context) {
-		auxiliaryHTTP.GrokVoice(c, grokCustomVoiceEndpoint(c))
-	}
-	r.GET("/custom-voices", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, rootVoiceHandler("custom-voices"))
-	r.GET("/custom-voices/:voice_id/audio", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, rootCustomVoicePathHandler)
-	r.GET("/custom-voices/:voice_id", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, rootCustomVoicePathHandler)
-	r.PATCH("/custom-voices/:voice_id", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, rootCustomVoicePathHandler)
-	r.DELETE("/custom-voices/:voice_id", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, rootCustomVoicePathHandler)
-	r.GET("/realtime", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, func(c *gin.Context) {
-		auxiliaryHTTP.GrokRealtime(c)
-	})
-	r.POST("/web_search", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, func(c *gin.Context) {
-		searchHTTP.WebSearch(c)
-	})
-	r.POST("/x_search", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, func(c *gin.Context) {
-		searchHTTP.XSearch(c)
-	})
+	r.POST("/tts", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, voiceHandler("tts"))
+	r.POST("/stt", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, voiceHandler("stt"))
+	r.POST("/custom-voices", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, voiceHandler("custom-voices"))
+	r.GET("/custom-voices", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, voiceHandler("custom-voices"))
+	r.GET("/custom-voices/:voice_id/audio", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, customVoicePathHandler)
+	r.GET("/custom-voices/:voice_id", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, customVoicePathHandler)
+	r.PATCH("/custom-voices/:voice_id", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, customVoicePathHandler)
+	r.DELETE("/custom-voices/:voice_id", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, customVoicePathHandler)
+	r.GET("/realtime", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, endpoints.GrokRealtime)
+	r.POST("/web_search", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, endpoints.WebSearch)
+	r.POST("/x_search", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, endpoints.XSearch)
 
-	r.GET("/antigravity/models", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.ForceAntigravity, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, modelsHTTP.AntigravityModels)
+	r.GET("/antigravity/models", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.ForceAntigravity, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, endpoints.AntigravityModels)
 
 	// Antigravity-specific routes restrict selection to Antigravity providers.
 	antigravityV1 := r.Group("/antigravity/v1")
@@ -318,9 +297,9 @@ func RegisterGatewayRoutes(engine *gin.Engine, endpoints RouteEndpoints, options
 	antigravityV1.Use(options.APIKeyAuth)
 	antigravityV1.Use(requireGroupAnthropic, requireExtendedProtocol)
 	{
-		antigravityV1.POST("/messages", messagesProtocolGate, textHTTP.Messages)
-		antigravityV1.POST("/messages/count_tokens", countTokensProtocolGate, countTokensHandler)
-		antigravityV1.GET("/models", modelsHTTP.AntigravityModels)
+		antigravityV1.POST("/messages", messagesProtocolGate, endpoints.Messages)
+		antigravityV1.POST("/messages/count_tokens", messagesProtocolGate, endpoints.CountTokens)
+		antigravityV1.GET("/models", endpoints.AntigravityModels)
 		antigravityV1.GET("/usage", endpoints.PublicUsage)
 	}
 
@@ -333,9 +312,9 @@ func RegisterGatewayRoutes(engine *gin.Engine, endpoints RouteEndpoints, options
 	antigravityV1Beta.Use(options.GoogleAPIKeyAuth)
 	antigravityV1Beta.Use(requireGroupGoogle)
 	{
-		antigravityV1Beta.GET("/models", modelsHTTP.GeminiV1BetaListModels)
-		antigravityV1Beta.GET("/models/*model", modelsHTTP.GeminiV1BetaGetModel)
-		antigravityV1Beta.POST("/models/*modelAction", requireGeminiGenerateContentProtocol, textHTTP.GeminiV1BetaModels)
+		antigravityV1Beta.GET("/models", endpoints.GeminiV1BetaListModels)
+		antigravityV1Beta.GET("/models/*model", endpoints.GeminiV1BetaGetModel)
+		antigravityV1Beta.POST("/models/*modelAction", requireGeminiGenerateContentProtocol, endpoints.GeminiV1BetaModels)
 	}
 }
 
