@@ -445,7 +445,7 @@ func ShouldSkipMonitoringFromUpstreamEvents(requestSkip bool, events []*OpsUpstr
 	}
 	for _, event := range slices.Backward(events) {
 		if event != nil {
-			return event.SkipMonitoring
+			return event.RecoveryAction == "" && event.SkipMonitoring
 		}
 	}
 	return false
@@ -461,7 +461,7 @@ func ShouldSkipSLAFromUpstreamEvents(requestSkip bool, events []*OpsUpstreamErro
 	}
 	for _, event := range slices.Backward(events) {
 		if event != nil {
-			return event.SkipSLA
+			return event.RecoveryAction == "" && event.SkipSLA
 		}
 	}
 	return false

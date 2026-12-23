@@ -4,6 +4,9 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
+	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
+	"github.com/TokenFlux/TokenRouter/internal/ops"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
@@ -22,6 +25,14 @@ import (
 // errorPassthroughServiceContextKey stores the shared matcher used by output
 // adapters when applying administrator response rules to this HTTP request.
 const errorPassthroughServiceContextKey = "error_passthrough_service"
+
+// attemptPolicy pins a matched rule (including a miss) to one observation.
+// The body is borrowed for the synchronous match and is never cached here.
+type attemptPolicy struct {
+	event     *ops.OpsUpstreamErrorEvent
+	rule      *errorpolicy.ErrorPassthroughRule
+	evaluated bool
+}
 
 // BindErrorPassthroughService binds the shared error-rule service to this HTTP request.
 // Nil context or service is ignored, leaving any previous binding intact.
@@ -73,25 +84,89 @@ func ApplyErrorPassthroughRule(
 	defaultErrType string,
 	defaultErrMsg string,
 ) (status int, errType string, errMsg string, matched bool) {
-	svc := BoundErrorPassthroughService(c)
-	var rule *errorpolicy.ErrorPassthroughRule
-	status, errType, errMsg, rule, matched = svc.ResolveResponse(
-		platform,
-		upstreamStatus,
-		responseBody,
-		defaultStatus,
-		defaultErrType,
-		defaultErrMsg,
-		upstream.ExtractErrorMessage,
-	)
-	if !matched {
-		return status, errType, errMsg, false
-	}
-
-	// Matched monitoring and SLA flags apply to the request's ordinary Ops
-	// observation before returning the selected client response values.
+	out, rule := selectFailure(c, BoundErrorPassthroughService(c), platform, upstreamStatus, responseBody, errorpolicy.Response{Status: defaultStatus, Type: defaultErrType, Message: defaultErrMsg})
 	ApplyOpsErrorRuleObservation(c, rule)
-	return status, errType, errMsg, true
+	return out.Status, out.Type, out.Message, rule != nil
+}
+
+// bindFailure evaluates the source once, before logs can be truncated or
+// responses rewritten. Never retain raw error bytes in request snapshots.
+func bindFailure(c *gin.Context, ev *ops.OpsUpstreamErrorEvent, wire int) {
+	raw := ev.RuleBody
+	ev.RuleBody = nil
+	if wire >= 200 && wire < 300 && ev.EventStatus == 0 && len(raw) > 0 {
+		ev.EventStatus = protocol.ExplicitFailureStatus(raw)
+	}
+	f := errorpolicy.Classify(wire, ev.EventStatus, ev.UpstreamStatusCode)
+	ev.ClassifiedStatus = f.Status
+	ev.EventStatus = f.EventStatus
+	if wire > 0 {
+		ev.UpstreamStatusCode = wire
+	}
+	state := getOrCreateOpsRequestState(c)
+	state.policy = attemptPolicy{event: ev}
+	if ev.Stage == "provider_auth" || (ev.UpstreamStatusCode == 0 && ev.EventStatus == 0) {
+		return
+	}
+	if svc := BoundErrorPassthroughService(c); svc != nil {
+		state.policy.match(svc, ev.Platform, f.Status, raw)
+	}
+}
+
+func (p *attemptPolicy) match(rules ErrorRuleMatcher, platform string, status int, body []byte) *errorpolicy.ErrorPassthroughRule {
+	if !p.evaluated {
+		p.rule = rules.MatchRule(platform, status, body)
+		p.evaluated = body != nil
+		if p.event != nil && p.rule != nil {
+			p.event.SkipMonitoring = p.rule.SkipMonitoring
+			p.event.SkipSLA = p.rule.SkipSLA
+		}
+	}
+	return p.rule
+}
+
+// activePolicy rejects marks from another provider or earlier same-provider
+// dispatch. Some non-HTTP operations never allocate an HTTP ordinal.
+func activePolicy(c *gin.Context, platform string, status int) *attemptPolicy {
+	state := opsRequestStateFromContext(c)
+	if state == nil {
+		return nil
+	}
+	ev := state.policy.event
+	if ev == nil || ev.Platform != platform || ev.ClassifiedStatus != status {
+		return nil
+	}
+	if id, ok := GetOpsProviderID(c); ok && id != ev.ProviderID {
+		return nil
+	}
+	if ev.AttemptNumber > 0 && c.Request != nil {
+		ref, _ := telemetry.CurrentDispatch(c.Request.Context(), ev.ProviderID, 0)
+		if ref.Number > 0 && ref.Number != ev.AttemptNumber {
+			return nil
+		}
+	}
+	return &state.policy
+}
+
+// selectFailure reuses the source match even when provider recovery supplied a
+// sanitized envelope. Administrative actions never change the source evidence.
+func selectFailure(c *gin.Context, rules ErrorRuleMatcher, platform string, status int, body []byte, fallback errorpolicy.Response) (errorpolicy.Response, *errorpolicy.ErrorPassthroughRule) {
+	if svc, ok := rules.(*errorpolicy.ErrorPassthroughService); rules == nil || (ok && svc == nil) {
+		return fallback, nil
+	}
+	policy := activePolicy(c, platform, status)
+	if policy == nil {
+		policy = &attemptPolicy{}
+	}
+	rule := policy.match(rules, platform, status, body)
+	if rule == nil {
+		return fallback, nil
+	}
+	var message string
+	if rule.PassthroughBody {
+		message = upstream.ExtractErrorMessage(body)
+	}
+	return rule.Resolve(status, message, fallback), rule
 }
 
 // resolveUpstreamResponse chooses a public response without mutating the

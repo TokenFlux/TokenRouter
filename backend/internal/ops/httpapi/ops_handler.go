@@ -328,11 +328,7 @@ func (h *OpsHandler) GetRequestError(c *gin.Context) {
 // default window is thirty days unless explicit/ID-query range selection
 // changes it, and recovered provider rows are requested with the all view.
 //
-// Trimmed include_detail values 1, true, or yes trigger per-row detail reads;
-// true and yes ignore case. Nil
-// list items, failed detail reads, and nil detail results are skipped, while
-// the original total/page metadata is retained. The resulting expanded page can
-// therefore contain fewer items than its reported total describes.
+// include_detail loads the selected page in a single ordered batch.
 // GET /api/v1/admin/ops/request-errors/:id/upstream-errors
 func (h *OpsHandler) ListRequestErrorUpstreamErrors(c *gin.Context) {
 	if h.opsService == nil {
@@ -428,23 +424,11 @@ func (h *OpsHandler) ListRequestErrorUpstreamErrors(c *gin.Context) {
 		return
 	}
 
-	// Expanded output reads each selected detail separately after the list query.
-	// Failed or absent detail reads are omitted, and the list total/page metadata
-	// is kept for that response.
-	includeDetail := strings.TrimSpace(c.Query("include_detail"))
-	if includeDetail == "1" || strings.EqualFold(includeDetail, "true") || strings.EqualFold(includeDetail, "yes") {
-		details := make([]*ops.OpsErrorLogDetail, 0, len(result.Errors))
-		for _, item := range result.Errors {
-			if item == nil {
-				continue
-			}
-			d, err := h.opsService.GetErrorLogByID(c.Request.Context(), item.ID)
-			// A row can disappear or fail to load after listing. Skip its expansion
-			// while retaining the original list total and continuing to read later rows.
-			if err != nil || d == nil {
-				continue
-			}
-			details = append(details, d)
+	if parseOpsTruthyParam(c.Query("include_detail")) {
+		details, loadErr := h.opsService.GetErrorLogDetails(c.Request.Context(), result.Errors)
+		if loadErr != nil {
+			response.ErrorFrom(c, loadErr)
+			return
 		}
 		response.Paginated(c, details, int64(result.Total), result.Page, result.PageSize)
 		return
@@ -737,6 +721,17 @@ func applyOpsErrorStatusParams(c *gin.Context, filter *ops.OpsErrorLogFilter) bo
 		response.BadRequest(c, "Invalid upstream_status_codes")
 		return false
 	}
+	events, valid := parseOpsStatusCodesParam(c.Query("upstream_event_status_codes"))
+	for _, status := range events {
+		if status < 400 || status > 599 {
+			valid = false
+		}
+	}
+	if !valid {
+		response.BadRequest(c, "Invalid upstream_event_status_codes")
+		return false
+	}
+	filter.UpstreamEventStatusCodes = events
 	filter.UpstreamStatusCodes = upstreamCodes
 	filter.UpstreamStatusCodesOther = parseOpsTruthyParam(c.Query("upstream_status_codes_other"))
 	return true

@@ -37,26 +37,10 @@ type MetricsQueries struct {
 	db *sql.DB // borrowed metric query pool
 }
 
-// QueryProviderSwitchCount counts recognized switch-event prefixes in stored
-// upstream arrays over the supplied half-open range, excluding count-token
-// rows. Several events can count for one row; SQL or JSON array-expansion
-// failures are returned.
+// QueryProviderSwitchCount includes recorded switches and legacy diagnostics
+// without counting the same recovery in both sources.
 func (c *MetricsQueries) QueryProviderSwitchCount(ctx context.Context, start, end time.Time) (int64, error) {
-	// Expand each retained attempt array and recognize the kind prefix before its
-	// colon, counting events rather than one switch flag per request row.
-	q := `
-SELECT
-  COALESCE(SUM(CASE
-    WHEN split_part(ev->>'kind', ':', 1) IN ('failover', 'retry_exhausted_failover', 'failover_on_400') THEN 1
-    ELSE 0
-  END), 0) AS switch_count
-FROM ops_error_logs o
-CROSS JOIN LATERAL jsonb_array_elements(
-  COALESCE(NULLIF(o.upstream_errors, 'null'::jsonb), '[]'::jsonb)
-) AS ev
-WHERE o.created_at >= $1 AND o.created_at < $2
-  AND o.is_count_tokens = FALSE`
-
+	const q = `SELECT COUNT(*) FROM ops_provider_switches WHERE created_at >= $1 AND created_at < $2 AND is_count_tokens = FALSE`
 	var count int64
 	if err := c.db.QueryRowContext(ctx, q, start, end).Scan(&count); err != nil {
 		return 0, err

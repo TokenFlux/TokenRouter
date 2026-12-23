@@ -50,6 +50,7 @@ type opsCleanupDeletedCounts struct {
 	// counts for targets that returned successfully. Deletes use affected rows;
 	// truncations can use estimates, and an errored target result is not copied
 	// into these totals.
+	attempts       int64 // deleted attempt rows
 	errorLogs      int64 // returned error-log deletion count
 	ingressRejects int64 // returned ingress aggregate deletion count
 	alertEvents    int64 // returned alert-event deletion count
@@ -73,7 +74,7 @@ func (c opsCleanupDeletedCounts) String() string {
 	// integer milliseconds.
 	return fmt.Sprintf(
 		"error_logs=%d ingress_rejects=%d alert_events=%d system_logs=%d log_audits=%d system_metrics=%d hourly_preagg=%d daily_preagg=%d job_heartbeats=%d batches=%d throttled_ms=%d",
-		c.errorLogs,
+		c.errorLogs+c.attempts,
 		c.ingressRejects,
 		c.alertEvents,
 		c.systemLogs,

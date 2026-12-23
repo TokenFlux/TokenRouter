@@ -39,8 +39,9 @@ import (
 // Error-log insert constants define persisted column order, bound parameter
 // arity, and multi-row chunk size for single-row and batch writes.
 const (
-	opsErrorLogInsertColumns = `
-INSERT INTO ops_error_logs (
+	opsErrorLogTarget = "INSERT INTO ops_error_logs "
+	opsAttemptTarget  = "INSERT INTO ops_upstream_attempts "
+	opsErrorColumns   = `(
   request_id,
   client_request_id,
   user_id,
@@ -79,15 +80,17 @@ INSERT INTO ops_error_logs (
   created_at,
   api_key_prefix,
   client_status_code,
-  legacy_client_status
+  upstream_event_status_code, attempt_number, has_attempts, stream_turn, recovery_action, legacy_client_status
 ) VALUES `
 
-	insertOpsErrorLogSQL = opsErrorLogInsertColumns + `(
-  $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,FALSE
+	opsErrorLogInsertColumns = opsErrorLogTarget + opsErrorColumns
+	insertOpsErrorLogSQL     = opsErrorLogInsertColumns + opsErrorValues
+	opsErrorValues           = `(
+  $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,$41,$42,$43,FALSE
 )`
 
 	opsErrorLogBatchChunkSize    = 500
-	opsErrorLogBoundParamsPerRow = 38
+	opsErrorLogBoundParamsPerRow = 43
 )
 
 // likePatternReplacer escapes literal model wildcards inside LIKE patterns, and
@@ -95,8 +98,8 @@ INSERT INTO ops_error_logs (
 var (
 	likePatternReplacer = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
-	opsCommonClientStatusCodes   = []int{200, 400, 401, 403, 404, 409, 422, 429, 500, 502, 503, 504, 529}
-	opsCommonUpstreamStatusCodes = []int{0, 400, 401, 403, 404, 409, 422, 429, 500, 502, 503, 504, 529}
+	opsCommonClientStatusCodes   = []int{200, 400, 401, 403, 404, 409, 413, 422, 429, 500, 502, 503, 504, 529}
+	opsCommonUpstreamStatusCodes = []int{0, 200, 400, 401, 403, 404, 409, 413, 422, 429, 500, 502, 503, 504, 529}
 )
 
 // Store executes Ops queries and transactional writes through the caller's SQL
@@ -114,6 +117,14 @@ func NewOpsRepository(db *sql.DB) *Store {
 	return &Store{db: db}
 }
 
+// The two tables share admin identities, but only request rows enter SLA queries.
+func errorInsertTarget(input *ops.OpsInsertErrorLogInput) string {
+	if input.AttemptNumber > 0 {
+		return opsAttemptTarget
+	}
+	return opsErrorLogTarget
+}
+
 // InsertErrorLog inserts one prepared observation and returns its generated ID.
 // OpsService supplies defaults, timestamps, and sanitization before this call;
 // the repository performs nullable encoding and relies on database constraints
@@ -129,7 +140,7 @@ func (r *Store) InsertErrorLog(ctx context.Context, input *ops.OpsInsertErrorLog
 	var id int64
 	err := r.db.QueryRowContext(
 		ctx,
-		insertOpsErrorLogSQL+" RETURNING id",
+		errorInsertTarget(input)+opsErrorColumns+opsErrorValues+" RETURNING id",
 		opsInsertErrorLogArgs(input)...,
 	).Scan(&id)
 	if err != nil {
@@ -152,13 +163,17 @@ func (r *Store) BatchInsertErrorLogs(ctx context.Context, inputs []*ops.OpsInser
 	if r == nil || r.db == nil {
 		return 0, fmt.Errorf("nil ops repository")
 	}
-	valid := make([]*ops.OpsInsertErrorLogInput, 0, len(inputs))
+	var requests, attempts []*ops.OpsInsertErrorLogInput
 	for _, input := range inputs {
 		if input != nil {
-			valid = append(valid, input)
+			if input.AttemptNumber > 0 {
+				attempts = append(attempts, input)
+			} else {
+				requests = append(requests, input)
+			}
 		}
 	}
-	if len(valid) == 0 {
+	if len(requests)+len(attempts) == 0 {
 		return 0, nil
 	}
 
@@ -176,20 +191,21 @@ func (r *Store) BatchInsertErrorLogs(ctx context.Context, inputs []*ops.OpsInser
 	}()
 
 	var inserted int64
-	if len(valid) == 1 {
-		if _, err = tx.ExecContext(ctx, insertOpsErrorLogSQL, opsInsertErrorLogArgs(valid[0])...); err != nil {
-			return 0, err
-		}
-		inserted = 1
-	} else {
+	for _, valid := range [][]*ops.OpsInsertErrorLogInput{requests, attempts} {
 		for start := 0; start < len(valid); start += opsErrorLogBatchChunkSize {
 			end := min(start+opsErrorLogBatchChunkSize, len(valid))
-			chunk := valid[start:end]
-			query, args := buildBatchInsertOpsErrorLogsSQL(chunk)
+			var query string
+			var args []any
+			if end-start == 1 {
+				query = errorInsertTarget(valid[start]) + opsErrorColumns + opsErrorValues
+				args = opsInsertErrorLogArgs(valid[start])
+			} else {
+				query, args = buildBatchInsertOpsErrorLogsSQL(valid[start:end])
+			}
 			if _, err = tx.ExecContext(ctx, query, args...); err != nil {
 				return inserted, err
 			}
-			inserted += int64(len(chunk))
+			inserted += int64(end - start)
 		}
 	}
 
@@ -204,11 +220,12 @@ func (r *Store) BatchInsertErrorLogs(ctx context.Context, inputs []*ops.OpsInser
 
 // buildBatchInsertOpsErrorLogsSQL builds one parameterized multi-row INSERT
 // statement and bound argument slice for a non-empty chunk of nonnil inputs.
-// Each row binds 38 numbered placeholders and writes literal FALSE into
+// Each row binds 43 numbered placeholders and writes literal FALSE into
 // legacy_client_status, matching insertOpsErrorLogSQL column for column.
 func buildBatchInsertOpsErrorLogsSQL(chunk []*ops.OpsInsertErrorLogInput) (string, []any) {
 	buf := make([]byte, 0, len(opsErrorLogInsertColumns)+len(chunk)*180)
-	buf = append(buf, opsErrorLogInsertColumns...)
+	buf = append(buf, errorInsertTarget(chunk[0])...)
+	buf = append(buf, opsErrorColumns...)
 
 	args := make([]any, 0, len(chunk)*opsErrorLogBoundParamsPerRow)
 	param := int64(1)
@@ -282,6 +299,7 @@ func opsInsertErrorLogArgs(input *ops.OpsInsertErrorLogInput) []any {
 		input.CreatedAt,
 		opsNullString(input.APIKeyPrefix),
 		opsPositiveNullIntPointer(input.ClientStatusCode),
+		opsNullInt(input.UpstreamEventStatusCode), opsNullInt(input.AttemptNumber), len(input.Attempts) > 0, opsNullInt(input.StreamTurn), opsNullString(input.RecoveryAction),
 	}
 }
 
@@ -374,7 +392,12 @@ func (r *Store) ListErrorLogs(ctx context.Context, filter *ops.OpsErrorLogFilter
 	}
 
 	where, args := buildOpsErrorLogsWhere(filter)
-	countSQL := "SELECT COUNT(*) FROM ops_error_logs e " + where
+	source := "ops_error_logs"
+	if opsFilterIncludesRecoveredProviderRows(filter, strings.ToLower(strings.TrimSpace(filter.Phase))) {
+		source = "ops_error_observations"
+		where += " AND NOT e.has_attempts"
+	}
+	countSQL := "SELECT COUNT(*) FROM " + source + " e " + where
 
 	var total int
 	if err := r.db.QueryRowContext(ctx, countSQL, args...).Scan(&total); err != nil {
@@ -394,6 +417,7 @@ SELECT
   e.severity,
   ` + opsEffectiveClientStatusSQL("e") + `,
   e.client_status_code,
+  e.upstream_event_status_code, COALESCE(e.attempt_number,0), COALESCE(e.stream_turn,0), COALESCE(e.recovery_action,''),
   COALESCE(e.status_code, 0),
   ` + opsEffectiveUpstreamStatusSQL("e") + `,
   COALESCE(e.platform, ''),
@@ -423,7 +447,7 @@ SELECT
   e.request_type,
   COALESCE(ak.name, ''),
   ak.deleted_at
-FROM ops_error_logs e
+FROM ` + source + ` e
 LEFT JOIN providers a ON e.provider_id = a.id
 LEFT JOIN groups g ON e.group_id = g.id
 LEFT JOIN users u ON e.user_id = u.id
@@ -471,7 +495,7 @@ LIMIT $` + itoa(len(args)+1) + ` OFFSET $` + itoa(len(args)+2)
 			&item.Source,
 			&item.Severity,
 			&statusCode,
-			&clientStatusCode,
+			&clientStatusCode, &item.UpstreamEventStatusCode, &item.AttemptNumber, &item.StreamTurn, &item.RecoveryAction,
 			&logicalStatusCode,
 			&upstreamStatusCode,
 			&item.Platform,
@@ -595,7 +619,33 @@ func (r *Store) GetErrorLogByID(ctx context.Context, id int64) (*ops.OpsErrorLog
 		return nil, fmt.Errorf("invalid id")
 	}
 
-	q := `
+	return scanErrorDetail(r.db.QueryRowContext(ctx, errorDetailSelect()+" WHERE e.id=$1", id))
+}
+
+// GetErrorLogDetails preserves the original page ordering while loading all
+// retained rows at once. Cleanup may have removed records after pagination.
+func (r *Store) GetErrorLogDetails(ctx context.Context, ids []int64) ([]*ops.OpsErrorLogDetail, error) {
+	out := make([]*ops.OpsErrorLogDetail, 0, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := r.db.QueryContext(ctx, errorDetailSelect()+" WHERE e.id=ANY($1::bigint[]) ORDER BY array_position($1::bigint[],e.id)", pq.Array(ids))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		d, err := scanErrorDetail(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+func errorDetailSelect() string {
+	return `
 SELECT
   e.id,
   e.created_at,
@@ -606,6 +656,7 @@ SELECT
   e.severity,
   ` + opsEffectiveClientStatusSQL("e") + `,
   e.client_status_code,
+  e.upstream_event_status_code, COALESCE(e.attempt_number,0), COALESCE(e.stream_turn,0), COALESCE(e.recovery_action,''),
   COALESCE(e.status_code, 0),
   COALESCE(e.platform, ''),
   COALESCE(e.model, ''),
@@ -644,14 +695,15 @@ SELECT
   COALESCE(e.api_key_prefix, ''),
   COALESCE(ak.name, ''),
   ak.deleted_at
-FROM ops_error_logs e
+FROM ops_error_observations e
 LEFT JOIN users u ON e.user_id = u.id
 LEFT JOIN providers a ON e.provider_id = a.id
 LEFT JOIN groups g ON e.group_id = g.id
 LEFT JOIN api_keys ak ON ak.id = e.api_key_id
-WHERE e.id = $1
-LIMIT 1`
+`
+}
 
+func scanErrorDetail(row interface{ Scan(...any) error }) (*ops.OpsErrorLogDetail, error) {
 	var out ops.OpsErrorLogDetail
 	var statusCode sql.NullInt64
 	var clientStatusCode sql.NullInt64
@@ -672,7 +724,7 @@ LIMIT 1`
 	var detailAPIKeyName string
 	var detailAPIKeyDeletedAt sql.NullTime
 
-	err := r.db.QueryRowContext(ctx, q, id).Scan(
+	err := row.Scan(
 		&out.ID,
 		&out.CreatedAt,
 		&out.Phase,
@@ -681,7 +733,7 @@ LIMIT 1`
 		&out.Source,
 		&out.Severity,
 		&statusCode,
-		&clientStatusCode,
+		&clientStatusCode, &out.UpstreamEventStatusCode, &out.AttemptNumber, &out.StreamTurn, &out.RecoveryAction,
 		&logicalStatusCode,
 		&out.Platform,
 		&out.Model,
@@ -822,6 +874,9 @@ func (r *Store) UpdateErrorResolution(ctx context.Context, errorID int64, resolv
 	}
 
 	q := `
+WITH resolved_attempt AS (
+ UPDATE ops_upstream_attempts SET resolved=$2,resolved_at=$3,resolved_by_user_id=$4 WHERE id=$1
+)
 UPDATE ops_error_logs
 SET
   resolved = $2,
@@ -1273,6 +1328,10 @@ func buildOpsErrorLogsWhere(filter *ops.OpsErrorLogFilter) (string, []any) {
 		// require a positive status so unrecorded rows do not match Other.
 		args = append(args, pq.Array(opsCommonClientStatusCodes))
 		clauses = append(clauses, "("+clientStatusExpr+" > 0 AND NOT ("+clientStatusExpr+" = ANY($"+itoa(len(args))+")))")
+	}
+	if len(filter.UpstreamEventStatusCodes) > 0 {
+		args = append(args, pq.Array(filter.UpstreamEventStatusCodes))
+		clauses = append(clauses, "e.upstream_event_status_code = ANY($"+itoa(len(args))+")")
 	}
 	if len(filter.UpstreamStatusCodes) > 0 {
 		args = append(args, pq.Array(filter.UpstreamStatusCodes))

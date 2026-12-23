@@ -98,9 +98,10 @@ type Failure struct {
 	// Status and LogicalStatus come from the same error record. Status supplies the
 	// client result for a missing summary, while LogicalStatus retains the failure
 	// classification after a stream has already committed its headers.
-	Status        int    `json:"status_code"`                   // effective client HTTP status
-	LogicalStatus int    `json:"logical_status_code,omitempty"` // saved Ops classification status
-	Phase         string `json:"phase"`                         // recorded request error phase
+	Status                  int    `json:"status_code"`                          // effective client HTTP status
+	UpstreamEventStatusCode *int   `json:"upstream_event_status_code,omitempty"` // original event, admin only
+	LogicalStatus           int    `json:"logical_status_code,omitempty"`        // saved Ops classification status
+	Phase                   string `json:"phase"`                                // recorded request error phase
 }
 
 // Detail joins a stored or inferred request summary with retained diagnostic
@@ -596,7 +597,11 @@ func (s *Service) Find(ctx context.Context, id string, userID int64, admin bool)
 				// Strip administrator-only conversion metadata from pending and stored
 				// attempts and usage summaries whenever a non-admin caller queries Find.
 				for j := range items[i].Attempts {
+					items[i].Attempts[j].UpstreamEventStatusCode = 0
 					items[i].Attempts[j].ProtocolConversion = nil
+				}
+				for j := range items[i].Errors {
+					items[i].Errors[j].UpstreamEventStatusCode = nil
 				}
 				for j := range items[i].Usage {
 					items[i].Usage[j].ProtocolConversion = nil

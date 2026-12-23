@@ -372,7 +372,10 @@ func TestOpsServiceRecordErrorBatch_SanitizesAndBatches(t *testing.T) {
 	}
 
 	require.NoError(t, svc.RecordErrorBatch(context.Background(), entries))
-	require.Len(t, captured, 2)
+	require.Len(t, captured, 3)
+	require.Equal(t, 1, captured[1].AttemptNumber)
+	require.Empty(t, captured[1].ErrorBody)
+	require.Nil(t, captured[1].UpstreamErrorsJSON)
 
 	first := captured[0]
 	require.Equal(t, "internal", first.ErrorPhase)
@@ -389,7 +392,7 @@ func TestOpsServiceRecordErrorBatch_SanitizesAndBatches(t *testing.T) {
 	require.NotContains(t, *first.UpstreamErrorsJSON, "secret")
 	require.Contains(t, *first.UpstreamErrorsJSON, "[REDACTED]")
 
-	second := captured[1]
+	second := captured[2]
 	require.Equal(t, "upstream", second.ErrorPhase)
 	require.Equal(t, "upstream_error", second.ErrorType)
 	require.False(t, second.CreatedAt.IsZero())
@@ -471,9 +474,12 @@ func TestOpsServiceRecordErrorPersistsExplicitProviderAuthStatusZero(t *testing.
 
 	var captured *OpsInsertErrorLogInput
 	repo := &opsRepoMock{
-		InsertErrorLogFn: func(_ context.Context, input *OpsInsertErrorLogInput) (int64, error) {
-			captured = input
-			return 1, nil
+		BatchInsertErrorLogsFn: func(_ context.Context, inputs []*OpsInsertErrorLogInput) (int64, error) {
+			require.Len(t, inputs, 3)
+			captured = inputs[0]
+			require.Equal(t, "provider_auth", inputs[2].ErrorPhase)
+			require.Zero(t, *inputs[2].UpstreamStatusCode)
+			return 3, nil
 		},
 	}
 	svc := newLegacyShapeOpsService(repo, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)

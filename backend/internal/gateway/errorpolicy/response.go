@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
 
 var (
@@ -25,6 +26,14 @@ type Response struct {
 	Status  int
 	Type    string
 	Message string
+}
+
+// Failure retains source and policy status independently of terminal display.
+// EventStatus is zero for inferred errors and ordinary HTTP rejections.
+type Failure struct {
+	HTTPStatus  int
+	EventStatus int
+	Status      int
 }
 
 // PayloadLimitMessage never exposes upstream URLs, project IDs or prompt
@@ -204,4 +213,98 @@ func CodeCompatible(status int, code, kind string) bool {
 		return status >= 500
 	}
 	return kind == "" || kind == ClientType(status)
+}
+
+// GatewayStatus masks upstream server failures after recovery is exhausted.
+func GatewayStatus(status int) int {
+	if status >= 500 {
+		return 502
+	}
+	return status
+}
+
+// GoogleRejection uses the numeric refusal even when RESOURCE_EXHAUSTED
+// describes both quota and size. Only pool diagnostics may use input details.
+func GoogleRejection(status int, upstreamMsg string, messages, pool bool) Response {
+	out := Rejection(status)
+	if messages {
+		switch status {
+		case 400:
+			if safe := SafeMessage(upstreamMsg); safe != "" {
+				out.Message = safe
+			}
+		case 401:
+			out.Type = "authentication_error"
+			out.Message = "Upstream authentication failed, please contact administrator"
+		case 403:
+			out.Type = "permission_error"
+			out.Message = "Upstream access forbidden, please contact administrator"
+		case 500, 502, 503, 504:
+			switch status {
+			case 503:
+				out.Type = "overloaded_error"
+			case 504:
+				out.Type = "timeout_error"
+			default:
+				out.Type = "api_error"
+			}
+			out.Message = "Upstream service temporarily unavailable"
+		}
+	}
+	if status == 529 {
+		out = Response{Status: 503, Type: "overloaded_error", Message: "Upstream service overloaded, please retry later"}
+	}
+	if status == 413 {
+		out.Message = PayloadLimitMessage(upstreamMsg)
+	} else if !messages && pool && RequestRejection(status) {
+		if safe := SafeMessage(upstreamMsg); safe != "" {
+			out.Message = safe
+		}
+	}
+
+	return out
+}
+
+// UpstreamResponse selects safe defaults shared by text protocols. The caller
+// chooses whether an ambiguous 400 is a request rejection or a provider fault.
+func UpstreamResponse(status int, messages bool) Response {
+	switch status {
+	case 401:
+		return Response{502, "upstream_error", "Upstream authentication failed, please contact administrator"}
+	case 403:
+		return Response{502, "upstream_error", "Upstream access forbidden, please contact administrator"}
+	case 529:
+		kind := "upstream_error"
+		if messages {
+			kind = "overloaded_error"
+		}
+		return Response{503, kind, "Upstream service overloaded, please retry later"}
+	case 500, 502, 503, 504:
+		return Response{502, "upstream_error", "Upstream service temporarily unavailable"}
+	}
+	return Rejection(status)
+}
+
+// Classify preserves actual HTTP failures before consulting in-band evidence.
+// A missing HTTP response (WS, dial failure) is distinct from a successful exchange.
+// @project-doc docs/interfaces/gateway_error_policy.md#terminal_error_mapping
+func Classify(wire, explicit, inferred int) Failure {
+	f := Failure{HTTPStatus: wire, Status: inferred}
+	if ValidStatus(wire) {
+		f.Status = wire
+		return f
+	}
+	if ValidStatus(explicit) {
+		f.Status = explicit
+		f.EventStatus = explicit
+	}
+	if !ValidStatus(f.Status) {
+		f.Status = 502
+	}
+	return f
+}
+
+// MessagesFailure resolves an explicit status before the broader type.
+func MessagesFailure(payload []byte, kind string) Failure {
+	return Classify(0, protocol.ExplicitFailureStatus(payload), MessagesEventStatus(kind))
 }

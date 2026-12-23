@@ -1371,3 +1371,15 @@ func TestSafeMessage(t *testing.T) {
 		require.Empty(t, SafeMessage(value))
 	}
 }
+
+// TestFailurePrecedence guards the distinction between source, inference and display.
+func TestFailurePrecedence(t *testing.T) {
+	for _, tc := range []struct{ wire, explicit, inferred, want, event int }{
+		{413, 429, 429, 413, 0}, {200, 413, 429, 413, 413}, {0, 413, 400, 413, 413}, {200, 0, 429, 429, 0}, {0, 0, 0, 502, 0},
+	} {
+		f := Classify(tc.wire, tc.explicit, tc.inferred)
+		if f.HTTPStatus != tc.wire || f.Status != tc.want || f.EventStatus != tc.event {
+			t.Fatalf("classification %+v for %+v", f, tc)
+		}
+	}
+}

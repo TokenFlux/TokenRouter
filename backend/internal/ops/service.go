@@ -630,7 +630,12 @@ func (s *OpsService) RecordErrorBatch(ctx context.Context, entries []*OpsInsertE
 			continue
 		}
 		if ok {
-			prepared = append(prepared, item)
+			if !item.AttemptsOnly {
+				prepared = append(prepared, item)
+			}
+			for _, a := range item.Attempts {
+				prepared = append(prepared, item.attemptRow(a))
+			}
 		}
 	}
 	if len(prepared) == 0 {
@@ -801,6 +806,7 @@ func sanitizeOpsUpstreamErrors(entry *OpsInsertErrorLogInput) error {
 
 	// Keep at most sixteen trailing raw attempt slots; nil or empty events within
 	// those slots do not cause earlier attempts to be reintroduced.
+	entry.captureAttempts()
 	const maxEvents = 16
 	events := entry.UpstreamErrors
 	if len(events) > maxEvents {
@@ -809,7 +815,7 @@ func sanitizeOpsUpstreamErrors(entry *OpsInsertErrorLogInput) error {
 
 	sanitized := make([]*OpsUpstreamErrorEvent, 0, len(events))
 	for _, ev := range events {
-		if ev == nil {
+		if ev == nil || ev.SkipMonitoring {
 			continue
 		}
 		// Copy this event before trimming and bounding fields so preparation leaves
@@ -947,6 +953,7 @@ func (s *OpsService) ListUserErrorRequests(ctx context.Context, userID int64, fi
 	// exemptions for streamed policy rejection visibility.
 	filter.Phase = ""
 	filter.IncludeRecoveredUpstream = false
+	filter.UpstreamEventStatusCodes = nil
 
 	list, err := s.opsRepo.ListErrorLogs(ctx, filter)
 	if err != nil {
@@ -964,6 +971,23 @@ func (s *OpsService) ListUserErrorRequests(ctx context.Context, userID int64, fi
 		Page:     list.Page,
 		PageSize: list.PageSize,
 	}, nil
+}
+
+// GetErrorLogDetails expands a bounded page in one repository query.
+func (s *OpsService) GetErrorLogDetails(ctx context.Context, entries []*OpsErrorLog) ([]*OpsErrorLogDetail, error) {
+	if err := s.RequireMonitoringEnabled(ctx); err != nil {
+		return nil, err
+	}
+	ids := make([]int64, 0, len(entries))
+	for _, e := range entries {
+		if e != nil {
+			ids = append(ids, e.ID)
+		}
+	}
+	if len(ids) == 0 || s.opsRepo == nil {
+		return []*OpsErrorLogDetail{}, nil
+	}
+	return s.opsRepo.GetErrorLogDetails(ctx, ids)
 }
 
 // GetErrorLogByID loads administrator diagnostic detail after monitoring
@@ -1016,7 +1040,7 @@ func (s *OpsService) GetUserErrorRequestDetail(ctx context.Context, userID, id i
 	// Compare the stored user association directly before returning diagnostic
 	// body and upstream fields. Current API-key ownership or deleted-key
 	// attribution does not replace this record-level check.
-	ownedDirectly := detail.UserID != nil && *detail.UserID == userID
+	ownedDirectly := detail.AttemptNumber == 0 && detail.UserID != nil && *detail.UserID == userID
 	if !ownedDirectly {
 		return nil, infraerrors.NotFound("OPS_ERROR_NOT_FOUND", "ops error log not found")
 	}

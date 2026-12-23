@@ -98,15 +98,14 @@ func BeginRequestAttempt(ctx context.Context, number int) context.Context {
 			if ref.ProviderID <= 0 {
 				return
 			}
-			for _, attempt := range record.Attempts {
-				if attempt.Number >= ref.Number {
-					ref.Number = attempt.Number + 1
+			if capture.dispatchNumber == 0 {
+				for _, attempt := range record.Attempts {
+					capture.dispatchNumber = max(capture.dispatchNumber, attempt.Number)
 				}
 			}
-			if ref.Number <= 0 {
-				ref.Number = 1
-			}
+			ref.Number = capture.dispatchNumber + 1
 		}
+		capture.dispatchNumber = max(capture.dispatchNumber, ref.Number)
 		// Publish an empty slot before dispatch. Delayed headers keep their
 		// original pointer even when a same-provider retry reuses an ordinal.
 		capture.latestDispatch = &ref
@@ -155,23 +154,39 @@ func ResetUpstreamHTTPStatus(ctx context.Context) {
 	}
 }
 
+// CurrentDispatch returns the active dispatch and actual response status under
+// one lock. A delayed observer can request a particular earlier exchange.
+func CurrentDispatch(ctx context.Context, providerID int64, number int) (RequestAttemptRef, int) {
+	if ctx == nil || providerID <= 0 {
+		return RequestAttemptRef{}, 0
+	}
+	capture, _ := ctx.Value(requestCaptureKey).(*RequestCapture)
+	if capture == nil {
+		return RequestAttemptRef{}, 0
+	}
+	capture.mu.Lock()
+	defer capture.mu.Unlock()
+	if ref := capture.latestDispatch; ref != nil && ref.ProviderID == providerID && (number == 0 || ref.Number == number) {
+		return *ref, capture.wireStatus
+	}
+	if number > 0 {
+		for _, a := range capture.record.Attempts {
+			if a.ProviderID == providerID && a.Number == number {
+				return RequestAttemptRef{ProviderID: providerID, Number: number, Header: a.RequestIDHeader}, a.Status
+			}
+		}
+	}
+	return RequestAttemptRef{}, 0
+}
+
 // UpstreamHTTPStatus returns the current dispatch's observed HTTP response status.
 // A missing recorder, provider mismatch or dispatch without headers returns nil.
 // The returned value is independent of later attempts and logical stream errors.
 func UpstreamHTTPStatus(ctx context.Context, providerID int64) *int {
-	if ctx == nil || providerID <= 0 {
+	_, status := CurrentDispatch(ctx, providerID, 0)
+	if status <= 0 {
 		return nil
 	}
-	capture, _ := ctx.Value(requestCaptureKey).(*RequestCapture)
-	if capture == nil {
-		return nil
-	}
-	capture.mu.Lock()
-	defer capture.mu.Unlock()
-	if capture.latestDispatch == nil || capture.latestDispatch.ProviderID != providerID || capture.wireStatus <= 0 {
-		return nil
-	}
-	status := capture.wireStatus
 	return &status
 }
 

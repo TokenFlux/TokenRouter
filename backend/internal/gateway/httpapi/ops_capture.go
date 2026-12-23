@@ -202,6 +202,18 @@ func SetOpsSelectedProvider(c *gin.Context, value provider.ProviderSnapshot) {
 	if c == nil || value.ID <= 0 {
 		return
 	}
+	if state := opsRequestStateFromContext(c); state != nil && state.policy.event != nil {
+		prior := state.policy.event
+		if prior.ProviderID != 0 {
+			prior.RecoveryAction = "retry"
+			if prior.ProviderID != value.ID {
+				prior.RecoveryAction = "switch"
+			}
+		}
+		state.policy = attemptPolicy{}
+		c.Set(OpsSkipPassthroughKey, false)
+		c.Set(OpsSkipSLAPassthroughKey, false)
+	}
 	ClearOpsUpstreamModel(c)
 	c.Set(OpsProviderIDKey, value.ID)
 	if c.Request != nil {
@@ -714,6 +726,20 @@ func OpsErrorLoggerMiddleware(ops *opscore.OpsService, queue OpsErrorLogQueue, a
 		originalWriter := c.Writer
 		w := acquireOpsCaptureWriter(originalWriter)
 		w.setContext(c, access.Rejected)
+		if ops != nil && queue != nil {
+			state := getOrCreateOpsRequestState(c)
+			state.onEvict = func(failure OpsStreamError) {
+				if !access.rejected(c) && ops.IsMonitoringEnabled(c.Request.Context()) && !IsOpsDedicatedErrorRecorded(c) {
+					logOpsStreamErrorValue(c, ops, c.Writer.Status(), failure, queue, access)
+				}
+			}
+			state.finishRecovered = func(turn int, id string, events []*opscore.OpsUpstreamErrorEvent) {
+				if ops.IsMonitoringEnabled(c.Request.Context()) && !access.rejected(c) {
+					enqueueVisibleAttempts(c, ops, queue, access, events, turn, id)
+				}
+			}
+			defer func() { state.onEvict = nil; state.finishRecovered = nil }()
+		}
 		defer func() {
 			if c.Writer == w {
 				c.Writer = originalWriter
@@ -725,10 +751,16 @@ func OpsErrorLoggerMiddleware(ops *opscore.OpsService, queue OpsErrorLogQueue, a
 		w.finalizeCapture()
 
 		body := w.capturedBytes()
-		parsed := opscore.ParseOpsErrorResponse(body)
-		if !parsed.StreamFailure {
-			if terminal, ok := w.capturedTerminalError(); ok {
-				parsed = terminal
+		var parsed opscore.ParsedOpsError
+		terminal, explicit := GetOpsStreamError(c)
+		if explicit && terminal.Turn == 0 && terminal.CountTowardsSLA && terminal.IntendedStatus >= 400 && GetOpenAIClientTransport(c) != OpenAIClientTransportWS {
+			parsed = opscore.ParsedOpsError{ErrorType: terminal.ErrType, Message: terminal.Message, Code: terminal.Code, StatusCode: terminal.IntendedStatus, StreamFailure: true}
+		} else {
+			parsed = opscore.ParseOpsErrorResponse(body)
+			if !parsed.StreamFailure {
+				if captured, ok := w.capturedTerminalError(); ok {
+					parsed = captured
+				}
 			}
 		}
 		// Record stream failure on request telemetry before monitoring gates run so
@@ -749,7 +781,7 @@ func OpsErrorLoggerMiddleware(ops *opscore.OpsService, queue OpsErrorLogQueue, a
 			if parsed.StreamFailure {
 				// A terminal frame can collapse several errors into one type.
 				// Use the writer's explicit HTTP intent for this SSE response only.
-				if terminal, ok := GetOpsStreamError(c); ok && terminal.Turn == 0 && terminal.IntendedStatus >= 400 && terminal.IntendedStatus <= 599 && GetOpenAIClientTransport(c) != OpenAIClientTransportWS {
+				if explicit && terminal.Turn == 0 && terminal.IntendedStatus >= 400 && terminal.IntendedStatus <= 599 && GetOpenAIClientTransport(c) != OpenAIClientTransportWS {
 					status = terminal.IntendedStatus
 				} else {
 					status = opscore.InferStreamFailureStatus(parsed)
@@ -758,13 +790,18 @@ func OpsErrorLoggerMiddleware(ops *opscore.OpsService, queue OpsErrorLogQueue, a
 				if len(GetOpsStreamErrors(c)) > 0 {
 					logOpsStreamError(c, ops, wireStatus, queue, access)
 				} else {
-					logOpsRecoveredUpstream(c, ops, wireStatus, queue, access)
+					if state := opsRequestStateFromContext(c); state != nil && state.streamTurn.Load() > 0 {
+						state.flushRecovered(c)
+					} else {
+						logOpsRecoveredUpstream(c, ops, wireStatus, queue, access)
+					}
 				}
 				return
 			}
 		}
 
 		if shouldSkipFinalOpsFailure(c) {
+			enqueueVisibleAttempts(c, ops, queue, access, GetOpsUpstreamErrors(c), 0, "")
 			return
 		}
 		requestPath := ""
@@ -896,6 +933,16 @@ func buildBaseOpsErrorLogInput(c *gin.Context, access OpsObservationAccess, forc
 	applyOpsLatencyFieldsFromContext(c, entry)
 	applyOpsUpstreamFieldsFromContext(c, entry)
 
+	// A local failure after recovery has no upstream status of its own.
+	// Recovered telemetry explicitly selects a visible attempt below.
+	if last := len(entry.UpstreamErrors) - 1; last >= 0 {
+		if ev := entry.UpstreamErrors[last]; ev != nil && ev.RecoveryAction != "" {
+			entry.UpstreamEventStatusCode = 0
+			entry.UpstreamStatusCode = nil
+			entry.UpstreamErrorMessage = nil
+			entry.UpstreamErrorDetail = nil
+		}
+	}
 	if apiKey != nil {
 		entry.APIKeyID = &apiKey.ID
 		entry.APIKeyPrefix = keyPrefix(apiKey.Key, 8)
@@ -962,6 +1009,7 @@ func logOpsRecoveredUpstream(c *gin.Context, ops *opscore.OpsService, finalStatu
 		entry.ClientStatusCode = &clientStatus
 	}
 	entry.UpstreamStatusCode = probe.UpstreamStatusCode
+	entry.UpstreamEventStatusCode = 0
 	entry.UpstreamErrorMessage = probe.UpstreamErrorMessage
 	entry.UpstreamErrorDetail = probe.UpstreamErrorDetail
 	entry.UpstreamErrors = probe.UpstreamErrors
@@ -1034,9 +1082,38 @@ func opsRequestTypeFromContext(c *gin.Context) *int16 {
 // logOpsStreamError submits each retained HTTP or WebSocket turn stream error
 // to logOpsStreamErrorValue.
 func logOpsStreamError(c *gin.Context, ops *opscore.OpsService, wireStatus int, queue OpsErrorLogQueue, access OpsObservationAccess) {
+	if state := opsRequestStateFromContext(c); state != nil {
+		state.flushRecovered(c)
+	}
 	for _, streamErr := range GetOpsStreamErrors(c) {
 		logOpsStreamErrorValue(c, ops, wireStatus, streamErr, queue, access)
 	}
+}
+
+// enqueueVisibleAttempts preserves earlier visible failures when a later
+// rule suppresses the terminal. No hidden request error row is created.
+func enqueueVisibleAttempts(c *gin.Context, service *opscore.OpsService, queue OpsErrorLogQueue, access OpsObservationAccess, events []*opscore.OpsUpstreamErrorEvent, turn int, requestID string) {
+	var visible []*opscore.OpsUpstreamErrorEvent
+	for _, ev := range events {
+		if ev != nil && !ev.SkipMonitoring {
+			visible = append(visible, ev)
+		}
+	}
+	if len(visible) == 0 {
+		return
+	}
+	entry := buildBaseOpsErrorLogInput(c, access, true)
+	entry.AttemptsOnly = true
+	entry.StreamTurn = turn
+	if requestID != "" {
+		entry.RequestID = requestID
+	}
+	entry.UpstreamErrors = visible
+	entry.UpstreamStatusCode = nil
+	entry.UpstreamEventStatusCode = 0
+	entry.UpstreamErrorDetail = nil
+	entry.UpstreamErrorMessage = nil
+	queue.Enqueue(service, entry)
 }
 
 // logOpsStreamErrorValue evaluates monitoring and SLA skip rules, classifies
@@ -1044,6 +1121,7 @@ func logOpsStreamError(c *gin.Context, ops *opscore.OpsService, wireStatus int, 
 // streamErr.
 func logOpsStreamErrorValue(c *gin.Context, ops *opscore.OpsService, wireStatus int, streamErr OpsStreamError, queue OpsErrorLogQueue, access OpsObservationAccess) {
 	if streamErr.SkipMonitoring || (streamErr.Turn == 0 && shouldSkipFinalOpsFailure(c)) {
+		enqueueVisibleAttempts(c, ops, queue, access, streamErr.UpstreamErrors, streamErr.Turn, streamErr.RequestID)
 		return
 	}
 	requestPath := ""
@@ -1113,6 +1191,11 @@ func applyOpsStreamErrorSnapshot(entry *opscore.OpsInsertErrorLogInput, streamEr
 		entry.ProviderID = &providerID
 	}
 	entry.UpstreamModel = strings.TrimSpace(streamErr.UpstreamModel)
+	entry.StreamTurn = streamErr.Turn
+	if streamErr.RequestID != "" {
+		entry.RequestID = streamErr.RequestID
+	}
+	entry.UpstreamEventStatusCode = streamErr.EventStatus
 	entry.UpstreamStatusCode = streamErr.WireUpstreamStatus
 	entry.UpstreamErrorMessage = nil
 	if message := strings.TrimSpace(streamErr.UpstreamMessage); message != "" {
@@ -1123,6 +1206,16 @@ func applyOpsStreamErrorSnapshot(entry *opscore.OpsInsertErrorLogInput, streamEr
 		entry.UpstreamErrorDetail = &detail
 	}
 	entry.UpstreamErrors = streamErr.UpstreamErrors
+	if streamErr.Platform != "" {
+		entry.Platform = streamErr.Platform
+		wire := 0
+		if streamErr.WireUpstreamStatus != nil {
+			wire = *streamErr.WireUpstreamStatus
+		}
+		if len(entry.UpstreamErrors) == 0 || entry.UpstreamErrors[len(entry.UpstreamErrors)-1] == nil || entry.UpstreamErrors[len(entry.UpstreamErrors)-1].EventStatus != streamErr.EventStatus {
+			entry.UpstreamErrors = append(slices.Clone(entry.UpstreamErrors), &opscore.OpsUpstreamErrorEvent{ProviderID: streamErr.ProviderID, Platform: streamErr.Platform, UpstreamStatusCode: wire, EventStatus: streamErr.EventStatus, Kind: "ws_error", SkipSLA: streamErr.SkipSLA})
+		}
+	}
 	lastStage := ""
 	for _, v := range slices.Backward(streamErr.UpstreamErrors) {
 		if v != nil {
@@ -1214,6 +1307,7 @@ func applyOpsUpstreamErrorEvents(entry *opscore.OpsInsertErrorLogInput, events [
 	}
 
 	entry.UpstreamStatusCode = nil
+	entry.UpstreamEventStatusCode = last.EventStatus
 	entry.UpstreamErrorMessage = nil
 	entry.UpstreamErrorDetail = nil
 	if last.Stage == opscore.ErrorPhaseProviderAuth {
@@ -1245,6 +1339,7 @@ func suppressOpsUpstreamAttributionForLocalModelConfiguration(c *gin.Context, en
 	entry.UpstreamErrorMessage = nil
 	entry.UpstreamErrorDetail = nil
 	entry.UpstreamErrors = nil
+	entry.UpstreamEventStatusCode = 0
 }
 
 // selectedOpsPlatform returns the non-blank telemetry platform on c or "unknown".

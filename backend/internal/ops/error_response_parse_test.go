@@ -77,3 +77,11 @@ func TestShouldSkipSLAFromUpstreamEvents(t *testing.T) {
 	}))
 	require.False(t, ShouldSkipSLAFromUpstreamEvents(false, nil))
 }
+
+// A later local refusal can occur before its own upstream dispatch. It must
+// not inherit rule flags from a provider that has already been left.
+func TestRecoveredAttemptDoesNotSuppressLocalFailure(t *testing.T) {
+	events := []*OpsUpstreamErrorEvent{{SkipMonitoring: true, SkipSLA: true, RecoveryAction: "switch"}}
+	require.False(t, ShouldSkipMonitoringFromUpstreamEvents(false, events))
+	require.False(t, ShouldSkipSLAFromUpstreamEvents(false, events))
+}

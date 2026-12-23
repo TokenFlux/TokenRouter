@@ -447,8 +447,8 @@ func (s *Store) findErrors(ctx context.Context, ids []string, userID int64, admi
 	rows, err := s.db.QueryContext(ctx, `SELECT id,COALESCE(NULLIF(request_id,''),client_request_id,''),created_at,
  COALESCE(user_id,0),COALESCE(api_key_id,0),COALESCE(model,''),
  COALESCE(ops_client_http_status(client_status_code,status_code,legacy_client_status),0),
- COALESCE(status_code,0),COALESCE(error_phase,'')
- FROM ops_error_logs WHERE (request_id = ANY($1::text[]) OR (NOT $4 AND client_request_id = ANY($1::text[])))
+ COALESCE(status_code,0),COALESCE(error_phase,''),upstream_event_status_code
+ FROM ops_error_logs WHERE (status_code >= 400 OR error_type='cyber_policy' OR status_code IS NULL) AND (request_id = ANY($1::text[]) OR (NOT $4 AND client_request_id = ANY($1::text[])))
  AND ($3 OR user_id=$2) ORDER BY created_at DESC LIMIT 101`, pq.Array(ids), userID, admin, exact)
 	if err != nil {
 		return err
@@ -462,7 +462,7 @@ func (s *Store) findErrors(ctx context.Context, ids []string, userID int64, admi
 		if err = rows.Scan(
 			&failure.ID, &record.RequestID, &record.StartedAt,
 			&record.UserID, &record.APIKeyID, &record.Model,
-			&failure.Status, &failure.LogicalStatus, &failure.Phase,
+			&failure.Status, &failure.LogicalStatus, &failure.Phase, &failure.UpstreamEventStatusCode,
 		); err != nil {
 			return err
 		}

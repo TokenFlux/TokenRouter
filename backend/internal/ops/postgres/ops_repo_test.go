@@ -199,7 +199,7 @@ func TestOpsInsertErrorLogArgsPreservesExplicitZeroUpstreamStatus(t *testing.T) 
 		UpstreamStatusCode: &zero,
 	})
 
-	require.Len(t, args, 38)
+	require.Len(t, args, 43)
 	encoded, ok := args[27].(sql.NullInt64)
 	require.True(t, ok)
 	require.True(t, encoded.Valid)
@@ -469,9 +469,9 @@ func TestBatchInsertErrorLogs_MultiRowAndSingleRow(t *testing.T) {
 	}
 	wantQuery, wantArgs := buildBatchInsertOpsErrorLogsSQL([]*ops.OpsInsertErrorLogInput{first, second})
 	require.Contains(t, wantQuery, "$1,")
-	require.Contains(t, wantQuery, "$38,FALSE),($39,")
-	require.Contains(t, wantQuery, "$76,FALSE)")
-	require.Len(t, wantArgs, 76)
+	require.Contains(t, wantQuery, "$43,FALSE),($44,")
+	require.Contains(t, wantQuery, "$86,FALSE)")
+	require.Len(t, wantArgs, 86)
 
 	mock.ExpectBegin()
 	mock.ExpectExec(regexp.QuoteMeta(wantQuery)).

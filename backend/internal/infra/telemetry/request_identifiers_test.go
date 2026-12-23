@@ -155,3 +155,15 @@ func TestBridgeEncodingFollowsDispatch(t *testing.T) {
 	require.Nil(t, saved.Attempts[1].FailureTimings)
 	require.Nil(t, saved.FailureTimings)
 }
+
+// The request summary has a bounded history. Explicit monitoring records
+// must still be able to tell two later dispatches apart.
+func TestDispatchBeyondSummaryLimit(t *testing.T) {
+	root := WithRequestCapture(t.Context(), RequestRecord{}, nil)
+	ctx := WithRequestProvider(root, 7, "")
+	for i := range 260 {
+		ResetUpstreamHTTPStatus(ctx)
+		attempt := BeginRequestAttempt(ctx, 0)
+		require.Equal(t, i+1, RequestAttemptFromContext(attempt).Number)
+	}
+}

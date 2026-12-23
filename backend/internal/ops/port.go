@@ -41,6 +41,8 @@ type OpsRepository interface {
 	// PostgreSQL returns a no-rows error when absent, preserves nullable upstream
 	// zero, and normalizes retained account_auth phases for current readers.
 	GetErrorLogByID(ctx context.Context, id int64) (*OpsErrorLogDetail, error)
+	// GetErrorLogDetails returns one administrative page in input ID order.
+	GetErrorLogDetails(ctx context.Context, ids []int64) ([]*OpsErrorLogDetail, error)
 	// ListRequestDetails returns combined usage and final-client-error rows with a
 	// separately read total. Nil filter defaults a recent hour and normalizes
 	// pagination without mutating the filter. Usage/error pairs can remain
@@ -250,6 +252,13 @@ type OpsRepository interface {
 // stop changing the entry and reachable mutable values after queue submission,
 // including submissions rejected later by admission.
 type OpsInsertErrorLogInput struct {
+	RecoveryAction          string          // observed recovery action, only on an attempt
+	StreamTurn              int             // WebSocket turn, zero for HTTP
+	UpstreamEventStatusCode int             // explicit status of the terminal protocol event
+	AttemptNumber           int             // positive for a searchable attempt, zero for a request
+	AttemptsOnly            bool            // terminal monitoring is suppressed
+	Attempts                []FailedAttempt // immutable, body-free dispatch evidence
+
 	// RequestID names the platform request while ClientRequestID carries caller
 	// correlation. Both can be empty independently, and exact local lookup
 	// precedence is resolved by repository query rules.

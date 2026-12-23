@@ -142,3 +142,19 @@ func TestApplyOpsErrorEntityParams(t *testing.T) {
 		require.Equal(t, http.StatusBadRequest, wBad.Code, badParam)
 	}
 }
+
+// TestUpstreamEventFilter keeps stream failures separate from the two HTTP
+// selectors, rejecting a success code as an event failure.
+func TestUpstreamEventFilter(t *testing.T) {
+	for _, v := range []string{"413,429", "399", "600", "x", "200"} {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodGet, "/?upstream_status_codes=200&upstream_event_status_codes="+v, nil)
+		var f ops.OpsErrorLogFilter
+		ok := applyOpsErrorStatusParams(c, &f)
+		require.Equal(t, v == "413,429", ok)
+		if ok {
+			require.Equal(t, []int{413, 429}, f.UpstreamEventStatusCodes)
+			require.Equal(t, []int{200}, f.UpstreamStatusCodes)
+		}
+	}
+}

@@ -60,7 +60,7 @@ func (r *Store) GetThroughputTrend(ctx context.Context, filter *ops.OpsDashboard
 	usageBucketExpr := opsTrendBucketSQL("ul.created_at", bucketSeconds)
 	errorBucketExpr := opsTrendBucketSQL("created_at", bucketSeconds)
 
-	// Count switch-event kind prefixes independently of request totals. Recovered
+	// Count successful switches independently of request totals. Recovered
 	// client outcomes can still contribute failover attempts, while tokens remain
 	// supplied by usage rows.
 	q := `
@@ -82,17 +82,9 @@ error_buckets AS (
   GROUP BY 1
 ),
 switch_buckets AS (
-  SELECT ` + errorBucketExpr + ` AS bucket,
-         COALESCE(SUM(CASE
-           WHEN split_part(ev->>'kind', ':', 1) IN ('failover', 'retry_exhausted_failover', 'failover_on_400') THEN 1
-           ELSE 0
-         END), 0) AS switch_count
-  FROM ops_error_logs
-  CROSS JOIN LATERAL jsonb_array_elements(
-    COALESCE(NULLIF(upstream_errors, 'null'::jsonb), '[]'::jsonb)
-  ) AS ev
+  SELECT ` + errorBucketExpr + ` AS bucket, COUNT(*) AS switch_count
+  FROM ops_provider_switches
   ` + errorWhere + `
-    AND upstream_errors IS NOT NULL
   GROUP BY 1
 ),
 combined AS (

@@ -427,3 +427,17 @@ func (s *runtimeSettingRepoStub) Delete(_ context.Context, key string) error {
 	s.deleted[key] = true
 	return nil
 }
+
+func (m *opsRepoMock) GetErrorLogDetails(ctx context.Context, ids []int64) ([]*OpsErrorLogDetail, error) {
+	out := make([]*OpsErrorLogDetail, 0, len(ids))
+	for _, id := range ids {
+		d, err := m.GetErrorLogByID(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if d != nil {
+			out = append(out, d)
+		}
+	}
+	return out, nil
+}

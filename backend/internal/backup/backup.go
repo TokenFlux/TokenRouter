@@ -115,6 +115,7 @@ var (
 			"public.request_records",
 			"public.ops_system_logs",
 			"public.ops_error_logs",
+			"public.ops_upstream_attempts",
 			"public.ops_ingress_reject_aggregates",
 			"public.ops_system_metrics",
 			"public.ops_metrics_hourly",
