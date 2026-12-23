@@ -6,10 +6,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
 
-// model_body.go selects group-mapped models and caches request body
-// replacements by target model. Serial retries reuse encoded bytes for the same
-// target, while an unmapped attempt continues using the supplied body. Callers
-// keep the source and returned slices stable throughout the cache lifetime.
+// model_body.go resolves group model names and applies the supplied wire
+// rewriter only to requests with an active mapping.
 
 // ModelBodyReplacer encodes a supplied model into a caller-owned request body.
 type ModelBodyReplacer func([]byte, string) []byte
@@ -33,28 +31,4 @@ func ModelMappedBody(body []byte, mapped bool, mappedModel string, replace Model
 		return body
 	}
 	return replace(body, mappedModel)
-}
-
-// NewModelMappedBodyCache returns a serial request-local lookup for model
-// replacement bytes. Unmapped calls return the supplied body, while mapped
-// calls reuse the result associated with that target model.
-//
-// The closure retains source and cached slices, including an unchanged source
-// returned by a nil replacer. Callers treat returned bytes as read-only and
-// keep the source stable throughout these attempts. It performs no invalidation
-// or locking, so a changed source requires a new cache and concurrent calls
-// require caller synchronization.
-func NewModelMappedBodyCache(body []byte, replace ModelBodyReplacer) func(bool, string) []byte {
-	replacedBodies := make(map[string][]byte)
-	return func(mapped bool, mappedModel string) []byte {
-		if !mapped {
-			return body
-		}
-		if cachedBody, ok := replacedBodies[mappedModel]; ok {
-			return cachedBody
-		}
-		replacedBody := ModelMappedBody(body, true, mappedModel, replace)
-		replacedBodies[mappedModel] = replacedBody
-		return replacedBody
-	}
 }
