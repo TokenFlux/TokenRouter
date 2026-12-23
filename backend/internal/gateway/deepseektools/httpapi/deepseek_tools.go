@@ -135,7 +135,7 @@ func (p *deepSeekToolRun) SelectRequest(ctx context.Context, excluded map[int64]
 	if selected.DegradedFastSwitch {
 		limit = 0
 	}
-	return failover.Attempt[*gatewayprovider.SelectionResult]{Target: selected, Available: true, ProviderID: snapshot.ID, PoolRetryLimit: &limit}, nil
+	return failover.Attempt[*gatewayprovider.SelectionResult]{Target: selected, Available: true, ProviderID: snapshot.ID, PoolRetryLimit: limit}, nil
 }
 
 func (p *deepSeekToolRun) AcquireRequest(_ context.Context, selected *gatewayprovider.SelectionResult) (func(), bool) {

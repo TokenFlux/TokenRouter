@@ -26,7 +26,7 @@ type heldLeaseStub struct {
 
 func (s *requestStub) SelectRequest(context.Context, map[int64]struct{}, int64) (Attempt[int64], error) {
 	s.events = append(s.events, "select")
-	return Attempt[int64]{Target: 1, ProviderID: 1, Available: true, PoolRetryLimit: new(int)}, nil
+	return Attempt[int64]{Target: 1, ProviderID: 1, Available: true}, nil
 }
 
 func (s *requestStub) AcquireRequest(context.Context, int64) (func(), bool) {

@@ -251,8 +251,7 @@ func (a *generationAttempt) SelectRequest(ctx context.Context, excluded map[int6
 	}
 	a.current = selected
 	a.p.ActivateGeneration(selected)
-	limit := selected.RetryLimit
-	return failover.Attempt[GenerationSelection]{Target: selected, ProviderID: selected.Provider.ID, Available: true, PoolRetryLimit: &limit}, nil
+	return failover.Attempt[GenerationSelection]{Target: selected, ProviderID: selected.Provider.ID, Available: true, PoolRetryLimit: selected.RetryLimit}, nil
 }
 
 func (a *generationAttempt) AcquireRequest(ctx context.Context, selected GenerationSelection) (func(), bool) {

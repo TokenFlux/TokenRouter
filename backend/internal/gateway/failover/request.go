@@ -15,7 +15,7 @@ import (
 // request pipelines when callers omit a positive switch limit.
 const DefaultMaxSwitches = 3
 
-// Attempt carries a selected target and its optional same-provider allowance.
+// Attempt carries a selected target and its same-provider allowance.
 // A missing target is represented by Available=false, independently of errors.
 type Attempt[T any] struct {
 	Target     T
@@ -24,9 +24,9 @@ type Attempt[T any] struct {
 	// Ineligible excludes ProviderID and consumes a switch slot without
 	// invoking RequestSwitch or acquiring a provider slot.
 	Ineligible bool
-	// Nil selects switch-only recovery. Zero still enforces the pool
-	// dispatch deadline on a degraded candidate.
-	PoolRetryLimit *int
+	// Zero disables same-provider retries. After acquiring capacity every
+	// attempt must still satisfy cancellation and the original retry window.
+	PoolRetryLimit int
 }
 
 // RequestOptions configures slot lifetime and cancellation reporting for
@@ -163,7 +163,7 @@ func RunRequestWithOptions[T, R any](ctx context.Context, maxSwitches int, opts 
 			return nil
 		}
 		id := target.ProviderID
-		if target.PoolRetryLimit != nil && !state.retries.CanDispatch(ctx, id) {
+		if !state.retries.CanDispatch(ctx, id) {
 			if release != nil {
 				release()
 			}
@@ -199,17 +199,15 @@ func RunRequestWithOptions[T, R any](ctx context.Context, maxSwitches int, opts 
 		}
 		lastErr = err
 		lastStatus = policy.StatusCode
-		if target.PoolRetryLimit != nil {
-			if retry, ok := state.retries.Reserve(ctx, id, policy, *target.PoolRetryLimit); ok {
-				pin = id
-				if observer != nil {
-					observer.RequestRetried(id, policy.StatusCode, EffectiveSameProviderRetryLimit(policy, *target.PoolRetryLimit), retry)
-				}
-				if !SleepWithContext(ctx, retry.Delay) {
-					return canceledResult()
-				}
-				continue
+		if retry, ok := state.retries.Reserve(ctx, id, policy, target.PoolRetryLimit); ok {
+			pin = id
+			if observer != nil {
+				observer.RequestRetried(id, policy.StatusCode, EffectiveSameProviderRetryLimit(policy, target.PoolRetryLimit), retry)
 			}
+			if !SleepWithContext(ctx, retry.Delay) {
+				return canceledResult()
+			}
+			continue
 		}
 		if !advance(id, policy.StatusCode, true) {
 			return lastErr

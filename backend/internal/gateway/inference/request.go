@@ -168,11 +168,7 @@ func (a *attempt) SelectRequest(ctx context.Context, excluded map[int64]struct{}
 	}
 	a.current = selection
 	a.ports.Observe(Event{Kind: "selected", Provider: selection.Provider})
-	var limit *int
-	if selection.RetryLimit > 0 {
-		limit = &selection.RetryLimit
-	}
-	return failover.Attempt[Selection]{Target: selection, ProviderID: selection.Provider.ID, Available: true, PoolRetryLimit: limit}, nil
+	return failover.Attempt[Selection]{Target: selection, ProviderID: selection.Provider.ID, Available: true, PoolRetryLimit: selection.RetryLimit}, nil
 }
 
 func (a *attempt) AcquireRequest(ctx context.Context, selection Selection) (func(), bool) {

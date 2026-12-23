@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -37,6 +38,14 @@ type alphaPortsStub struct {
 type alphaRetryLimitObserver struct {
 	alphaPortsStub
 	observedLimit int
+}
+
+// zeroBudgetAlpha simulates a provider whose retry allowance changes while
+// a pinned retry is waiting for its slot. The first failure's deadline remains binding.
+type zeroBudgetAlpha struct {
+	alphaPortsStub
+	cancelOnAcquire context.CancelFunc
+	forwarded       int
 }
 
 // Select records a copied exclusion set and returns provider one with
@@ -161,4 +170,57 @@ func TestAlphaSearchObservesEffectiveRetryLimit(t *testing.T) {
 	}}
 	require.Nil(t, Run(t.Context(), nil, 1, p))
 	require.Equal(t, 2, p.observedLimit)
+}
+
+func (p *zeroBudgetAlpha) Select(ctx context.Context, excluded map[int64]struct{}) (Selection, bool, error) {
+	if _, blocked := excluded[1]; blocked {
+		return Selection{}, false, errors.New("no more candidates")
+	}
+	target, ok, err := p.alphaPortsStub.Select(ctx, excluded)
+	if p.cancelOnAcquire != nil || p.selected > 1 {
+		target.RetryLimit = 0
+	}
+	return target, ok, err
+}
+
+func (p *zeroBudgetAlpha) Acquire(ctx context.Context, s Selection) (func(), bool) {
+	if p.cancelOnAcquire != nil {
+		p.cancelOnAcquire()
+	} else if p.selected > 1 {
+		time.Sleep(2 * time.Second)
+	}
+	return p.alphaPortsStub.Acquire(ctx, s)
+}
+
+func (p *zeroBudgetAlpha) Forward(context.Context, Selection, []byte) Outcome {
+	p.forwarded++
+	if p.forwarded == 1 && p.cancelOnAcquire == nil {
+		return Outcome{Err: errors.New("rate limited"), Failure: &failover.FailureInfo{StatusCode: 429, RetryNext: true, RetryableOnSameProvider: true, SameProviderRetryDelay: time.Millisecond, SameProviderRetryDeadline: time.Now().Add(time.Second)}}
+	}
+	return Outcome{Result: &gatewayexecution.Observation{}}
+}
+
+func TestAlphaSearchRechecksAdmissionWithZeroRetryBudget(t *testing.T) {
+	t.Run("canceled while acquiring", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		p := &zeroBudgetAlpha{cancelOnAcquire: cancel}
+		require.Nil(t, Run(ctx, nil, 2, p))
+		require.Zero(t, p.forwarded)
+		require.Zero(t, p.reported)
+		require.Zero(t, p.completed)
+		require.Equal(t, 1, p.released)
+	})
+	t.Run("deadline survives budget change", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			p := &zeroBudgetAlpha{}
+			f := Run(t.Context(), nil, 2, p)
+			require.Equal(t, 1, p.forwarded)
+			require.Equal(t, 1, p.reported)
+			require.Zero(t, p.completed)
+			require.Equal(t, 2, p.released)
+			require.NotNil(t, f)
+			require.Equal(t, 429, f.Outcome.Failure.StatusCode)
+		})
+	})
 }
