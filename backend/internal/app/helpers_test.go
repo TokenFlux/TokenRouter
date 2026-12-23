@@ -1203,7 +1203,7 @@ func newGenericExecutionAndSelectionFixture(
 	sessionLimitCache scheduler.SessionLimitCache,
 	windowCostCache billing.WindowCostCache,
 	rpmCache scheduler.RPMCache,
-	settingService *gatewayprovider.RuntimeReaders,
+	settingsRepo settingscore.Repository,
 	tlsFPProfileService *egressadapter.TLSProfiles,
 	pricingConfigService *routing.PricingConfigService,
 	resolver *billing.PriceResolver,
@@ -1246,9 +1246,11 @@ func newGenericExecutionAndSelectionFixture(
 		Sessions:         sessionLimitCache,
 		SetProviderError: write,
 	}, selectionOptions(cfg))
+	var settingService *gatewayprovider.RuntimeReaders
 	var searchSettings *search.ConfigService
-	if settingService != nil {
-		searchSettings = settingService.Search
+	if settingsRepo != nil {
+		settingService = gatewaytestkit.RuntimeReaders(settingsRepo)
+		searchSettings = search.NewConfigService(settingsRepo, nil, nil, search.NewRegistry())
 	}
 	searchTools := ProvideGatewaySearchTools(searchSettings, pricingConfigService)
 	messages := provideMessagesExecution(messageCredentials, identityService, httpUpstream, healthObserver, tlsFPProfileService, settingService, resolver, searchTools, nil, nil, providerRepo, deferredService, cfg, headerFilter, pricingConfigService)
@@ -3178,7 +3180,7 @@ func newOpenAIExecutionAndSelectionFixture(
 	resolver *billing.PriceResolver,
 	pricingConfigService *routing.PricingConfigService,
 
-	settingService *gatewayprovider.RuntimeReaders,
+	settingsRepo settingscore.Repository,
 	prompts *promptpolicy.Service, headerFilter *egress.CompiledHeaderFilter, stateStore *session.OpenAIWSStateStore, modelTransient *providercore.ModelTransientState, proxyCircuit *egress.ProxyStreamCircuit,
 	tlsFPRouterServices ...*egress.TLSFingerprintRouterService,
 ) (*gatewayExecutionFixture, *selection.Compatible, *gatewayhttp.RequestCredentialExecutor) {
@@ -3195,9 +3197,11 @@ func newOpenAIExecutionAndSelectionFixture(
 	}
 	blocks := providercore.NewRuntimeBlockState(time.Now)
 	feedback := scheduler.NewRuntimeStats(time.Now)
+	var settingService *gatewayprovider.RuntimeReaders
 	var quota *providercore.QuotaSettingsCache
-	if settingService != nil {
-		quota = settingService.Quota
+	if settingsRepo != nil {
+		settingService = gatewaytestkit.RuntimeReaders(settingsRepo)
+		quota = gatewaytestkit.QuotaSettings(settingsRepo)
 	}
 	choices := selection.NewCompatible(selection.CompatibleDependencies{
 		Reads: selection.Reads{Providers: withSelectionGroupFixture(providerRepo), Snapshot: provideSelectionSnapshots(schedulerSnapshot)},
@@ -3243,7 +3247,7 @@ func newOpenAIExecutionAndSelectionFixture(
 	responses := provideOpenAIResponses(text, choices, lineage, imagePolicy)
 	var read func(context.Context) (bool, time.Duration)
 	if settingService != nil {
-		read = settingService.Moderation.GetCyberSessionBlockRuntime
+		read = moderation.NewRuntimeSettings(settingsRepo, settingscore.ErrSettingNotFound).GetCyberSessionBlockRuntime
 	}
 	source := &gatewayExecutionFixture{Text: text, Requests: text.Requests, Responses: responses, WebSockets: sockets, Grok: grokExecutor, Cache: cache, Planner: gatewayprovider.NewRoutePlanner(pricingConfigService), Blocks: session.NewCyberBlocks(cyberBlockStore(cache), read, func(format string, args ...any) { logging.LegacyPrintf("service.openai_gateway", format, args...) })}
 	source.Auxiliary = provideOpenAIAuxiliary(text, nil, activity)
@@ -5498,6 +5502,8 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 
 	groupRepo := protocolLabGroupRepo{router: lab}
 	readers := gatewaytestkit.RuntimeReaders(settingsStore)
+	moderationSettings := moderation.NewRuntimeSettings(settingsStore, settingscore.ErrSettingNotFound)
+	tb.Cleanup(moderationSettings.Close)
 	readers.Attributes.Repo = attributeRepo
 	var errorRules *errorpolicy.ErrorPassthroughService
 	if len(opts.ErrorRules) > 0 {
@@ -5547,7 +5553,7 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 		Reads:          selectionReads,
 		Shared:         selectionShared,
 		Responses:      stateStore,
-		QuotaSettings:  readers.Quota,
+		QuotaSettings:  gatewaytestkit.QuotaSettings(settingsStore),
 		RuntimeBlocks:  blocks,
 		ModelTransient: modelTransient,
 		ProxyCircuit:   proxyCircuit,
@@ -5619,7 +5625,7 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 		Planner:    planner,
 		Blocks: session.NewCyberBlocks(
 			cyberBlockStore(cache),
-			readers.Moderation.GetCyberSessionBlockRuntime,
+			moderationSettings.GetCyberSessionBlockRuntime,
 			func(format string, args ...any) { logging.LegacyPrintf("service.openai_gateway", format, args...) },
 		),
 	}

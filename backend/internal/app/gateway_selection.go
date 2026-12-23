@@ -21,7 +21,6 @@ import (
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
-	"github.com/TokenFlux/TokenRouter/internal/search"
 	"github.com/TokenFlux/TokenRouter/internal/settings"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/antigravity"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
@@ -69,11 +68,10 @@ func provideGatewayModelAvailability(store *postgres.ProviderStore, modelConfigs
 // platform user-agent resolvers. gatewayRuntime is required for those
 // callbacks; platform libraries read the resulting settings on demand,
 // including Codex through an independent background context.
-func provideGatewayRuntimeReaders(store *settings.Store, gatewayRuntime *gateway.RuntimeSettings, providerRuntime *provider.RuntimeSettings, quota *provider.QuotaSettingsCache, moderationRuntime *moderation.RuntimeSettings, searchRuntime *search.ConfigService, attributes *routing.ModelAttributeService) *gatewayadapter.RuntimeReaders {
+func provideGatewayRuntimeReaders(gatewayRuntime *gateway.RuntimeSettings, providerRuntime *provider.RuntimeSettings, attributes *routing.ModelAttributeService) *gatewayadapter.RuntimeReaders {
 	antigravity.SetUserAgentVersionResolver(gatewayRuntime.GetAntigravityUserAgentVersion)
 	openai.SetCodexCanonicalUserAgentResolver(func() string { return gatewayRuntime.GetOpenAICodexUserAgent(context.Background()) })
-	readers := &gatewayadapter.RuntimeReaders{Attributes: attributes, Gateway: gatewayRuntime, Provider: providerRuntime, Quota: quota, Moderation: moderationRuntime, Search: searchRuntime, Scheduler: store}
-	return readers
+	return &gatewayadapter.RuntimeReaders{Attributes: attributes, Gateway: gatewayRuntime, Provider: providerRuntime}
 }
 
 // provideModerationSettings binds gateway moderation policy to the shared

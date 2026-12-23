@@ -6,11 +6,9 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	catalogtestkit "github.com/TokenFlux/TokenRouter/internal/modelcatalog/testkit"
-	"github.com/TokenFlux/TokenRouter/internal/moderation"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
-	"github.com/TokenFlux/TokenRouter/internal/search"
 	"github.com/TokenFlux/TokenRouter/internal/settings"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/antigravity"
 )
@@ -91,8 +89,8 @@ func (s *FastPolicySettingsRepo) Delete(ctx context.Context, key string) error {
 	panic("unexpected Delete call")
 }
 
-// RuntimeReaders constructs production gateway, provider, quota, routing,
-// moderation, search, and scheduler readers over the supplied repository.
+// RuntimeReaders binds live gateway and provider settings plus the offline
+// model attribute catalogue used by execution tests.
 // Gateway defaults use production User-Agent rules; the fixture returns shared
 // readers for later request tests.
 func RuntimeReaders(repo settings.Repository) *gatewayprovider.RuntimeReaders {
@@ -100,5 +98,11 @@ func RuntimeReaders(repo settings.Repository) *gatewayprovider.RuntimeReaders {
 		repo = &FastPolicySettingsRepo{}
 	}
 	runtime := gateway.NewRuntimeSettings(repo, settings.ErrSettingNotFound, gateway.ClientSettingsOptions{NormalizeUserAgentVersion: antigravity.NormalizeUserAgentVersion, DefaultUserAgentVersion: antigravity.GetDefaultUserAgentVersion})
-	return &gatewayprovider.RuntimeReaders{Attributes: &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: catalogtestkit.OfflineView}}, Gateway: runtime, Provider: provider.NewRuntimeSettings(repo, settings.ErrSettingNotFound), Quota: provider.NewQuotaSettingsCache(repo, settings.ErrSettingNotFound, ops.ParseRuntimeQuotaAutoPauseSettings), Moderation: moderation.NewRuntimeSettings(repo, settings.ErrSettingNotFound), Search: search.NewConfigService(repo, nil, nil, search.NewRegistry()), Scheduler: repo}
+	return &gatewayprovider.RuntimeReaders{Attributes: &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: catalogtestkit.OfflineView}}, Gateway: runtime, Provider: provider.NewRuntimeSettings(repo, settings.ErrSettingNotFound)}
+}
+
+// QuotaSettings uses the production Ops parser for fixtures that exercise
+// quota publication or quota-based provider selection.
+func QuotaSettings(repo settings.Repository) *provider.QuotaSettingsCache {
+	return provider.NewQuotaSettingsCache(repo, settings.ErrSettingNotFound, ops.ParseRuntimeQuotaAutoPauseSettings)
 }

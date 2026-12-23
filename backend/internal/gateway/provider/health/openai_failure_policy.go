@@ -80,13 +80,6 @@ func IsOpenAIRequestBodyTooLarge(e *failover.UpstreamFailoverError) bool {
 	return e != nil && e.Reason == "openai_request_body_too_large"
 }
 
-// IsOpenAICapacityShed requires request-scoped transient metadata and a
-// recognized capacity payload. Nil errors or capacity text without that scope
-// flag return false, retaining classification evidence as well as content.
-func IsOpenAICapacityShed(e *failover.UpstreamFailoverError) bool {
-	return e != nil && e.RequestScopedTransient && openai.IsOpenAIRequestScopedCapacityShed("", e.ResponseBody)
-}
-
 // ShouldFailoverUpstreamStatus recognizes authentication, payment, rate-limit,
 // overload, and server status codes.
 func ShouldFailoverUpstreamStatus(statusCode int) bool {

@@ -1821,7 +1821,7 @@ func TestOpenAIRejectCyberSessionBlocked_OnlyChecksRiskControlGroups(t *testing.
 	cache := &cyberSessionBlockHandlerCacheStub{blocked: true}
 	gatewaySvc, gatewaySvcChoices, gatewaySvcCredentialPort := newOpenAIExecutionAndSelectionFixture(
 		nil, cache, nil, nil, nil, nil,
-		nil, nil, nil, newOpenAIExecutionCredentialsForTest(nil), nil, nil, nil, gatewaytestkit.RuntimeReaders(settingRepo), nil, responseHeaderFilterForTest(nil), nil, nil, nil,
+		nil, nil, nil, newOpenAIExecutionCredentialsForTest(nil), nil, nil, nil, settingRepo, nil, responseHeaderFilterForTest(nil), nil, nil, nil,
 	)
 	gatewaySvc.Recorder = newHTTPCompletionFixture(nil, nil, nil,
 		nil, nil, nil, nil)

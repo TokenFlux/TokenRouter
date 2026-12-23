@@ -410,7 +410,9 @@ func TestOpenAICapacityFailoverCarriesSafeTerminalResponse(t *testing.T) {
 	body := []byte(`{"error":{"code":"server_is_overloaded","message":"` + message + `"}}`)
 	err := gatewayhealth.NewOpenAIUpstreamFailure(http.StatusBadRequest, nil, body, message, false)
 
-	require.True(t, gatewayhealth.IsOpenAICapacityShed(err))
+	require.NotNil(t, err)
+	require.True(t, err.RequestScopedTransient)
+	require.True(t, openai.IsOpenAIRequestScopedCapacityShed("", err.ResponseBody))
 	require.Equal(t, http.StatusServiceUnavailable, FailurePresentation(err).Status)
 	require.Equal(t, message, FailurePresentation(err).Message)
 	require.NotContains(t, FailurePresentation(err).Message, "server_is_overloaded")

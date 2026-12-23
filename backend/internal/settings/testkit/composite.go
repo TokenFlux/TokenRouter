@@ -107,7 +107,7 @@ func NewComposite(repo settings.Repository, cfg *config.Config) *Composite {
 	// Convert the deployment TTFT value to the runtime policy's floating-point
 	// milliseconds before normalization, keeping cadence and error-rate settings in their named units.
 	defaults.Process.StickyEscape = policy.NormalizeStickyEscape(policy.StickyEscapeConfig{Enabled: source.StickyEscapeEnabled, TtftMs: float64(source.StickyEscapeTTFTMs), ErrorRate: source.StickyEscapeErrorRate})
-	result := &Composite{Store: store, Gateway: readers.Gateway, Provider: readers.Provider, Quota: readers.Quota, Identity: identity.NewRuntimeSettings(store), Promotion: promotion.NewRuntimeSettings(store), Backend: admission.NewBackendMode(store, slog.Warn), Defaults: defaults, Scheduler: scheduler.NewSettingsRuntime(scheduler.Diagnostics{})}
+	result := &Composite{Store: store, Gateway: readers.Gateway, Provider: readers.Provider, Quota: gatewaytestkit.QuotaSettings(store), Identity: identity.NewRuntimeSettings(store), Promotion: promotion.NewRuntimeSettings(store), Backend: admission.NewBackendMode(store, slog.Warn), Defaults: defaults, Scheduler: scheduler.NewSettingsRuntime(scheduler.Diagnostics{})}
 	oauth := identity.NewOAuthSettings(store, &identity.OAuthSettingsDefaults{LinuxDo: cfg.Auth.OAuth.LinuxDo, DingTalk: cfg.Auth.OAuth.DingTalk.IdentityDefaults(), OIDC: cfg.Auth.OAuth.OIDC, WeChat: cfg.Auth.OAuth.WeChat.IdentityDefaults(), GitHubOAuth: cfg.Auth.OAuth.GitHub, GoogleOAuth: cfg.Auth.OAuth.Google}, identityprovider.NewSettingsOIDCMetadataResolver(false, true))
 	validate := func(ctx context.Context, items []billing.DefaultSubscriptionSetting) error {
 		if result.Plans == nil {

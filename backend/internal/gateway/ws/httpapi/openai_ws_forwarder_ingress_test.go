@@ -1414,9 +1414,10 @@ func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_ReplacesFollowup
 	options.WS.WriteTimeoutSeconds = 3
 
 	replacementConfig := `{"enabled":true,"rules":[{"id":"replace-shanghai-timezone","name":"替换上海时区","enabled":true,"pattern":"(Asia/Shanghai)","target_group":1,"replacement_type":"static","static_text":"Asia/Tokyo"}]}`
-	settingService := newExecutionReadersFixture(&gatewayTTLSettingRepo{data: map[string]string{
+	repo := &gatewayTTLSettingRepo{data: map[string]string{
 		promptpolicy.SettingKeyUserPromptReplacementConfig: replacementConfig,
-	}}, options)
+	}}
+	settingService := newExecutionReadersFixture(repo, options)
 
 	captureConn := &openAIWSCaptureConn{
 		events: [][]byte{
@@ -1427,7 +1428,7 @@ func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_ReplacesFollowup
 	captureDialer := &openAIWSCaptureDialer{conn: captureConn}
 	pool := newOpenAIWSConnPool(options)
 	pool.SetClientDialerForTest(captureDialer)
-	svc := newWSFixture(wsFixtureInputs{options: options, transport: &auxiliaryHTTPRecorder{}, cache: &testkit.StickyCache{}, readers: settingService, prompts: promptpolicy.New(settingService.Scheduler, settingscore.ErrSettingNotFound, slog.Warn), corrector: openai.NewCodexToolCorrector(), pool: pool})
+	svc := newWSFixture(wsFixtureInputs{options: options, transport: &auxiliaryHTTPRecorder{}, cache: &testkit.StickyCache{}, readers: settingService, prompts: promptpolicy.New(repo, settingscore.ErrSettingNotFound, slog.Warn), corrector: openai.NewCodexToolCorrector(), pool: pool})
 	provider := &gatewayadapter.ExecutionProvider{
 		Record: providercore.Record{
 			LoadLocation: time.LoadLocation, ID: 116,
