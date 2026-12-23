@@ -3,7 +3,7 @@ package app
 import (
 	"github.com/TokenFlux/TokenRouter/internal/app/lifecycle"
 	egressprovider "github.com/TokenFlux/TokenRouter/internal/egress/provider"
-	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/qoder"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	providerpostgres "github.com/TokenFlux/TokenRouter/internal/provider/postgres"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
@@ -30,15 +30,15 @@ func provideQoderRequestRefresh(store *providerpostgres.ProviderStore, tokens *p
 
 // provideQoderRuntime constructs Qoder execution using shared tokens,
 // transport, health, and attributes.
-func provideQoderRuntime(tokens *provideradapter.QoderTokenProvider, transport provideradapter.QoderTransport, profiles *egressprovider.TLSProfiles, store *providerpostgres.ProviderStore, attributes *routing.ModelAttributeService) *gatewayprovider.QoderRuntime {
-	return gatewayprovider.NewQoderRuntime(gatewayprovider.QoderRuntimeOptions{Attributes: attributes, Tokens: tokens, Transport: transport, Profiles: profiles, Health: store})
+func provideQoderRuntime(tokens *provideradapter.QoderTokenProvider, transport provideradapter.QoderTransport, profiles *egressprovider.TLSProfiles, store *providerpostgres.ProviderStore, attributes *routing.ModelAttributeService) *qoder.QoderRuntime {
+	return qoder.NewQoderRuntime(qoder.QoderRuntimeOptions{Attributes: attributes, Tokens: tokens, Transport: transport, Profiles: profiles, Health: store})
 }
 
 // provideQoderRequestActivity registers a shared request/attempt barrier before
 // lifecycle startup. It binds the same Enter callback to Qoder runtime attempts
 // and stops at the request stage before completion queues and shared
 // dependencies drain.
-func provideQoderRequestActivity(manager *lifecycle.Manager, runtime *gatewayprovider.QoderRuntime) *qoderRequestActivity {
+func provideQoderRequestActivity(manager *lifecycle.Manager, runtime *qoder.QoderRuntime) *qoderRequestActivity {
 	activity := lifecycle.NewOperations("QoderRequestsAndAttempts")
 	// Stop request and attempt admission together, then wait for accepted work
 	// before completion recording and the shared platform dependencies enter later cleanup phases.

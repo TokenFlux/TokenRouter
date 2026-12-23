@@ -15,6 +15,7 @@ import (
 	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/images"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -110,7 +111,7 @@ func responsesImageEstimate(ctx context.Context, target *gatewayprovider.Executi
 	var quote billing.ImageEstimate
 	choice := gjson.GetBytes(body, "tool_choice")
 	if !onlyImage {
-		if !gatewayprovider.ImageIntent().OpenAIJSONToolChoiceSelectsExplicitImageGeneration(choice) && choice.String() != "required" {
+		if !modelinput.ImageIntent().OpenAIJSONToolChoiceSelectsExplicitImageGeneration(choice) && choice.String() != "required" {
 			return quote, false, nil
 		}
 		if target.Record.Platform == capability.PlatformGrok {
@@ -125,7 +126,7 @@ func responsesImageEstimate(ctx context.Context, target *gatewayprovider.Executi
 		if gatewayimage.ResponsesImageSelectionFromContext(ctx).Codex {
 			policy = gatewayprovider.ExecutionProtocolRecord(target).CodexImageGenerationExplicitToolPolicy()
 		}
-		if gatewayprovider.GroupResponsesExplicitToolPolicy(gatewayprovider.APIKeyGroup(key), policy) == provider.CodexImagePolicyStrip {
+		if modelinput.GroupResponsesExplicitToolPolicy(modelinput.APIKeyGroup(key), policy) == provider.CodexImagePolicyStrip {
 			return quote, false, nil
 		}
 	}
@@ -140,7 +141,7 @@ func responsesImageEstimate(ctx context.Context, target *gatewayprovider.Executi
 	if !onlyImage && (!tool.Exists() || choice.String() == "required" && len(tools) != 1) {
 		return quote, false, nil
 	}
-	cfg, err := gatewayprovider.ResolveResponsesImageBilling(ctx, target, body, nil)
+	cfg, err := modelinput.ResolveResponsesImageBilling(ctx, target, body, nil)
 	if err != nil {
 		return quote, false, err
 	}

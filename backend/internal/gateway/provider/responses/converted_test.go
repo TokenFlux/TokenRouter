@@ -19,6 +19,7 @@ import (
 
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/compat"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
@@ -34,7 +35,7 @@ import (
 type fakeConvertedPorts struct {
 	msgProfile gatewayprovider.MessagesProfile // returned by PrepareMessages
 
-	chatProfile        gatewayprovider.ChatProfile     // returned by PrepareChat
+	chatProfile        compat.ChatProfile              // returned by PrepareChat
 	dispatchedRoute    protocol.ProtocolID             // recorded DispatchChat/DispatchMessages target
 	dispatchedBody     []byte                          // recorded body passed to DispatchChat/DispatchMessages
 	cursorConverted    bool                            // true when ConvertCursorResponsesToChat ran
@@ -72,15 +73,15 @@ func (s *testForwardSink) Emit(ev upstream.OutputEvent) error {
 }
 
 func runTestIngress(ctx context.Context, source protocol.ProtocolID, body []byte, key, model string, isolated bool, p *fakeConvertedPorts) (*gatewayexecution.Observation, error) {
-	return gatewayprovider.RunCompatibleText(ctx, gatewayprovider.TextInput{Source: source, Body: body, CacheKey: key, MappedModel: model, CacheIsolated: isolated}, p)
+	return compat.RunCompatibleText(ctx, compat.TextInput{Source: source, Body: body, CacheKey: key, MappedModel: model, CacheIsolated: isolated}, p)
 }
 
-func (f *fakeConvertedPorts) SendResponses(ctx context.Context, in gatewayprovider.ResponsesInput) (*gatewayexecution.Observation, error) {
+func (f *fakeConvertedPorts) SendResponses(ctx context.Context, in compat.ResponsesInput) (*gatewayexecution.Observation, error) {
 	return RunConvertedResponses(ctx, in, f)
 }
 
-func (f *fakeConvertedPorts) Rebuild(ctx context.Context, in gatewayprovider.TextInput) (*gatewayexecution.Observation, error) {
-	return gatewayprovider.RunCompatibleText(ctx, in, f)
+func (f *fakeConvertedPorts) Rebuild(ctx context.Context, in compat.TextInput) (*gatewayexecution.Observation, error) {
+	return compat.RunCompatibleText(ctx, in, f)
 }
 
 // PrepareMessages returns the configured Messages profile and dispatch route without error.
@@ -96,7 +97,7 @@ func (f *fakeConvertedPorts) DispatchMessages(_ context.Context, r protocol.Prot
 }
 
 // PrepareChat returns the configured Chat attempt profile without error.
-func (f *fakeConvertedPorts) PrepareChat(context.Context) (gatewayprovider.ChatProfile, error) {
+func (f *fakeConvertedPorts) PrepareChat(context.Context) (compat.ChatProfile, error) {
 	return f.chatProfile, nil
 }
 
@@ -423,7 +424,7 @@ func TestRunConvertedResponses_CursorInputShapedChatHandlesResponsesAndNonRespon
 		"data: {\"type\":\"response.completed\",\"sequence_number\":2,\"response\":{\"id\":\"resp_cur\",\"status\":\"completed\",\"model\":\"gpt-5.4\",\"output\":[],\"usage\":{\"input_tokens\":10,\"output_tokens\":2}}}\n\n"
 
 	respPorts := &fakeConvertedPorts{
-		chatProfile: gatewayprovider.ChatProfile{
+		chatProfile: compat.ChatProfile{
 			MessagesProfile:      gatewayprovider.MessagesProfile{Profile: gatewayprovider.Profile{Platform: "openai", Type: "apikey"}, ID: 21},
 			Protocol:             protocol.ProtocolOpenAIResponses,
 			ProtocolSlotDefaults: true,
@@ -449,7 +450,7 @@ func TestRunConvertedResponses_CursorInputShapedChatHandlesResponsesAndNonRespon
 	require.Contains(t, respPorts.sinkBuf.String(), `"cursor reply"`)
 
 	rawChatPorts := &fakeConvertedPorts{
-		chatProfile: gatewayprovider.ChatProfile{
+		chatProfile: compat.ChatProfile{
 			MessagesProfile: gatewayprovider.MessagesProfile{Profile: gatewayprovider.Profile{Platform: "deepseek", Type: "apikey", Upstream: protocol.ProtocolOpenAIChatCompletions}, ID: 22},
 			Protocol:        protocol.ProtocolOpenAIChatCompletions,
 		},
@@ -507,7 +508,7 @@ func TestRunConvertedResponses_MessagesDisabledThinkingPreservesDialectFallback(
 func TestRunConvertedResponses_GrokChatExplicitRouteAndMessagesLosslessRetry(t *testing.T) {
 	t.Run("explicit_grok_responses_route_dispatches_cursor_and_developer_chat", func(t *testing.T) {
 		ports := &fakeConvertedPorts{
-			chatProfile: gatewayprovider.ChatProfile{
+			chatProfile: compat.ChatProfile{
 				MessagesProfile: gatewayprovider.MessagesProfile{Profile: gatewayprovider.Profile{Platform: "grok", Type: "apikey"}, ID: 41},
 				Protocol:        protocol.ProtocolOpenAIResponses,
 			},
@@ -588,7 +589,7 @@ func TestRunConvertedResponses_GrokChatExplicitRouteAndMessagesLosslessRetry(t *
 
 	t.Run("ultra_effort_returns_400_model_capability_unsupported", func(t *testing.T) {
 		ports := &fakeConvertedPorts{
-			chatProfile: gatewayprovider.ChatProfile{
+			chatProfile: compat.ChatProfile{
 				MessagesProfile: gatewayprovider.MessagesProfile{Profile: gatewayprovider.Profile{Platform: "openai", Type: "apikey"}, ID: 42},
 				Protocol:        protocol.ProtocolOpenAIResponses,
 			},
@@ -785,7 +786,7 @@ func TestRunConvertedResponses_CursorInputShapedChatDiagnosticsMatchActualPayloa
 			`}`)
 
 		ports := &fakeConvertedPorts{
-			chatProfile: gatewayprovider.ChatProfile{
+			chatProfile: compat.ChatProfile{
 				MessagesProfile:      gatewayprovider.MessagesProfile{Profile: gatewayprovider.Profile{Platform: "openai", Type: "apikey"}, ID: 21},
 				Protocol:             protocol.ProtocolOpenAIResponses,
 				ProtocolSlotDefaults: true,
@@ -818,7 +819,7 @@ func TestRunConvertedResponses_CursorInputShapedChatDiagnosticsMatchActualPayloa
 			`}`)
 
 		ports := &fakeConvertedPorts{
-			chatProfile: gatewayprovider.ChatProfile{
+			chatProfile: compat.ChatProfile{
 				MessagesProfile:      gatewayprovider.MessagesProfile{Profile: gatewayprovider.Profile{Platform: "openai", Type: "apikey"}, ID: 21},
 				Protocol:             protocol.ProtocolOpenAIResponses,
 				ProtocolSlotDefaults: true,
@@ -930,7 +931,7 @@ func TestRunConvertedResponses_RetrySuccessFinalizesResponseLossesOnRetryAttempt
 	outerCtx = telemetry.WithRequestProvider(outerCtx, 21, "X-Request-Id")
 
 	ports := &fakeConvertedPorts{
-		chatProfile: gatewayprovider.ChatProfile{
+		chatProfile: compat.ChatProfile{
 			MessagesProfile:      gatewayprovider.MessagesProfile{Profile: gatewayprovider.Profile{Platform: "openai", Type: "apikey"}, ID: 21},
 			Protocol:             protocol.ProtocolOpenAIResponses,
 			ProtocolSlotDefaults: true,
@@ -981,7 +982,7 @@ func TestRunConvertedResponses_GeminiOutOfBandModelAndStream(t *testing.T) {
 		"event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_g1\",\"object\":\"response\",\"status\":\"completed\",\"model\":\"gpt-5.4\",\"output\":[{\"id\":\"msg_g1\",\"type\":\"message\",\"role\":\"assistant\",\"status\":\"completed\",\"content\":[{\"type\":\"output_text\",\"text\":\"hello gemini\"}]}],\"usage\":{\"input_tokens\":10,\"output_tokens\":4,\"total_tokens\":14}}}\n\n"
 
 	ports := &fakeConvertedPorts{
-		chatProfile: gatewayprovider.ChatProfile{
+		chatProfile: compat.ChatProfile{
 			MessagesProfile:      gatewayprovider.MessagesProfile{Profile: gatewayprovider.Profile{Platform: "openai", Type: "apikey"}, ID: 35},
 			Protocol:             protocol.ProtocolOpenAIResponses,
 			ProtocolSlotDefaults: true,

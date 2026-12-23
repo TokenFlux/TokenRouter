@@ -12,7 +12,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	apikeypostgres "github.com/TokenFlux/TokenRouter/internal/apikey/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/config"
-	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/catalogue"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
 	identitypostgres "github.com/TokenFlux/TokenRouter/internal/identity/postgres"
 	postgresinfra "github.com/TokenFlux/TokenRouter/internal/infra/postgres"
@@ -60,7 +60,7 @@ func (r routingGroupProviders) GetByIDs(ctx context.Context, ids []int64) ([]rou
 // catalogue providers.
 func (r routingGroupProviders) ListSchedulableByGroupID(ctx context.Context, id int64) ([]routing.CatalogueProvider, error) {
 	values, err := r.Store.ListSchedulableByGroupID(ctx, id)
-	return gatewayprovider.CatalogueProviders(values), err
+	return catalogue.CatalogueProviders(values), err
 }
 
 // project selects provider identity, platform, and type from a nonnil record.

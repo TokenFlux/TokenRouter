@@ -12,7 +12,7 @@ import (
 	keyhttp "github.com/TokenFlux/TokenRouter/internal/apikey/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/catalogue"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 )
 
@@ -90,7 +90,7 @@ func (p *inputTokensAttempt) SelectionFailed(err error, last *failover.AttemptFa
 		writeOpenAITokenError(p.c, http.StatusServiceUnavailable, "api_error", "No available providers")
 		return
 	}
-	if gatewayhttp.WriteGroupSelectionBusinessError(p.c, err, false, keyhttp.GetAPIKeyFromContext, gatewayprovider.ModelDisplayCatalogue{}, func(status int, kind, message string, _ bool) { writeOpenAITokenError(p.c, status, kind, message) }) {
+	if gatewayhttp.WriteGroupSelectionBusinessError(p.c, err, false, keyhttp.GetAPIKeyFromContext, catalogue.ModelDisplayCatalogue{}, func(status int, kind, message string, _ bool) { writeOpenAITokenError(p.c, status, kind, message) }) {
 		return
 	}
 	cls := tokenSelectionError(p.c, p.ports.ResolvedDiagnoser, p.call.Key, p.call.RoutingModel, p.call.Model)

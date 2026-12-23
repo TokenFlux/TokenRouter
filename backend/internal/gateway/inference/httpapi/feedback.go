@@ -14,6 +14,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/inference"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/capture"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/server/clientip"
 )
@@ -48,7 +49,7 @@ func (p *request) Acquire(_ context.Context, _ inference.Selection) (func(), boo
 // handing a task to the worker. Only Alpha search fingerprints its payload.
 func (p *request) capture(result *gatewayexecution.Observation, hash string) completion.UsageRecordTask {
 	c, key, target := p.c, p.apiKey, p.selection.Provider
-	input := gatewaycapture.CaptureOpenAI(c.Request.Context(), &gatewaycapture.OpenAICapture{
+	input := capture.CaptureOpenAI(c.Request.Context(), &capture.OpenAICapture{
 		Result: result, APIKey: key, User: key.User, Provider: gatewaycapture.ExecutionCompletionRecord(target),
 		Subscription: p.subscription, InboundEndpoint: gatewayhttp.GetInboundEndpoint(c),
 		UpstreamEndpoint: gatewayhttp.GetUpstreamEndpoint(c, target.Record.Platform),

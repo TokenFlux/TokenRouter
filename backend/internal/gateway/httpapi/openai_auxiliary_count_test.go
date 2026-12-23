@@ -22,6 +22,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/tokenestimate"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
@@ -39,7 +40,7 @@ import (
 // countTokensRuntimeStateRepo records health mutations attempted during
 // token-count execution.
 type countTokensRuntimeStateRepo struct {
-	gatewayprovider.ExecutionProviderStore // unused embedded repository methods
+	gatewaytestkit.ProviderStore // unused embedded repository methods
 
 	tempUnschedCalls int // temporary exclusion write count
 	setErrorCalls    int // persistent provider-error write count
@@ -185,7 +186,7 @@ func TestOpenAIGatewayService_ForwardCountTokensAsAnthropic_OAuthFallsBackWhenPl
 		},
 	}
 
-	prepared, err := gatewayprovider.PrepareAnthropicInputTokensWithAttributes(context.Background(), body, provider, "gpt-5.4", nil)
+	prepared, err := modelinput.PrepareAnthropicInputTokensWithAttributes(context.Background(), body, provider, "gpt-5.4", nil)
 	require.NoError(t, err)
 	expectedEstimate, err := tokenestimate.Responses(prepared.Request)
 	require.NoError(t, err)
@@ -257,7 +258,7 @@ func TestOpenAIGatewayService_ForwardCountTokensAsAnthropic_OAuthFallsBackWhenPl
 func TestOpenAIGatewayService_OpenAIOAuthInputTokensFallbackUsesMinimumWhenEstimateFails(t *testing.T) {
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)
-	prepared := &gatewayprovider.InputTokensPrepared{
+	prepared := &modelinput.InputTokensPrepared{
 		Request: tokenestimate.Request{
 			Model: "gpt-5",
 			Input: json.RawMessage(`[`),
@@ -313,7 +314,7 @@ func TestEstimateOpenAIInputTokens_CompareWithOpenAIAPI(t *testing.T) {
 	provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey}}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			prepared, err := gatewayprovider.PrepareAnthropicInputTokensWithAttributes(context.Background(), tc.anthropicBody, provider, tc.defaultOpenAIModel, nil)
+			prepared, err := modelinput.PrepareAnthropicInputTokensWithAttributes(context.Background(), tc.anthropicBody, provider, tc.defaultOpenAIModel, nil)
 			require.NoError(t, err)
 
 			estimated, err := tokenestimate.Responses(prepared.Request)

@@ -12,6 +12,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/moderationflow"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/compat"
 	gatewayhealth "github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
@@ -82,7 +83,7 @@ func (p *OpenAIResponseOutput) StreamOptions(ctx context.Context, c *gin.Context
 		// its health adapter before the outer execution loop chooses further recovery.
 		p.GrokHealth.TempUnschedule(ctx, provider.View(), 2*time.Minute, "grok stream idle timeout")
 	}
-	options.IdleFailover = func(interval time.Duration) error { return gatewayprovider.GrokStreamIdleFailure(provider, interval) }
+	options.IdleFailover = func(interval time.Duration) error { return gatewayhealth.GrokStreamIdleFailure(provider, interval) }
 	options.FirstOutputError = func(start time.Time, model, effort string, timeout time.Duration, phase string, headers http.Header) error {
 		return p.FirstOutputFailure(ctx, c, provider, start, model, effort, timeout, phase, headers)
 	}
@@ -196,8 +197,8 @@ func (p *OpenAIResponseOutput) sharedStreamOptions(ctx context.Context, c *gin.C
 			return NewOpenAIResponsesEmptyCompletedFailoverError(c, ExecutionErrorProvider(provider), requestID)
 		},
 
-		BuildOpenAIResponseFailedSSE:        gatewayprovider.BuildOpenAIResponseFailedSSE,
-		WrapOpenAIUpstreamWarningIfCyber:    gatewayprovider.WrapOpenAIUpstreamWarningIfCyber,
+		BuildOpenAIResponseFailedSSE:        compat.BuildOpenAIResponseFailedSSE,
+		WrapOpenAIUpstreamWarningIfCyber:    gatewayhealth.WrapOpenAIUpstreamWarningIfCyber,
 		TruncateString:                      logredact.TruncateUTF8,
 		OpenAIStreamEventIsTerminalWithType: responseprotocol.OpenAIStreamEventIsTerminalWithType,
 	}

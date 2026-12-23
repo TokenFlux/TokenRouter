@@ -8,6 +8,8 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/compat"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -170,7 +172,7 @@ func PreparePrelude(ctx context.Context, body []byte, profile gatewayprovider.Pr
 	// later provider transforms cannot reintroduce declarations the group policy
 	// removed.
 	if p.BlockGroupImages() {
-		body, _, err = gatewayprovider.StripOpenAIImageGenerationToolsFromRawPayload(body)
+		body, _, err = compat.StripOpenAIImageGenerationToolsFromRawPayload(body)
 		if err != nil {
 			return nil, err
 		}
@@ -193,7 +195,7 @@ func PreparePrelude(ctx context.Context, body []byte, profile gatewayprovider.Pr
 	// Adopt platform-compatible tool schemas before route selection; later tool
 	// adaptation and namespace policy must inspect the same declarations being
 	// forwarded.
-	if updated, changed, err := gatewayprovider.SanitizeOpenAIResponsesToolSchemasForPlatform(body, profile.Platform); err != nil {
+	if updated, changed, err := compat.SanitizeOpenAIResponsesToolSchemasForPlatform(body, profile.Platform); err != nil {
 		return nil, err
 	} else if changed {
 		body = updated
@@ -306,7 +308,7 @@ func PreparePrelude(ctx context.Context, body []byte, profile gatewayprovider.Pr
 			value.View = requeststate.NewOpenAIRequestView(body)
 		}
 		value.SanitizedReasoningReplay = true
-		if updated, changed, err := gatewayprovider.SanitizeOpenAIResponsesInputItemIDs(body); err != nil {
+		if updated, changed, err := compat.SanitizeOpenAIResponsesInputItemIDs(body); err != nil {
 			return nil, fmt.Errorf("sanitize OpenAI Responses input item IDs: %w", err)
 		} else if changed {
 			body = updated
@@ -316,7 +318,7 @@ func PreparePrelude(ctx context.Context, body []byte, profile gatewayprovider.Pr
 		}
 		value.SanitizedInputItemIDs = true
 	}
-	value.MessagesBridge = gatewayprovider.IsOpenAICompatMessagesBridgeBody(body)
+	value.MessagesBridge = compat.IsOpenAICompatMessagesBridgeBody(body)
 	p.BindMessagesBridge(value.MessagesBridge)
 	value.CodexCLI = p.CodexClient()
 	if value.CodexCLI {
@@ -332,7 +334,7 @@ func PreparePrelude(ctx context.Context, body []byte, profile gatewayprovider.Pr
 		// capture; mark that invalidation so later image policy reevaluates the
 		// appropriate request evidence.
 		if value.ImageToolPolicy == "strip" {
-			if updated, changed, err := gatewayprovider.StripOpenAIImageGenerationToolsFromRawPayload(body); err != nil {
+			if updated, changed, err := compat.StripOpenAIImageGenerationToolsFromRawPayload(body); err != nil {
 				return nil, err
 			} else if changed {
 				body = updated
@@ -343,7 +345,7 @@ func PreparePrelude(ctx context.Context, body []byte, profile gatewayprovider.Pr
 			}
 		}
 		mappedModel := p.MappedModel(value.View.Model)
-		value.ReasoningEffort = gatewayprovider.ApplyThinkingEnabledFallback(requeststate.ResponsesEffort(body, value.CodexCLI), body, mappedModel)
+		value.ReasoningEffort = modelinput.ApplyThinkingEnabledFallback(requeststate.ResponsesEffort(body, value.CodexCLI), body, mappedModel)
 		value.Passthrough = true
 	}
 	return value, nil

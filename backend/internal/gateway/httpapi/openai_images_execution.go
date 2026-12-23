@@ -16,6 +16,9 @@ import (
 	gatewaygeneration "github.com/TokenFlux/TokenRouter/internal/gateway/generation"
 	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/capture"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/transport"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
@@ -145,8 +148,8 @@ func (s *OpenAIImagesExecutor) forwardOpenAIImagesAPIKey(
 	// Continue the selected exchange after client departure so an image and its
 	// observed tokens can still reach completion. A retained server-abort signal can
 	// stop this work; header waits also use the transport's configured budget.
-	ctx = gatewayprovider.WithClientModelIfAbsent(ctx, requestModel)
-	upstreamCtx, releaseUpstreamCtx := gatewayprovider.DetachUpstreamContext(ctx)
+	ctx = transport.WithClientModelIfAbsent(ctx, requestModel)
+	upstreamCtx, releaseUpstreamCtx := transport.DetachUpstreamContext(ctx)
 	defer releaseUpstreamCtx()
 
 	token, _, err := s.Requests.Credentials.Resolve(upstreamCtx, gatewayprovider.ExecutionRecord(provider))
@@ -249,7 +252,7 @@ func (s *OpenAIImagesExecutor) forwardOpenAIImagesAPIKey(
 			// from the rejection rather than count it as image output.
 			_, err := gatewaygeneration.ResolveImageFailure(gatewaygeneration.ImageFailurePorts{
 				Failover: func() bool {
-					return gatewayprovider.ShouldFailoverOpenAIResponse(resp.StatusCode, upstreamMsg, respBody)
+					return health.ShouldFailoverOpenAIResponse(resp.StatusCode, upstreamMsg, respBody)
 				},
 				Observe: func() {
 					AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
@@ -278,10 +281,10 @@ func (s *OpenAIImagesExecutor) forwardOpenAIImagesAPIKey(
 				NewFailover: func() error {
 					retryableOnSameProvider := !shouldDisable && provider.View().IsPoolMode() && provider.View().IsPoolModeRetryableStatus(resp.StatusCode)
 					if provider.View().IsOpenAIOAuthLike() && resp.StatusCode == http.StatusTooManyRequests {
-						return (gatewayprovider.OpenAIFailoverPolicy{Health: s.Output.Health}).NewProviderFailure(provider, resp.StatusCode, resp.Header, respBody, upstreamMsg, shouldDisable, retryableOnSameProvider)
+						return (health.OpenAIFailoverPolicy{Health: s.Output.Health}).NewProviderFailure(provider, resp.StatusCode, resp.Header, respBody, upstreamMsg, shouldDisable, retryableOnSameProvider)
 					}
-					if gatewayprovider.IsOpenAIHTTPUpstreamAccessStateError(resp.StatusCode, upstreamMsg, respBody) {
-						return gatewayprovider.NewOpenAIUpstreamFailure(resp.StatusCode, resp.Header, respBody, upstreamMsg, retryableOnSameProvider)
+					if health.IsOpenAIHTTPUpstreamAccessStateError(resp.StatusCode, upstreamMsg, respBody) {
+						return health.NewOpenAIUpstreamFailure(resp.StatusCode, resp.Header, respBody, upstreamMsg, retryableOnSameProvider)
 					}
 					return &failover.UpstreamFailoverError{StatusCode: resp.StatusCode, ResponseBody: respBody, RetryableOnSameProvider: retryableOnSameProvider}
 				},
@@ -304,7 +307,7 @@ func (s *OpenAIImagesExecutor) forwardOpenAIImagesAPIKey(
 	if !retain {
 		return nil, err
 	}
-	return gatewayprovider.ImagesForwardResult(result, parsed, imageCount), err
+	return capture.ImagesForwardResult(result, parsed, imageCount), err
 }
 
 // buildOpenAIImagesRequest creates an authenticated Images POST for the

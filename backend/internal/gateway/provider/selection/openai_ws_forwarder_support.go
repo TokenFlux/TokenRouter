@@ -6,6 +6,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/transport"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
@@ -158,7 +159,7 @@ func (s *Compatible) selectProviderByPreviousResponseIDForCapability(
 	if acquireErr == nil && result.Acquired {
 		// Affinity refresh follows slot acquisition. A write failure is logged while
 		// the selected response-chain target remains usable for the current attempt.
-		gatewayprovider.LogOpenAIWSBindResponseProviderWarn(
+		transport.LogOpenAIWSBindResponseProviderWarn(
 			derefGroupID(groupID),
 			providerID,
 			responseID,
@@ -287,7 +288,7 @@ func (s *Compatible) resolveProviderByPreviousResponseIDForCapability(
 		return 0, nil, "", nil
 	}
 
-	if paused, _ := gatewayprovider.OpenAIQuotaPause(ctx, provider); paused {
+	if paused, _ := OpenAIQuotaPause(ctx, provider); paused {
 		return 0, nil, "", nil
 	}
 	if s.schedulerSnapshot != nil && s.providerRepo != nil {
@@ -313,7 +314,7 @@ func (s *Compatible) resolveProviderByPreviousResponseIDForCapability(
 		if !provideradapter.SupportsOpenAIEndpoint(gatewayprovider.ExecutionProtocolRecord(latest), requiredCapability) {
 			return 0, nil, "", nil
 		}
-		if paused, _ := gatewayprovider.OpenAIQuotaPause(ctx, latest); paused {
+		if paused, _ := OpenAIQuotaPause(ctx, latest); paused {
 			return 0, nil, "", nil
 		}
 		if s.isOpenAIProviderRequestRuntimeBlocked(ctx, latest, routingModel) {
@@ -324,7 +325,7 @@ func (s *Compatible) resolveProviderByPreviousResponseIDForCapability(
 		}
 		provider = latest
 	}
-	if requireCompact && !gatewayprovider.AllowsCompatibleCompact(provider) {
+	if requireCompact && !AllowsCompatibleCompact(provider) {
 		// Disabled Compact prevents this continuation target from serving the requested
 		// endpoint. Delete the affinity best-effort before ordinary candidate selection resumes.
 		_ = store.DeleteResponseProvider(ctx, derefGroupID(groupID), responseID)
@@ -346,7 +347,7 @@ func (s *Compatible) ResolveTransport(value *gatewayprovider.ExecutionProvider) 
 		nil {
 		view.Concurrency = value.Record.Concurrency
 	}
-	return gatewayprovider.ResolveOpenAIWSTransport(view)
+	return ResolveOpenAIWSTransport(view)
 }
 
 // supportsHTTPResponseContinuation checks native HTTP continuation eligibility

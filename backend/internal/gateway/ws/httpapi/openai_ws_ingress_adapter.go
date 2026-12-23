@@ -11,7 +11,7 @@ import (
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/transport"
 	gatewayws "github.com/TokenFlux/TokenRouter/internal/gateway/ws"
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
@@ -180,7 +180,7 @@ func (p *wsIngressAdapter) BindOwner(ctx context.Context, responseID string) {
 // IsDisconnect recognizes client transport errors accepted as a clean ingress
 // read exit.
 func (*wsIngressAdapter) IsDisconnect(err error) bool {
-	return gatewayprovider.IsOpenAIWSClientDisconnectError(err)
+	return transport.IsOpenAIWSClientDisconnectError(err)
 }
 
 // IsFailover recognizes a nonnil upstream failover marker in the error chain.
@@ -197,32 +197,32 @@ func (*wsIngressAdapter) CloseError(status int, reason string, err error) error 
 
 // Log sends an ingress session diagnostic to the configured WS information
 // logger.
-func (*wsIngressAdapter) Log(message string) { gatewayprovider.LogOpenAIWSModeInfo("%s", message) }
+func (*wsIngressAdapter) Log(message string) { transport.LogOpenAIWSModeInfo("%s", message) }
 
 // NormalizeLog trims diagnostic text and applies the provider helper's fixed
 // substring substitutions. Blank input returns "-"; nonblank input rewrites
 // lowercase error, fallback, warning and failed to their diagnostic labels.
 func (*wsIngressAdapter) NormalizeLog(value string) string {
-	return gatewayprovider.NormalizeOpenAIWSLogValue(value)
+	return transport.NormalizeOpenAIWSLogValue(value)
 }
 
 // TruncateLog normalizes diagnostic text and retains at most limit source bytes
 // before adding an ellipsis. Nonpositive limits keep normalized text intact;
 // byte truncation can split a UTF-8 encoding.
 func (*wsIngressAdapter) TruncateLog(value string, limit int) string {
-	return gatewayprovider.TruncateOpenAIWSLogValue(value, limit)
+	return transport.TruncateOpenAIWSLogValue(value, limit)
 }
 
 // SummarizeClose returns status and reason labels from an upstream frame read
 // error.
 func (*wsIngressAdapter) SummarizeClose(err error) (string, string) {
-	return gatewayprovider.SummarizeOpenAIWSReadCloseError(err)
+	return transport.SummarizeOpenAIWSReadCloseError(err)
 }
 
 // BindWarning logs a failed response-provider affinity binding with its group
 // and identifiers.
 func (*wsIngressAdapter) BindWarning(group, provider int64, response string, err error) {
-	gatewayprovider.LogOpenAIWSBindResponseProviderWarn(group, provider, response, err)
+	transport.LogOpenAIWSBindResponseProviderWarn(group, provider, response, err)
 }
 
 // ConnID returns the connection identifier retained by the wrapped pool lease.
@@ -417,7 +417,7 @@ func wsIngressHooks(h *gatewayws.OpenAIIngressHooks) *gatewayws.IngressHooks {
 
 // Debug sends detailed ingress diagnostics through the configured WS debug
 // logger.
-func (*wsIngressAdapter) Debug(message string) { gatewayprovider.LogOpenAIWSModeDebug("%s", message) }
+func (*wsIngressAdapter) Debug(message string) { transport.LogOpenAIWSModeDebug("%s", message) }
 
 // RecoverAcquire invokes the bound credential repair under the supplied
 // control context. Ingress marks its single recovery attempt before calling

@@ -14,6 +14,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/transport"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
@@ -939,7 +940,7 @@ func TestAllowsOpenAICompatibleCompact(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := gatewayprovider.AllowsCompatibleCompact(tt.provider); got != tt.want {
+			if got := AllowsCompatibleCompact(tt.provider); got != tt.want {
 				t.Fatalf("allowsOpenAICompatibleCompact(...) = %v, want %v", got, tt.want)
 			}
 		})
@@ -1061,7 +1062,7 @@ func TestOpenAIGatewayService_SelectProviderWithScheduler_DefaultDisabledUsesLeg
 // pool. Exhaustion includes deterministic rejection counts, protecting
 // diagnostic detail from that selection path.
 func TestOpenAIGatewayService_SelectProviderWithScheduler_DefaultDisabled_LoadBatchReportsFilterReasons(t *testing.T) {
-	ctx := gatewayprovider.WithQuotaAutoPauseSettings(context.Background(), providercore.QuotaAutoPauseSettings{DefaultThreshold7d: 0.9})
+	ctx := WithQuotaAutoPauseSettings(context.Background(), providercore.QuotaAutoPauseSettings{DefaultThreshold7d: 0.9})
 	groupID := int64(10107)
 	quotaPaused := gatewayprovider.ExecutionProvider{
 		Record: providercore.Record{
@@ -1532,7 +1533,7 @@ func TestOpenAIGatewayService_SelectProviderWithScheduler_GrokMediaCapabilityFil
 // ErrNoAvailableProviders and the quota rejection count, protecting hard-filter
 // diagnostics before scoring.
 func TestOpenAIGatewayService_SelectProviderWithScheduler_NoAvailableErrorReportsQuotaAutoPauseExclusion(t *testing.T) {
-	ctx := gatewayprovider.WithQuotaAutoPauseSettings(context.Background(), providercore.QuotaAutoPauseSettings{DefaultThreshold7d: 0.9})
+	ctx := WithQuotaAutoPauseSettings(context.Background(), providercore.QuotaAutoPauseSettings{DefaultThreshold7d: 0.9})
 	groupID := int64(101201)
 	ctx = withAdvancedSchedulerTestGroup(ctx, groupID)
 	providers := []gatewayprovider.ExecutionProvider{
@@ -1622,7 +1623,7 @@ func TestOpenAIGatewayService_SelectProviderWithScheduler_NoAvailableErrorPreser
 // advanced group. The error orders their counts predictably, protecting stable
 // filter diagnostics.
 func TestOpenAIGatewayService_SelectProviderWithScheduler_NoAvailableErrorAggregatesReasonsDeterministically(t *testing.T) {
-	ctx := gatewayprovider.WithQuotaAutoPauseSettings(context.Background(), providercore.QuotaAutoPauseSettings{DefaultThreshold7d: 0.9})
+	ctx := WithQuotaAutoPauseSettings(context.Background(), providercore.QuotaAutoPauseSettings{DefaultThreshold7d: 0.9})
 	groupID := int64(101203)
 	ctx = withAdvancedSchedulerTestGroup(ctx, groupID)
 	quotaPaused := gatewayprovider.ExecutionProvider{
@@ -4239,7 +4240,7 @@ func TestOpenAIGatewayService_SelectProviderByPreviousResponseIDUsesResolvedRout
 		},
 	}
 	cache := &responseCacheFixture{}
-	store := session.NewOpenAIWSStateStore(cache, gatewayprovider.LogOpenAIWSModeInfo)
+	store := session.NewOpenAIWSStateStore(cache, transport.LogOpenAIWSModeInfo)
 	svc := NewCompatible(CompatibleDependencies{
 		Reads: Reads{Providers: selectionProviderFixture{providers: []gatewayprovider.ExecutionProvider{provider}}},
 		Shared: Shared{

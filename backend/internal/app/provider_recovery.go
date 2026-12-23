@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/config"
-	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	providerpostgres "github.com/TokenFlux/TokenRouter/internal/provider/postgres"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
@@ -107,7 +107,7 @@ func provideProviderHealthRuntime(
 	}
 
 	team := provider.NewTeamLinkedHealth(store, provider.TeamLinkedOptions{Now: options.Now, Warn: options.Warn, Block: options.Block})
-	models := &provideradapter.ModelHealth{Health: health, ImageOutput: gatewayprovider.ResolvedImageOutput}
+	models := &provideradapter.ModelHealth{Health: health, ImageOutput: modelinput.ResolvedImageOutput}
 
 	return &providerHealthRuntime{
 		Health: health, Recovery: recovery, Observer: &provideradapter.UpstreamHealth{Core: health, Team: team, Limits: limits, Models: models},

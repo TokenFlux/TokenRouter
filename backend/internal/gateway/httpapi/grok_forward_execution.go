@@ -12,7 +12,10 @@ import (
 
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
 	gatewayresponses "github.com/TokenFlux/TokenRouter/internal/gateway/provider/responses"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/transport"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
@@ -93,14 +96,14 @@ func (a *grokForwardAdapter) options() gatewayresponses.Options {
 		// Fall back to zero resolution when optional attribute lookup is absent or fails
 		// so Grok provider tool support still governs client-tool lowering.
 		if cached := gatewayprovider.ExecutionModelResolution(ctx, a.provider, model, a.s.Attributes, "openai_responses"); cached != nil {
-			res = cached.ForRequest(gatewayprovider.ModelRequestState(body))
+			res = cached.ForRequest(modelinput.ModelRequestState(body))
 		}
-		return gatewayprovider.ConversionDialect(ctx, a.provider, res, protocol.ProtocolOpenAIResponses)
+		return modelinput.ConversionDialect(ctx, a.provider, res, protocol.ProtocolOpenAIResponses)
 	}, PrepareNativeReplay: func(ctx context.Context, model string, body []byte) ([]byte, error) {
 		if ctx == nil && a.c != nil && a.c.Request != nil {
 			ctx = a.c.Request.Context()
 		}
-		rewritten, _, err := gatewayprovider.PrepareNativeReplay(
+		rewritten, _, err := modelinput.PrepareNativeReplay(
 			ctx,
 			a.provider,
 			model,
@@ -118,7 +121,7 @@ func (a *grokForwardAdapter) options() gatewayresponses.Options {
 		if res == nil {
 			return body, nil
 		}
-		rewritten, err := gatewayprovider.ApplyModelAttributeParameters(body, *res)
+		rewritten, err := modelinput.ApplyModelAttributeParameters(body, *res)
 		if err != nil {
 			WriteOpenAIModelAttributeError(a.c, err, a.c != nil && a.c.Writer.Written())
 		}
@@ -211,7 +214,7 @@ func (a *grokForwardAdapter) Credential(ctx context.Context) error {
 // state. Client cancellation and deadlines are removed by the shared helper,
 // whose returned cancellation callback is currently a no-op.
 func (a *grokForwardAdapter) Detach(ctx context.Context) (context.Context, func()) {
-	return gatewayprovider.DetachUpstreamContext(ctx)
+	return transport.DetachUpstreamContext(ctx)
 }
 
 // ResolveProxy records the selected provider's hydrated proxy URL when both
@@ -280,8 +283,8 @@ func (a *grokForwardAdapter) Health(ctx context.Context, status int, headers htt
 	if teamContext {
 		teamModel = strings.TrimSpace(model)
 	}
-	d := gatewayprovider.ApplyGrokExecutionHealth(ctx, a.s.Health, a.provider, status, headers, body, teamModel, model)
-	return gatewayresponses.Decision{Generic: d.ShouldReturnGenericError(), Failure: gatewayprovider.GrokFailure(a.provider, status, headers, body, d)}
+	d := health.ApplyGrokExecutionHealth(ctx, a.s.Health, a.provider, status, headers, body, teamModel, model)
+	return gatewayresponses.Decision{Generic: d.ShouldReturnGenericError(), Failure: health.GrokFailure(a.provider, status, headers, body, d)}
 }
 
 // Observe appends responses error metadata to the active HTTP request

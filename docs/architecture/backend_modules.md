@@ -71,6 +71,13 @@ backend/
 │   │   ├── moderationflow/                              网关审核主体、Cyber 标记与完成输入
 │   │   ├── promptpolicy/                                用户提示词替换及运行规则缓存
 │   │   ├── provider/                                    组合提供商、路由、传输与平台执行的具体适配
+│   │   │   ├── capture/                                 从已选目标冻结计费、价格与关联身份
+│   │   │   ├── catalogue/                               模型目录、可用性与市场展示
+│   │   │   ├── compat/                                  跨协议复用的请求兼容规则
+│   │   │   ├── grok/                                    Grok 出站约束、媒体资格与计量规则
+│   │   │   ├── modelinput/                              根据最终路由处理模型属性、推理与签名
+│   │   │   ├── qoder/                                   Qoder 会话、请求与错误协作
+│   │   │   ├── search/                                  独立搜索出站执行与运行设置
 │   │   │   ├── chat/                                    Chat 原生与转换请求执行
 │   │   │   ├── credentials/                             请求内令牌获取、失败恢复及共享身份封锁
 │   │   │   ├── generatecontent/                         Gemini 与 Antigravity 请求准备和协议执行适配

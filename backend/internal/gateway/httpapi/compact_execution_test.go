@@ -10,6 +10,7 @@ import (
 	"github.com/tidwall/gjson"
 
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/catalogue"
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 )
@@ -134,7 +135,7 @@ func TestIsOpenAICompactModelFailureRequiresExplicitModelAvailabilityMessage(t *
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			require.Equal(t, tt.want, (gatewayprovider.CompactModels{}).Recovery(nil).ModelFailure(
+			require.Equal(t, tt.want, (catalogue.CompactModels{}).Recovery(nil).ModelFailure(
 				http.StatusBadRequest,
 				tt.message,
 				[]byte(`{"error":{"message":`+strconv.Quote(tt.message)+`}}`),

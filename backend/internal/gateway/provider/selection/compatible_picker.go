@@ -14,6 +14,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
@@ -189,7 +190,7 @@ func (s *compatiblePicker) isProviderRequestCompatibleReason(ctx context.Context
 		return false, "proxy_stream_quarantined"
 	}
 
-	if paused, decision := gatewayprovider.OpenAIQuotaPause(ctx, provider); paused {
+	if paused, decision := OpenAIQuotaPause(ctx, provider); paused {
 		reason := "quota_auto_pause"
 		if decision.Window != "" {
 			reason += "_" + decision.Window
@@ -205,7 +206,7 @@ func (s *compatiblePicker) isProviderRequestCompatibleReason(ctx context.Context
 		s.service.UpstreamRoutingModelRestricted(ctx, *req.GroupID, provider, requestRoutingModel(req), req.RequireCompact) {
 		return false, "group_upstream_restricted"
 	}
-	if !gatewayprovider.SupportsRequestCapability(ctx, provider, req.RequiredCapability) {
+	if !SupportsRequestCapability(ctx, provider, req.RequiredCapability) {
 		return false, "capability_mismatch"
 	}
 	reason := s.service.chatToolEligibilityReason(ctx, provider, req.GroupID, requestRoutingModel(req), req.RequireCompact, chatToolRanked)
@@ -708,7 +709,7 @@ func (s *Compatible) selectProviderWithSchedulerForRoutingOnce(
 			if (requiredTransport == egress.OpenAIUpstreamTransportAny ||
 				requiredTransport == egress.OpenAIUpstreamTransportHTTPSSE ||
 				s.isOpenAIProviderTransportCompatible(selection.Provider, requiredTransport)) &&
-				gatewayprovider.SupportsRequestCapability(ctx, selection.Provider, requiredCapability) {
+				SupportsRequestCapability(ctx, selection.Provider, requiredCapability) {
 				return selection, decision, nil
 			}
 			// Transport or image capability rejected a target after basic acquisition.
@@ -820,7 +821,7 @@ func (s *Compatible) ObserveOpenAIProviderHealthFailure(ctx context.Context, pro
 	if s == nil || s.healthObserver == nil || provider == nil || observedErr == nil {
 		return false
 	}
-	status, body, eligible := gatewayprovider.ClassifyOpenAIAPIKeyHealthFailure(observedErr)
+	status, body, eligible := health.ClassifyOpenAIAPIKeyHealthFailure(observedErr)
 	record := gatewayprovider.ExecutionRecord(provider)
 	handled := s.healthObserver.Core.ApplyAPIKeyHealthFailure(ctx, record, status, body, eligible)
 	provider.Record.TempUnschedulableUntil = record.TempUnschedulableUntil

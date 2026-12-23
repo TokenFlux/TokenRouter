@@ -14,6 +14,8 @@ import (
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/moderationflow"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	gatewaygrok "github.com/TokenFlux/TokenRouter/internal/gateway/provider/grok"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	gatewaytelemetry "github.com/TokenFlux/TokenRouter/internal/gateway/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
@@ -70,7 +72,7 @@ func (p *OpenAIResponseOutput) convertedStreamFailure(
 	// Select the bare-error or response.failed failover predicate before combining
 	// it with provider error policy and downstream output state.
 	shouldFailoverSignal := evidence.ShouldFailover(isBareErrorEvent)
-	if !clientOutputStarted && decision.ShouldFailover(gatewayprovider.ExecutionErrorPolicy(provider), policyStatus, shouldFailoverSignal) {
+	if !clientOutputStarted && decision.ShouldFailover(health.ExecutionErrorPolicy(provider), policyStatus, shouldFailoverSignal) {
 		failure := p.NewStreamPolicyFailureWithModel(
 			c, provider, false, requestID, resp.Header, payloadBytes, message,
 			&AppliedOpenAIResponseEffects{Failure: evidence, StatusCode: policyStatus, StopScheduling: decision.StopScheduling}, upstreamModel,
@@ -249,7 +251,7 @@ func (p *OpenAIResponseOutput) ConvertedOptions(
 			}
 			if source == protocol.ProtocolOpenAIChatCompletions && final != nil && usage != nil {
 				// Enforce billable Grok Chat usage presence on buffered Chat conversions.
-				if !c.Writer.Written() && gatewayprovider.RequiresBillableGrokChatUsage(provider, billingModel, upstreamModel, final.Model) && !gatewayprovider.HasBillableGrokChatUsage(*usage) {
+				if !c.Writer.Written() && gatewaygrok.RequiresBillableGrokChatUsage(provider, billingModel, upstreamModel, final.Model) && !gatewaygrok.HasBillableGrokChatUsage(*usage) {
 					return NewGrokMissingUsageFailure(c, provider, requeststate.FirstNonEmpty(requestID, resp.Header.Get("xai-request-id")))
 				}
 			}

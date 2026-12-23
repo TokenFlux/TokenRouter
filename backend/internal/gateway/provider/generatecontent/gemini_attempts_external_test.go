@@ -869,7 +869,7 @@ func TestGeminiPoolMode429BypassesLocalRateLimit(t *testing.T) {
 	decision := generatecontent.GeminiPolicyForTest(svc, context.Background(), provider, http.StatusTooManyRequests, http.Header{}, []byte(`{"error":{"message":"rate limited"}}`), "gemini-2.5-pro")
 
 	require.Equal(t, providercore.ErrorPolicyPoolBypassed, decision.Policy)
-	require.True(t, decision.RetryableOnSameProvider(gatewayprovider.ExecutionErrorPolicy(provider), http.StatusTooManyRequests))
+	require.True(t, decision.RetryableOnSameProvider(gatewayhealth.ExecutionErrorPolicy(provider), http.StatusTooManyRequests))
 	require.Zero(t, repo.setRateLimitedCalls)
 	require.Zero(t, repo.setTempCalls)
 	require.Zero(t, repo.setErrorCalls)
@@ -998,7 +998,7 @@ func TestGeminiCustomNonFailoverStatusStopsScheduling(t *testing.T) {
 
 	require.Equal(t, providercore.ErrorPolicyCustomMatched, decision.Policy)
 	require.True(t, decision.StopScheduling)
-	require.False(t, decision.RetryableOnSameProvider(gatewayprovider.ExecutionErrorPolicy(provider), http.StatusUnprocessableEntity))
+	require.False(t, decision.RetryableOnSameProvider(gatewayhealth.ExecutionErrorPolicy(provider), http.StatusUnprocessableEntity))
 	require.Equal(t, 1, repo.setErrorCalls)
 	require.Zero(t, repo.setRateLimitedCalls)
 }

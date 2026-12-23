@@ -156,7 +156,7 @@ func (s *compatiblePicker) platformSelectorForContext(reqCtx context.Context) (*
 			return scope.values(filterGrokModelQuotaBlockedProviders(reqCtx, scope.oldValues(values), model, now))
 		},
 		CompactAllowed: func(a *schedulercore.FlowProvider) bool {
-			return gatewayprovider.AllowsCompatibleCompact(scope.oldProvider(a))
+			return AllowsCompatibleCompact(scope.oldProvider(a))
 		},
 		IsSubscription: func(a *schedulercore.FlowProvider) bool {
 			return scope.oldProvider(a).View().IsOpenAIChatGPTSubscription()

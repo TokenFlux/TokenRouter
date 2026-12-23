@@ -13,6 +13,7 @@ import (
 	egressprovider "github.com/TokenFlux/TokenRouter/internal/egress/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/transport"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
@@ -117,8 +118,8 @@ func (s *DeepSeekToolsExecutor) Forward(ctx context.Context, c *gin.Context, tar
 		ReadLimit:         s.ReadLimit,
 		Enter:             s.Enter,
 		ApplyHeaders: func(h http.Header) {
-			gatewayprovider.ApplyExecutionHeadersWithModel(ctx, selected, logicalModel, h)
-			gatewayprovider.FinalizeRequestHeaders(selected, endpointURL, clientHeaderReader(c), h)
+			transport.ApplyExecutionHeadersWithModel(ctx, selected, logicalModel, h)
+			transport.FinalizeRequestHeaders(selected, endpointURL, clientHeaderReader(c), h)
 		},
 		Do: func(req *http.Request) (*http.Response, error) {
 			return s.Transport.DoWithTLS(req, proxy, selected.Record.ID, selected.Record.Concurrency, tlsProfile)

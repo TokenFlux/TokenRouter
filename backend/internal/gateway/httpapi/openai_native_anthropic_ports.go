@@ -12,6 +12,8 @@ import (
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	gatewaymessages "github.com/TokenFlux/TokenRouter/internal/gateway/provider/messages"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelidentity"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/transport"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/searchtools"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
@@ -82,7 +84,7 @@ func (p *openAINativeAnthropicAdapter) Error(status int, kind, message string) {
 // shared attribute service; preparation errors return before the native runner
 // constructs or sends its request.
 func (p *openAINativeAnthropicAdapter) PrepareModel(ctx context.Context, body []byte, model string) ([]byte, error) {
-	return gatewayprovider.PrepareModelAttributeParameters(ctx, p.provider, model, body, p.s.modelAttributes(), "anthropic_messages")
+	return modelinput.PrepareModelAttributeParameters(ctx, p.provider, model, body, p.s.modelAttributes(), "anthropic_messages")
 }
 
 // requestContext returns the active Gin HTTP request context or Background when
@@ -104,7 +106,7 @@ func (p *openAINativeAnthropicAdapter) ThinkingFallback(effort *string, body []b
 		attrs = p.s.modelAttributes()
 	}
 	res := gatewayprovider.ExecutionModelResolution(p.requestContext(), p.provider, model, attrs, "anthropic_messages")
-	return gatewayprovider.ApplyThinkingEnabledFallbackWithResolution(effort, body, res, model)
+	return modelinput.ApplyThinkingEnabledFallbackWithResolution(effort, body, res, model)
 }
 
 // StripEmpty delegates removal of empty Anthropic text blocks from request
@@ -133,13 +135,13 @@ func (p *openAINativeAnthropicAdapter) FilterSearch(body []byte, model string) [
 // four-breakpoint enforcement enabled, while native Messages attempts use
 // AnthropicCacheOriginNative so untouched passthrough requests remain unchanged.
 func (p *openAINativeAnthropicAdapter) CachePolicy(ctx context.Context, body []byte, model string) []byte {
-	origin := gatewayprovider.AnthropicCacheOriginNative
+	origin := modelinput.AnthropicCacheOriginNative
 	enforceLimit := false
 	if p.kind != gatewaymessages.NativeMessages {
-		origin = gatewayprovider.AnthropicCacheOriginConverted
+		origin = modelinput.AnthropicCacheOriginConverted
 		enforceLimit = true
 	}
-	return gatewayprovider.ApplyAnthropicCachePolicy(ctx, p.provider, body, gatewayprovider.AnthropicCachePolicyOptions{
+	return modelinput.ApplyAnthropicCachePolicy(ctx, p.provider, body, modelinput.AnthropicCachePolicyOptions{
 		Origin:       origin,
 		Models:       []string{model},
 		EnforceLimit: enforceLimit,
@@ -169,7 +171,7 @@ func (p *openAINativeAnthropicAdapter) TargetURL() (string, error) {
 // input stays attached, and nil input becomes Background. The returned
 // callback is a no-op that the runner invokes after request construction.
 func (p *openAINativeAnthropicAdapter) StreamContext(ctx context.Context, stream bool) (context.Context, context.CancelFunc) {
-	return gatewayprovider.DetachStreamUpstreamContext(ctx, stream)
+	return transport.DetachStreamUpstreamContext(ctx, stream)
 }
 
 // BuildNative constructs the native Anthropic HTTP request using this
@@ -240,7 +242,7 @@ func (p *openAINativeAnthropicAdapter) PrepareNativeMessagesReplay(ctx context.C
 			ctx = p.c.Request.Context()
 		}
 	}
-	rewritten, _, err := gatewayprovider.PrepareNativeReplay(
+	rewritten, _, err := modelinput.PrepareNativeReplay(
 		ctx,
 		p.provider,
 		model,
@@ -267,7 +269,7 @@ func (p *openAINativeAnthropicAdapter) ResolveAnthropicDialect(ctx context.Conte
 	if err != nil {
 		return ir.Dialect{}, false, err
 	}
-	return gatewayprovider.ConversionDialect(ctx, p.provider, res, protocol.ProtocolAnthropicMessages), res.Rules.SignatureMode == "passback", nil
+	return modelinput.ConversionDialect(ctx, p.provider, res, protocol.ProtocolAnthropicMessages), res.Rules.SignatureMode == "passback", nil
 }
 
 // ConversionRuntime returns the default wall-clock and crypto/rand ID runtime

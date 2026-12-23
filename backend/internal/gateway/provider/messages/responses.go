@@ -8,6 +8,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/requestcontext"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
 )
@@ -28,7 +29,7 @@ func (r *Runtime) streamOptions(output HTTPBoundary, state *AttemptState, target
 		ProviderID: target.Record.ID,
 		ToolNames:  state.ToolNames,
 		UpdateWindow: func(ctx context.Context, headers http.Header) {
-			gatewayadapter.ObserveExecutionSessionWindow(ctx, r.dependencies.Health, target, headers)
+			health.ObserveExecutionSessionWindow(ctx, r.dependencies.Health, target, headers)
 		},
 		Failover: func(body []byte) error {
 			return &failover.UpstreamFailoverError{StatusCode: 502, ResponseBody: body, RetryableOnSameProvider: true}
@@ -68,7 +69,7 @@ func (r *Runtime) responseOptions(
 		if !passthrough {
 			models = []string{model}
 		}
-		return gatewayadapter.NonJSONUpstreamFailure(ctx, r.dependencies.Health, response, target, body, err, models...)
+		return health.NonJSONUpstreamFailure(ctx, r.dependencies.Health, response, target, body, err, models...)
 	}
 	options.WriteHeaders = func(dst, src http.Header) { output.WriteHeaders(dst, src, passthrough) }
 	if passthrough && r.dependencies.Health == nil {

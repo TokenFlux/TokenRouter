@@ -17,6 +17,7 @@ import (
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/moderationflow"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
@@ -222,7 +223,7 @@ func (p *OpenAIResponseOutput) ResponseError(
 	// Grok content rejection is request-specific; its dedicated client error
 	// precedes provider health so policy-blocked input does not become provider recovery.
 	if provider != nil && provider.Record.Platform == capability.PlatformGrok && grok.IsGrokContentPolicyRejection(resp.StatusCode, body) {
-		clientMsg := gatewayprovider.GrokContentPolicyClientMessage(body)
+		clientMsg := health.GrokContentPolicyClientMessage(body)
 		// Keep the Grok rejection excerpt bounded at complete UTF-8 characters.
 		SetOpsUpstreamError(c, resp.StatusCode, clientMsg, logredact.TruncateUTF8(string(body), 2048))
 		MarkResponseCommitted(c)
@@ -259,8 +260,8 @@ func (p *OpenAIResponseOutput) ResponseError(
 		)
 	}
 
-	if gatewayprovider.IsOpenAICyberWarningPayload(body, upstreamMsg) {
-		errMsg := gatewayprovider.ExtractOpenAICyberWarningMessage(body, upstreamMsg)
+	if health.IsOpenAICyberWarningPayload(body, upstreamMsg) {
+		errMsg := health.ExtractOpenAICyberWarningMessage(body, upstreamMsg)
 		AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
 			RuleBody:           body,
 			Platform:           provider.Record.Platform,
@@ -273,10 +274,10 @@ func (p *OpenAIResponseOutput) ResponseError(
 			Detail:             upstreamDetail,
 		}, telemetry.RequestAttemptFromResponse(resp))
 		writeOpenAIResponseJSONOrSSE(c, resp.StatusCode, "invalid_request_error", errMsg)
-		return nil, gatewayprovider.WrapOpenAIUpstreamWarningIfCyber(resp.StatusCode, body, errMsg, fmt.Errorf("upstream error: %d message=%s", resp.StatusCode, errMsg))
+		return nil, health.WrapOpenAIUpstreamWarningIfCyber(resp.StatusCode, body, errMsg, fmt.Errorf("upstream error: %d message=%s", resp.StatusCode, errMsg))
 	}
 
-	if gatewayprovider.IsOpenAIRequestBodyTooLargeError(resp.StatusCode, upstreamMsg, body) {
+	if health.IsOpenAIRequestBodyTooLargeError(resp.StatusCode, upstreamMsg, body) {
 		AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
 			RuleBody:           body,
 			Platform:           provider.Record.Platform,
@@ -355,11 +356,11 @@ func (p *OpenAIResponseOutput) ResponseError(
 	}
 
 	kind := "http_error"
-	defaultFailover := gatewayprovider.ShouldFailoverOpenAIResponse(resp.StatusCode, upstreamMsg, body)
+	defaultFailover := health.ShouldFailoverOpenAIResponse(resp.StatusCode, upstreamMsg, body)
 	if provider != nil && provider.Record.Platform == capability.PlatformGrok {
-		defaultFailover = gatewayprovider.ShouldFailoverGrokResponse(resp.StatusCode, body)
+		defaultFailover = health.ShouldFailoverGrokResponse(resp.StatusCode, body)
 	}
-	if decision.ShouldFailoverWithDefaults(gatewayprovider.ExecutionErrorPolicy(provider), resp.StatusCode, decision.StopScheduling, defaultFailover) {
+	if decision.ShouldFailoverWithDefaults(health.ExecutionErrorPolicy(provider), resp.StatusCode, decision.StopScheduling, defaultFailover) {
 		kind = "failover"
 	}
 	AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
@@ -374,7 +375,7 @@ func (p *OpenAIResponseOutput) ResponseError(
 		Detail:             upstreamDetail,
 	}, telemetry.RequestAttemptFromResponse(resp))
 	if kind == "failover" {
-		return nil, gatewayprovider.HTTPFailure(provider, resp, body, decision)
+		return nil, health.HTTPFailure(provider, resp, body, decision)
 	}
 
 	// The built-in response must be known before a rule is applied. Old
@@ -461,7 +462,7 @@ func (p *OpenAIResponseOutput) CompatError(
 	// Grok content rejection is request-specific; its dedicated client error
 	// precedes provider health so policy-blocked input does not become provider recovery.
 	if provider != nil && provider.Record.Platform == capability.PlatformGrok && grok.IsGrokContentPolicyRejection(resp.StatusCode, body) {
-		clientMsg := gatewayprovider.GrokContentPolicyClientMessage(body)
+		clientMsg := health.GrokContentPolicyClientMessage(body)
 		// Keep the Grok rejection excerpt bounded at complete UTF-8 characters.
 		SetOpsUpstreamError(c, resp.StatusCode, clientMsg, logredact.TruncateUTF8(string(body), 2048))
 		MarkResponseCommitted(c)
@@ -509,7 +510,7 @@ func (p *OpenAIResponseOutput) CompatError(
 		}
 		return nil, fmt.Errorf("upstream invalid request: %d message=%s", resp.StatusCode, upstreamMsg)
 	}
-	if gatewayprovider.IsOpenAIRequestBodyTooLargeError(resp.StatusCode, upstreamMsg, body) {
+	if health.IsOpenAIRequestBodyTooLargeError(resp.StatusCode, upstreamMsg, body) {
 		MarkResponseCommitted(c)
 		out := resolveUpstreamResponse(c, provider.Record.Platform, resp.StatusCode, body, errorpolicy.Rejection(resp.StatusCode))
 		writeError(c, out.Status, out.Type, out.Message)
@@ -542,11 +543,11 @@ func (p *OpenAIResponseOutput) CompatError(
 	}
 
 	kind := "http_error"
-	defaultFailover := gatewayprovider.ShouldFailoverOpenAIResponse(resp.StatusCode, upstreamMsg, body)
+	defaultFailover := health.ShouldFailoverOpenAIResponse(resp.StatusCode, upstreamMsg, body)
 	if provider.Record.Platform == capability.PlatformGrok {
-		defaultFailover = gatewayprovider.ShouldFailoverGrokResponse(resp.StatusCode, body)
+		defaultFailover = health.ShouldFailoverGrokResponse(resp.StatusCode, body)
 	}
-	if decision.ShouldFailoverWithDefaults(gatewayprovider.ExecutionErrorPolicy(provider), resp.StatusCode, decision.StopScheduling, defaultFailover) {
+	if decision.ShouldFailoverWithDefaults(health.ExecutionErrorPolicy(provider), resp.StatusCode, decision.StopScheduling, defaultFailover) {
 		kind = "failover"
 	}
 	AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
@@ -561,7 +562,7 @@ func (p *OpenAIResponseOutput) CompatError(
 		Detail:             upstreamDetail,
 	}, telemetry.RequestAttemptFromResponse(resp))
 	if kind == "failover" {
-		return nil, gatewayprovider.HTTPFailure(provider, resp, body, decision)
+		return nil, health.HTTPFailure(provider, resp, body, decision)
 	}
 
 	// Compatible writers retain the upstream status for a final rejection.
@@ -597,9 +598,9 @@ func (p *OpenAIResponseOutput) ApplyHTTPFailure(ctx context.Context, resp *http.
 		models = models[:1]
 	}
 	if target != nil && target.View().IsGrok() {
-		return gatewayprovider.ApplyGrokExecutionHealth(ctx, p.GrokHealth, target, resp.StatusCode, resp.Header, body, "", models...)
+		return health.ApplyGrokExecutionHealth(ctx, p.GrokHealth, target, resp.StatusCode, resp.Header, body, "", models...)
 	}
-	return gatewayprovider.ApplyOpenAIResponseHealth(ctx, p.Health, target, resp.StatusCode, resp.Header, body, false, models...)
+	return health.ApplyOpenAIResponseHealth(ctx, p.Health, target, resp.StatusCode, resp.Header, body, false, models...)
 }
 
 // ReadReplayableError captures bounded error bytes, closes the upstream body

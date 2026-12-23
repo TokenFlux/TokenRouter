@@ -16,7 +16,8 @@ import (
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/capture"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/search"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/searchtools"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
@@ -118,7 +119,7 @@ type gatewayStandaloneSearchRun struct {
 // DefaultModel reads the runtime Grok text model for each standalone search.
 // Native resolution trims that setting and supplies its fixed default when
 // blank; WebSearch calls this before access admission.
-func (p SearchPorts) DefaultModel() string { return gatewaycapture.GrokStandaloneSearchModel() }
+func (p SearchPorts) DefaultModel() string { return search.GrokStandaloneSearchModel() }
 
 // NormalizeMaxResults resolves the client result limit with native Grok
 // rules. Nonpositive input becomes five, positive values are capped at
@@ -218,7 +219,7 @@ func (r *gatewayStandaloneSearchRun) CanSwitch(err error) bool {
 // Response extraction applies the resolved limit and returns the grok-native
 // vendor label.
 func (r *gatewayStandaloneSearchRun) Execute(ctx context.Context, _ int64, request searchtools.StandaloneRequest, model string, maxResults int) (*contract.SearchResponse, string, error) {
-	body, err := gatewaycapture.GrokStandaloneSearchBody(request, model, maxResults, r.isX)
+	body, err := search.GrokStandaloneSearchBody(request, model, maxResults, r.isX)
 	if err != nil {
 		return nil, "", err
 	}
@@ -226,7 +227,7 @@ func (r *gatewayStandaloneSearchRun) Execute(ctx context.Context, _ int64, reque
 	if err != nil {
 		return nil, "", err
 	}
-	return gatewaycapture.GrokStandaloneSearchResponse(request.Query, response, maxResults), "grok-native", nil
+	return search.GrokStandaloneSearchResponse(request.Query, response, maxResults), "grok-native", nil
 }
 
 // Acquire obtains selected search capacity and returns cleanup for attachment
@@ -303,7 +304,7 @@ func (r *gatewayStandaloneSearchRun) Complete(c *gin.Context, req searchtools.St
 	// Capture request and funding observations while Gin and the selected target
 	// remain available. The worker closure reads completionInput, so later
 	// request cleanup cannot replace its recording identities.
-	completionInput := gatewaycapture.CaptureMessages(gatewayhttp.CompletionContext(c), &gatewaycapture.MessagesCapture{
+	completionInput := capture.CaptureMessages(gatewayhttp.CompletionContext(c), &capture.MessagesCapture{
 		Result: &gatewayexecution.NativeResult{
 			Model:       "grok-" + strings.ReplaceAll(searchLabel, "_", "-"),
 			SearchCount: 1,

@@ -14,7 +14,7 @@ import (
 	billingtestkit "github.com/TokenFlux/TokenRouter/internal/billing/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
-	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/capture"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	routingtestkit "github.com/TokenFlux/TokenRouter/internal/routing/testkit"
@@ -111,10 +111,10 @@ func TestMaxReasoningPricing_OpenAIUsageUsesFinalEffort(t *testing.T) {
 		result := &gatewayexecution.Observation{ConversationResult: gatewayexecution.ConversationResult{ReasoningEffort: &final, RequestedReasoningEffort: &requested}}
 		key := &apikey.APIKey{Group: &routing.Group{ID: 1}}
 		tokens := pricing.UsageTokens{InputTokens: 1000}
-		standard, err := svc.CalculateOpenAIRecordUsageCostAt(context.Background(), gatewaycapture.ProjectOpenAICompletionResult(result, nil), gatewaycapture.ProjectCompletionKey(key), []string{"claude-fable-5-1"}, 2, 1, 1, 1, tokens, "", time.Time{})
+		standard, err := svc.CalculateOpenAIRecordUsageCostAt(context.Background(), capture.ProjectOpenAICompletionResult(result, nil), capture.ProjectCompletionKey(key), []string{"claude-fable-5-1"}, 2, 1, 1, 1, tokens, "", time.Time{})
 		require.NoError(t, err)
 		final = "max"
-		cost, err := svc.CalculateOpenAIRecordUsageCostAt(context.Background(), gatewaycapture.ProjectOpenAICompletionResult(result, nil), gatewaycapture.ProjectCompletionKey(key), []string{"claude-fable-5-1"}, 2, 1, 1, 1, tokens, "", time.Time{})
+		cost, err := svc.CalculateOpenAIRecordUsageCostAt(context.Background(), capture.ProjectOpenAICompletionResult(result, nil), capture.ProjectCompletionKey(key), []string{"claude-fable-5-1"}, 2, 1, 1, 1, tokens, "", time.Time{})
 		require.NoError(t, err)
 		// The effort-scaled USD totals allow an absolute rounding difference.
 		require.InDelta(t, standard.TotalCost*3, cost.TotalCost, 1e-12)

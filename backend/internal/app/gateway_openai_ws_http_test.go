@@ -96,9 +96,9 @@ type openAIResponsesWSUsageLogResult struct {
 // openAIWSUsageHandlerProviderRepoStub exposes one execution provider to
 // WebSocket selection.
 type openAIWSUsageHandlerProviderRepoStub struct {
-	// ExecutionProviderStore supplies unimplemented methods through embedding;
+	// ProviderStore supplies unimplemented methods through embedding;
 	// tests must stay within the selection and lookup methods overridden below.
-	gatewayprovider.ExecutionProviderStore
+	gatewaytestkit.ProviderStore
 
 	// provider supplies copied outer values to selection and lookup; nested
 	// credentials and extra maps remain shared with the stored fixture record.

@@ -8,6 +8,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/compat"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/tierpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
@@ -47,10 +48,10 @@ func (p *openAIChatExecutionAdapter) effectiveSource() protocol.ProtocolID {
 // tool observations before preparing Codex identity. The resolved provider
 // replaces adapter state even if later identity preparation fails; callers use
 // the returned profile for dispatch.
-func (p *openAIChatExecutionAdapter) PrepareChat(ctx context.Context) (gatewayprovider.ChatProfile, error) {
+func (p *openAIChatExecutionAdapter) PrepareChat(ctx context.Context) (compat.ChatProfile, error) {
 	provider, err := gatewayprovider.TextDispatchTarget(ctx, p.provider)
 	if err != nil {
-		return gatewayprovider.ChatProfile{}, err
+		return compat.ChatProfile{}, err
 	}
 	p.provider = provider
 	BeginUpstreamResponseModelObservation(p.c)
@@ -60,7 +61,7 @@ func (p *openAIChatExecutionAdapter) PrepareChat(ctx context.Context) (gatewaypr
 	}
 	SetCodexToolNameReverse(p.c, nil)
 	PrepareCodexIdentity(p.c, provider)
-	return gatewayprovider.ChatProfile{MessagesProfile: gatewayprovider.MessagesProfile{Profile: openAIForwardProfile(provider), ID: provider.Record.ID, GrokOAuth: provider.View().IsGrokOAuth()}, Protocol: provider.Route.Protocol(), Adaptive: gatewayprovider.ExecutionProtocolTarget(provider).IsAdaptiveAPIProtocol(), NativeResponsesSupported: provider.View().SupportsAPIKeyResponses(), ProtocolSlotDefaults: provider.View().HasProtocolEndpointDefaults(), OpenAIAPIKey: provider.View().IsOpenAIApiKey()}, nil
+	return compat.ChatProfile{MessagesProfile: gatewayprovider.MessagesProfile{Profile: openAIForwardProfile(provider), ID: provider.Record.ID, GrokOAuth: provider.View().IsGrokOAuth()}, Protocol: provider.Route.Protocol(), Adaptive: gatewayprovider.ExecutionProtocolTarget(provider).IsAdaptiveAPIProtocol(), NativeResponsesSupported: provider.View().SupportsAPIKeyResponses(), ProtocolSlotDefaults: provider.View().HasProtocolEndpointDefaults(), OpenAIAPIKey: provider.View().IsOpenAIApiKey()}, nil
 }
 
 // DispatchChat delegates the selected route and converts its forward result

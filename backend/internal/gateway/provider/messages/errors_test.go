@@ -12,6 +12,7 @@ import (
 
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -61,7 +62,7 @@ func TestGatewayFailoverSideEffects_BedrockUsesMappedModel(t *testing.T) {
 
 	require.Equal(t, providercore.ErrorPolicyTempUnscheduled, decision.Policy)
 	require.True(t, decision.StopScheduling)
-	require.False(t, decision.RetryableOnSameProvider(gatewayadapter.ExecutionErrorPolicy(provider), http.StatusServiceUnavailable))
+	require.False(t, decision.RetryableOnSameProvider(health.ExecutionErrorPolicy(provider), http.StatusServiceUnavailable))
 	require.Len(t, repo.ModelRateLimitCalls, 1)
 	require.Equal(t, "anthropic.claude-mapped", repo.ModelRateLimitCalls[0].Scope)
 	require.Zero(t, repo.TempCalls)

@@ -13,6 +13,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/capture"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -66,7 +67,7 @@ func TestOpenAIMediaPricingUsesModifierOnlyCards(t *testing.T) {
 					svc := completion.NewRecorder(completion.Dependencies{Calculator: billing, Prices: resolver}, completion.RecorderOptions{DefaultMultiplier: 1})
 
 					key := &apikey.APIKey{GroupID: &group.ID, Group: group}
-					resolved := svc.ResolveConfigPricing(context.Background(), model, gatewaycapture.ProjectCompletionKey(key))
+					resolved := svc.ResolveConfigPricing(context.Background(), model, capture.ProjectCompletionKey(key))
 					require.NotNil(t, resolved)
 					require.Equal(t, pricing.PricingSourceCatalog, resolved.Source)
 					result := &gatewayexecution.Observation{ModelIdentity: gatewayexecution.ModelIdentity{Model: model}, ConversationResult: gatewayexecution.ConversationResult{ReasoningEffort: &effort}, ImageResult: gatewayexecution.ImageResult{ImageCount: 1}}
@@ -74,7 +75,7 @@ func TestOpenAIMediaPricingUsesModifierOnlyCards(t *testing.T) {
 						result.ImageCount, result.VideoCount = 0, 1
 						result.VideoDurationSeconds = 8
 					}
-					cost, err := svc.CalculateOpenAIRecordUsageCostAt(context.Background(), gatewaycapture.ProjectOpenAICompletionResult(result, nil), gatewaycapture.ProjectCompletionKey(key), []string{model}, 1.5, 0.7, 0.8, 1,
+					cost, err := svc.CalculateOpenAIRecordUsageCostAt(context.Background(), capture.ProjectOpenAICompletionResult(result, nil), capture.ProjectCompletionKey(key), []string{model}, 1.5, 0.7, 0.8, 1,
 						pricing.UsageTokens{InputTokens: 100, OutputTokens: 50, ImageOutputTokens: 50}, tier, time.Date(2026, 9, 9, 9, 0, 0, 0, time.UTC))
 					require.NoError(t, err)
 					require.Equal(t, string(pricing.BillingModeToken), cost.BillingMode)
@@ -110,7 +111,7 @@ func TestOpenAIMediaModifiersPreserveInheritedRequestBilling(t *testing.T) {
 			group := &routing.Group{ID: 100}
 			svc := completion.NewRecorder(completion.Dependencies{Calculator: billing, Prices: resolver}, completion.RecorderOptions{DefaultMultiplier: 1})
 
-			cost, err := svc.CalculateOpenAIRecordUsageCostAt(context.Background(), gatewaycapture.ProjectOpenAICompletionResult(result, nil), gatewaycapture.ProjectCompletionKey(&apikey.APIKey{Group: group}), []string{model}, 1.5, 0.7, 0.8, 1,
+			cost, err := svc.CalculateOpenAIRecordUsageCostAt(context.Background(), capture.ProjectOpenAICompletionResult(result, nil), capture.ProjectCompletionKey(&apikey.APIKey{Group: group}), []string{model}, 1.5, 0.7, 0.8, 1,
 				pricing.UsageTokens{InputTokens: 100}, "priority", time.Date(2026, 9, 9, 9, 0, 0, 0, time.UTC))
 			require.NoError(t, err)
 			require.Equal(t, string(mode), cost.BillingMode)
@@ -139,13 +140,13 @@ func TestKimiZhipuDeepSeekPricingModifiersDoNotCountAsExplicitPrices(t *testing.
 				svc := completion.NewRecorder(completion.Dependencies{Prices: resolver}, completion.RecorderOptions{DefaultMultiplier: 1})
 
 				key := &apikey.APIKey{Group: group}
-				require.NotNil(t, svc.ResolveConfigPricing(context.Background(), model, gatewaycapture.ProjectCompletionKey(key)))
-				require.Empty(t, svc.FilterCompatibleClaudeBillingCandidates(context.Background(), gatewaycapture.ProjectCompletionProvider(gatewaycapture.ExecutionCompletionRecord(&gatewaycapture.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: platform}})), gatewaycapture.ProjectCompletionKey(key), []string{model}))
+				require.NotNil(t, svc.ResolveConfigPricing(context.Background(), model, capture.ProjectCompletionKey(key)))
+				require.Empty(t, svc.FilterCompatibleClaudeBillingCandidates(context.Background(), capture.ProjectCompletionProvider(gatewaycapture.ExecutionCompletionRecord(&gatewaycapture.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: platform}})), capture.ProjectCompletionKey(key), []string{model}))
 				// An explicit zero price is an administrator-provided price,
 				// so the candidate remains billable.
 				resolver = billingtestkit.SharedPriceResolver(newCalculator(nil), group.ID, pricing.DefaultBillingSettings(), []pricing.ModelPricingEntry{{Models: []string{model}, InputPrice: testPtrFloat64(0)}})
 				svc = completion.NewRecorder(completion.Dependencies{Calculator: newCalculator(nil), Prices: resolver}, completion.RecorderOptions{DefaultMultiplier: 1})
-				require.Equal(t, []string{model}, svc.FilterCompatibleClaudeBillingCandidates(context.Background(), gatewaycapture.ProjectCompletionProvider(gatewaycapture.ExecutionCompletionRecord(&gatewaycapture.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: platform}})), gatewaycapture.ProjectCompletionKey(key), []string{model}))
+				require.Equal(t, []string{model}, svc.FilterCompatibleClaudeBillingCandidates(context.Background(), capture.ProjectCompletionProvider(gatewaycapture.ExecutionCompletionRecord(&gatewaycapture.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: platform}})), capture.ProjectCompletionKey(key), []string{model}))
 			})
 		}
 	}

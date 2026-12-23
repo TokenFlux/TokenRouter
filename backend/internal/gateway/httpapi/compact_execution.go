@@ -7,6 +7,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/compact"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/catalogue"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
@@ -22,7 +23,7 @@ import (
 
 // CompactExecutor supplies model configuration and HTTP observations to compact.Recovery.
 type CompactExecutor struct {
-	Models gatewayprovider.CompactModels // global compact model configuration
+	Models catalogue.CompactModels // global compact model configuration
 	// LogBody controls diagnostic payload inclusion, while LogBodyMaxBytes supplies
 	// the byte budget used when inclusion is enabled. Retry observations read both from this executor.
 	LogBody bool // include rejected response body
@@ -121,7 +122,7 @@ func IsExplicitOpenAICompactRequest(c *gin.Context, body []byte) bool {
 // Ordinary requests and unrecognized failures return nil. Recovery copies the
 // payload and sanitizes the message, so later retry observation retains its captured error data.
 func NewOpenAICompactFailure(c *gin.Context, payload []byte, message string) error {
-	signal := (gatewayprovider.CompactModels{}).Recovery(nil).NewFailure(IsExplicitOpenAICompactContext(c), payload, message)
+	signal := (catalogue.CompactModels{}).Recovery(nil).NewFailure(IsExplicitOpenAICompactContext(c), payload, message)
 	if signal == nil {
 		// Keep absent recovery as a nil error interface. Returning the nil Failure
 		// pointer through error would report a nonnil error to response readers.

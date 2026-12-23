@@ -16,7 +16,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/image"
-	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/capture"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelidentity"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
@@ -67,7 +67,7 @@ func TestMediaPricingCardsHaveSameGroupAndPricingConfigSemantics(t *testing.T) {
 						svc := completion.NewRecorder(completion.Dependencies{Calculator: billing, Prices: resolver}, completion.RecorderOptions{DefaultMultiplier: 1})
 
 						key := &apikey.APIKey{GroupID: &group.ID, Group: group}
-						cost, err := svc.CalculateOpenAIRecordUsageCostAt(context.Background(), gatewaycapture.ProjectOpenAICompletionResult(result, nil), gatewaycapture.ProjectCompletionKey(key), []string{model}, 6, 1.5, 1.5, 1.5, pricing.UsageTokens{}, "priority", time.Time{})
+						cost, err := svc.CalculateOpenAIRecordUsageCostAt(context.Background(), capture.ProjectOpenAICompletionResult(result, nil), capture.ProjectCompletionKey(key), []string{model}, 6, 1.5, 1.5, 1.5, pricing.UsageTokens{}, "priority", time.Time{})
 						require.NoError(t, err)
 						// Output-unit USD totals allow rounding of
 						// the size-price product.

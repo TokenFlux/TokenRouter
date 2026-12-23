@@ -15,7 +15,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/compact"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
-	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/transport"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
@@ -103,7 +104,7 @@ func RunPassthrough(ctx context.Context, in PassthroughInput, p PassthroughPorts
 	}()
 	requestedModel := reqModel
 	upstreamPassthroughModel := ""
-	responsesLite := profile.OpenAI && ((p.HasContext() && p.LiteHeader()) || gatewayprovider.ImageIntent().IsOpenAIResponsesLiteWebSocketPayload(body))
+	responsesLite := profile.OpenAI && ((p.HasContext() && p.LiteHeader()) || modelinput.ImageIntent().IsOpenAIResponsesLiteWebSocketPayload(body))
 	defaultInstructions := ""
 	prepareInstructions := func(body []byte, model string) ([]byte, error) {
 		// An existing gateway prompt belongs to the previous model. Replace only
@@ -288,7 +289,7 @@ func RunPassthrough(ctx context.Context, in PassthroughInput, p PassthroughPorts
 	// explicit intent checks the prepared request and selected model before the
 	// group permission decision.
 	imageIntent := p.ImageIntent(reqModel, canonicalImageIntentBody, policyModel, body, attemptImageIntentInvalidated) || attributes.Attributes.OutputOnly("image")
-	explicitImageIntent := attributes.Attributes.OutputOnly("image") || gatewayprovider.ImageIntent().IsExplicitImageGenerationIntent(gatewayimage.OpenAIResponsesEndpoint, policyModel, body)
+	explicitImageIntent := attributes.Attributes.OutputOnly("image") || modelinput.ImageIntent().IsExplicitImageGenerationIntent(gatewayimage.OpenAIResponsesEndpoint, policyModel, body)
 	if explicitImageIntent && !p.ImageAllowed() {
 		p.FeatureDenied()
 		p.Reject(403, "permission_error", gatewayimage.ImageGenerationPermissionMessage, "")
@@ -369,7 +370,7 @@ func RunPassthrough(ctx context.Context, in PassthroughInput, p PassthroughPorts
 			actualModel = reqModel
 		}
 		p.UpstreamModelObserved(actualModel)
-		upstreamCtx, releaseUpstreamCtx := gatewayprovider.DetachUpstreamContext(ctx)
+		upstreamCtx, releaseUpstreamCtx := transport.DetachUpstreamContext(ctx)
 		upstreamReq, buildErr := p.BuildPass(upstreamCtx, body, token)
 		releaseUpstreamCtx()
 		if buildErr != nil {

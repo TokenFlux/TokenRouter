@@ -12,6 +12,7 @@ import (
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/capture"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/server/clientip"
@@ -52,9 +53,9 @@ func (h *Operation) RecordAudioUsage(
 	snapshot := *result
 	result = &snapshot
 	if mode := strings.TrimSpace(result.AudioUsage.Mode); mode == "realtime" {
-		result.RequestID = gatewaycapture.StableRealtimeBillingRequestID(result.RequestID)
+		result.RequestID = capture.StableRealtimeBillingRequestID(result.RequestID)
 	} else {
-		result.RequestID = gatewaycapture.StableAudioBillingRequestID(result.RequestID)
+		result.RequestID = capture.StableAudioBillingRequestID(result.RequestID)
 	}
 	userAgent := c.GetHeader("User-Agent")
 	clientIP := clientip.GetClientIP(c)
@@ -76,7 +77,7 @@ func (h *Operation) RecordAudioUsage(
 	pricingFields := gatewayhttp.ClientRequestedUsageFields(c, routing.GroupMappingResult{}, model, result.UpstreamModel)
 	// Capture request metadata before submission; the callback reads completionInput
 	// and its captured logger after Gin request state may have been released.
-	completionInput := gatewaycapture.CaptureOpenAI(c.Request.Context(), &gatewaycapture.OpenAICapture{
+	completionInput := capture.CaptureOpenAI(c.Request.Context(), &capture.OpenAICapture{
 		Result:             result,
 		APIKey:             apiKey,
 		User:               apiKey.User,

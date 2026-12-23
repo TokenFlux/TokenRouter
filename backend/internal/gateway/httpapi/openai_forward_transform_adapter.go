@@ -6,6 +6,8 @@ import (
 	"net/http"
 
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/compat"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
 	gatewayresponses "github.com/TokenFlux/TokenRouter/internal/gateway/provider/responses"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/tierpolicy"
@@ -80,7 +82,7 @@ func (p openAIForwardTransformAdapter) ModelAttributes(ctx context.Context, mode
 	if p.provider != nil {
 		p.provider.Capabilities = &result
 	}
-	return result.ForRequest(gatewayadapter.ModelRequestState(body)), nil
+	return result.ForRequest(modelinput.ModelRequestState(body)), nil
 }
 
 // GroupImagePolicy resolves explicit image-tool handling from the current
@@ -89,7 +91,7 @@ func (p openAIForwardTransformAdapter) ModelAttributes(ctx context.Context, mode
 // ResponsesPolicyGroup excludes unrelated declared client protocols.
 func (p openAIForwardTransformAdapter) GroupImagePolicy(inherited string) string {
 	key := GetExecutionAPIKey(p.c)
-	return gatewayadapter.GroupResponsesExplicitToolPolicy(gatewayadapter.ResponsesPolicyGroup(p.ctx, gatewayadapter.APIKeyGroup(key)), inherited)
+	return modelinput.GroupResponsesExplicitToolPolicy(modelinput.ResponsesPolicyGroup(p.ctx, modelinput.APIKeyGroup(key)), inherited)
 }
 
 // ImageAllowed reports group image admission from the current effective API
@@ -117,7 +119,7 @@ func (p openAIForwardTransformAdapter) BridgeEnabled(ctx context.Context) bool {
 // ImageIntentHint resolves this request's canonical or mapped image-intent
 // hint for transformation.
 func (p openAIForwardTransformAdapter) ImageIntentHint(model string, body []byte) bool {
-	return ResolveOpenAIImageIntentHint(p.c, model, body, gatewayadapter.ImageIntent().IsImageGenerationIntent)
+	return ResolveOpenAIImageIntentHint(p.c, model, body, modelinput.ImageIntent().IsImageGenerationIntent)
 }
 
 // Models delegates requested/billing upstream model selection using the
@@ -144,7 +146,7 @@ func (p openAIForwardTransformAdapter) CodexTransform(body map[string]any, optio
 	if p.provider != nil && p.provider.Capabilities != nil {
 		options.Attributes = &p.provider.Capabilities.Attributes
 	}
-	return gatewayadapter.ApplyCodexOAuthTransformWithOptions(body, options)
+	return compat.ApplyCodexOAuthTransformWithOptions(body, options)
 }
 
 // ToolNameReverse publishes the request-local reverse names returned by Codex
@@ -158,7 +160,7 @@ func (p openAIForwardTransformAdapter) ToolNameReverse(mapping map[string]string
 // shapes follow the shared helper's retention rules; the result indicates
 // whether it changed request metadata.
 func (p openAIForwardTransformAdapter) ClientMetadata(body map[string]any) bool {
-	return gatewayadapter.ApplyCodexClientMetadata(body, p.provider)
+	return compat.ApplyCodexClientMetadata(body, p.provider)
 }
 
 // ProviderIdentity applies the selected Codex identity namespace and API-key
@@ -180,7 +182,7 @@ func (p openAIForwardTransformAdapter) ClearFingerprint() {
 // passed through as nil.
 func (p openAIForwardTransformAdapter) Fingerprint(ctx context.Context, body map[string]any) (*openai.FingerprintIDs, bool, error) {
 	provider := p.provider
-	changed := gatewayadapter.ApplyCodexClientMetadata(body, provider)
+	changed := compat.ApplyCodexClientMetadata(body, provider)
 	var headers http.Header
 	if p.c != nil && p.c.Request != nil {
 		headers = p.c.Request.Header

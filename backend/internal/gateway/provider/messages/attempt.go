@@ -19,6 +19,7 @@ import (
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	gatewayhealth "github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelidentity"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/searchtools"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
@@ -322,8 +323,8 @@ func (a *attempt) CachePolicy(ctx context.Context, body []byte, model string) []
 		clientHadCache = a.state.ClientHadCacheControl
 		preserveMimic = a.state.MimicApplied
 	}
-	return gatewayprovider.ApplyAnthropicCachePolicy(ctx, a.provider, body, gatewayprovider.AnthropicCachePolicyOptions{
-		Origin:                gatewayprovider.AnthropicCacheOriginNative,
+	return modelinput.ApplyAnthropicCachePolicy(ctx, a.provider, body, modelinput.AnthropicCachePolicyOptions{
+		Origin:                modelinput.AnthropicCacheOriginNative,
 		Models:                []string{model},
 		ClientHadCacheControl: clientHadCache,
 		PreserveMimicBlocks:   preserveMimic,
@@ -375,7 +376,7 @@ func (a *attempt) FilterSearchHistory(body []byte, model string) []byte {
 // families) and unrecorded namespaces skip the second pass untouched.
 func (a *attempt) FilterThinking(body []byte, model string) []byte {
 	res := a.s.resolveMessagesResolution(a.ctx, a.provider, model)
-	filtered := gatewayprovider.FilterThinkingBlocksWithResolution(body, res, model)
+	filtered := modelinput.FilterThinkingBlocksWithResolution(body, res, model)
 	if a.s == nil || a.s.rejectedSignatures == nil || a.provider == nil || !modelidentity.ShouldApplyRetryFiltersForResolution(res, model) {
 		return filtered
 	}
@@ -405,7 +406,7 @@ func (a *attempt) PassbackThinking(model string) bool {
 // changed-body flag.
 func (a *attempt) NormalizeThinking(body []byte, model string) ([]byte, bool) {
 	res := a.s.resolveMessagesResolution(a.ctx, a.provider, model)
-	return gatewayprovider.NormalizeChineseLLMThinkingWithResolution(body, res, model)
+	return modelinput.NormalizeChineseLLMThinkingWithResolution(body, res, model)
 }
 
 // ReadErrorBody reads bounded diagnostics from the retained response without
@@ -439,15 +440,15 @@ func (a *attempt) Health(ctx context.Context, mode string, status int, headers m
 		d = a.s.failoverHealth(ctx, resp, a.provider, model)
 		_ = resp.Body.Close()
 	default:
-		d = providercore.ErrorDecisionWithoutPersistence(gatewayprovider.ExecutionErrorPolicy(a.provider), status)
+		d = providercore.ErrorDecisionWithoutPersistence(gatewayhealth.ExecutionErrorPolicy(a.provider), status)
 		if mode == "persist" && a.s.dependencies.Health != nil {
-			d = gatewayprovider.ApplyExecutionHealth(ctx, a.s.dependencies.Health, a.provider, gatewayhealth.FromContext(ctx, status, headers, body, []string{model}))
+			d = gatewayhealth.ApplyExecutionHealth(ctx, a.s.dependencies.Health, a.provider, gatewayhealth.FromContext(ctx, status, headers, body, []string{model}))
 		}
 	}
 	return failover.ErrorDecision{
 		Generic:           d.ShouldReturnGenericError(),
-		Failover:          d.ShouldFailover(gatewayprovider.ExecutionErrorPolicy(a.provider), status, true),
-		RetrySameProvider: d.RetryableOnSameProvider(gatewayprovider.ExecutionErrorPolicy(a.provider), status),
+		Failover:          d.ShouldFailover(gatewayhealth.ExecutionErrorPolicy(a.provider), status, true),
+		RetrySameProvider: d.RetryableOnSameProvider(gatewayhealth.ExecutionErrorPolicy(a.provider), status),
 	}
 }
 

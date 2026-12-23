@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	gatewaycatalogue "github.com/TokenFlux/TokenRouter/internal/gateway/provider/catalogue"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -74,7 +75,7 @@ func TestAdminCatalogueIndependentOfMetadataSize(t *testing.T) {
 	for _, size := range []int{11270, 112700} {
 		t.Run(fmt.Sprint(size), func(t *testing.T) {
 			catalogue, record, metadata := configuredAdminCatalogue(size)
-			rules := (gatewayprovider.ModelPolicy{Record: record}).CatalogueRules()
+			rules := gatewaycatalogue.Rules(gatewayprovider.ModelPolicy{Record: record})
 			checks := 0
 			result, err := catalogue.Available(routing.AdminCatalogInput{Platform: "openai", Accept: func(id string) bool {
 				checks++
@@ -97,7 +98,7 @@ func BenchmarkAdminConfiguredCatalogue(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for range b.N {
-		rules := (gatewayprovider.ModelPolicy{Record: record}).CatalogueRules()
+		rules := gatewaycatalogue.Rules(gatewayprovider.ModelPolicy{Record: record})
 		result, err := catalogue.Available(routing.AdminCatalogInput{Platform: "openai", Accept: func(id string) bool { return rules.Supports(context.Background(), id) }}, rules.ConfiguredModels)
 		if err != nil {
 			b.Fatal(err)

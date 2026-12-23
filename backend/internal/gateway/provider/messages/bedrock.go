@@ -13,6 +13,8 @@ import (
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
@@ -68,7 +70,7 @@ func (r *Runtime) bedrock(
 	// Unpack matching Anthropic trc1 signatures or delete incompatible blocks
 	// ahead of parameter normalization and beta token inference so downgraded
 	// active tool loops do not retain orphan thinking beta requirements.
-	body, _, err = gatewayprovider.PrepareNativeReplayWithResolution(
+	body, _, err = modelinput.PrepareNativeReplayWithResolution(
 		ctx,
 		provider,
 		attributes,
@@ -79,7 +81,7 @@ func (r *Runtime) bedrock(
 	if err != nil {
 		return nil, err
 	}
-	body, err = gatewayprovider.ApplyModelAttributeParameters(body, attributes)
+	body, err = modelinput.ApplyModelAttributeParameters(body, attributes)
 	if err != nil {
 		return nil, err
 	}
@@ -87,8 +89,8 @@ func (r *Runtime) bedrock(
 	// Apply group prompt-cache breakpoint and TTL rules before Bedrock
 	// sanitization so Claude 4.5+ routes retain 1h while older non-TTL Bedrock
 	// models strip unsupported TTL fields.
-	body = gatewayprovider.ApplyAnthropicCachePolicy(ctx, provider, body, gatewayprovider.AnthropicCachePolicyOptions{
-		Origin:     gatewayprovider.AnthropicCacheOriginNative,
+	body = modelinput.ApplyAnthropicCachePolicy(ctx, provider, body, modelinput.AnthropicCachePolicyOptions{
+		Origin:     modelinput.AnthropicCacheOriginNative,
 		Models:     []string{mappedModel, reqModel},
 		Resolution: &attributes,
 	})
@@ -199,7 +201,7 @@ func (r *Runtime) bedrockError(
 		return nil, &failover.UpstreamFailoverError{
 			StatusCode:      resp.StatusCode,
 			ResponseHeaders: resp.Header.Clone(), ResponseBody: respBody,
-			RetryableOnSameProvider: decision.RetryableOnSameProvider(gatewayprovider.ExecutionErrorPolicy(provider), resp.StatusCode),
+			RetryableOnSameProvider: decision.RetryableOnSameProvider(health.ExecutionErrorPolicy(provider), resp.StatusCode),
 		}
 	}
 
@@ -300,7 +302,7 @@ func (r *Runtime) PrepareBedrockCompatibility(ctx context.Context, headers http.
 		filtered := bedrock.ResolveBedrockBetaTokens(beta, body, resolvedModel, rules...)
 		// Preserve blocked group beta tokens so downstream bedrockBetaTokens
 		// still rejects client requests that explicitly asked for them.
-		groupSettings := gatewayprovider.GroupAnthropicSettings(ctx)
+		groupSettings := modelinput.GroupAnthropicSettings(ctx)
 		if groupSettings.FastPolicy == routing.GroupAnthropicFastPolicyBlock &&
 			anthropic.ContainsBetaToken(beta, protocolanthropic.BetaFastMode) &&
 			!bedrock.ContainsBedrockBetaToken(filtered, protocolanthropic.BetaFastMode) {

@@ -86,16 +86,16 @@ func (p ModelPolicy) Prepared() ModelPolicy {
 	return p
 }
 
-// configuredModels returns concrete candidates from the prepared model-rule
+// ConfiguredModels returns concrete candidates from the prepared model-rule
 // snapshot. Callers prepare the policy before enumeration so finite configured
 // candidates are available without consulting the full metadata catalogue.
-func (p ModelPolicy) configuredModels() []string {
+func (p ModelPolicy) ConfiguredModels() []string {
 	return p.models.ConfiguredModels()
 }
 
-// matchedEfforts returns canonical effort labels that match requested in
+// MatchedEfforts returns canonical effort labels that match requested in
 // configured effort_model_mapping rules, using prepared rules when available.
-func (p ModelPolicy) matchedEfforts(requested string) []string {
+func (p ModelPolicy) MatchedEfforts(requested string) []string {
 	if p.Record == nil || requested == "" {
 		return nil
 	}
@@ -413,7 +413,7 @@ func (p ModelPolicy) SupportsAnyEffort(ctx context.Context, model string) bool {
 	if p.Supports(ctx, model) {
 		return true
 	}
-	for _, effort := range p.matchedEfforts(model) {
+	for _, effort := range p.MatchedEfforts(model) {
 		variantCtx := requeststate.WithRoutingReasoningEffort(ctx, effort)
 		if p.WithEffort(effort).Supports(variantCtx, model) {
 			return true
@@ -532,13 +532,13 @@ func (p ModelPolicy) AllowsModel(ctx context.Context, model string) bool {
 	return p.Record.ModelRateLimitAllows(p.LimitKeys(ctx, model))
 }
 
-// listingVariants preserves model identity and effort eligibility in one pass.
-func (p ModelPolicy) listingVariants(ctx context.Context, requested string) []routing.CatalogueModel {
+// UpstreamVariants preserves model identity and effort eligibility in one pass.
+func (p ModelPolicy) UpstreamVariants(ctx context.Context, requested string) []routing.CatalogueModel {
 	models := make([]routing.CatalogueModel, 0, 2)
 	if p.Record == nil {
 		return models
 	}
-	efforts := p.matchedEfforts(requested)
+	efforts := p.MatchedEfforts(requested)
 	seen := make(map[string]int, 2)
 	add := func(model, effort string) {
 		model = strings.TrimSpace(model)
@@ -642,3 +642,21 @@ func ErrorSchedulingModel(billingModel, upstreamModel string) string {
 	}
 	return strings.TrimSpace(billingModel)
 }
+
+// SupportsCompatibleRouting trims the candidate model before applying
+// execution support rules. A blank model returns true even with a missing
+// record; nonblank models require a record and its platform-specific support
+// decision.
+func (p ModelPolicy) SupportsCompatibleRouting(ctx context.Context, model string) bool {
+	model = strings.TrimSpace(model)
+	if model == "" {
+		return true
+	}
+	if p.Record == nil {
+		return false
+	}
+	return p.Supports(ctx, model)
+}
+
+// Mapping returns a copy of the prepared provider mapping for catalogue enumeration.
+func (p ModelPolicy) Mapping() map[string]string { return p.models.Mapping() }

@@ -46,7 +46,7 @@ func HealthyGrokOAuthProvider(id int64, token string) *gatewayadapter.ExecutionP
 // sources are updated in place, so callers finish setup before sharing them.
 // Store reads and token invalidation are installed only when their
 // dependencies exist.
-func RequestCredentials(store gatewayadapter.ExecutionProviderStore, source *provider.OpenAIExecutionCredentials, tokens *provider.GrokTokenSource, blocks *provider.RuntimeBlockState) *gatewaycredentials.Resolver {
+func RequestCredentials(store ProviderReader, source *provider.OpenAIExecutionCredentials, tokens *provider.GrokTokenSource, blocks *provider.RuntimeBlockState) *gatewaycredentials.Resolver {
 	if blocks == nil {
 		blocks = provider.NewRuntimeBlockState(time.Now)
 	}

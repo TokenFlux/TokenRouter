@@ -35,7 +35,11 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/moderationflow"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/promptpolicy"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/compat"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/transport"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session/testkit"
+	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/ws"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -104,8 +108,8 @@ type wsFixtureProviderStore struct {
 	// providers retains supplied record storage. GetByID returns a pointer into
 	// that slice, so fixture callers share nested maps and record mutation;
 	// configure records before execution reads them.
-	gatewayadapter.ExecutionProviderStore                                    // unused provider repository method set
-	providers                             []gatewayadapter.ExecutionProvider // shared configured execution provider records
+	gatewaytestkit.ProviderStore                                    // unused provider repository method set
+	providers                    []gatewayadapter.ExecutionProvider // shared configured execution provider records
 }
 
 // openAIWSLeaseLossAfterReadConn cancels control ownership after its first
@@ -5941,7 +5945,7 @@ func TestIsOpenAIWSClientDisconnectError(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			require.Equal(t, tt.want, gatewayadapter.IsOpenAIWSClientDisconnectError(tt.err))
+			require.Equal(t, tt.want, transport.IsOpenAIWSClientDisconnectError(tt.err))
 		})
 	}
 }
@@ -6089,7 +6093,7 @@ func TestStripOpenAIImageGenerationToolsFromRawPayload(t *testing.T) {
 			"tool_choice":{"type":"image_generation"}
 		}`)
 
-		updated, changed, err := gatewayadapter.StripOpenAIImageGenerationToolsFromRawPayload(payload)
+		updated, changed, err := compat.StripOpenAIImageGenerationToolsFromRawPayload(payload)
 
 		require.NoError(t, err)
 		require.True(t, changed)
@@ -6113,11 +6117,11 @@ func TestStripOpenAIImageGenerationToolsFromRawPayload(t *testing.T) {
 			"tool_choice":{"type":"namespace","name":"image_gen"}
 		}`)
 
-		updated, changed, err := gatewayadapter.StripOpenAIImageGenerationToolsFromRawPayload(payload)
+		updated, changed, err := compat.StripOpenAIImageGenerationToolsFromRawPayload(payload)
 
 		require.NoError(t, err)
 		require.True(t, changed)
-		require.False(t, gatewayadapter.ImageIntent().IsImageGenerationIntent(gatewayimage.OpenAIResponsesEndpoint, "gpt-5.5", updated))
+		require.False(t, modelinput.ImageIntent().IsImageGenerationIntent(gatewayimage.OpenAIResponsesEndpoint, "gpt-5.5", updated))
 		require.True(t, gjson.GetBytes(updated, `tools.#(name=="code_tools")`).Exists())
 		require.Equal(t, "hello", gjson.GetBytes(updated, "input.0.content").String())
 		require.False(t, gjson.GetBytes(updated, "tool_choice").Exists())
@@ -6126,7 +6130,7 @@ func TestStripOpenAIImageGenerationToolsFromRawPayload(t *testing.T) {
 	t.Run("non-image namespace is unchanged", func(t *testing.T) {
 		payload := []byte(`{"type":"response.create","model":"gpt-5.5","tools":[{"type":"namespace","name":"code_tools"}]}`)
 
-		updated, changed, err := gatewayadapter.StripOpenAIImageGenerationToolsFromRawPayload(payload)
+		updated, changed, err := compat.StripOpenAIImageGenerationToolsFromRawPayload(payload)
 
 		require.NoError(t, err)
 		require.False(t, changed)

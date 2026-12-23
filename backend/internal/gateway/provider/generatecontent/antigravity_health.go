@@ -11,6 +11,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
+	"github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 )
 
@@ -41,7 +42,7 @@ type antigravityRetryLoopParams struct {
 	// selected HTTP exchange transport
 	httpUpstream httpclient.UpstreamTransport
 	// model cooldown persistence adapter
-	providerRepo gatewayprovider.ExecutionProviderStore
+	providerRepo provider.AntigravityHealthStore
 	// provider error observation callback
 	handleError func(
 		ctx context.Context, prefix string, provider *gatewayprovider.ExecutionProvider,

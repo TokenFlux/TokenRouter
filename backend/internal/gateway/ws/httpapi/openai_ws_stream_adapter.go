@@ -9,6 +9,9 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/transport"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	gatewayws "github.com/TokenFlux/TokenRouter/internal/gateway/ws"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -74,7 +77,7 @@ func (p *wsStreamAdapter) Reasoning(body []byte, mapped, original string) *strin
 	if p != nil && p.request != nil && p.request.Request != nil {
 		ctx = p.request.Request.Context()
 	}
-	return gatewayprovider.ApplyThinkingEnabledFallbackWithResolution(
+	return modelinput.ApplyThinkingEnabledFallbackWithResolution(
 		p.ReasoningEffort(body),
 		body,
 		gatewayprovider.ExecutionModelResolution(ctx, p.provider, mapped, nil),
@@ -177,7 +180,7 @@ func (p *wsStreamAdapter) SchedulingModel(model string) string {
 func (p *wsStreamAdapter) ErrorDecision(ctx context.Context, model string, headers map[string][]string, body []byte) gatewayws.ErrorPolicy {
 	decision := p.service.handleOpenAIWSErrorEventTransientFailure(ctx, p.provider, model, headers, body)
 	status := openAIWSErrorPolicyStatus(body)
-	return gatewayws.ErrorPolicy{Generic: decision.ShouldReturnGenericError(), Failover: decision.ShouldFailoverWithDefaults(gatewayprovider.ExecutionErrorPolicy(p.provider), status, status == http.StatusTooManyRequests, p.service.shouldFailoverOpenAIWSError(p.provider, status, body)), RetrySame: decision.RetryableOnSameProvider(gatewayprovider.ExecutionErrorPolicy(p.provider), status)}
+	return gatewayws.ErrorPolicy{Generic: decision.ShouldReturnGenericError(), Failover: decision.ShouldFailoverWithDefaults(health.ExecutionErrorPolicy(p.provider), status, status == http.StatusTooManyRequests, p.service.shouldFailoverOpenAIWSError(p.provider, status, body)), RetrySame: decision.RetryableOnSameProvider(health.ExecutionErrorPolicy(p.provider), status)}
 }
 
 // TerminalDecision applies failed-terminal policy and retains canonical
@@ -187,7 +190,7 @@ func (p *wsStreamAdapter) ErrorDecision(ctx context.Context, model string, heade
 func (p *wsStreamAdapter) TerminalDecision(ctx context.Context, model string, headers map[string][]string, body []byte) gatewayws.TerminalPolicy {
 	policy := p.service.handleOpenAIWSTerminalTransientFailure(ctx, p.provider, model, headers, body)
 	d := policy.Decision
-	return gatewayws.TerminalPolicy{TerminalEvent: policy.TerminalEvent, StatusCode: policy.StatusCode, Decision: gatewayws.ErrorPolicy{Generic: d.ShouldReturnGenericError(), Failover: d.ShouldFailoverWithDefaults(gatewayprovider.ExecutionErrorPolicy(p.provider), policy.StatusCode, false, p.service.shouldFailoverOpenAIWSError(p.provider, policy.StatusCode, body)), RetrySame: d.RetryableOnSameProvider(gatewayprovider.ExecutionErrorPolicy(p.provider), policy.StatusCode)}}
+	return gatewayws.TerminalPolicy{TerminalEvent: policy.TerminalEvent, StatusCode: policy.StatusCode, Decision: gatewayws.ErrorPolicy{Generic: d.ShouldReturnGenericError(), Failover: d.ShouldFailoverWithDefaults(health.ExecutionErrorPolicy(p.provider), policy.StatusCode, false, p.service.shouldFailoverOpenAIWSError(p.provider, policy.StatusCode, body)), RetrySame: d.RetryableOnSameProvider(health.ExecutionErrorPolicy(p.provider), policy.StatusCode)}}
 }
 
 // ErrorFields returns protocol code, type and message strings for WS error
@@ -224,7 +227,7 @@ func (p *wsStreamAdapter) MarkEncrypted(digests []string) {
 // SummarizeError returns normalized code, type and message labels for WS error
 // logging.
 func (p *wsStreamAdapter) SummarizeError(code, kind, message string) (string, string, string) {
-	return gatewayprovider.SummarizeOpenAIWSErrorEventFieldsFromRaw(code, kind, message)
+	return transport.SummarizeOpenAIWSErrorEventFieldsFromRaw(code, kind, message)
 }
 
 // GenericError returns a typed generic policy close instruction retaining the
@@ -247,7 +250,7 @@ func (p *wsStreamAdapter) RawFailure(status int, headers map[string][]string, bo
 // retained event bytes.
 func (p *wsStreamAdapter) Failure(status int, headers map[string][]string, body []byte, message string, retry bool) error {
 	p.observeFailover(status, body)
-	return gatewayprovider.NewOpenAIUpstreamFailure(status, headers, body, message, retry)
+	return health.NewOpenAIUpstreamFailure(status, headers, body, message, retry)
 }
 
 // IsToken selects content-event labels for pooled relay diagnostic event counts.
@@ -312,33 +315,33 @@ func (p *wsStreamAdapter) WriteClient(body []byte) error {
 // IsDisconnect recognizes downstream client transport errors for the pooled
 // drain path.
 func (p *wsStreamAdapter) IsDisconnect(err error) bool {
-	return gatewayprovider.IsOpenAIWSClientDisconnectError(err)
+	return transport.IsOpenAIWSClientDisconnectError(err)
 }
 
 // SummarizeClose returns close labels for pooled upstream or downstream read
 // diagnostics.
 func (p *wsStreamAdapter) SummarizeClose(err error) (string, string) {
-	return gatewayprovider.SummarizeOpenAIWSReadCloseError(err)
+	return transport.SummarizeOpenAIWSReadCloseError(err)
 }
 
 // IsPreExecutionReadClose delegates initial upstream read-failure retryability
 // classification to the shared OpenAI WebSocket close diagnostic helper.
 func (p *wsStreamAdapter) IsPreExecutionReadClose(err error, hadIdleGap bool) bool {
-	return gatewayprovider.IsOpenAIWSPreExecutionReadError(err, hadIdleGap)
+	return transport.IsOpenAIWSPreExecutionReadError(err, hadIdleGap)
 }
 
 // NormalizeLog trims diagnostic text and applies the provider helper's fixed
 // substring substitutions. Blank input returns "-"; nonblank input rewrites
 // lowercase error, fallback, warning and failed to their diagnostic labels.
 func (p *wsStreamAdapter) NormalizeLog(value string) string {
-	return gatewayprovider.NormalizeOpenAIWSLogValue(value)
+	return transport.NormalizeOpenAIWSLogValue(value)
 }
 
 // Log writes a pooled WS information diagnostic through the provider logger.
-func (p *wsStreamAdapter) Log(message string) { gatewayprovider.LogOpenAIWSModeInfo("%s", message) }
+func (p *wsStreamAdapter) Log(message string) { transport.LogOpenAIWSModeInfo("%s", message) }
 
 // Debug writes a pooled WS debug diagnostic through the provider logger.
-func (p *wsStreamAdapter) Debug(message string) { gatewayprovider.LogOpenAIWSModeDebug("%s", message) }
+func (p *wsStreamAdapter) Debug(message string) { transport.LogOpenAIWSModeDebug("%s", message) }
 
 // WriteRequest sends raw JSON through the active wrapped pool lease under ctx.
 // A positive timeout adds a deadline; nonpositive timeout keeps the parent

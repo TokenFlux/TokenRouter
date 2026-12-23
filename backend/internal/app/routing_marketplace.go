@@ -9,7 +9,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/config"
-	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	gatewaycatalogue "github.com/TokenFlux/TokenRouter/internal/gateway/provider/catalogue"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	identitypostgres "github.com/TokenFlux/TokenRouter/internal/identity/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
@@ -140,7 +140,7 @@ func (s marketplaceStats) PublicStats(ctx context.Context) (routingdto.ModelMark
 
 // ServiceTierPolicy returns the route tier evaluator for marketplace listings.
 func (p marketplacePrices) ServiceTierPolicy(_ context.Context) routing.MarketplaceTierPolicy {
-	return gatewayprovider.MarketplaceTierPolicy()
+	return gatewaycatalogue.MarketplaceTierPolicy()
 }
 
 // Quote delegates the requested group/model, display multiplier, and optional

@@ -15,6 +15,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	gatewayhealth "github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
@@ -24,9 +25,9 @@ import (
 // textFailureStore records selected provider-health writes for synchronous
 // text failure fixtures.
 type textFailureStore struct {
-	// ExecutionProviderStore supplies unimplemented fixture methods; unexpected
+	// ProviderStore supplies unimplemented fixture methods; unexpected
 	// calls still expose the missing binding while the overrides record selected writes.
-	gatewayprovider.ExecutionProviderStore
+	gatewaytestkit.ProviderStore
 	// tempUnschedCalls, rateLimitedCalls and updateCalls count selected store
 	// calls in the synchronous health fixtures. Tests compare these separate
 	// counters to detect which observation branch reached persistence.
@@ -79,7 +80,7 @@ func (s *textFailureStore) SetModelRateLimit(_ context.Context, id int64, key st
 // store. observe optionally installs the shared upstream observer; runtime
 // provider and model states remain available to both OpenAI and Grok branches
 // for the fixture.
-func textFailureFixture(store gatewayprovider.ExecutionProviderStore, observe bool) *OpenAITextExecutor {
+func textFailureFixture(store gatewaytestkit.ProviderStore, observe bool) *OpenAITextExecutor {
 	blocks := providercore.NewRuntimeBlockState(time.Now)
 	models := providercore.NewModelTransientState(0)
 	var health *provideradapter.UpstreamHealth
@@ -122,7 +123,7 @@ func TestOpenAIRequestBodyLimitFailover_CompatAndWSBridgeKeepProviderFailover(t 
 	require.Equal(t, failover.GatewayFailureScopeProvider, failoverErr.Scope)
 	require.Equal(t, failover.NextProviderRetry, failoverErr.NextProviderAction)
 	require.False(t, failoverErr.RetryableOnSameProvider)
-	require.False(t, gatewayprovider.OpenAIWSHTTPBridgeRequestScopedError(
+	require.False(t, gatewayhealth.OpenAIWSHTTPBridgeRequestScopedError(
 		provider, http.StatusRequestEntityTooLarge, upstreamMessage, upstreamBody,
 	))
 	events := GetOpsUpstreamErrors(c)
@@ -175,13 +176,13 @@ func TestGrokContentPolicy403DoesNotMutateOrFailover(t *testing.T) {
 	provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, ID: 4715, Platform: capability.PlatformGrok, Type: capability.ProviderTypeOAuth}}
 	body := []byte(`{"error":{"code":"new_sensitive","message":"text is sensitive"}}`)
 
-	gatewayprovider.ApplyGrokExecutionHealth(context.Background(), svc.Grok.Health, provider, http.StatusForbidden, nil, body, "")
+	gatewayhealth.ApplyGrokExecutionHealth(context.Background(), svc.Grok.Health, provider, http.StatusForbidden, nil, body, "")
 
 	require.Zero(t, repo.tempUnschedCalls)
 	require.Zero(t, repo.rateLimitedCalls)
 	require.Zero(t, repo.updateCalls)
 	require.False(t, svc.Output.Health.Runtime.Blocked(provider.Record.ID, nil))
-	require.False(t, gatewayprovider.ShouldFailoverGrokResponse(http.StatusForbidden, body))
+	require.False(t, gatewayhealth.ShouldFailoverGrokResponse(http.StatusForbidden, body))
 
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)

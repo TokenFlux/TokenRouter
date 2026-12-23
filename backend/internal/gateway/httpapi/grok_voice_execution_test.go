@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/grok"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	xai "github.com/TokenFlux/TokenRouter/internal/upstream/grok"
@@ -39,11 +40,11 @@ func TestBuildGrokVoiceURL_UsesAPIDefaultForCLIProxyBase(t *testing.T) {
 			},
 		},
 	}
-	url, err := (gatewayprovider.GrokRoutes{Validate: xai.ValidateBaseURL}).Voice(provider, "tts")
+	url, err := (grok.GrokRoutes{Validate: xai.ValidateBaseURL}).Voice(provider, "tts")
 	require.NoError(t, err)
 	require.Equal(t, xai.DefaultBaseURL+"/tts", url)
 
-	url, err = (gatewayprovider.GrokRoutes{Validate: xai.ValidateBaseURL}).Voice(provider, "realtime")
+	url, err = (grok.GrokRoutes{Validate: xai.ValidateBaseURL}).Voice(provider, "realtime")
 	require.NoError(t, err)
 	require.Equal(t, xai.DefaultBaseURL+"/realtime", url)
 }
@@ -59,7 +60,7 @@ func TestBuildGrokVoiceURL_EmptyBaseFallsBackToAPI(t *testing.T) {
 			Credentials: map[string]any{},
 		},
 	}
-	url, err := (gatewayprovider.GrokRoutes{Validate: xai.ValidateBaseURL}).Voice(provider, "stt")
+	url, err := (grok.GrokRoutes{Validate: xai.ValidateBaseURL}).Voice(provider, "stt")
 	require.NoError(t, err)
 	require.Equal(t, xai.DefaultBaseURL+"/stt", url)
 }
@@ -69,7 +70,7 @@ func TestBuildGrokVoiceURL_EmptyBaseFallsBackToAPI(t *testing.T) {
 // transport or credential acquisition takes place.
 func TestBuildGrokVoiceURL_RequiresEndpoint(t *testing.T) {
 	provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformGrok, Type: capability.ProviderTypeOAuth}}
-	_, err := (gatewayprovider.GrokRoutes{Validate: xai.ValidateBaseURL}).Voice(provider, "  ")
+	_, err := (grok.GrokRoutes{Validate: xai.ValidateBaseURL}).Voice(provider, "  ")
 	require.Error(t, err)
 }
 
@@ -78,11 +79,11 @@ func TestBuildGrokVoiceURL_RequiresEndpoint(t *testing.T) {
 // requires rejection of the dot-dot segment fixture.
 func TestBuildGrokVoiceURL_EncodesCustomVoicePathSegments(t *testing.T) {
 	provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformGrok, Type: capability.ProviderTypeOAuth}}
-	got, err := (gatewayprovider.GrokRoutes{Validate: xai.ValidateBaseURL}).Voice(provider, "custom-voices/nlbqfwie/audio")
+	got, err := (grok.GrokRoutes{Validate: xai.ValidateBaseURL}).Voice(provider, "custom-voices/nlbqfwie/audio")
 	require.NoError(t, err)
 	require.Equal(t, xai.DefaultBaseURL+"/custom-voices/nlbqfwie/audio", got)
 
-	_, err = (gatewayprovider.GrokRoutes{Validate: xai.ValidateBaseURL}).Voice(provider, "custom-voices/../audio")
+	_, err = (grok.GrokRoutes{Validate: xai.ValidateBaseURL}).Voice(provider, "custom-voices/../audio")
 	require.Error(t, err)
 }
 

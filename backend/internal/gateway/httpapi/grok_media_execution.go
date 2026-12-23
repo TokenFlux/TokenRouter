@@ -17,6 +17,9 @@ import (
 	gatewaygeneration "github.com/TokenFlux/TokenRouter/internal/gateway/generation"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/modeltrace"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	gatewaygrok "github.com/TokenFlux/TokenRouter/internal/gateway/provider/grok"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/transport"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	gatewayvideo "github.com/TokenFlux/TokenRouter/internal/gateway/video"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
@@ -155,7 +158,7 @@ func (s *GrokExecutor) ForwardGrokMedia(
 
 	// The public multipart reader owns all uploaded bytes. Only native
 	// JSON needs xAI's legacy field normalization and video metadata parser.
-	codec := gatewayprovider.GrokMediaCodec()
+	codec := gatewaygrok.GrokMediaCodec()
 	binaryEdit := parsed != nil && parsed.Multipart && parsed.IsEdits()
 	var requestInfo grok.GrokMediaRequestInfo
 	var references int
@@ -220,14 +223,14 @@ func (s *GrokExecutor) ForwardGrokMedia(
 
 	// Retain request values and server-abort state while detaching client deadlines,
 	// giving this platform exchange the same context policy as Grok text and Voice.
-	ctx = gatewayprovider.WithClientModelIfAbsent(ctx, requestInfo.Model)
-	upstreamCtx, releaseUpstreamCtx := gatewayprovider.DetachUpstreamContext(ctx)
+	ctx = transport.WithClientModelIfAbsent(ctx, requestInfo.Model)
+	upstreamCtx, releaseUpstreamCtx := transport.DetachUpstreamContext(ctx)
 	defer releaseUpstreamCtx()
 	var cliHeaders func(http.Header)
 	if provider.View().IsGrokOAuth() && isGrokCLIProxyTarget(targetURL) {
 		cliHeaders = grok.ApplyCLIHeaders
 	}
-	req, err := grok.BuildMediaRequest(upstreamCtx, endpoint, targetURL, token, contentType, body, cliHeaders, gatewayprovider.BindExecutionHeadersWithModel(upstreamCtx, provider, upstreamModel))
+	req, err := grok.BuildMediaRequest(upstreamCtx, endpoint, targetURL, token, contentType, body, cliHeaders, transport.BindExecutionHeadersWithModel(upstreamCtx, provider, upstreamModel))
 	if err != nil {
 		return nil, err
 	}
@@ -305,7 +308,7 @@ func (s *GrokExecutor) ForwardGrokMedia(
 	if c != nil {
 		sink = ResponseSink{Writer: c.Writer}
 	}
-	result, err := (grok.MediaExecutor{}).Execute(upstreamCtx, upstream.AttemptInput{Protocol: gatewayprovider.GrokMediaPlan(endpoint).UpstreamProtocol, Body: body, ResponseModel: requestInfo.Model, Target: target}, sink)
+	result, err := (grok.MediaExecutor{}).Execute(upstreamCtx, upstream.AttemptInput{Protocol: gatewaygrok.GrokMediaPlan(endpoint).UpstreamProtocol, Body: body, ResponseModel: requestInfo.Model, Target: target}, sink)
 	if handled {
 		return handledResult, err
 	}
@@ -375,7 +378,7 @@ func (s *GrokExecutor) ForwardVideoContent(ctx context.Context, c *gin.Context, 
 
 	// Retain request values and server-abort state while detaching client deadlines,
 	// giving this platform exchange the same context policy as Grok text and Voice.
-	upstreamCtx, releaseUpstreamCtx := gatewayprovider.DetachUpstreamContext(ctx)
+	upstreamCtx, releaseUpstreamCtx := transport.DetachUpstreamContext(ctx)
 	defer releaseUpstreamCtx()
 	proxyURL := ""
 	if provider.Record.ProxyID != nil && provider.Record.Proxy != nil {
@@ -417,7 +420,7 @@ func (s *GrokExecutor) ForwardVideoContent(ctx context.Context, c *gin.Context, 
 			if provider.View().IsGrokOAuth() && isGrokCLIProxyTarget(target) {
 				grok.ApplyCLIHeaders(headers)
 			}
-			gatewayprovider.ApplyExecutionHeaders(upstreamCtx, provider, headers)
+			transport.ApplyExecutionHeaders(upstreamCtx, provider, headers)
 		},
 		Do: func(req *http.Request) (*http.Response, error) {
 			// A second exchange starts only after status reading and URL validation
@@ -465,7 +468,7 @@ func (s *GrokExecutor) ForwardVideoContent(ctx context.Context, c *gin.Context, 
 
 // isGrokCLIProxyTarget reports whether the URL uses the Grok CLI proxy target.
 func isGrokCLIProxyTarget(rawURL string) bool {
-	return gatewayprovider.GrokMediaCodec().IsGrokCLIProxyTarget(rawURL)
+	return gatewaygrok.GrokMediaCodec().IsGrokCLIProxyTarget(rawURL)
 }
 
 // grokVideoUsageFromResponse combines token observations with endpoint-specific
@@ -509,7 +512,7 @@ func grokVideoUsageFromResponse(endpoint grok.GrokMediaEndpoint, requestInfo gro
 // extractGrokMediaVideoRequestID delegates extraction of supported upstream
 // video task identifiers.
 func extractGrokMediaVideoRequestID(body []byte) string {
-	return gatewayprovider.GrokMediaCodec().ExtractGrokMediaVideoRequestID(body)
+	return gatewaygrok.GrokMediaCodec().ExtractGrokMediaVideoRequestID(body)
 }
 
 // handleGrokMediaErrorResponse applies provider health, records sanitized
@@ -527,7 +530,7 @@ func (s *GrokExecutor) handleGrokMediaErrorResponse(
 	body := s.Output.ReadErrorBody(resp)
 	// Apply health policy before final client rules so rewritten presentation cannot
 	// alter the pool observation, cooldown or retry decision derived from this response.
-	decision := gatewayprovider.ApplyGrokExecutionHealth(ctx, s.Health, provider, resp.StatusCode, resp.Header, body, "", requestedModel)
+	decision := health.ApplyGrokExecutionHealth(ctx, s.Health, provider, resp.StatusCode, resp.Header, body, "", requestedModel)
 	upstreamMsg := logredact.SanitizeUpstreamQueries(strings.TrimSpace(upstream.ExtractErrorMessage(body)))
 	if upstreamMsg == "" {
 		upstreamMsg = fmt.Sprintf("xAI upstream returned status %d", resp.StatusCode)
@@ -549,11 +552,11 @@ func (s *GrokExecutor) handleGrokMediaErrorResponse(
 			if !grok.IsGrokContentPolicyRejection(resp.StatusCode, body) {
 				return false, ""
 			}
-			return true, gatewayprovider.GrokContentPolicyClientMessage(body)
+			return true, health.GrokContentPolicyClientMessage(body)
 		},
 		Generic: decision.ShouldReturnGenericError,
 		Failover: func() *failover.UpstreamFailoverError {
-			failure := gatewayprovider.GrokFailure(provider, resp.StatusCode, resp.Header, body, decision)
+			failure := health.GrokFailure(provider, resp.StatusCode, resp.Header, body, decision)
 			return failure
 		},
 		Observe: func(kind, message string) {
@@ -585,5 +588,5 @@ func (s *GrokExecutor) handleGrokMediaErrorResponse(
 // the supplied proxy path, while unrelated values remain in the response
 // bytes.
 func rewriteGrokMediaVideoContentURLs(body []byte, requestID, proxyURL string) []byte {
-	return gatewayvideo.RewriteVideoContentURLs(body, requestID, proxyURL, gatewayprovider.GrokMediaCodec().IsGrokMediaVideoContentURL)
+	return gatewayvideo.RewriteVideoContentURLs(body, requestID, proxyURL, gatewaygrok.GrokMediaCodec().IsGrokMediaVideoContentURL)
 }

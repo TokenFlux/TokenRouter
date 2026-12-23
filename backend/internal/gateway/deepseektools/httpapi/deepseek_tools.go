@@ -19,6 +19,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/capture"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
@@ -306,7 +307,7 @@ func (p *deepSeekToolRun) complete(execProvider *gatewayprovider.ExecutionProvid
 	inboundEndpoint := gatewayhttp.GetInboundEndpoint(p.c)
 	upstreamEndpoint := p.kind.EndpointPath()
 
-	completionInput := gatewayprovider.CaptureOpenAI(p.c.Request.Context(), &gatewayprovider.OpenAICapture{
+	completionInput := capture.CaptureOpenAI(p.c.Request.Context(), &capture.OpenAICapture{
 		Result:             openAIResult,
 		APIKey:             p.key,
 		User:               p.key.User,

@@ -104,7 +104,7 @@ type GenericDependencies struct {
 // CompatibleDependencies supplies response ownership, health state, and quota observations for compatible selection.
 type CompatibleDependencies struct {
 	Generic       *Generic                     // Anthropic runtime eligibility
-	Gemini        *Gemini                      // Gemini quota eligibility
+	GeminiQuota   *provider.GeminiPrecheck     // Gemini quota eligibility
 	Reads                                      // provider and group readers
 	Shared                                     // application scheduling services
 	Responses     *session.OpenAIWSStateStore  // response provider bindings
@@ -122,13 +122,6 @@ type CompatibleDependencies struct {
 	// calls share FreeQuota, while each advanced picker publishes a gate constructed by the factory.
 	FreeQuota            *provider.FreeQuotaGate        // basic Grok soft gate
 	NewAdvancedFreeQuota func() *provider.FreeQuotaGate // advanced gate construction
-}
-
-// GeminiDependencies supplies shared selection resources and Gemini quota prechecks.
-type GeminiDependencies struct {
-	Reads                                  // provider and group readers
-	Shared                                 // application scheduling services
-	QuotaPrecheck *provider.GeminiPrecheck // local Gemini quota checks
 }
 
 // Options contains startup configuration. The app distinguishes unset values from explicit zero values.

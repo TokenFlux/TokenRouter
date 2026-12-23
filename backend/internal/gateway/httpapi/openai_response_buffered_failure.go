@@ -9,6 +9,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/moderationflow"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
@@ -79,7 +80,7 @@ func (p *OpenAIResponseOutput) bufferedResponseFailure(
 	}
 	// Health policy can request another provider before buffered JSON is written;
 	// passing the applied effects lets the builder reuse that health decision directly.
-	if decision.ShouldFailover(gatewayprovider.ExecutionErrorPolicy(provider), policyStatus, evidence.ShouldFailover(false)) {
+	if decision.ShouldFailover(health.ExecutionErrorPolicy(provider), policyStatus, evidence.ShouldFailover(false)) {
 		return p.NewStreamPolicyFailureWithModel(
 			c, provider, false, requestID, resp.Header, payload, message,
 			&AppliedOpenAIResponseEffects{Failure: evidence, StatusCode: policyStatus, StopScheduling: decision.StopScheduling}, upstreamModel,

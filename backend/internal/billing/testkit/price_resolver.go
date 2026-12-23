@@ -8,7 +8,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	billingpricing "github.com/TokenFlux/TokenRouter/internal/billing/pricing"
-	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/capture"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelidentity"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -88,7 +88,7 @@ func PriceResolver(pricingConfigs *routing.PricingConfigService, calculator *bil
 	var stats billing.ProviderStatsSource
 	if pricingConfigs != nil {
 		source = pricingConfigs
-		stats = gatewayprovider.ProviderStatsSource{Service: pricingConfigs}
+		stats = capture.ProviderStatsSource{Service: pricingConfigs}
 	}
 	return billing.NewPriceResolver(source, calculator, modelidentity.Identity, func(model string, err error) {
 		slog.Debug("failed to get model pricing from model catalog, using fallback", "model", model, "error", err)

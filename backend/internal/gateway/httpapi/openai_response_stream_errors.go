@@ -15,6 +15,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/moderationflow"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
@@ -112,7 +113,7 @@ func (p *OpenAIResponseOutput) PassthroughFailoverError(
 	LogOpenAIInstructionsRequiredDebug(ctx, c, provider, resp.StatusCode, upstreamMsg, requestBody, body)
 	reqModel, _, _ := requeststate.OpenAIRequestMetaFromBody(requestBody)
 	canonicalModel := gatewayprovider.ExecutionModelPolicy(provider).WithContext(ctx).CanonicalSchedulingModel(reqModel)
-	decision := gatewayprovider.ApplyOpenAIResponseHealth(ctx, p.Health, provider, resp.StatusCode, resp.Header, body, false, canonicalModel)
+	decision := health.ApplyOpenAIResponseHealth(ctx, p.Health, provider, resp.StatusCode, resp.Header, body, false, canonicalModel)
 	if decision.ShouldReturnGenericError() {
 		MarkResponseCommitted(c)
 		writeOpenAIPassthroughErrorEnvelope(c, http.StatusInternalServerError, resp.Header, "Upstream gateway error")
@@ -132,7 +133,7 @@ func (p *OpenAIResponseOutput) PassthroughFailoverError(
 		UpstreamResponseBody: upstreamDetail,
 	})
 	shouldDisable := decision.StopScheduling
-	return (gatewayprovider.OpenAIFailoverPolicy{Health: p.Health}).NewProviderFailure(
+	return (health.OpenAIFailoverPolicy{Health: p.Health}).NewProviderFailure(
 		provider,
 		resp.StatusCode,
 		resp.Header,
@@ -194,25 +195,25 @@ func (p *OpenAIResponseOutput) PassthroughError(
 	LogOpenAIInstructionsRequiredDebug(ctx, c, provider, resp.StatusCode, upstreamMsg, requestBody, body)
 	clientInvalidRequest := openai.IsOpenAIClientInvalidRequestError(resp.StatusCode, upstreamMsg, body)
 	requestScopedError := cyberHit || clientInvalidRequest || openai.IsOpenAIContextWindowError(upstreamMsg, body) ||
-		gatewayprovider.IsOpenAIRequestBodyTooLargeError(resp.StatusCode, upstreamMsg, body)
+		health.IsOpenAIRequestBodyTooLargeError(resp.StatusCode, upstreamMsg, body)
 	// Input, context-window, size and cyber rejections describe this request.
 	// Remaining failures can affect provider reuse, so health runs before final presentation.
 	if !requestScopedError {
 		reqModel, _, _ := requeststate.OpenAIRequestMetaFromBody(requestBody)
 		canonicalModel := gatewayprovider.ExecutionModelPolicy(provider).WithContext(ctx).CanonicalSchedulingModel(reqModel)
-		decision := gatewayprovider.ApplyOpenAIResponseHealth(ctx, p.Health, provider, resp.StatusCode, resp.Header, body, false, canonicalModel)
+		decision := health.ApplyOpenAIResponseHealth(ctx, p.Health, provider, resp.StatusCode, resp.Header, body, false, canonicalModel)
 		if decision.ShouldReturnGenericError() {
 			MarkResponseCommitted(c)
 			writeOpenAIPassthroughErrorEnvelope(c, http.StatusInternalServerError, resp.Header, "Upstream gateway error")
 			return fmt.Errorf("upstream error: %d (not in custom error codes)", resp.StatusCode)
 		}
-		if decision.ShouldFailoverWithDefaults(gatewayprovider.ExecutionErrorPolicy(provider), resp.StatusCode, false, false) {
-			return gatewayprovider.NewOpenAIUpstreamFailure(
+		if decision.ShouldFailoverWithDefaults(health.ExecutionErrorPolicy(provider), resp.StatusCode, false, false) {
+			return health.NewOpenAIUpstreamFailure(
 				resp.StatusCode,
 				resp.Header,
 				body,
 				upstreamMsg,
-				decision.RetryableOnSameProvider(gatewayprovider.ExecutionErrorPolicy(provider), resp.StatusCode),
+				decision.RetryableOnSameProvider(health.ExecutionErrorPolicy(provider), resp.StatusCode),
 			)
 		}
 	}
@@ -430,7 +431,7 @@ func (p *OpenAIResponseOutput) terminalEffects(c *gin.Context, provider *gateway
 			// A streaming 429 for ordinary models must not inherit the HTTP 200 global quota snapshot.
 			providerHeaders = nil
 		}
-		return statusCode, gatewayprovider.ApplyOpenAIResponseHealth(ctx, p.Health, provider, statusCode, providerHeaders, payload, false, model).StopScheduling
+		return statusCode, health.ApplyOpenAIResponseHealth(ctx, p.Health, provider, statusCode, providerHeaders, payload, false, model).StopScheduling
 	default:
 		// response.failed can carry custom statuses such as 422. Apply configured or pool retry policy, while
 		// request validation leaves health unchanged.
@@ -441,7 +442,7 @@ func (p *OpenAIResponseOutput) terminalEffects(c *gin.Context, provider *gateway
 			if c != nil && c.Request != nil {
 				ctx = c.Request.Context()
 			}
-			return statusCode, gatewayprovider.ApplyOpenAIResponseHealth(ctx, p.Health, provider, statusCode, headers, payload, false, requeststate.FirstNonEmpty(canonicalModel...)).StopScheduling
+			return statusCode, health.ApplyOpenAIResponseHealth(ctx, p.Health, provider, statusCode, headers, payload, false, requeststate.FirstNonEmpty(canonicalModel...)).StopScheduling
 		}
 		return statusCode, false
 	}
@@ -450,7 +451,7 @@ func (p *OpenAIResponseOutput) terminalEffects(c *gin.Context, provider *gateway
 // ApplyStreamFailurePolicy classifies once for health, recovery, and delivery.
 func (p *OpenAIResponseOutput) ApplyStreamFailurePolicy(ctx context.Context, provider *gatewayprovider.ExecutionProvider, model string, headers http.Header, payload []byte, message string) (openai.StreamFailure, providercore.UpstreamErrorDecision) {
 	failure := openai.ClassifyStreamFailure(payload, message)
-	return failure, gatewayprovider.ApplyOpenAIResponseHealth(ctx, p.Health, provider, failure.Status, headers, payload, true, model)
+	return failure, health.ApplyOpenAIResponseHealth(ctx, p.Health, provider, failure.Status, headers, payload, true, model)
 }
 
 // RecordStreamError sanitizes the message and records inferred event status
@@ -585,14 +586,14 @@ func (p *OpenAIResponseOutput) NewStreamPolicyFailureWithModel(
 			"message": message,
 		},
 	})
-	retryable := gatewayprovider.OpenAIStreamFailureRetryable(provider, evidence)
+	retryable := health.OpenAIStreamFailureRetryable(provider, evidence)
 	// HTTP 200 quota headers describe stream establishment. A semantic 429
 	// omits them from classification while retained headers still supply retry and request IDs.
 	classificationHeaders := headers
 	if statusCode == http.StatusTooManyRequests {
 		classificationHeaders = nil
 	}
-	failoverErr := (gatewayprovider.OpenAIFailoverPolicy{Health: p.Health}).NewProviderFailureWithClassificationHeaders(provider, statusCode, headers, classificationHeaders, payload, message, shouldDisable, retryable)
+	failoverErr := (health.OpenAIFailoverPolicy{Health: p.Health}).NewProviderFailureWithClassificationHeaders(provider, statusCode, headers, classificationHeaders, payload, message, shouldDisable, retryable)
 	if failoverErr.IsCredentialFailure() || failoverErr.RequestScopedTransient {
 		return failoverErr
 	}

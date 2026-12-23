@@ -9,6 +9,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -549,7 +550,7 @@ func (s *Generic) isProviderBlockedBySchedulingThreshold(ctx context.Context, pr
 	if s == nil || s.healthObserver == nil || provider == nil {
 		return false
 	}
-	return gatewayprovider.ApplyExecutionSchedulingThreshold(ctx, s.healthObserver, provider)
+	return health.ApplyExecutionSchedulingThreshold(ctx, s.healthObserver, provider)
 }
 
 // hydrateSelectedProvider obtains the full target after selecting from a

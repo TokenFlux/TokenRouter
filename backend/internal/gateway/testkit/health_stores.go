@@ -17,10 +17,10 @@ import (
 // HealthStoreBase reports missing providers and accepts inherited health write
 // operations.
 type HealthStoreBase struct {
-	// ExecutionProviderStore supplies methods not overridden by this base. Tests
+	// ProviderStore supplies methods not overridden by this base. Tests
 	// provide a usable embedded implementation before invoking those promoted
 	// operations.
-	gatewayadapter.ExecutionProviderStore // optional inherited execution-store operations
+	ProviderStore // optional inherited execution-store operations
 }
 
 // ErrorPolicyStore counts serial policy writes and retains their observed

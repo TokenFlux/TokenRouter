@@ -23,7 +23,7 @@ import (
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/modeldisplay"
 	modelhttp "github.com/TokenFlux/TokenRouter/internal/gateway/modeldisplay/httpapi"
-	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	gatewaycatalogue "github.com/TokenFlux/TokenRouter/internal/gateway/provider/catalogue"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
@@ -357,7 +357,7 @@ func newGatewayModelsHandlerWithPricingConfigForTest(repo modelHTTPProviderRows,
 			if err != nil {
 				return nil, err
 			}
-			return gatewayprovider.CatalogueProviders(values), nil
+			return gatewaycatalogue.CatalogueProviders(values), nil
 		}
 	}
 	var pricingConfigPort routing.CataloguePolicies = routing.NewPricingConfigService(modelCatalogueEmptyPrices{}, nil, routing.PricingConfigOptions{ReadGroup: func(_ context.Context, id int64) (*routing.Group, error) {

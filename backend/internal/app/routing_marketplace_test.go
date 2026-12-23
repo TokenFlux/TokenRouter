@@ -14,7 +14,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
-	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	gatewaycatalogue "github.com/TokenFlux/TokenRouter/internal/gateway/provider/catalogue"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
@@ -230,14 +230,14 @@ func TestProvideKeyHTTPAvailableGroupsBatchesAttributesAndFallsBackPerGroup(t *t
 	catalogue := &routing.RequestableCatalogue{
 		Read: func(_ context.Context, id *int64) ([]routing.CatalogueProvider, error) {
 			if *id == 20 {
-				return gatewayprovider.CatalogueProviders([]provider.Record{
+				return gatewaycatalogue.CatalogueProviders([]provider.Record{
 					{ID: 2, Platform: "openai", Type: "apikey", Credentials: map[string]any{
 						"model_whitelist": []string{"gpt-5.6-sol", "gpt-5.4"},
 						"model_mapping":   map[string]any{"gpt-5.6-sol": "gpt-5.6-sol", "gpt-5.4": "gpt-5.4"},
 					}},
 				}), nil
 			}
-			return gatewayprovider.CatalogueProviders([]provider.Record{
+			return gatewaycatalogue.CatalogueProviders([]provider.Record{
 				{ID: 1, Platform: "openai", Type: "apikey", Credentials: map[string]any{
 					"model_whitelist": []string{"gpt-5.4"},
 					"model_mapping":   map[string]any{"gpt-5.4": "gpt-5.4"},
@@ -475,7 +475,7 @@ func TestMarketplaceListVisibleReusesLoadedGroupPolicies(t *testing.T) {
 			return nil, errors.New("unexpected ReadGroup query")
 		},
 	})
-	providers := gatewayprovider.CatalogueProviders([]provider.Record{
+	providers := gatewaycatalogue.CatalogueProviders([]provider.Record{
 		{ID: 11, Platform: "openai", Type: "apikey", GroupIDs: []int64{1, 2}, Credentials: map[string]any{
 			"model_whitelist": []string{"gpt-5.4", "gpt-5.6-sol"},
 			"model_mapping":   map[string]any{"gpt-5.4": "gpt-5.4", "gpt-5.6-sol": "gpt-5.6-sol"},
@@ -715,7 +715,7 @@ func TestMarketplaceSynthesizesDeepSeekToolsAndQuotesPerRequest(t *testing.T) {
 			},
 		},
 	}
-	providers := gatewayprovider.CatalogueProviders([]provider.Record{
+	providers := gatewaycatalogue.CatalogueProviders([]provider.Record{
 		{
 			ID:          101,
 			Name:        "ds-mixed",

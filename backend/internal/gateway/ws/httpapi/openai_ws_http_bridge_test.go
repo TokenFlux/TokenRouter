@@ -24,6 +24,7 @@ import (
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider/capture"
 	sessiontestkit "github.com/TokenFlux/TokenRouter/internal/gateway/session/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/ws"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
@@ -2898,7 +2899,7 @@ func TestHTTPBridgeUsesTransportAttemptForDiagnostics(t *testing.T) {
 			require.NotNil(t, result)
 			require.Equal(t, count, result.RequestAttempt.Number)
 			require.Equal(t, int64(count), result.Timings.Values["attempt_number"])
-			input := gatewayprovider.CaptureOpenAI(ctx, &gatewayprovider.OpenAICapture{Result: result, Provider: target.View()})
+			input := gatewaycapture.CaptureOpenAI(ctx, &gatewaycapture.OpenAICapture{Result: result, Provider: target.View()})
 			require.Nil(t, input.Result.UpstreamRequestID)
 			require.Equal(t, "completed", saved.Attempts[count-1].Outcome)
 			require.Nil(t, saved.Attempts[count-1].FailureTimings)

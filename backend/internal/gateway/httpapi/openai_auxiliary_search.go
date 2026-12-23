@@ -20,6 +20,9 @@ import (
 	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/inference"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	gatewaycredentials "github.com/TokenFlux/TokenRouter/internal/gateway/provider/credentials"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/transport"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
@@ -105,7 +108,7 @@ func (s *OpenAIAuxiliary) ForwardAlphaSearch(
 	if modelResult.Type != gjson.String || requestedModel == "" {
 		return nil, fmt.Errorf("model is required")
 	}
-	ctx = gatewayprovider.WithClientModelIfAbsent(ctx, requestedModel)
+	ctx = transport.WithClientModelIfAbsent(ctx, requestedModel)
 
 	upstreamModel := gatewayprovider.ExecutionModelPolicy(provider).NormalizeOpenAI(gatewayprovider.ExecutionModelPolicy(provider).Mapped(requestedModel))
 	if upstreamModel != "" && upstreamModel != requestedModel {
@@ -201,7 +204,7 @@ func (s *OpenAIAuxiliary) forwardDeepSeekAlphaSearch(
 	if modelResult.Type != gjson.String || requestedModel == "" {
 		return nil, fmt.Errorf("model is required")
 	}
-	ctx = gatewayprovider.WithClientModelIfAbsent(ctx, requestedModel)
+	ctx = transport.WithClientModelIfAbsent(ctx, requestedModel)
 	upstreamModel := gatewayprovider.ExecutionModelPolicy(provider).Mapped(requestedModel)
 	if upstreamModel != "" && upstreamModel != requestedModel {
 		body = openaiprotocol.ReplaceModelInBody(body, upstreamModel)
@@ -235,8 +238,8 @@ func (s *OpenAIAuxiliary) forwardDeepSeekAlphaSearch(
 		ReadLimit:  s.Output.Options.ReadLimit,
 		Enter:      s.Enter,
 		ApplyHeaders: func(h http.Header) {
-			gatewayprovider.ApplyExecutionHeadersWithModel(ctx, provider, upstreamModel, h)
-			gatewayprovider.FinalizeRequestHeaders(provider, targetURL, clientHeaderReader(c), h)
+			transport.ApplyExecutionHeadersWithModel(ctx, provider, upstreamModel, h)
+			transport.FinalizeRequestHeaders(provider, targetURL, clientHeaderReader(c), h)
 		},
 		Do: func(req *http.Request) (*http.Response, error) {
 			return s.Requests.Transport.DoWithTLS(req, proxyURL, provider.Record.ID, provider.Record.Concurrency, s.Requests.TLSProfile(provider, tlsRouterMatch...))
@@ -402,7 +405,7 @@ func (s *OpenAIAuxiliary) alphaRejection(ctx context.Context, c *gin.Context, pr
 	status := resp.StatusCode
 	message := logredact.SanitizeUpstreamQueries(strings.TrimSpace(upstream.ExtractErrorMessage(body)))
 	SetOpsUpstreamError(c, status, message, "")
-	if gatewayprovider.ShouldFailoverOpenAIResponse(status, message, body) || unsupported {
+	if health.ShouldFailoverOpenAIResponse(status, message, body) || unsupported {
 		resp.Body = io.NopCloser(bytes.NewReader(body))
 		disabled := false
 		if inference.AlphaProviderErrorSideEffects(status) {
@@ -412,10 +415,10 @@ func (s *OpenAIAuxiliary) alphaRejection(ctx context.Context, c *gin.Context, pr
 		// Ordinary search errors classify using response headers without
 		// retaining them in the failure shared with the next attempt.
 		var retained http.Header
-		if (provider.View().IsOpenAIOAuthLike() && status == http.StatusTooManyRequests) || gatewayprovider.IsOpenAIHTTPUpstreamAccessStateError(status, message, body) {
+		if (provider.View().IsOpenAIOAuthLike() && status == http.StatusTooManyRequests) || health.IsOpenAIHTTPUpstreamAccessStateError(status, message, body) {
 			retained = resp.Header
 		}
-		policy := gatewayprovider.OpenAIFailoverPolicy{Health: s.Output.Health}
+		policy := health.OpenAIFailoverPolicy{Health: s.Output.Health}
 		return policy.NewProviderFailureWithClassificationHeaders(provider, status, retained, resp.Header, body, message, disabled, retry)
 	}
 	if code, kind, msg, matched := ApplyErrorPassthroughRule(c, provider.Record.Platform, status, body, status, "upstream_error", "Upstream request failed"); matched {
@@ -528,7 +531,7 @@ func (s *OpenAIAuxiliary) ensureOpenAIAlphaSearchAuthMetadata(ctx context.Contex
 	}
 	if s.Requests.Providers != nil {
 		ports.Persist = func(ctx context.Context, credentials map[string]any) error {
-			return gatewayprovider.PersistExecutionCredentials(ctx, s.Requests.Providers, provider, credentials)
+			return gatewaycredentials.PersistExecutionCredentials(ctx, s.Requests.Providers, provider, credentials)
 		}
 	}
 	return oauthService.EnsureAlphaSearchMetadata(ctx, gatewayprovider.ExecutionRecord(provider), token, proxyURL, ports)

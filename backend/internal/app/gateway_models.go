@@ -4,7 +4,7 @@ import (
 	keyhttp "github.com/TokenFlux/TokenRouter/internal/apikey/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	modelhttp "github.com/TokenFlux/TokenRouter/internal/gateway/modeldisplay/httpapi"
-	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	gatewaycatalogue "github.com/TokenFlux/TokenRouter/internal/gateway/provider/catalogue"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	catalogprovider "github.com/TokenFlux/TokenRouter/internal/modelcatalog/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -32,7 +32,7 @@ func modelsHTTP(catalog modelcatalog.Reader, catalogue *routing.RequestableCatal
 	if catalogue != nil {
 		ports.Catalogue = catalogue
 	}
-	display := gatewayprovider.ModelDisplayCatalogue{}
+	display := gatewaycatalogue.ModelDisplayCatalogue{}
 	if catalog != nil {
 		display.Source = catalog
 	}

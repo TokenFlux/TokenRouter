@@ -21,6 +21,7 @@ import (
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	gatewaycredentials "github.com/TokenFlux/TokenRouter/internal/gateway/provider/credentials"
+	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/querycache"
@@ -47,7 +48,7 @@ type grokOAuthClientStub struct {
 // resolution fixtures.
 type credentialReadStore struct {
 	// unused execution storage operations
-	gatewayprovider.ExecutionProviderStore
+	gatewaytestkit.ProviderStore
 	// borrowed target fixtures by ID
 	providersByID map[int64]*gatewayprovider.ExecutionProvider
 }
@@ -183,7 +184,7 @@ type tokenRefresherStub struct {
 // refresh records.
 type tokenSourceFixtureReader struct {
 	// bound execution target reader
-	source gatewayprovider.ExecutionProviderStore
+	source gatewaytestkit.ProviderStore
 }
 
 // grokTokenCacheForProviderTest records token cache calls and configured
@@ -352,7 +353,7 @@ func credentialBlocked(value *gatewayhttp.RequestCredentialExecutor, target *gat
 // resolution, and credential recovery for request tests. Optional storage
 // supplies provider reads and conditional state capability; optional
 // tokens supply acquisition and invalidation callbacks.
-func newRequestCredentialsFixture(store gatewayprovider.ExecutionProviderStore, tokens *providercore.GrokTokenSource) *gatewayhttp.RequestCredentialExecutor {
+func newRequestCredentialsFixture(store gatewaytestkit.ProviderStore, tokens *providercore.GrokTokenSource) *gatewayhttp.RequestCredentialExecutor {
 	blocks := providercore.NewRuntimeBlockState(time.Now)
 	recovery := &providercore.GrokCredentialRecovery{Runtime: blocks, Warn: slog.Warn}
 	source := &providercore.OpenAIExecutionCredentials{}
@@ -843,7 +844,7 @@ func (r tokenSourceFixtureReader) GetByID(ctx context.Context, id int64) (*provi
 // writer capabilities through embedded interfaces. Nil input returns nil; the
 // returned shape exposes whichever credential and Grok success writers the
 // fixture actually implements.
-func tokenSourceFixtureRepository(repo gatewayprovider.ExecutionProviderStore) providercore.RefreshRepository {
+func tokenSourceFixtureRepository(repo gatewaytestkit.ProviderStore) providercore.RefreshRepository {
 	if repo == nil {
 		return nil
 	}
@@ -1015,7 +1016,7 @@ func (r *tokenRefreshProviderRepo) ClearAntigravityRefreshRequest(ctx context.Co
 
 // newGrokTokenSourceForTest binds fixture read/writer capabilities, token
 // cache, and production Grok refresh policy.
-func newGrokTokenSourceForTest(repo gatewayprovider.ExecutionProviderStore, cache providercore.AccessTokenCache) *providercore.GrokTokenSource {
+func newGrokTokenSourceForTest(repo gatewaytestkit.ProviderStore, cache providercore.AccessTokenCache) *providercore.GrokTokenSource {
 	return &providercore.GrokTokenSource{Repository: tokenSourceFixtureRepository(repo), Cache: cache, Policy: providercore.GrokProviderRefreshPolicy()}
 }
 
@@ -1032,7 +1033,7 @@ func bindGrokRefreshForTest(source *providercore.GrokTokenSource, refresh *provi
 // newGrokCredentialRefreshForTest builds production refresh coordination from
 // the fixture repository and cache. It supplies the wall clock and application
 // logging callbacks for the scenario.
-func newGrokCredentialRefreshForTest(repo gatewayprovider.ExecutionProviderStore, cache providercore.AccessTokenCache) *providercore.OAuthRefreshAPI {
+func newGrokCredentialRefreshForTest(repo gatewaytestkit.ProviderStore, cache providercore.AccessTokenCache) *providercore.OAuthRefreshAPI {
 	return providercore.NewOAuthRefreshAPI(tokenSourceFixtureRepository(repo), cache, providercore.RefreshOptions{Now: time.Now, Warn: slog.Warn, Info: slog.Info, Error: slog.Error})
 }
 
@@ -2167,7 +2168,7 @@ func TestGetRequestCredentialLockHeldTimeoutDoesNotQuarantineProvider(t *testing
 	tests := []struct {
 		name string // credential scenario case label
 		// scenario repository constructor callback
-		buildRepo func(*gatewayprovider.ExecutionProvider) gatewayprovider.ExecutionProviderStore
+		buildRepo func(*gatewayprovider.ExecutionProvider) gatewaytestkit.ProviderStore
 		// expected credential failure scope
 		wantScope failover.GatewayFailureScope
 		// expected credential failure reason
@@ -2177,7 +2178,7 @@ func TestGetRequestCredentialLockHeldTimeoutDoesNotQuarantineProvider(t *testing
 	}{
 		{
 			name: "authoritative row unchanged",
-			buildRepo: func(provider *gatewayprovider.ExecutionProvider) gatewayprovider.ExecutionProviderStore {
+			buildRepo: func(provider *gatewayprovider.ExecutionProvider) gatewaytestkit.ProviderStore {
 				repo := &tokenRefreshProviderRepo{}
 				repo.providersByID = map[int64]*gatewayprovider.ExecutionProvider{provider.Record.ID: provider}
 				return repo
@@ -2188,7 +2189,7 @@ func TestGetRequestCredentialLockHeldTimeoutDoesNotQuarantineProvider(t *testing
 		},
 		{
 			name: "selected provider was deleted",
-			buildRepo: func(provider *gatewayprovider.ExecutionProvider) gatewayprovider.ExecutionProviderStore {
+			buildRepo: func(provider *gatewayprovider.ExecutionProvider) gatewaytestkit.ProviderStore {
 				base := &tokenRefreshProviderRepo{}
 				base.providersByID = map[int64]*gatewayprovider.ExecutionProvider{provider.Record.ID: provider}
 				return &grokCredentialRereadFailureRepo{tokenRefreshProviderRepo: base}
@@ -2199,7 +2200,7 @@ func TestGetRequestCredentialLockHeldTimeoutDoesNotQuarantineProvider(t *testing
 		},
 		{
 			name: "shared provider store unavailable",
-			buildRepo: func(provider *gatewayprovider.ExecutionProvider) gatewayprovider.ExecutionProviderStore {
+			buildRepo: func(provider *gatewayprovider.ExecutionProvider) gatewaytestkit.ProviderStore {
 				base := &tokenRefreshProviderRepo{}
 				base.providersByID = map[int64]*gatewayprovider.ExecutionProvider{provider.Record.ID: provider}
 				return &grokCredentialRereadFailureRepo{tokenRefreshProviderRepo: base, err: errors.New("database unavailable")}

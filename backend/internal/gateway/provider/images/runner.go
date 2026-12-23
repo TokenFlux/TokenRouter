@@ -16,6 +16,8 @@ import (
 	gatewaygeneration "github.com/TokenFlux/TokenRouter/internal/gateway/generation"
 	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/grok"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/transport"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -320,7 +322,7 @@ func (s *runSession) GenerationEligible(ctx context.Context, _ gatewaygeneration
 	if !s.currentSel.Provider.View().IsGrok() {
 		return true, "", nil
 	}
-	eligible, reason, err := gatewayprovider.CheckGrokMediaEligibility(ctx, s.currentSel.Provider, s.runner.GrokProber)
+	eligible, reason, err := grok.CheckGrokMediaEligibility(ctx, s.currentSel.Provider, s.runner.GrokProber)
 	if !eligible && s.runner.GrokProber == nil && reason == "billing_probe_unavailable" {
 		return true, "", nil
 	}
@@ -704,7 +706,7 @@ func (s *runSession) prepareAttemptContext(ctx context.Context) context.Context 
 	if requestedModel == "" {
 		requestedModel = s.run.Model
 	}
-	out = gatewayprovider.WithClientModelIfAbsent(out, requestedModel)
+	out = transport.WithClientModelIfAbsent(out, requestedModel)
 	return out
 }
 

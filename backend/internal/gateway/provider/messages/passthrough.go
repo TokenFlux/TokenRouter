@@ -7,6 +7,7 @@ import (
 
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	protocolanthropic "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
@@ -53,8 +54,8 @@ func (a *attempt) passthroughCachePolicy(ctx context.Context, body []byte, model
 	if a.state != nil {
 		a.state.CachePolicyApplied = true
 	}
-	return gatewayprovider.ApplyAnthropicCachePolicy(ctx, a.provider, body, gatewayprovider.AnthropicCachePolicyOptions{
-		Origin: gatewayprovider.AnthropicCacheOriginNative,
+	return modelinput.ApplyAnthropicCachePolicy(ctx, a.provider, body, modelinput.AnthropicCachePolicyOptions{
+		Origin: modelinput.AnthropicCacheOriginNative,
 		Models: []string{model},
 	})
 }

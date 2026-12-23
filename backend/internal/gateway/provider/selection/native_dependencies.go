@@ -9,6 +9,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/catalogue"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
@@ -154,7 +155,7 @@ func modelRejectionSources(ctx context.Context, providers []gatewayprovider.Exec
 	sources := make([]routing.ModelRejectionSource, len(providers))
 	for i := range providers {
 		value := &providers[i]
-		sources[i] = gatewayprovider.ModelRejectionProvider(ctx, gatewayprovider.ExecutionRecord(value))
+		sources[i] = catalogue.ModelRejectionProvider(ctx, gatewayprovider.ExecutionRecord(value))
 	}
 	return sources
 }

@@ -31,6 +31,7 @@ import (
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
+	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
@@ -54,9 +55,9 @@ import (
 // openAIImagesFailoverProviderRepo supplies platform-filtered candidates for
 // image failover scenarios.
 type openAIImagesFailoverProviderRepo struct {
-	// ExecutionProviderStore supplies unused methods; this fixture implements
+	// ProviderStore supplies unused methods; this fixture implements
 	// the candidate and ID reads consumed by image provider selection in this scenario.
-	gatewayprovider.ExecutionProviderStore
+	gatewaytestkit.ProviderStore
 
 	providers []gatewayprovider.ExecutionProvider // configured execution candidates
 }

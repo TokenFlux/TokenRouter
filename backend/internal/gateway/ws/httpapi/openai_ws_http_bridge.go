@@ -26,6 +26,10 @@ import (
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/compat"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/transport"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/ws"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
@@ -711,9 +715,9 @@ func (s *OpenAIWebSocketExecutor) proxyOpenAIWSHTTPBridgeTurn(
 	if s.Requests == nil || s.Requests.Transport == nil {
 		return nil, errors.New("openai http upstream is nil")
 	}
-	responsesLite := provider.Record.Platform == capability.PlatformOpenAI && gatewayprovider.ImageIntent().IsOpenAIResponsesLiteWebSocketPayload(payload)
+	responsesLite := provider.Record.Platform == capability.PlatformOpenAI && modelinput.ImageIntent().IsOpenAIResponsesLiteWebSocketPayload(payload)
 	if responsesLite {
-		liteBody, changed, liteErr := gatewayprovider.NormalizeResponsesLiteForProvider(provider.View(), body)
+		liteBody, changed, liteErr := compat.NormalizeResponsesLiteForProvider(provider.View(), body)
 		if liteErr != nil {
 			return nil, fmt.Errorf("normalize http bridge Lite body: %w", liteErr)
 		}
@@ -793,7 +797,7 @@ func (s *OpenAIWebSocketExecutor) proxyOpenAIWSHTTPBridgeTurn(
 	buildUpstreamRequest := func(requestBody []byte) (*http.Request, error) {
 		// Detach client cancellation for the HTTP request while retaining server abort;
 		// the body-close callback below still ends reads when this turn context cancels.
-		upstreamCtx, releaseUpstreamCtx := gatewayprovider.DetachUpstreamContext(ctx)
+		upstreamCtx, releaseUpstreamCtx := transport.DetachUpstreamContext(ctx)
 		defer releaseUpstreamCtx()
 		var upstreamReq *http.Request
 		var buildErr error
@@ -879,27 +883,27 @@ func (s *OpenAIWebSocketExecutor) proxyOpenAIWSHTTPBridgeTurn(
 		// Retry only a recognized field repair with a previously unseen body inside
 		// the shared six-repair budget; release of the rejected response already occurred.
 		if changed && rejectedFieldRetryState.Allow(retryBody) {
-			gatewayprovider.LogOpenAIWSModeInfo(
+			transport.LogOpenAIWSModeInfo(
 				"ingress_ws_http_bridge_rejected_field_retry provider_id=%d turn=%d reason=%s",
 				provider.Record.ID,
-				turn, gatewayprovider.TruncateOpenAIWSLogValue(retryReason, gatewayprovider.OpenAIWSLogValueMaxLen),
+				turn, transport.TruncateOpenAIWSLogValue(retryReason, transport.OpenAIWSLogValueMaxLen),
 			)
 			body = retryBody
 			payloadBytes = len(body)
 			continue
 		}
 
-		requestScopedError := gatewayprovider.OpenAIWSHTTPBridgeRequestScopedError(provider, resp.StatusCode, upstreamMsg, respBody)
+		requestScopedError := health.OpenAIWSHTTPBridgeRequestScopedError(provider, resp.StatusCode, upstreamMsg, respBody)
 		decision := providercore.UpstreamErrorDecision{Policy: providercore.ErrorPolicyNone}
-		defaultFailover := gatewayprovider.ShouldFailoverOpenAIResponse(resp.StatusCode, upstreamMsg, respBody)
+		defaultFailover := health.ShouldFailoverOpenAIResponse(resp.StatusCode, upstreamMsg, respBody)
 		if provider.Record.Platform == capability.PlatformGrok {
-			defaultFailover = gatewayprovider.ShouldFailoverGrokResponse(resp.StatusCode, respBody)
+			defaultFailover = health.ShouldFailoverGrokResponse(resp.StatusCode, respBody)
 		}
 		if !requestScopedError {
 			if provider.Record.Platform == capability.PlatformGrok {
-				decision = gatewayprovider.ApplyGrokExecutionHealth(ctx, s.Output.GrokHealth, provider, resp.StatusCode, resp.Header, respBody, "", mappedModel)
+				decision = health.ApplyGrokExecutionHealth(ctx, s.Output.GrokHealth, provider, resp.StatusCode, resp.Header, respBody, "", mappedModel)
 			} else {
-				decision = gatewayprovider.ApplyOpenAIResponseHealth(ctx, s.Output.Health, provider, resp.StatusCode, resp.Header, respBody, false, mappedModel)
+				decision = health.ApplyOpenAIResponseHealth(ctx, s.Output.Health, provider, resp.StatusCode, resp.Header, respBody, false, mappedModel)
 			}
 		}
 		if decision.ShouldReturnGenericError() {
@@ -908,14 +912,14 @@ func (s *OpenAIWebSocketExecutor) proxyOpenAIWSHTTPBridgeTurn(
 			_ = writeClientMessage(buildOpenAIWSHTTPBridgeErrorEvent(http.StatusInternalServerError, "Upstream gateway error"))
 			return nil, fmt.Errorf("upstream http bridge error: status=%d (not in custom error codes)", resp.StatusCode)
 		}
-		if !requestScopedError && decision.ShouldFailover(gatewayprovider.ExecutionErrorPolicy(provider), resp.StatusCode, defaultFailover) &&
+		if !requestScopedError && decision.ShouldFailover(health.ExecutionErrorPolicy(provider), resp.StatusCode, defaultFailover) &&
 			(turn == 1 || resp.StatusCode == http.StatusTooManyRequests) {
-			return nil, gatewayprovider.NewOpenAIUpstreamFailure(
+			return nil, health.NewOpenAIUpstreamFailure(
 				resp.StatusCode,
 				resp.Header,
 				respBody,
 				upstreamMsg,
-				decision.RetryableOnSameProvider(gatewayprovider.ExecutionErrorPolicy(provider), resp.StatusCode),
+				decision.RetryableOnSameProvider(health.ExecutionErrorPolicy(provider), resp.StatusCode),
 			)
 		}
 		status, _, message, _ := gatewayhttp.ApplyErrorPassthroughRule(c, provider.Record.Platform, resp.StatusCode, respBody, resp.StatusCode, errorpolicy.ClientType(resp.StatusCode), upstreamMsg)
@@ -975,7 +979,7 @@ func (s *OpenAIWebSocketExecutor) proxyOpenAIWSHTTPBridgeTurn(
 			Usage:          usage,
 			UsageState:     usageState,
 			ModelIdentity:  gatewayexecution.ModelIdentity{Model: originalModel, BillingModel: billingModel, UpstreamModel: mappedModel, UpstreamResponseModel: responseModelObserver.Model()},
-			ConversationResult: gatewayexecution.ConversationResult{UpstreamResponseServiceTier: responseModelObserver.ServiceTier(), ServiceTier: gatewayhttp.ResolvedOpenAIUpstreamServiceTierFromObserver(responseModelObserver, requeststate.ExtractOpenAIServiceTierFromBody(body)), ReasoningEffort: gatewayprovider.ApplyThinkingEnabledFallbackWithResolution(
+			ConversationResult: gatewayexecution.ConversationResult{UpstreamResponseServiceTier: responseModelObserver.ServiceTier(), ServiceTier: gatewayhttp.ResolvedOpenAIUpstreamServiceTierFromObserver(responseModelObserver, requeststate.ExtractOpenAIServiceTierFromBody(body)), ReasoningEffort: modelinput.ApplyThinkingEnabledFallbackWithResolution(
 				requeststate.ResponsesEffort(body, codex),
 				body,
 				gatewayprovider.ExecutionModelResolution(ctx, provider, mappedModel, nil),
@@ -1039,7 +1043,7 @@ func (s *OpenAIWebSocketExecutor) proxyOpenAIWSHTTPBridgeTurn(
 		pendingClientMessageBytes = 0
 		for _, message := range messages {
 			if err := writeClientMessage(message); err != nil {
-				if gatewayprovider.IsOpenAIWSClientDisconnectError(err) {
+				if transport.IsOpenAIWSClientDisconnectError(err) {
 					clientDisconnected = true
 					timing.ObserveClientDisconnect(ctx, time.Now())
 					return nil
@@ -1172,7 +1176,7 @@ func (s *OpenAIWebSocketExecutor) proxyOpenAIWSHTTPBridgeTurn(
 				upstreamEventErr = errors.New("upstream response failed with status not in custom error codes")
 			} else if !requestScopedCapacity {
 				shouldFailover = terminalPolicy.Decision.ShouldFailoverWithDefaults(
-					gatewayprovider.ExecutionErrorPolicy(provider),
+					health.ExecutionErrorPolicy(provider),
 					terminalPolicy.StatusCode,
 					false,
 					s.shouldFailoverOpenAIWSError(provider, terminalPolicy.StatusCode, upstreamMessage),
@@ -1216,7 +1220,7 @@ func (s *OpenAIWebSocketExecutor) proxyOpenAIWSHTTPBridgeTurn(
 			}
 			statusCode := openAIWSErrorPolicyStatus(upstreamMessage)
 			policyStatus := statusCode
-			requestScopedError := gatewayprovider.OpenAIWSHTTPBridgeRequestScopedError(provider, statusCode, errMessage, upstreamMessage)
+			requestScopedError := health.OpenAIWSHTTPBridgeRequestScopedError(provider, statusCode, errMessage, upstreamMessage)
 			decision := providercore.UpstreamErrorDecision{Policy: providercore.ErrorPolicyNone}
 			defaultFailover := s.shouldFailoverOpenAIWSError(provider, policyStatus, upstreamMessage)
 			if requestScopedCapacity {
@@ -1230,8 +1234,8 @@ func (s *OpenAIWebSocketExecutor) proxyOpenAIWSHTTPBridgeTurn(
 					requestScopedError = true
 					defaultFailover = false
 				} else {
-					defaultFailover = gatewayprovider.ShouldFailoverGrokResponse(statusCode, upstreamMessage)
-					decision = gatewayprovider.ApplyGrokExecutionHealth(ctx, s.Output.GrokHealth, provider, statusCode, resp.Header, upstreamMessage, "", mappedModel)
+					defaultFailover = health.ShouldFailoverGrokResponse(statusCode, upstreamMessage)
+					decision = health.ApplyGrokExecutionHealth(ctx, s.Output.GrokHealth, provider, statusCode, resp.Header, upstreamMessage, "", mappedModel)
 				}
 			} else if !requestScopedError {
 				defaultFailover = s.shouldFailoverOpenAIWSError(provider, policyStatus, upstreamMessage)
@@ -1239,7 +1243,7 @@ func (s *OpenAIWebSocketExecutor) proxyOpenAIWSHTTPBridgeTurn(
 				if policyStatus == http.StatusTooManyRequests {
 					semanticHeaders = nil
 				}
-				decision = gatewayprovider.ApplyOpenAIResponseHealth(ctx, s.Output.Health, provider, policyStatus, semanticHeaders, upstreamMessage, false, mappedModel)
+				decision = health.ApplyOpenAIResponseHealth(ctx, s.Output.Health, provider, policyStatus, semanticHeaders, upstreamMessage, false, mappedModel)
 			}
 			if decision.StopScheduling {
 				failureProviderSideEffectsApplied = true
@@ -1254,7 +1258,7 @@ func (s *OpenAIWebSocketExecutor) proxyOpenAIWSHTTPBridgeTurn(
 			if decision.ShouldReturnGenericError() && !requestScopedCapacity {
 				upstreamMessage = buildOpenAIWSHTTPBridgeErrorEvent(http.StatusInternalServerError, "Upstream gateway error")
 				upstreamEventErr = errors.New("upstream error not in custom error codes")
-			} else if !wroteDownstream && (requestScopedCapacity || (!requestScopedError && decision.ShouldFailover(gatewayprovider.ExecutionErrorPolicy(provider), policyStatus, defaultFailover))) &&
+			} else if !wroteDownstream && (requestScopedCapacity || (!requestScopedError && decision.ShouldFailover(health.ExecutionErrorPolicy(provider), policyStatus, defaultFailover))) &&
 				(turn == 1 || policyStatus == http.StatusTooManyRequests) {
 				var appliedEffects *gatewayhttp.AppliedOpenAIResponseEffects
 				if c != nil && !requestScopedCapacity && !requestScopedError {
@@ -1324,17 +1328,17 @@ func (s *OpenAIWebSocketExecutor) proxyOpenAIWSHTTPBridgeTurn(
 				pendingClientMessageBytes = 0
 				for _, message := range messages {
 					if err := writeClientMessage(message); err != nil {
-						if gatewayprovider.IsOpenAIWSClientDisconnectError(err) {
+						if transport.IsOpenAIWSClientDisconnectError(err) {
 							// Stop further writes after recognized disconnect, but keep scanning the
 							// response so final usage and output replay can settle this admitted turn.
 							clientDisconnected = true
 							timing.ObserveClientDisconnect(ctx, time.Now())
-							closeStatus, closeReason := gatewayprovider.SummarizeOpenAIWSReadCloseError(err)
-							gatewayprovider.LogOpenAIWSModeInfo(
+							closeStatus, closeReason := transport.SummarizeOpenAIWSReadCloseError(err)
+							transport.LogOpenAIWSModeInfo(
 								"ingress_ws_http_bridge_client_disconnected_drain provider_id=%d turn=%d close_status=%s close_reason=%s",
 								provider.Record.ID,
 								turn,
-								closeStatus, gatewayprovider.TruncateOpenAIWSLogValue(closeReason, gatewayprovider.OpenAIWSHeaderValueMaxLen),
+								closeStatus, transport.TruncateOpenAIWSLogValue(closeReason, transport.OpenAIWSHeaderValueMaxLen),
 							)
 							break
 						}
@@ -1359,14 +1363,14 @@ func (s *OpenAIWebSocketExecutor) proxyOpenAIWSHTTPBridgeTurn(
 		if openai.IsWSTerminalEvent(eventType) && !bareErrorPending {
 			upstreamTerminalEvent = terminalPolicy.TerminalEvent
 			terminalEventCount++
-			gatewayprovider.LogOpenAIWSModeInfo(
+			transport.LogOpenAIWSModeInfo(
 				"ingress_ws_http_bridge_turn_completed provider_id=%d turn=%d response_id=%s payload_bytes=%d duration_ms=%d events=%d token_events=%d terminal_events=%d first_event=%s last_event=%s client_disconnected=%v",
 				provider.Record.ID,
-				turn, gatewayprovider.TruncateOpenAIWSLogValue(responseID, gatewayprovider.OpenAIWSIDValueMaxLen), payloadBytes,
+				turn, transport.TruncateOpenAIWSLogValue(responseID, transport.OpenAIWSIDValueMaxLen), payloadBytes,
 				time.Since(turnStart).Milliseconds(),
 				eventCount,
 				tokenEventCount,
-				terminalEventCount, gatewayprovider.TruncateOpenAIWSLogValue(firstEventType, gatewayprovider.OpenAIWSLogValueMaxLen), gatewayprovider.TruncateOpenAIWSLogValue(lastEventType, gatewayprovider.OpenAIWSLogValueMaxLen),
+				terminalEventCount, transport.TruncateOpenAIWSLogValue(firstEventType, transport.OpenAIWSLogValueMaxLen), transport.TruncateOpenAIWSLogValue(lastEventType, transport.OpenAIWSLogValueMaxLen),
 				clientDisconnected,
 			)
 			return resultWithUsage(), nil
@@ -1509,7 +1513,7 @@ func (s *OpenAIWebSocketExecutor) prepareHTTPBridgeNativeReplay(ctx context.Cont
 	if s.Requests != nil && s.Requests.Readers != nil {
 		service = s.Requests.Readers.Attributes
 	}
-	rewritten, _, err := gatewayprovider.PrepareNativeReplay(
+	rewritten, _, err := modelinput.PrepareNativeReplay(
 		ctx,
 		provider,
 		model,
@@ -1530,7 +1534,7 @@ func (s *OpenAIWebSocketExecutor) prepareGrokResponses(ctx context.Context, prov
 	if s.Requests != nil && s.Requests.Readers != nil {
 		service = s.Requests.Readers.Attributes
 	}
-	return gatewayprovider.PrepareGrokResponses(ctx, provider, model, body, service)
+	return modelinput.PrepareGrokResponses(ctx, provider, model, body, service)
 }
 
 // resolveWSHTTPBridgeDialect resolves the target convert.Dialect for IR
@@ -1564,10 +1568,10 @@ func (s *OpenAIWebSocketExecutor) resolveWSHTTPBridgeDialect(
 		// Ignore catalog lookup failures on continuation turns with custom or unmapped
 		// models so provider-level tool capability flags still lower client tools.
 		if resolved, err := gatewayprovider.ResolveModelAttributes(ctx, provider, model, service, "openai_responses"); err == nil {
-			res = resolved.ForRequest(gatewayprovider.ModelRequestState(body))
+			res = resolved.ForRequest(modelinput.ModelRequestState(body))
 		}
 	}
-	return gatewayprovider.ConversionDialect(ctx, provider, res, protocolcore.ProtocolOpenAIResponses)
+	return modelinput.ConversionDialect(ctx, provider, res, protocolcore.ProtocolOpenAIResponses)
 }
 
 // buildWSHTTPBridgeSessionToolMap derives the session ToolMap stored for

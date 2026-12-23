@@ -7,6 +7,7 @@ import (
 	"github.com/tidwall/sjson"
 
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
@@ -25,7 +26,7 @@ import (
 // false values delete present temperature, topP, and top_p fields across both
 // generationConfig and generation_config spellings.
 func applyGeminiModelParameters(ctx context.Context, target *gatewayprovider.ExecutionProvider, body []byte, resolution modelrules.Resolution) ([]byte, error) {
-	result := resolution.ForRequest(gatewayprovider.ModelRequestState(body))
+	result := resolution.ForRequest(modelinput.ModelRequestState(body))
 	if gatewayprovider.IsImageAttempt(ctx, target) {
 		if err := routing.RequireImageOperation(result.Attributes, protocol.ProtocolGeminiGenerateContent, requeststate.ImageIntentFromContext(ctx)); err != nil {
 			return nil, err

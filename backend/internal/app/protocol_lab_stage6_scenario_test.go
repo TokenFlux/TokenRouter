@@ -3118,7 +3118,7 @@ func TestQoderRefreshConversionCounts(t *testing.T) {
 			record = snapshot
 		},
 	})
-	store := fixtureRetryStore{ExecutionProviderStore: lab.providers}
+	store := fixtureRetryStore{ProviderStore: lab.providers}
 	lab.unified.QoderRefresh = &provideradapter.QoderRequestRefresh{
 		Store:       store,
 		Coordinator: provider.NewOAuthRefreshAPI(store, nil, provider.RefreshOptions{}),

@@ -13,6 +13,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	billingcore "github.com/TokenFlux/TokenRouter/internal/billing"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
@@ -282,7 +283,7 @@ func TestOpenAIRequests_BuildAnthropicEnforcesGroupBetaAndFastPolicies(t *testin
 		require.Equal(t, "fast", gjson.GetBytes(prepared, "speed").String())
 		require.Equal(t, anthropic.BetaFastMode, anthropicupstream.GetHeaderRaw(req.Header, "anthropic-beta"))
 
-		forceOffCtx := gatewayprovider.WithAPIKeyFastModePolicy(followCtx, apikey.APIKeyFastModePolicyForceOff)
+		forceOffCtx := modelinput.WithAPIKeyFastModePolicy(followCtx, apikey.APIKeyFastModePolicyForceOff)
 		reqOff, preparedOff, err := svc.Requests.BuildAnthropic(forceOffCtx, c, newCompat(anthropic.BetaFastMode), fastBody, "sk-opencode", "https://opencode.ai/zen/v1/messages")
 		require.NoError(t, err)
 		require.False(t, gjson.GetBytes(preparedOff, "speed").Exists())

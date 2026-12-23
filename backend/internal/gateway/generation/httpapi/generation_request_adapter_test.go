@@ -26,6 +26,7 @@ import (
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/capture"
 	gatewayvideo "github.com/TokenFlux/TokenRouter/internal/gateway/video"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
@@ -235,7 +236,7 @@ func TestGenerationCompletionKeepsDispatchThroughForwarding(t *testing.T) {
 			// from any inference based on the selected provider's current attempt.
 			newer := telemetry.BeginRequestAttempt(root, 0)
 			telemetry.ObserveRequestHeaders(newer, telemetry.RequestAttemptFromContext(newer), headers, 200)
-			out := gatewayadapter.CaptureOpenAI(root, &gatewayadapter.OpenAICapture{
+			out := capture.CaptureOpenAI(root, &capture.OpenAICapture{
 				Result:   outcome.Result,
 				Provider: &provider.Record{ID: 7, Extra: map[string]any{provider.ProviderExtraUpstreamRequestIDHeader: "X-Custom"}},
 			})

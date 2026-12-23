@@ -45,14 +45,14 @@ func (p *OpenAIResponseOutput) AnthropicDirectOptions(c *gin.Context, provider *
 		ProviderID: provider.Record.ID,
 		UpdateWindow: func(ctx context.Context, h http.Header) {
 			if p.Observer != nil {
-				gatewayprovider.ObserveExecutionSessionWindow(ctx, p.Observer, provider, h)
+				gatewayhealth.ObserveExecutionSessionWindow(ctx, p.Observer, provider, h)
 			}
 		},
 		ReadBody: func(r io.Reader) ([]byte, error) {
 			return ReadUpstreamResponseBody(r, p.Options.ReadLimit, c, AnthropicResponseTooLarge)
 		},
 		InvalidJSON: func(ctx context.Context, r *http.Response, body []byte, err error, model string) error {
-			return gatewayprovider.NonJSONUpstreamFailure(ctx, p.Observer, r, provider, body, err, model)
+			return gatewayhealth.NonJSONUpstreamFailure(ctx, p.Observer, r, provider, body, err, model)
 		},
 		CopyHeaders:  func(dst, src http.Header) { WriteAnthropicPassthroughHeaders(dst, src, p.Headers) },
 		ReverseTools: func(body []byte) []byte { return ReverseToolNamesIfPresent(c, body) },
@@ -148,7 +148,7 @@ func (p *OpenAIResponseOutput) ConvertedAnthropicOptions(
 		StreamInterval:   p.TextStreamInterval,
 		UpdateWindow: func(ctx context.Context, h http.Header) {
 			if p.Observer != nil {
-				gatewayprovider.ObserveExecutionSessionWindow(ctx, p.Observer, provider, h)
+				gatewayhealth.ObserveExecutionSessionWindow(ctx, p.Observer, provider, h)
 			}
 		},
 		CopyHeaders: func(dst, src http.Header) {
@@ -216,14 +216,14 @@ func (p *OpenAIResponseOutput) convertedAnthropicStreamFailure(
 		respHeaders = resp.Header
 	}
 
-	decision := providercore.ErrorDecisionWithoutPersistence(gatewayprovider.ExecutionErrorPolicy(provider), semanticStatus)
+	decision := providercore.ErrorDecisionWithoutPersistence(gatewayhealth.ExecutionErrorPolicy(provider), semanticStatus)
 	if !clientOutputStarted && p != nil {
 		upHealth := p.Observer
 		if upHealth == nil && p.Health != nil {
 			upHealth = p.Health.Health
 		}
 		if upHealth != nil {
-			decision = gatewayprovider.ApplyExecutionHealth(
+			decision = gatewayhealth.ApplyExecutionHealth(
 				ctx,
 				upHealth,
 				provider,
@@ -255,7 +255,7 @@ func (p *OpenAIResponseOutput) convertedAnthropicStreamFailure(
 	}
 
 	if !clientOutputStarted && !decision.ShouldReturnGenericError() &&
-		decision.ShouldFailover(gatewayprovider.ExecutionErrorPolicy(provider), semanticStatus, failover.ShouldFailover(semanticStatus)) {
+		decision.ShouldFailover(gatewayhealth.ExecutionErrorPolicy(provider), semanticStatus, failover.ShouldFailover(semanticStatus)) {
 		if c != nil {
 			AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
 				RuleBody:           payload,
@@ -270,12 +270,12 @@ func (p *OpenAIResponseOutput) convertedAnthropicStreamFailure(
 			})
 		}
 		return anthropic.ConvertedFailure{
-			Failover: gatewayprovider.NewOpenAIUpstreamFailure(
+			Failover: gatewayhealth.NewOpenAIUpstreamFailure(
 				semanticStatus,
 				respHeaders,
 				payload,
 				cleanMsg,
-				decision.RetryableOnSameProvider(gatewayprovider.ExecutionErrorPolicy(provider), semanticStatus),
+				decision.RetryableOnSameProvider(gatewayhealth.ExecutionErrorPolicy(provider), semanticStatus),
 			),
 		}
 	}

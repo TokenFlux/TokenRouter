@@ -14,6 +14,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/capture"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	catalog "github.com/TokenFlux/TokenRouter/internal/modelcatalog/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -104,7 +106,7 @@ func TestResponsesImagePriceSelection(t *testing.T) {
 			{Models: []string{im}, BillingMode: pricing.BillingModeImage, PerRequestPrice: &rates.image},
 			{Models: []string{driver, "designer"}, BillingMode: pricing.BillingModePerRequest, PerRequestPrice: &rates.driver},
 		})}
-		rec := completion.NewRecorder(completion.Dependencies{Prices: prices.Resolver, Calculator: calc, Models: gatewayprovider.CompletionModels{}}, completion.RecorderOptions{DefaultMultiplier: 1})
+		rec := completion.NewRecorder(completion.Dependencies{Prices: prices.Resolver, Calculator: calc, Models: capture.CompletionModels{}}, completion.RecorderOptions{DefaultMultiplier: 1})
 		cfg := billing.NewCostGuardSettingsRuntime(nil, nil)
 		cfg.Publish(billing.APICostGuardSettings{Enabled: true, MaxRequestCost: 5, EstimateMultiplier: 1})
 		guard := admission.NewAPICostGuard(nil, cfg)
@@ -124,11 +126,11 @@ func TestResponsesImagePriceSelection(t *testing.T) {
 				} else {
 					err = CheckWSGenerationCost(ctx, guard, prices, target, driver, in)
 				}
-				cfgImage, e := gatewayprovider.ResolveResponsesImageBilling(ctx, target, body, nil)
+				cfgImage, e := modelinput.ResolveResponsesImageBilling(ctx, target, body, nil)
 				require.NoError(t, e)
 				result := &completion.Result{Model: item.request, UpstreamModel: driver, BillingModel: cfgImage.Model, ImageCount: 1, ImageSize: "1K"}
 				billName := completion.OpenAIUsageBillingModel(result, plan.Mapping().ToUsageFields(item.request, driver))
-				charge, e := rec.CalculateOpenAIRecordUsageCostAt(ctx, result, &completion.KeySnapshot{GroupID: &g.ID, Group: &completion.GroupSnapshot{ID: g.ID, RateMultiplier: 1}}, gatewayprovider.CompletionModels{}.Candidates(billName, im), 1, 1, 1, 1, pricing.UsageTokens{}, "", time.Now())
+				charge, e := rec.CalculateOpenAIRecordUsageCostAt(ctx, result, &completion.KeySnapshot{GroupID: &g.ID, Group: &completion.GroupSnapshot{ID: g.ID, RateMultiplier: 1}}, capture.CompletionModels{}.Candidates(billName, im), 1, 1, 1, 1, pricing.UsageTokens{}, "", time.Now())
 				require.NoError(t, e)
 				if charge.TotalCost > 5 {
 					require.ErrorIs(t, err, billing.ErrRequestCostLimitExceeded, "%s %s %s", source, item.source, item.request)

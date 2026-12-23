@@ -14,6 +14,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/transport"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/ws"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
@@ -122,7 +123,7 @@ func TestOpenAIWSSessionPreemptRegistryCancelsSameScopedSessionOnly(t *testing.T
 // replacement. Eligible replacement cancels the first context with the
 // preemption cause and clears its saved turn-state and connection hints.
 func TestOpenAIWSSessionPreemptContextEligibilityAndLocalCancellation(t *testing.T) {
-	stateStore := session.NewOpenAIWSStateStore(nil, gatewayprovider.LogOpenAIWSModeInfo)
+	stateStore := session.NewOpenAIWSStateStore(nil, transport.LogOpenAIWSModeInfo)
 	svc := newWSFixture(wsFixtureInputs{state: stateStore})
 	oauth := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, ID: 1, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth}}
 	apiKey := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, ID: 2, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey}}

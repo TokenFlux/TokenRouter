@@ -23,6 +23,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/generatecontent"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
+	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	protocolcore "github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit"
@@ -34,7 +35,7 @@ import (
 // The assertion checks that the forwarding fixture supplies the complete
 // execution-provider store method set through its implemented and embedded
 // methods.
-var _ gatewayprovider.ExecutionProviderStore = (*stubAntigravityProviderRepo)(nil)
+var _ gatewaytestkit.ProviderStore = (*stubAntigravityProviderRepo)(nil)
 
 // rateLimitCall records one provider cooldown deadline for forwarding
 // assertions.
@@ -64,10 +65,10 @@ type extraUpdateCall struct {
 // stubAntigravityProviderRepo records health writes exercised by Antigravity
 // native forwarding tests.
 type stubAntigravityProviderRepo struct {
-	// ExecutionProviderStore embeds unused methods; the fixture records the
+	// ProviderStore embeds unused methods; the fixture records the
 	// exercised health writes and exposes unexpected repository calls
 	// through its nil embedded implementation.
-	gatewayprovider.ExecutionProviderStore // unused provider repository methods
+	gatewaytestkit.ProviderStore // unused provider repository methods
 
 	rateCalls []rateLimitCall // recorded provider cooldown writes
 	// recorded model cooldown writes

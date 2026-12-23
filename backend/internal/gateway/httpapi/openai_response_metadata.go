@@ -12,6 +12,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	egressadapter "github.com/TokenFlux/TokenRouter/internal/egress/provider"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/transport"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 )
@@ -74,7 +75,7 @@ func (p *OpenAIResponseOutput) BindResponseProvider(ctx context.Context, c *gin.
 	ttl := p.ResponseTTL()
 	// Provider affinity and user ownership have separate storage operations. Keep
 	// attempting owner publication after an affinity error so each available binding survives.
-	gatewayprovider.LogOpenAIWSBindResponseProviderWarn(groupID, provider.Record.ID, responseID, store.BindResponseProvider(persistCtx, groupID, responseID, provider.Record.ID, ttl))
+	transport.LogOpenAIWSBindResponseProviderWarn(groupID, provider.Record.ID, responseID, store.BindResponseProvider(persistCtx, groupID, responseID, provider.Record.ID, ttl))
 	if owner, ok := ResponseOwnerFromContext(c); ok {
 		if err := store.BindHTTPResponseOwner(persistCtx, groupID, responseID, owner.UserID, owner.APIKeyID, ttl); err != nil {
 			logging.L().Warn(
@@ -83,7 +84,7 @@ func (p *OpenAIResponseOutput) BindResponseProvider(ctx context.Context, c *gin.
 				zap.Int64("provider_id", provider.Record.ID),
 				zap.Int64("user_id", owner.UserID),
 				zap.Int64("api_key_id", owner.APIKeyID),
-				zap.String("response_id", gatewayprovider.TruncateOpenAIWSLogValue(responseID, gatewayprovider.OpenAIWSIDValueMaxLen)),
+				zap.String("response_id", transport.TruncateOpenAIWSLogValue(responseID, transport.OpenAIWSIDValueMaxLen)),
 				zap.Error(err),
 			)
 		}

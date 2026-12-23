@@ -12,6 +12,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/egress/urlpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/gateway"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/searchtools"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
@@ -192,7 +193,7 @@ func (r *Runtime) betaFilters(ctx context.Context, state *AttemptState) map[stri
 // evaluateBeta reads the admitted group's Anthropic policy from ctx and
 // evaluates inbound beta headers and optional body fast-speed signaling.
 func (r *Runtime) evaluateBeta(ctx context.Context, header string, fastBodyRequested bool) anthropic.BetaPolicyResult {
-	return gatewayadapter.EvaluateAnthropicBetaPolicy(ctx, header, fastBodyRequested)
+	return modelinput.EvaluateAnthropicBetaPolicy(ctx, header, fastBodyRequested)
 }
 
 // validateBaseURL returns a normalized upstream URL allowed by the startup

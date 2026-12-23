@@ -14,6 +14,8 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
@@ -81,7 +83,7 @@ func (s *OpenAIAuxiliary) ForwardResponsesInputTokens(
 		return prepErr
 	}
 
-	prepared, err := gatewayprovider.PrepareNativeInputTokens(body, provider)
+	prepared, err := modelinput.PrepareNativeInputTokens(body, provider)
 	if err != nil {
 		writeOpenAIResponsesInputTokensError(c, http.StatusBadRequest, "invalid_request_error", "Failed to parse request body")
 		return err
@@ -99,7 +101,7 @@ func (s *OpenAIAuxiliary) ForwardResponsesInputTokens(
 	// Stateless compatibility targets use local counting without a network
 	// round trip, while continuation-enabled targets must consult their
 	// upstream counting endpoint to include server-stored prior turns.
-	if !hasPreviousResponseID && gatewayprovider.EstimateInputTokensLocally(provider) {
+	if !hasPreviousResponseID && modelinput.EstimateInputTokensLocally(provider) {
 		writeOpenAIResponsesInputTokensFallback(c, provider, prepared, 0, "local_provider")
 		return nil
 	}
@@ -172,7 +174,7 @@ func (s *OpenAIAuxiliary) ForwardResponsesInputTokens(
 // results use the minimum. Provider and model logging tolerate absent metadata;
 // the response includes object response.input_tokens and the selected positive
 // count.
-func writeOpenAIResponsesInputTokensFallback(c *gin.Context, provider *gatewayprovider.ExecutionProvider, prepared *gatewayprovider.InputTokensPrepared, statusCode int, reason string) {
+func writeOpenAIResponsesInputTokensFallback(c *gin.Context, provider *gatewayprovider.ExecutionProvider, prepared *modelinput.InputTokensPrepared, statusCode int, reason string) {
 	// Missing or unusable prepared input cannot provide a positive count.
 	// Keep the compatibility minimum unless estimation succeeds with a
 	// positive token count.
@@ -233,7 +235,7 @@ func (s *OpenAIAuxiliary) handleResponsesInputTokensUpstreamError(
 	ctx context.Context,
 	c *gin.Context,
 	provider *gatewayprovider.ExecutionProvider,
-	prepared *gatewayprovider.InputTokensPrepared,
+	prepared *modelinput.InputTokensPrepared,
 	resp *http.Response,
 	body []byte,
 ) error {
@@ -243,7 +245,7 @@ func (s *OpenAIAuxiliary) handleResponsesInputTokensUpstreamError(
 		writeOpenAIResponsesInputTokensError(c, http.StatusInternalServerError, "upstream_error", "Upstream gateway error")
 		return fmt.Errorf("responses input_tokens: upstream error %d (custom policy)", resp.StatusCode)
 	}
-	if failure := (gatewayprovider.OpenAIFailoverPolicy{Health: s.Output.Health}).ResponseFailure(provider, resp, body, upstreamMsg, decision); failure != nil {
+	if failure := (health.OpenAIFailoverPolicy{Health: s.Output.Health}).ResponseFailure(provider, resp, body, upstreamMsg, decision); failure != nil {
 		return failure
 	}
 	SetOpsUpstreamError(c, resp.StatusCode, upstreamMsg, "")
@@ -291,7 +293,7 @@ func (s *OpenAIAuxiliary) prepareNativeInputTokensReplay(
 	if s.Requests != nil && s.Requests.Readers != nil {
 		attrService = s.Requests.Readers.Attributes
 	}
-	rewritten, _, err := gatewayprovider.PrepareNativeReplay(
+	rewritten, _, err := modelinput.PrepareNativeReplay(
 		ctx,
 		provider,
 		upstreamModel,

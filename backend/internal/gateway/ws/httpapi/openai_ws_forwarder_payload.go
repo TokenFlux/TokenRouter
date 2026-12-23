@@ -15,6 +15,7 @@ import (
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	gatewayresponses "github.com/TokenFlux/TokenRouter/internal/gateway/provider/responses"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/transport"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
@@ -178,7 +179,7 @@ func (s *OpenAIWebSocketExecutor) buildOpenAIWSHeaders(
 				return nil
 			},
 			Originator:      func() string { return gatewayhttp.ResolveOpenAIUpstreamOriginator(c, isCodexCLI, routerMatch...) },
-			OverrideHeaders: gatewayprovider.BindExecutionHeadersWithModel(ctx, provider, routingModel),
+			OverrideHeaders: transport.BindExecutionHeadersWithModel(ctx, provider, routingModel),
 			BetaFeatures: func(headers http.Header) {
 				gatewayhttp.ApplyOpenAICodexBetaFeatures(c, provider != nil && provider.View().IsOpenAIOAuthLike(), headers)
 			},

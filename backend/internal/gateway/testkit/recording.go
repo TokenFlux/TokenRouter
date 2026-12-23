@@ -8,7 +8,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	billingtestkit "github.com/TokenFlux/TokenRouter/internal/billing/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
-	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/capture"
 	gatewaytelemetry "github.com/TokenFlux/TokenRouter/internal/gateway/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
@@ -41,7 +41,7 @@ func NewRecording(logs usage.UsageLogRepository, funds completion.Store, rates b
 		Dependencies: completion.Dependencies{
 			Calculator: calculator, Funds: funds, Logs: completion.SnapshotLogWriter(logs),
 			Rates:  billing.NewGroupRateResolver(rates, nil, 30*time.Second, nil, "service.openai_gateway.test", logging.LegacyPrintf),
-			Models: gatewayadapter.CompletionModels{}, Emit: gatewaytelemetry.CompletionBillingEvent, Observe: gatewaytelemetry.ObserveCompletion,
+			Models: capture.CompletionModels{}, Emit: gatewaytelemetry.CompletionBillingEvent, Observe: gatewaytelemetry.ObserveCompletion,
 		},
 		Effects: completion.CommitEffects{
 			Activity: &provider.DeferredService{}, Observe: gatewaytelemetry.ObserveCompletion,
@@ -72,7 +72,7 @@ func (f *Recording) Core(updater completion.AuthInvalidator) *completion.Recorde
 	deps.Subscriptions, _ = deps.Funds.(completion.SubscriptionReader)
 	var stats billing.ProviderStatsSource
 	if f.GroupPolicies != nil {
-		stats = gatewayadapter.ProviderStatsSource{Service: f.GroupPolicies}
+		stats = capture.ProviderStatsSource{Service: f.GroupPolicies}
 	}
 	deps.ProviderStats = billing.NewPriceResolver(nil, deps.Calculator, nil, nil, stats)
 	effects := f.Effects
@@ -86,17 +86,17 @@ func (f *Recording) Core(updater completion.AuthInvalidator) *completion.Recorde
 // RecordOpenAI captures and records an OpenAI completion through a freshly
 // built recorder. Nil input selects no quota updater; production CaptureOpenAI
 // determines the snapshot and Record determines whether it can settle.
-func (f *Recording) RecordOpenAI(ctx context.Context, in *gatewayadapter.OpenAICapture) error {
+func (f *Recording) RecordOpenAI(ctx context.Context, in *capture.OpenAICapture) error {
 	var updater completion.AuthInvalidator
 	if in != nil {
 		updater = in.APIKeyService
 	}
-	return f.Core(updater).Record(ctx, gatewayadapter.CaptureOpenAI(ctx, in))
+	return f.Core(updater).Record(ctx, capture.CaptureOpenAI(ctx, in))
 }
 
 // RecordMessages captures and records a Messages completion using its supplied
 // key service. Callers provide a nonnil capture input; the constructed
 // recorder applies production funding, quota, and usage rules.
-func (f *Recording) RecordMessages(ctx context.Context, in *gatewayadapter.MessagesCapture) error {
-	return f.Core(in.APIKeyService).Record(ctx, gatewayadapter.CaptureMessages(ctx, in))
+func (f *Recording) RecordMessages(ctx context.Context, in *capture.MessagesCapture) error {
+	return f.Core(in.APIKeyService).Record(ctx, capture.CaptureMessages(ctx, in))
 }

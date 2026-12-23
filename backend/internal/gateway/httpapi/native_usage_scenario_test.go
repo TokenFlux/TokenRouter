@@ -22,6 +22,7 @@ import (
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	httptestkit "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/testkit"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/capture"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -103,7 +104,7 @@ func TestNativeMessagesUsageReachesRecorder(t *testing.T) {
 							expectedState = protocol.UsageMissing
 						}
 						require.Equal(t, expectedState, result.TokenEvidence().State)
-						require.Equal(t, expectedState, gatewayprovider.ProjectOpenAICompletionResult(result, &target.Record).UsageState)
+						require.Equal(t, expectedState, capture.ProjectOpenAICompletionResult(result, &target.Record).UsageState)
 						require.Equal(t, observation.want.InputTokens+observation.want.CacheCreationInputTokens+observation.want.CacheReadInputTokens, result.Usage.InputTokens)
 						if client == protocol.ProtocolAnthropicMessages {
 							require.Equal(t, response, output, "native client bytes retain usage and vendor extensions")
@@ -326,7 +327,7 @@ func assertNativeUsageRecorded(t *testing.T, result *gatewayexecution.Observatio
 	t.Helper()
 	payer := &identity.User{ID: 1}
 	groupID := int64(1)
-	input := gatewayprovider.CaptureOpenAI(t.Context(), &gatewayprovider.OpenAICapture{Result: result, APIKey: &apikey.APIKey{ID: 2, User: payer, GroupID: &groupID, Group: &routing.Group{ID: groupID, RateMultiplier: 1}}, User: payer, Provider: &target.Record})
+	input := capture.CaptureOpenAI(t.Context(), &capture.OpenAICapture{Result: result, APIKey: &apikey.APIKey{ID: 2, User: payer, GroupID: &groupID, Group: &routing.Group{ID: groupID, RateMultiplier: 1}}, User: payer, Provider: &target.Record})
 	require.Equal(t, protocol.InputDisjoint, input.Result.Accounting)
 	require.Equal(t, want.CacheCreation1hTokens, input.Result.Usage.CacheCreation1hTokens)
 	require.Equal(t, want.Speed, input.Result.Usage.Speed)

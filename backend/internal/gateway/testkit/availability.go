@@ -16,7 +16,7 @@ import (
 // AvailabilityStore converts execution-store fixtures into provider records
 // for diagnostics.
 type AvailabilityStore struct {
-	Source gatewayadapter.ExecutionProviderStore // execution-provider fixture query source
+	Source AvailabilityReader // execution-provider fixture query source
 }
 
 // ListModelAvailabilityCandidates delegates the group and platform filters and

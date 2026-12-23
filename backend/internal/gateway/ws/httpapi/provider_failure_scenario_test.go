@@ -10,6 +10,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
@@ -28,7 +29,7 @@ func TestOpenAIWSRateLimitFailoverError_OAuthKeepsSameProviderDeadline(t *testin
 	headers := http.Header{"Retry-After": []string{"30"}}
 	body := []byte(`{"error":{"type":"rate_limit_error","message":"limited"}}`)
 
-	oauthErr := (gatewayprovider.OpenAIFailoverPolicy{Health: svc.Output.Health}).NewProviderFailure(&gatewayprovider.ExecutionProvider{
+	oauthErr := (health.OpenAIFailoverPolicy{Health: svc.Output.Health}).NewProviderFailure(&gatewayprovider.ExecutionProvider{
 		Record: providercore.Record{
 			LoadLocation: time.LoadLocation, ID: 904,
 			Platform: capability.PlatformOpenAI,
@@ -43,7 +44,7 @@ func TestOpenAIWSRateLimitFailoverError_OAuthKeepsSameProviderDeadline(t *testin
 	require.Equal(t, body, oauthErr.ResponseBody)
 	require.Equal(t, "30", http.Header(oauthErr.ResponseHeaders).Get("Retry-After"))
 
-	apiKeyErr := (gatewayprovider.OpenAIFailoverPolicy{Health: svc.Output.Health}).NewProviderFailure(&gatewayprovider.ExecutionProvider{
+	apiKeyErr := (health.OpenAIFailoverPolicy{Health: svc.Output.Health}).NewProviderFailure(&gatewayprovider.ExecutionProvider{
 		Record: providercore.Record{
 			LoadLocation: time.LoadLocation, ID: 905,
 			Platform: capability.PlatformOpenAI,

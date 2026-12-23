@@ -1942,9 +1942,9 @@
       "section": "[off_table]",
       "route_spec": "messages_count_tokens\tanthropic_messages\topenai:oauth,apikey\topenai_responses\topenai_input_tokens_projection\tanthropic_count_tokens_response",
       "t3_tests": [
-        "internal/gateway/provider:TestPrepareAnthropicInputTokens_FiveFieldProjectionAndCarrierUnpacking",
-        "internal/gateway/provider:TestPrepareNativeInputTokensAndEstimateLocally",
-        "internal/gateway/provider:TestPrepareInputTokens_CorpusAndWireValidation"
+        "internal/gateway/provider/modelinput:TestPrepareAnthropicInputTokens_FiveFieldProjectionAndCarrierUnpacking",
+        "internal/gateway/provider/modelinput:TestPrepareNativeInputTokensAndEstimateLocally",
+        "internal/gateway/provider/modelinput:TestPrepareInputTokens_CorpusAndWireValidation"
       ],
       "t5_tests": [
         "internal/app:TestProtocolLabStage7RouteMatrixComplete"
@@ -1971,8 +1971,8 @@
       "section": "[off_table]",
       "route_spec": "responses_legacy_messages_ingress\topenai_responses\topenai:oauth;anthropic:oauth,setup-token,apikey,bedrock,service_account\topenai_responses\tlegacy_chat_messages_to_responses_input\tnone",
       "t3_tests": [
-        "internal/gateway/provider:TestNormalizeOpenAIResponsesLegacyIngress_LosslessHybridAndUint64Preservation",
-        "internal/gateway/provider:TestNormalizeOpenAIResponsesLegacyIngress_CorpusValidation"
+        "internal/gateway/provider/compat:TestNormalizeOpenAIResponsesLegacyIngress_LosslessHybridAndUint64Preservation",
+        "internal/gateway/provider/compat:TestNormalizeOpenAIResponsesLegacyIngress_CorpusValidation"
       ],
       "t5_tests": [
         "internal/app:TestProtocolLabStage7RouteMatrixComplete"
@@ -1985,8 +1985,8 @@
       "section": "[off_table]",
       "route_spec": "responses_legacy_messages_ingress\topenai_responses_websocket\topenai:oauth\topenai_responses\tlegacy_chat_messages_to_responses_input\tnone",
       "t3_tests": [
-        "internal/gateway/provider:TestNormalizeOpenAIResponsesLegacyIngress_LosslessHybridAndUint64Preservation",
-        "internal/gateway/provider:TestNormalizeOpenAIResponsesLegacyIngress_CorpusValidation"
+        "internal/gateway/provider/compat:TestNormalizeOpenAIResponsesLegacyIngress_LosslessHybridAndUint64Preservation",
+        "internal/gateway/provider/compat:TestNormalizeOpenAIResponsesLegacyIngress_CorpusValidation"
       ],
       "t5_tests": [
         "internal/app:TestProtocolLabStage7RouteMatrixComplete"

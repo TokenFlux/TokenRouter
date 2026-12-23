@@ -5,7 +5,7 @@ import (
 	"net/http"
 
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
-	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/compat"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
@@ -29,7 +29,7 @@ type TemplateData struct {
 type ConvertedResponsesPorts interface {
 	// Rebuild repeats source preparation on this same target after an
 	// admitted repair. It does not select a provider or acquire a new slot.
-	Rebuild(context.Context, gatewayprovider.TextInput) (*gatewayexecution.Observation, error)
+	Rebuild(context.Context, compat.TextInput) (*gatewayexecution.Observation, error)
 	// Reject writes an uncommitted OpenAI rejection response on Chat ingress.
 	Reject(status int, kind, message string)
 	// SourceError marks response commitment and writes a local error in source's

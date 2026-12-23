@@ -10,7 +10,9 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/compat"
 	gatewaymessages "github.com/TokenFlux/TokenRouter/internal/gateway/provider/messages"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/tierpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
@@ -177,7 +179,7 @@ func (p *openAIConvertedRawChatAdapter) ResolveChatDialect(model string, body []
 	if err != nil {
 		return ir.Dialect{}, err
 	}
-	return gatewayprovider.ConversionDialect(ctx, p.provider, res, protocol.ProtocolOpenAIChatCompletions), nil
+	return modelinput.ConversionDialect(ctx, p.provider, res, protocol.ProtocolOpenAIChatCompletions), nil
 }
 
 // ConversionRuntime returns the default wall-clock and crypto/rand ID runtime
@@ -192,7 +194,7 @@ func (p *openAIConvertedRawChatAdapter) ConversionRuntime() ir.Runtime {
 // Other client effort values return convertedEffort unchanged without reading
 // catalog attributes.
 func (p *openAIConvertedRawChatAdapter) MessagesEffortValue(clientEffort, model, convertedEffort string) string {
-	return gatewayprovider.OpenAICompatAnthropicReasoningEffortValue(
+	return compat.OpenAICompatAnthropicReasoningEffortValue(
 		clientEffort,
 		model,
 		convertedEffort,

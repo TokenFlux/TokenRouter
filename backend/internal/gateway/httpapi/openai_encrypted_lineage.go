@@ -6,7 +6,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/transport"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
@@ -112,7 +112,7 @@ func (s *OpenAIEncryptedLineage) MarkPayload(
 		s.SessionHash(c, payload),
 		digests,
 	)
-	gatewayprovider.LogOpenAIWSModeInfo("%s provider_id=%d turn=%d digests=%d", logKey, providerID, turn, len(digests))
+	transport.LogOpenAIWSModeInfo("%s provider_id=%d turn=%d digests=%d", logKey, providerID, turn, len(digests))
 }
 
 // Strip removes payload items whose ciphertext digests occur in invalid. It
@@ -128,11 +128,11 @@ func (s *OpenAIEncryptedLineage) Strip(
 ) ([]byte, int) {
 	strippedPayload, strippedCount, stripErr := openai.StripOpenAIInvalidEncryptedContentRaw(payload, invalid)
 	if stripErr != nil {
-		gatewayprovider.LogOpenAIWSModeInfo(
+		transport.LogOpenAIWSModeInfo(
 			"%s_skip provider_id=%d turn=%d reason=strip_error cause=%s",
 			logKey,
 			providerID,
-			turn, gatewayprovider.TruncateOpenAIWSLogValue(stripErr.Error(), gatewayprovider.OpenAIWSLogValueMaxLen),
+			turn, transport.TruncateOpenAIWSLogValue(stripErr.Error(), transport.OpenAIWSLogValueMaxLen),
 		)
 		// A failed raw edit leaves the supplied replay intact;
 		// returning zero removals keeps callers from treating an
@@ -140,7 +140,7 @@ func (s *OpenAIEncryptedLineage) Strip(
 		return payload, 0
 	}
 	if strippedCount > 0 {
-		gatewayprovider.LogOpenAIWSModeInfo(
+		transport.LogOpenAIWSModeInfo(
 			"%s provider_id=%d turn=%d stripped_items=%d",
 			logKey,
 			providerID,

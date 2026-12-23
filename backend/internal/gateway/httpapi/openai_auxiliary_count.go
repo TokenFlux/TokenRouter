@@ -12,6 +12,9 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/transport"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/tokenestimate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
@@ -94,7 +97,7 @@ func (s *OpenAIAuxiliary) ForwardCountTokensAsAnthropic(
 	if s.Requests != nil && s.Requests.Readers != nil {
 		attrService = s.Requests.Readers.Attributes
 	}
-	prepared, err := gatewayprovider.PrepareAnthropicInputTokensWithAttributes(ctx, body, provider, defaultMappedModel, attrService)
+	prepared, err := modelinput.PrepareAnthropicInputTokensWithAttributes(ctx, body, provider, defaultMappedModel, attrService)
 	if err != nil {
 		writeAnthropicCountTokensError(c, http.StatusBadRequest, "invalid_request_error", "Failed to parse request body")
 		return err
@@ -120,7 +123,7 @@ func (s *OpenAIAuxiliary) ForwardCountTokensAsAnthropic(
 		return fmt.Errorf("get access token: %w", err)
 	}
 
-	ctx = gatewayprovider.WithClientModelIfAbsent(ctx, prepared.OriginalModel)
+	ctx = transport.WithClientModelIfAbsent(ctx, prepared.OriginalModel)
 	upstreamReq, err := s.buildInputTokensUpstreamRequest(ctx, c, provider, upstreamBody, token)
 	if err != nil {
 		writeAnthropicCountTokensError(c, http.StatusInternalServerError, "api_error", "Failed to build request")
@@ -177,7 +180,7 @@ func (s *OpenAIAuxiliary) ForwardCountTokensAsAnthropic(
 				writeAnthropicCountTokensError(c, http.StatusInternalServerError, "upstream_error", "Upstream gateway error")
 				return fmt.Errorf("input_tokens upstream error: %d (not in custom error codes)", resp.StatusCode)
 			}
-			failure := (gatewayprovider.OpenAIFailoverPolicy{Health: s.Output.Health}).ResponseFailure(provider, resp, respBody, upstreamMsg, decision)
+			failure := (health.OpenAIFailoverPolicy{Health: s.Output.Health}).ResponseFailure(provider, resp, respBody, upstreamMsg, decision)
 			upstreamDetail := ""
 			if s.Output.Options.LogUpstreamErrorBody {
 				maxBytes := s.Output.Options.LogUpstreamErrorBodyMaxBytes
@@ -280,7 +283,7 @@ func isOpenAIInputTokensUnsupported(statusCode int, body []byte) bool {
 // incompatibility. Callers supply nonnil prepared input and provider metadata.
 // A positive estimate is returned; failed or nonpositive estimation writes the
 // minimum count and logs the estimate outcome with upstream status and model.
-func writeOpenAIOAuthInputTokensFallback(c *gin.Context, provider *gatewayprovider.ExecutionProvider, prepared *gatewayprovider.InputTokensPrepared, statusCode int) {
+func writeOpenAIOAuthInputTokensFallback(c *gin.Context, provider *gatewayprovider.ExecutionProvider, prepared *modelinput.InputTokensPrepared, statusCode int) {
 	// An unavailable or zero estimate still needs a positive compatibility
 	// count. Keep the minimum unless the prepared Responses estimator
 	// supplies positive evidence.

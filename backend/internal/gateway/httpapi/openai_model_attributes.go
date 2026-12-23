@@ -7,6 +7,7 @@ import (
 	"github.com/tidwall/gjson"
 
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
@@ -40,7 +41,7 @@ func (s *OpenAIRequests) applyModelAttributes(ctx context.Context, value *gatewa
 	if model == "" {
 		return body, nil
 	}
-	return gatewayprovider.PrepareModelAttributeParameters(ctx, value, model, body, attributes, protocols...)
+	return modelinput.PrepareModelAttributeParameters(ctx, value, model, body, attributes, protocols...)
 }
 
 // WriteOpenAIModelAttributeError presents known capability failures with their

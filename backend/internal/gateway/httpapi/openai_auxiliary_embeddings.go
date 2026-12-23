@@ -16,6 +16,8 @@ import (
 	egressadapter "github.com/TokenFlux/TokenRouter/internal/egress/provider"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/transport"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
@@ -68,7 +70,7 @@ func (s *OpenAIAuxiliary) ForwardEmbeddings(
 		WriteEmbeddingsError(c, http.StatusBadRequest, "invalid_request_error", "model is required")
 		return nil, fmt.Errorf("missing model in request")
 	}
-	ctx = gatewayprovider.WithClientModelIfAbsent(ctx, originalModel)
+	ctx = transport.WithClientModelIfAbsent(ctx, originalModel)
 
 	billingModel := gatewayprovider.ExecutionModelPolicy(provider).ForwardModel(originalModel, defaultMappedModel)
 	upstreamModel := gatewayprovider.ExecutionModelPolicy(provider).NormalizeOpenAI(billingModel)
@@ -128,9 +130,9 @@ func (s *OpenAIAuxiliary) ForwardEmbeddings(
 
 		UserAgent: provider.View().GetOpenAIUserAgent(),
 
-		ApplyHeaders: gatewayprovider.BindExecutionHeadersWithModel(ctx, provider, upstreamModel),
+		ApplyHeaders: transport.BindExecutionHeadersWithModel(ctx, provider, upstreamModel),
 
-		RequestContext: gatewayprovider.DetachUpstreamContext,
+		RequestContext: transport.DetachUpstreamContext,
 
 		Enter: s.Enter,
 
@@ -204,7 +206,7 @@ func (s *OpenAIAuxiliary) ForwardEmbeddings(
 				WriteEmbeddingsError(c, http.StatusInternalServerError, "upstream_error", "Upstream gateway error")
 				return fmt.Errorf("upstream error: %d (not in custom error codes)", resp.StatusCode)
 			}
-			failure := (gatewayprovider.OpenAIFailoverPolicy{Health: s.Output.Health}).ResponseFailure(provider, resp, respBody, upstreamMsg, decision)
+			failure := (health.OpenAIFailoverPolicy{Health: s.Output.Health}).ResponseFailure(provider, resp, respBody, upstreamMsg, decision)
 			if failure == nil {
 				deliver()
 				return fmt.Errorf("upstream returned status %d", resp.StatusCode)

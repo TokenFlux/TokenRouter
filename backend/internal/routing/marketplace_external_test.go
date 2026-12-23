@@ -12,7 +12,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	billingpricing "github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	billingtestkit "github.com/TokenFlux/TokenRouter/internal/billing/testkit"
-	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/catalogue"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelidentity"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog/provider"
@@ -1026,7 +1026,7 @@ func (o *marketplaceLoadingObservations) GetSummaryByGroupIDs(_ context.Context,
 // ServiceTierPolicy uses the gateway's default public rules for offline quotes.
 func (p *marketplaceLoadingPrices) ServiceTierPolicy(context.Context) routing.MarketplaceTierPolicy {
 	p.policyReads++
-	return gatewayprovider.MarketplaceTierPolicy()
+	return catalogue.MarketplaceTierPolicy()
 }
 
 // Quote records the request and returns a priced input token amount equal to
@@ -1064,7 +1064,7 @@ func testMediaModelPricing(mode billingpricing.BillingMode, prices map[string]*f
 
 // ServiceTierPolicy uses the gateway's default public rules for offline quotes.
 func (p marketplaceQuoteFixture) ServiceTierPolicy(context.Context) routing.MarketplaceTierPolicy {
-	return gatewayprovider.MarketplaceTierPolicy()
+	return catalogue.MarketplaceTierPolicy()
 }
 
 // Quote sends the selected model, group ID, factor, and optional route

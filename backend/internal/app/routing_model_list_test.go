@@ -6,7 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/catalogue"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -49,7 +49,7 @@ func TestRequestableNativeProtocolsRequireEveryProvider(t *testing.T) {
 	}
 	resolver := routing.RequestableResolver{GroupPolicies: policies}
 
-	result := resolver.ResolveWithProviders(context.Background(), &groupID, "", []string{"claude-only", "shared"}, gatewayprovider.CatalogueProviders(records))
+	result := resolver.ResolveWithProviders(context.Background(), &groupID, "", []string{"claude-only", "shared"}, catalogue.CatalogueProviders(records))
 
 	models := map[string]routing.RequestableModel{}
 	for _, model := range result.Models {

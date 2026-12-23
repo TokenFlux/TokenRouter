@@ -9,6 +9,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -201,7 +202,7 @@ func (s *Compatible) withOpenAIQuotaAutoPauseContext(ctx context.Context) contex
 	if s == nil || s.quotaSettings == nil {
 		return ctx
 	}
-	return gatewayprovider.WithQuotaAutoPauseSettings(ctx, s.quotaSettings.GetOpenAIQuotaAutoPauseSettings(ctx))
+	return WithQuotaAutoPauseSettings(ctx, s.quotaSettings.GetOpenAIQuotaAutoPauseSettings(ctx))
 }
 
 // selectProviderForModelWithExclusions resolves one group mapping before basic
@@ -475,7 +476,7 @@ func (s *Compatible) isOpenAIProviderBlockedBySchedulingThreshold(ctx context.Co
 	if s == nil || s.healthObserver == nil || provider == nil {
 		return false
 	}
-	return gatewayprovider.ApplyExecutionSchedulingThreshold(ctx, s.healthObserver, provider)
+	return health.ApplyExecutionSchedulingThreshold(ctx, s.healthObserver, provider)
 }
 
 // hydrateSelectedProvider supplies a full record for snapshot-only compatible

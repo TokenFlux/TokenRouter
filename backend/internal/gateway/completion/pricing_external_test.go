@@ -13,7 +13,7 @@ import (
 	billingtestkit "github.com/TokenFlux/TokenRouter/internal/billing/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
-	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/capture"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	routingtestkit "github.com/TokenFlux/TokenRouter/internal/routing/testkit"
 )
@@ -124,7 +124,7 @@ func TestOpenAIUsageBillingModelPreservesImagePricingModel(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			require.Equal(t, tt.want, completion.OpenAIUsageBillingModel(gatewaycapture.ProjectOpenAICompletionResult(&tt.result, nil), tt.fields))
+			require.Equal(t, tt.want, completion.OpenAIUsageBillingModel(capture.ProjectOpenAICompletionResult(&tt.result, nil), tt.fields))
 		})
 	}
 }
@@ -141,9 +141,9 @@ func TestGatewayServiceCalculateRecordUsageCost_PricingConfigImageBillingUsesIma
 	}, completion.RecorderOptions{DefaultMultiplier: 1})
 
 	cost := svc.CalculateRecordUsageCost(
-		context.Background(), gatewaycapture.ProjectMessagesCompletionResult(&gatewayexecution.NativeResult{Model: "gemini-image", ImageCount: 2, ImageSize: "1K"},
+		context.Background(), capture.ProjectMessagesCompletionResult(&gatewayexecution.NativeResult{Model: "gemini-image", ImageCount: 2, ImageSize: "1K"},
 
-			nil), gatewaycapture.ProjectCompletionKey(&apikey.APIKey{GroupID: i64p(groupID), Group: &routing.Group{ID: groupID}}), gatewaycapture.ProjectCompletionProvider(nil), "gemini-image",
+			nil), capture.ProjectCompletionKey(&apikey.APIKey{GroupID: i64p(groupID), Group: &routing.Group{ID: groupID}}), capture.ProjectCompletionProvider(nil), "gemini-image",
 		"gemini-image",
 		"",
 		"",
@@ -186,9 +186,9 @@ func TestGatewayServiceCalculateRecordUsageCost_PricingConfigImageBillingUsesSiz
 	}, completion.RecorderOptions{DefaultMultiplier: 1})
 
 	cost := svc.CalculateRecordUsageCost(
-		context.Background(), gatewaycapture.ProjectMessagesCompletionResult(&gatewayexecution.NativeResult{Model: "gemini-image", ImageCount: 2, ImageSize: "4K"},
+		context.Background(), capture.ProjectMessagesCompletionResult(&gatewayexecution.NativeResult{Model: "gemini-image", ImageCount: 2, ImageSize: "4K"},
 
-			nil), gatewaycapture.ProjectCompletionKey(&apikey.APIKey{GroupID: i64p(groupID), Group: &routing.Group{ID: groupID}}), gatewaycapture.ProjectCompletionProvider(nil), "gemini-image",
+			nil), capture.ProjectCompletionKey(&apikey.APIKey{GroupID: i64p(groupID), Group: &routing.Group{ID: groupID}}), capture.ProjectCompletionProvider(nil), "gemini-image",
 		"gemini-image",
 		"",
 		"",
@@ -217,12 +217,12 @@ func TestGatewayServiceCalculateRecordUsageCost_UsesSharedImagePrice(t *testing.
 	}, completion.RecorderOptions{DefaultMultiplier: 1})
 
 	cost := svc.CalculateRecordUsageCost(
-		context.Background(), gatewaycapture.ProjectMessagesCompletionResult(&gatewayexecution.NativeResult{Model: "gemini-image", ImageCount: 2, ImageSize: pricing.ImageBillingSize2K},
+		context.Background(), capture.ProjectMessagesCompletionResult(&gatewayexecution.NativeResult{Model: "gemini-image", ImageCount: 2, ImageSize: pricing.ImageBillingSize2K},
 
-			nil), gatewaycapture.ProjectCompletionKey(&apikey.APIKey{
+			nil), capture.ProjectCompletionKey(&apikey.APIKey{
 			GroupID: i64p(groupID),
 			Group:   &routing.Group{ID: groupID},
-		}), gatewaycapture.ProjectCompletionProvider(nil), "gemini-image",
+		}), capture.ProjectCompletionProvider(nil), "gemini-image",
 		"gemini-image",
 		"",
 		"",
@@ -265,9 +265,9 @@ func TestGatewayServiceCalculateRecordUsageCost_PricingConfigImageBillingNormali
 	}, completion.RecorderOptions{DefaultMultiplier: 1})
 
 	cost := svc.CalculateRecordUsageCost(
-		context.Background(), gatewaycapture.ProjectMessagesCompletionResult(&gatewayexecution.NativeResult{Model: "gemini-image", ImageCount: 2, ImageSize: ""},
+		context.Background(), capture.ProjectMessagesCompletionResult(&gatewayexecution.NativeResult{Model: "gemini-image", ImageCount: 2, ImageSize: ""},
 
-			nil), gatewaycapture.ProjectCompletionKey(&apikey.APIKey{GroupID: i64p(groupID), Group: &routing.Group{ID: groupID}}), gatewaycapture.ProjectCompletionProvider(nil), "gemini-image",
+			nil), capture.ProjectCompletionKey(&apikey.APIKey{GroupID: i64p(groupID), Group: &routing.Group{ID: groupID}}), capture.ProjectCompletionProvider(nil), "gemini-image",
 		"gemini-image",
 		"",
 		"",

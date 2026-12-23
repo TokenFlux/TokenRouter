@@ -20,7 +20,13 @@ import (
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/moderationflow"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/capture"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/compat"
+	gatewaygrok "github.com/TokenFlux/TokenRouter/internal/gateway/provider/grok"
+	gatewayhealth "github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
 	gatewayresponses "github.com/TokenFlux/TokenRouter/internal/gateway/provider/responses"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/transport"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/tierpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
@@ -182,20 +188,20 @@ func (s *GrokExecutor) ConvertedResponses(
 	}
 
 	if source == protocol.ProtocolGeminiGenerateContent && strings.TrimSpace(promptCacheKey) == "" {
-		promptCacheKey = gatewayprovider.DeriveGeminiCompatPromptCacheKeyBytes(body, upstreamModel)
+		promptCacheKey = compat.DeriveGeminiCompatPromptCacheKeyBytes(body, upstreamModel)
 	}
 	cacheIdentity := ResolveGrokCacheIdentity(c, body, promptCacheKey, upstreamModel)
 	// Unplanned adaptive Grok OAuth routes bridge only eligible 4.5/4.6 cached or
 	// image Chat turns, leaving other models and uncached text turns to native Chat.
 	if source == protocol.ProtocolOpenAIChatCompletions &&
 		(provider == nil || provider.Route.Protocol() == "") &&
-		!gatewayprovider.GrokBodyCodec().GrokChatResponsesRuntimeEligible(upstreamModel, cacheIdentity) &&
-		(!clientInfo.hasImageInput || !gatewayprovider.GrokBodyCodec().GrokChatResponsesBridgeModel(upstreamModel)) {
+		!gatewaygrok.GrokBodyCodec().GrokChatResponsesRuntimeEligible(upstreamModel, cacheIdentity) &&
+		(!clientInfo.hasImageInput || !gatewaygrok.GrokBodyCodec().GrokChatResponsesBridgeModel(upstreamModel)) {
 		return nil, false, nil
 	}
 
-	reqResolution := attributes.ForRequest(gatewayprovider.ModelRequestState(body))
-	dialect := gatewayprovider.ConversionDialect(ctx, provider, reqResolution, protocol.ProtocolOpenAIResponses)
+	reqResolution := attributes.ForRequest(modelinput.ModelRequestState(body))
+	dialect := modelinput.ConversionDialect(ctx, provider, reqResolution, protocol.ProtocolOpenAIResponses)
 	dialect.OmitStoreAndInclude = true
 	if dialect.ReplayScheme == "" && reqResolution.Rules.SignatureMode != "passback" {
 		dialect.ReplayScheme = "xai"
@@ -241,7 +247,7 @@ func (s *GrokExecutor) ConvertedResponses(
 	if err != nil {
 		return nil, true, fmt.Errorf("patch grok responses bridge request: %w", err)
 	}
-	responsesBody, err = gatewayprovider.ApplyModelAttributeParameters(responsesBody, attributes)
+	responsesBody, err = modelinput.ApplyModelAttributeParameters(responsesBody, attributes)
 	if err != nil {
 		return nil, true, fmt.Errorf("apply grok responses bridge model parameters: %w", err)
 	}
@@ -252,7 +258,7 @@ func (s *GrokExecutor) ConvertedResponses(
 	if err != nil {
 		return nil, true, fmt.Errorf("normalize grok responses bridge cache intent: %w", err)
 	}
-	codec := gatewayprovider.GrokBodyCodec()
+	codec := gatewaygrok.GrokBodyCodec()
 	codec.Attributes = func(string) modelcatalog.Attributes { return attributes.Attributes }
 	responsesBody, err = codec.PatchGrokResponsesBody(responsesBody, upstreamModel)
 	if err != nil {
@@ -290,7 +296,7 @@ func (s *GrokExecutor) ConvertedResponses(
 	}
 	// Detach client cancellation deadlines while keeping request values and
 	// shutdown barriers alive until upstream exchange and response reading end.
-	upstreamCtx, releaseUpstreamCtx := gatewayprovider.DetachUpstreamContext(ctx)
+	upstreamCtx, releaseUpstreamCtx := transport.DetachUpstreamContext(ctx)
 	defer releaseUpstreamCtx()
 
 	initialReq, err := s.BuildResponsesRequest(upstreamCtx, c, provider, responsesBody, token, cacheIdentity, true)
@@ -339,8 +345,8 @@ func (s *GrokExecutor) ConvertedResponses(
 				if resp.Body != nil {
 					_ = resp.Body.Close()
 				}
-				shouldStrip := gatewayprovider.GrokBodyCodec().IsGrokInvalidEncryptedContentResponse(resp.StatusCode, rawErr) ||
-					gatewayprovider.GrokBodyCodec().RequestHasGrokEncryptedReasoning(effectiveBody)
+				shouldStrip := gatewaygrok.GrokBodyCodec().IsGrokInvalidEncryptedContentResponse(resp.StatusCode, rawErr) ||
+					gatewaygrok.GrokBodyCodec().RequestHasGrokEncryptedReasoning(effectiveBody)
 				if !shouldStrip {
 					resp.Body = io.NopCloser(bytes.NewReader(rawErr))
 					return resp, nil
@@ -388,7 +394,7 @@ func (s *GrokExecutor) ConvertedResponses(
 			} else {
 				compatResult, readErr = openai.ReadConvertedBuffered(resp, output, exchange, convOpts, originalModel, upstreamModel, startTime)
 			}
-			result = gatewayprovider.ChatForwardResult(compatResult, billingModel)
+			result = capture.ChatForwardResult(compatResult, billingModel)
 			if result == nil {
 				return upstream.ResponsesObservation{}, readErr
 			}
@@ -529,7 +535,7 @@ func (s *GrokExecutor) handleConvertedHTTPError(
 	// Grok content-policy refusals belong to the caller's prompt rather than the
 	// account, so rewrite status to 403 and skip provider health penalties.
 	if grok.IsGrokContentPolicyRejection(resp.StatusCode, respBody) {
-		clientMsg := gatewayprovider.GrokContentPolicyClientMessage(respBody)
+		clientMsg := gatewayhealth.GrokContentPolicyClientMessage(respBody)
 		SetOpsUpstreamError(c, resp.StatusCode, clientMsg, logredact.TruncateUTF8(string(respBody), 2048))
 		writeErr(c, http.StatusForbidden, "invalid_request_error", clientMsg)
 		return fmt.Errorf("grok content policy rejection: %s", clientMsg)
@@ -584,7 +590,7 @@ func (s *GrokExecutor) handleConvertedHTTPError(
 	}
 	// Oversized request rejections originate from the client payload and return
 	// immediately without marking the selected Grok provider unhealthy.
-	if gatewayprovider.IsOpenAIRequestBodyTooLargeError(resp.StatusCode, upstreamMsg, respBody) {
+	if gatewayhealth.IsOpenAIRequestBodyTooLargeError(resp.StatusCode, upstreamMsg, respBody) {
 		AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{RuleBody: respBody, Platform: platform, ProviderID: provider.Record.ID, UpstreamStatusCode: resp.StatusCode, Kind: "http_error", Message: upstreamMsg})
 		out := resolveUpstreamResponse(c, platform, resp.StatusCode, respBody, errorpolicy.Rejection(resp.StatusCode))
 		writeErr(c, out.Status, out.Type, out.Message)
@@ -595,9 +601,9 @@ func (s *GrokExecutor) handleConvertedHTTPError(
 	if strings.TrimSpace(cooldownModel) == "" {
 		cooldownModel = billingModel
 	}
-	decision := gatewayprovider.ApplyGrokExecutionHealth(ctx, health, provider, resp.StatusCode, resp.Header, respBody, "", cooldownModel)
+	decision := gatewayhealth.ApplyGrokExecutionHealth(ctx, health, provider, resp.StatusCode, resp.Header, respBody, "", cooldownModel)
 	kind := "http_error"
-	failure := gatewayprovider.GrokFailure(provider, resp.StatusCode, resp.Header, respBody, decision)
+	failure := gatewayhealth.GrokFailure(provider, resp.StatusCode, resp.Header, respBody, decision)
 	if failure != nil {
 		kind = "failover"
 	}

@@ -12,7 +12,7 @@ import (
 
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
-	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
@@ -107,7 +107,7 @@ func ForwardNativeMessages(ctx context.Context, body []byte, defaultMappedModel 
 	body = p.StripEmpty(body)
 	body = p.FilterSearch(body, upstreamModel)
 	body = p.CachePolicy(ctx, body, upstreamModel)
-	policy, err := gatewayprovider.ApplyAnthropicOutboundPolicy(ctx, nil, nil, upstreamModel, body, nil)
+	policy, err := modelinput.ApplyAnthropicOutboundPolicy(ctx, nil, nil, upstreamModel, body, nil)
 	if err != nil {
 		return nil, err
 	}

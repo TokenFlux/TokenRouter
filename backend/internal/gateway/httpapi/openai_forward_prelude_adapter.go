@@ -13,7 +13,10 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/clientmeta"
 	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/compat"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
 	gatewayresponses "github.com/TokenFlux/TokenRouter/internal/gateway/provider/responses"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/transport"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
@@ -167,7 +170,7 @@ func (p openAIForwardPreludeAdapter) Reject(v gatewayresponses.Rejection) {
 // LiteHeader reports whether the inbound header declares Responses Lite
 // execution.
 func (p openAIForwardPreludeAdapter) LiteHeader() bool {
-	return gatewayprovider.ImageIntent().IsOpenAIResponsesLiteHeader(p.c.GetHeader(gatewayimage.ResponsesLiteHeader))
+	return modelinput.ImageIntent().IsOpenAIResponsesLiteHeader(p.c.GetHeader(gatewayimage.ResponsesLiteHeader))
 }
 
 // LitePayload delegates credential-specific Responses Lite cleanup and returns
@@ -175,7 +178,7 @@ func (p openAIForwardPreludeAdapter) LiteHeader() bool {
 // ResponsesLiteValidationError supplies its own parameter so the prelude
 // rejection identifies the invalid field.
 func (p openAIForwardPreludeAdapter) LitePayload(body []byte) ([]byte, bool, string, error) {
-	updated, changed, err := gatewayprovider.NormalizeResponsesLiteForProvider(p.provider.View(), body)
+	updated, changed, err := compat.NormalizeResponsesLiteForProvider(p.provider.View(), body)
 	param := "tools"
 	if validation, ok := errors.AsType[*openai.ResponsesLiteValidationError](err); ok {
 		param = validation.Parameter()
@@ -197,7 +200,7 @@ func (p openAIForwardPreludeAdapter) CompactPath() bool {
 // FlattenRequired delegates namespace-declaration flattening policy for this
 // provider, transport and Compact state.
 func (p openAIForwardPreludeAdapter) FlattenRequired(v gatewayresponses.TransportDecision, passthrough, compact bool) bool {
-	return gatewayprovider.ShouldFlattenOpenAIResponsesNamespaces(p.provider, egress.OpenAIUpstreamTransport(v.Transport), passthrough, compact)
+	return compat.ShouldFlattenOpenAIResponsesNamespaces(p.provider, egress.OpenAIUpstreamTransport(v.Transport), passthrough, compact)
 }
 
 // Flatten lowers namespace declarations and binds their restoration names in
@@ -226,7 +229,7 @@ func (p openAIForwardPreludeAdapter) Flatten(ctx context.Context, body []byte) (
 // StripNamespacesRequired delegates historical namespace cleanup policy for
 // the selected provider and transport.
 func (p openAIForwardPreludeAdapter) StripNamespacesRequired(v gatewayresponses.TransportDecision, passthrough bool) bool {
-	return gatewayprovider.ShouldStripOpenAIResponsesInputNamespaces(p.provider, egress.OpenAIUpstreamTransport(v.Transport), passthrough)
+	return compat.ShouldStripOpenAIResponsesInputNamespaces(p.provider, egress.OpenAIUpstreamTransport(v.Transport), passthrough)
 }
 
 // KeepNamespaces delegates whether historical tool calls retain namespaces
@@ -234,7 +237,7 @@ func (p openAIForwardPreludeAdapter) StripNamespacesRequired(v gatewayresponses.
 // Compact policy are supplied together; the prelude uses this result when
 // applying input namespace cleanup.
 func (p openAIForwardPreludeAdapter) KeepNamespaces(v gatewayresponses.TransportDecision, passthrough, compact bool) bool {
-	return gatewayprovider.ShouldKeepOpenAIResponsesToolCallNamespaces(p.provider, egress.OpenAIUpstreamTransport(v.Transport), passthrough, compact)
+	return compat.ShouldKeepOpenAIResponsesToolCallNamespaces(p.provider, egress.OpenAIUpstreamTransport(v.Transport), passthrough, compact)
 }
 
 // BindMessagesBridge delegates the request's Messages-compatibility marker
@@ -266,7 +269,7 @@ func (p openAIForwardPreludeAdapter) ObserveTransport(v gatewayresponses.Transpo
 		p.c.Set("openai_ws_transport_reason", v.Reason)
 	}
 	if v.Transport == string(egress.OpenAIUpstreamTransportResponsesWebsocketV2) {
-		gatewayprovider.LogOpenAIWSModeDebug("selected provider_id=%d provider_type=%s transport=%s reason=%s model=%s stream=%v", p.provider.Record.ID, p.provider.Record.Type, gatewayprovider.NormalizeOpenAIWSLogValue(v.Transport), gatewayprovider.NormalizeOpenAIWSLogValue(v.Reason), model, stream)
+		transport.LogOpenAIWSModeDebug("selected provider_id=%d provider_type=%s transport=%s reason=%s model=%s stream=%v", p.provider.Record.ID, p.provider.Record.Type, transport.NormalizeOpenAIWSLogValue(v.Transport), transport.NormalizeOpenAIWSLogValue(v.Reason), model, stream)
 	}
 }
 
@@ -341,10 +344,10 @@ func (p openAIForwardPreludeAdapter) resolveClientToolDialect(ctx context.Contex
 		// Suppress catalog lookup errors during prelude tool lowering so downstream
 		// TransformRequest retains single ownership of model-attribute admission.
 		if resolved, err := gatewayprovider.ResolveModelAttributes(reqCtx, p.provider, model, p.s.modelAttributes(), "openai_responses"); err == nil {
-			attrs = resolved.ForRequest(gatewayprovider.ModelRequestState(body))
+			attrs = resolved.ForRequest(modelinput.ModelRequestState(body))
 		}
 	}
-	return gatewayprovider.ConversionDialect(reqCtx, p.provider, attrs, protocol.ProtocolOpenAIResponses)
+	return modelinput.ConversionDialect(reqCtx, p.provider, attrs, protocol.ProtocolOpenAIResponses)
 }
 
 // resolveContext returns ctx when non-nil for prelude attribute resolution and

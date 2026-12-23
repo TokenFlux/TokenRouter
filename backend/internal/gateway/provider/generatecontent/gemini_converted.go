@@ -16,6 +16,8 @@ import (
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/compat"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
@@ -87,7 +89,7 @@ func (s *Gemini) ForwardConverted(
 	startTime := time.Now()
 
 	if source == protocol.ProtocolOpenAIResponses {
-		normalizedBody, normalized, err := gatewayprovider.NormalizeOpenAIResponsesLegacyIngress(body)
+		normalizedBody, normalized, err := compat.NormalizeOpenAIResponsesLegacyIngress(body)
 		if err != nil {
 			s.writeConvertedClientError(c, source, "", http.StatusBadRequest, "invalid_request_error", "", "Failed to parse request body")
 			return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "Failed to parse request body").WithCause(err)
@@ -135,8 +137,8 @@ func (s *Gemini) ForwardConverted(
 	baseAttrs := attributes
 	targetProvider.Capabilities = &baseAttrs
 
-	adjusted := attributes.ForRequest(gatewayprovider.ModelRequestState(body))
-	dialect := gatewayprovider.ConversionDialect(ctx, targetProvider, adjusted, protocol.ProtocolGeminiGenerateContent)
+	adjusted := attributes.ForRequest(modelinput.ModelRequestState(body))
+	dialect := modelinput.ConversionDialect(ctx, targetProvider, adjusted, protocol.ProtocolGeminiGenerateContent)
 	if !dialect.StripEffort && gatewayprovider.ExecutionModelPolicy(targetProvider).ShouldStripWireEffort(ctx, originalModel) {
 		dialect.StripEffort = true
 	}
@@ -624,10 +626,10 @@ func extractConvertedGeminiEffort(
 	switch source {
 	case protocol.ProtocolOpenAIResponses:
 		eff := conversation.ExtractEffort(body, false, capability.NormalizeRecordedOpenAIEffortForModel, mappedModel, originalModel)
-		return gatewayprovider.ApplyThinkingEnabledFallbackWithResolution(eff, body, resolved, mappedModel)
+		return modelinput.ApplyThinkingEnabledFallbackWithResolution(eff, body, resolved, mappedModel)
 	case protocol.ProtocolOpenAIChatCompletions:
 		eff := conversation.ExtractEffort(body, true, capability.NormalizeRecordedOpenAIEffortForModel, mappedModel, originalModel)
-		return gatewayprovider.ApplyThinkingEnabledFallbackWithResolution(eff, body, resolved, mappedModel)
+		return modelinput.ApplyThinkingEnabledFallbackWithResolution(eff, body, resolved, mappedModel)
 	default:
 		if stripEffort && preStripEffort != "" {
 			return protocol.NormalizeClaudeOutputEffort(preStripEffort)

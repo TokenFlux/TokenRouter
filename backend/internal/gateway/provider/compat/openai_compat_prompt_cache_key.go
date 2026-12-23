@@ -1,0 +1,589 @@
+package compat
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
+	"fmt"
+	"strings"
+
+	"github.com/TokenFlux/TokenRouter/internal/upstream"
+)
+
+// openai_compat_prompt_cache_key.go derives stable compatibility cache keys
+// from conversation prefixes and cache anchors.
+// Chat seeds include leading system/developer instructions, the first user
+// content, and selected model/tool configuration. Ordinary Anthropic seeds use
+// the same opening-content approach, while explicit ephemeral anchors select a
+// separate identity path.
+//
+// Anchor identity includes all qualifying system and assistant text blocks
+// plus one first-user text anchor, and it excludes model/configuration fields.
+// That distinction lets callers recognize bridge keys by prefix but does not
+// make every pair of different requests distinct. JSON normalization and
+// hashing happen after seed selection; unencodable tool declarations or
+// malformed anchor content are omitted so remaining evidence can still produce
+// a key.
+
+// compatPromptCacheKeyPrefix identifies hashes derived from compatibility opening
+// content and configuration, distinguishing them from explicit Anthropic anchor keys.
+const compatPromptCacheKeyPrefix = "compat_cc_"
+
+// chatCacheKeySeed collects configuration and opening messages in wire order.
+// A closed instruction prefix can still be waiting for its first user message.
+type chatCacheKeySeed struct {
+	parts        []string
+	prefixClosed bool
+}
+
+// ShouldAutoInjectPromptCacheKeyForCompat recognizes automatic-key model
+// identities after trimming and case folding. Bare GPT-5 and GPT-6/GPT-6.x
+// family identifiers and names containing codex qualify; vendor-prefixed relay
+// spellings and underscore aliases do not.
+func ShouldAutoInjectPromptCacheKeyForCompat(model string) bool {
+	trimmed := strings.TrimSpace(strings.ToLower(model))
+	return isGPT6CompatModel(trimmed) || strings.HasPrefix(trimmed, "gpt-5") || strings.Contains(trimmed, "codex")
+}
+
+// isGPT6CompatModel reports whether a lowercase, unprefixed model name belongs
+// to the GPT-6 or GPT-6.<minor> family without matching numeric lookalikes such
+// as "gpt-60".
+func isGPT6CompatModel(model string) bool {
+	if model == "gpt-6" || strings.HasPrefix(model, "gpt-6-") {
+		return model != "gpt-6-"
+	}
+	afterDot, ok := strings.CutPrefix(model, "gpt-6.")
+	if !ok || afterDot == "" {
+		return false
+	}
+	digits := 0
+	for digits < len(afterDot) && afterDot[digits] >= '0' && afterDot[digits] <= '9' {
+		digits++
+	}
+	if digits == 0 {
+		return false
+	}
+	return digits == len(afterDot) || (afterDot[digits] == '-' && digits+1 < len(afterDot))
+}
+
+// newChatCacheKeySeed preserves the configuration order used by existing Chat keys.
+func newChatCacheKeySeed(model, mappedModel, effort string, toolChoice, tools, functions []byte) chatCacheKeySeed {
+	normalizedModel := strings.TrimSpace(mappedModel)
+	if normalizedModel == "" {
+		normalizedModel = strings.TrimSpace(model)
+	}
+	parts := []string{"model=" + normalizedModel}
+	if effort != "" {
+		parts = append(parts, "reasoning_effort="+strings.TrimSpace(effort))
+	}
+	if len(toolChoice) > 0 {
+		parts = append(parts, "tool_choice="+canonicalCompatSeedValue(toolChoice))
+	}
+	if compatRawArrayNonEmpty(tools) {
+		parts = append(parts, "tools="+canonicalCompatSeedValue(tools))
+	}
+	if compatRawArrayNonEmpty(functions) {
+		parts = append(parts, "functions="+canonicalCompatSeedValue(functions))
+	}
+	return chatCacheKeySeed{parts: parts}
+}
+
+// addMessage uses the same instruction boundary and system label as Chat
+// session hashing. It returns true once the first user completes the seed.
+// @project-doc docs/interfaces/openai_upstream.md#openai_session_identity
+func (s *chatCacheKeySeed) addMessage(role string, content []byte) bool {
+	switch strings.TrimSpace(role) {
+	case "system", "developer":
+		if !s.prefixClosed {
+			s.parts = append(s.parts, "system="+canonicalCompatSeedValue(content))
+		}
+	case "user":
+		s.parts = append(s.parts, "first_user="+canonicalCompatSeedValue(content))
+		return true
+	default:
+		s.prefixClosed = true
+	}
+	return false
+}
+
+// key retains the compatibility namespace and digest format for both paths.
+func (s *chatCacheKeySeed) key() string {
+	return compatPromptCacheKeyPrefix + upstream.HashSensitiveValueForLog(strings.Join(s.parts, "|"))
+}
+
+// DeriveCompatPromptCacheKeyBytes reads Chat seed fields directly from the
+// wire without decoding the full transcript. Empty or non-object bodies return "".
+func DeriveCompatPromptCacheKeyBytes(body []byte, mappedModel string) string {
+	if len(body) == 0 {
+		return ""
+	}
+
+	dec := jsontext.NewDecoder(bytes.NewReader(body), jsontext.AllowInvalidUTF8(true))
+	tok, err := dec.ReadToken()
+	if err != nil || tok.Kind() != '{' {
+		return ""
+	}
+
+	var (
+		reqModel        string
+		reasoningEffort string
+		toolChoiceRaw   jsontext.Value
+		toolsRaw        jsontext.Value
+		functionsRaw    jsontext.Value
+		messagesRaw     jsontext.Value
+	)
+	for dec.PeekKind() != '}' {
+		keyTok, err := dec.ReadToken()
+		if err != nil {
+			return ""
+		}
+		key := keyTok.String()
+		val, err := dec.ReadValue()
+		if err != nil {
+			return ""
+		}
+		switch key {
+		case "model":
+			_ = jsonv2.Unmarshal(val, &reqModel, jsontext.AllowInvalidUTF8(true))
+		case "reasoning_effort":
+			_ = jsonv2.Unmarshal(val, &reasoningEffort, jsontext.AllowInvalidUTF8(true))
+		case "tool_choice":
+			toolChoiceRaw = bytes.Clone(val)
+		case "tools":
+			toolsRaw = bytes.Clone(val)
+		case "functions":
+			functionsRaw = bytes.Clone(val)
+		case "messages":
+			messagesRaw = bytes.Clone(val)
+		}
+	}
+
+	seed := newChatCacheKeySeed(reqModel, mappedModel, reasoningEffort, toolChoiceRaw, toolsRaw, functionsRaw)
+	if len(messagesRaw) > 0 {
+		msgDec := jsontext.NewDecoder(bytes.NewReader(messagesRaw), jsontext.AllowInvalidUTF8(true))
+		if arrTok, err := msgDec.ReadToken(); err == nil && arrTok.Kind() == '[' {
+			for msgDec.PeekKind() != ']' {
+				msgVal, err := msgDec.ReadValue()
+				if err != nil {
+					break
+				}
+				if seed.addMessage(extractCompatMessageRoleAndContent(msgVal)) {
+					break
+				}
+			}
+		}
+	}
+	return seed.key()
+}
+
+// DeriveAnthropicCacheControlPromptCacheKeyBytes hashes non-blank ephemeral text
+// anchors from raw Anthropic Messages JSON bytes without decoding into subset
+// structs. Empty or malformed inputs or requests lacking qualifying anchors
+// return "".
+//
+// System and assistant ephemeral text blocks are collected in encounter order
+// and followed by the first user ephemeral text block, producing the identical
+// anthropic-cache- digest as DeriveAnthropicCacheControlPromptCacheKey.
+func DeriveAnthropicCacheControlPromptCacheKeyBytes(body []byte) string {
+	if len(body) == 0 {
+		return ""
+	}
+	dec := jsontext.NewDecoder(bytes.NewReader(body), jsontext.AllowInvalidUTF8(true))
+	tok, err := dec.ReadToken()
+	if err != nil || tok.Kind() != '{' {
+		return ""
+	}
+
+	var systemRaw, messagesRaw jsontext.Value
+	for dec.PeekKind() != '}' {
+		keyTok, err := dec.ReadToken()
+		if err != nil {
+			return ""
+		}
+		key := keyTok.String()
+		val, err := dec.ReadValue()
+		if err != nil {
+			return ""
+		}
+		switch key {
+		case "system":
+			systemRaw = bytes.Clone(val)
+		case "messages":
+			messagesRaw = bytes.Clone(val)
+		}
+	}
+
+	var parts []string
+	// Non-array system fields carry no cache_control blocks; ignore them while
+	// still scanning message content arrays for qualifying anchors.
+	for _, text := range collectEphemeralTextAnchors(systemRaw) {
+		parts = append(parts, "system:"+text)
+	}
+
+	firstUserAnchor := ""
+	if len(messagesRaw) > 0 {
+		msgDec := jsontext.NewDecoder(bytes.NewReader(messagesRaw), jsontext.AllowInvalidUTF8(true))
+		if arrTok, err := msgDec.ReadToken(); err == nil && arrTok.Kind() == '[' {
+			for msgDec.PeekKind() != ']' {
+				msgVal, err := msgDec.ReadValue()
+				if err != nil {
+					break
+				}
+				role, contentVal := extractCompatMessageRoleAndContent(msgVal)
+				trimmedRole := strings.TrimSpace(role)
+				// String or malformed message content yields no anchor blocks without
+				// aborting anchor discovery in subsequent conversation messages.
+				for _, text := range collectEphemeralTextAnchors(contentVal) {
+					switch trimmedRole {
+					case "user":
+						if firstUserAnchor == "" {
+							firstUserAnchor = text
+						}
+					case "assistant":
+						parts = append(parts, "assistant:"+text)
+					}
+				}
+			}
+		}
+	}
+	if firstUserAnchor != "" {
+		parts = append(parts, "user_anchor:"+firstUserAnchor)
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	sum := sha256.Sum256([]byte("anthropic-cache:" + strings.Join(parts, "\n")))
+	// Hex encoding sixteen digest bytes produces the fixed 32-character key suffix.
+	return fmt.Sprintf("anthropic-cache-%x", sum[:16])
+}
+
+// canonicalCompatSeedValue canonicalizes raw JSON value bytes via jsontext so
+// whitespace and object-member order normalize without float64 rounding. Empty
+// inputs return "", and malformed tokens fall back to their original raw string.
+func canonicalCompatSeedValue(raw jsontext.Value) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	cloned := jsontext.Value(bytes.Clone(raw))
+	if err := cloned.Canonicalize(jsontext.AllowInvalidUTF8(true)); err != nil {
+		// Retain the original byte text when canonicalization fails so malformed
+		// components still distinguish different seeds instead of collapsing to empty.
+		return string(raw)
+	}
+	return string(cloned)
+}
+
+// compatRawArrayNonEmpty reports whether raw is a valid JSON array containing at
+// least one element under permissive UTF-8 scanning. Empty byte slices,
+// non-array tokens, and syntax errors return false without panicking.
+func compatRawArrayNonEmpty(raw jsontext.Value) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	dec := jsontext.NewDecoder(bytes.NewReader(raw), jsontext.AllowInvalidUTF8(true))
+	tok, err := dec.ReadToken()
+	if err != nil || tok.Kind() != '[' {
+		return false
+	}
+	return dec.PeekKind() != ']'
+}
+
+// extractCompatMessageRoleAndContent extracts the string role and cloned raw
+// content value from one Chat or Anthropic message JSON object. Non-object or
+// malformed message tokens return an empty role and nil content slice.
+func extractCompatMessageRoleAndContent(rawMsg jsontext.Value) (string, jsontext.Value) {
+	dec := jsontext.NewDecoder(bytes.NewReader(rawMsg), jsontext.AllowInvalidUTF8(true))
+	tok, err := dec.ReadToken()
+	if err != nil || tok.Kind() != '{' {
+		return "", nil
+	}
+	var role string
+	var content jsontext.Value
+	for dec.PeekKind() != '}' {
+		keyTok, err := dec.ReadToken()
+		if err != nil {
+			return "", nil
+		}
+		key := keyTok.String()
+		val, err := dec.ReadValue()
+		if err != nil {
+			return "", nil
+		}
+		switch key {
+		case "role":
+			_ = jsonv2.Unmarshal(val, &role, jsontext.AllowInvalidUTF8(true))
+		case "content":
+			content = bytes.Clone(val)
+		}
+	}
+	return role, content
+}
+
+// collectEphemeralTextAnchors extracts trimmed non-empty text strings from raw
+// content-block arrays whose blocks carry type=="text" and ephemeral
+// cache_control. Empty, non-array, or malformed block arrays return nil.
+func collectEphemeralTextAnchors(rawBlocks jsontext.Value) []string {
+	if len(rawBlocks) == 0 {
+		return nil
+	}
+	dec := jsontext.NewDecoder(bytes.NewReader(rawBlocks), jsontext.AllowInvalidUTF8(true))
+	tok, err := dec.ReadToken()
+	if err != nil || tok.Kind() != '[' {
+		return nil
+	}
+	var out []string
+	for dec.PeekKind() != ']' {
+		blockVal, err := dec.ReadValue()
+		if err != nil {
+			return nil
+		}
+		if text, ok := inspectEphemeralTextBlock(blockVal); ok {
+			out = append(out, text)
+		}
+	}
+	return out
+}
+
+// inspectEphemeralTextBlock checks one content block object for type=="text",
+// cache_control.type=="ephemeral", and non-blank text, returning the trimmed
+// text and true. Other block shapes or malformed objects return "" and false.
+func inspectEphemeralTextBlock(rawBlock jsontext.Value) (string, bool) {
+	dec := jsontext.NewDecoder(bytes.NewReader(rawBlock), jsontext.AllowInvalidUTF8(true))
+	tok, err := dec.ReadToken()
+	if err != nil || tok.Kind() != '{' {
+		return "", false
+	}
+	var blockType, text, cacheType string
+	hasCacheObj := false
+	for dec.PeekKind() != '}' {
+		keyTok, err := dec.ReadToken()
+		if err != nil {
+			return "", false
+		}
+		key := keyTok.String()
+		val, err := dec.ReadValue()
+		if err != nil {
+			return "", false
+		}
+		switch key {
+		case "type":
+			_ = jsonv2.Unmarshal(val, &blockType, jsontext.AllowInvalidUTF8(true))
+		case "text":
+			_ = jsonv2.Unmarshal(val, &text, jsontext.AllowInvalidUTF8(true))
+		case "cache_control":
+			cacheDec := jsontext.NewDecoder(bytes.NewReader(val), jsontext.AllowInvalidUTF8(true))
+			if cTok, cErr := cacheDec.ReadToken(); cErr == nil && cTok.Kind() == '{' {
+				hasCacheObj = true
+				for cacheDec.PeekKind() != '}' {
+					ckTok, ckErr := cacheDec.ReadToken()
+					if ckErr != nil {
+						return "", false
+					}
+					ck := ckTok.String()
+					cv, cvErr := cacheDec.ReadValue()
+					if cvErr != nil {
+						return "", false
+					}
+					if ck == "type" {
+						_ = jsonv2.Unmarshal(cv, &cacheType, jsontext.AllowInvalidUTF8(true))
+					}
+				}
+			}
+		}
+	}
+	trimmedText := strings.TrimSpace(text)
+	if blockType != "text" || !hasCacheObj || strings.TrimSpace(cacheType) != "ephemeral" || trimmedText == "" {
+		return "", false
+	}
+	return trimmedText, true
+}
+
+// DeriveGeminiCompatPromptCacheKeyBytes derives a stable opening-prefix cache
+// key from a raw Gemini GenerateContent JSON request body without mutating
+// body. The seed combines mappedModel, optional toolConfig and tools, optional
+// systemInstruction, and the first user turn in contents so multi-turn Gemini
+// conversations reuse one cache key across appended turns.
+func DeriveGeminiCompatPromptCacheKeyBytes(body []byte, mappedModel string) string {
+	if len(body) == 0 {
+		return ""
+	}
+	dec := jsontext.NewDecoder(bytes.NewReader(body), jsontext.AllowInvalidUTF8(true))
+	tok, err := dec.ReadToken()
+	if err != nil || tok.Kind() != '{' {
+		return ""
+	}
+
+	var (
+		sysRaw        jsontext.Value
+		toolsRaw      jsontext.Value
+		toolConfigRaw jsontext.Value
+		contentsRaw   jsontext.Value
+	)
+	for dec.PeekKind() != '}' {
+		keyTok, err := dec.ReadToken()
+		if err != nil {
+			return ""
+		}
+		key := keyTok.String()
+		val, err := dec.ReadValue()
+		if err != nil {
+			return ""
+		}
+		switch key {
+		case "systemInstruction", "system_instruction":
+			if len(sysRaw) == 0 && geminiSystemInstructionHasContent(val) {
+				sysRaw = bytes.Clone(val)
+			}
+		case "tools":
+			toolsRaw = bytes.Clone(val)
+		case "toolConfig", "tool_config":
+			if len(toolConfigRaw) == 0 && !bytes.Equal(bytes.TrimSpace(val), []byte("null")) {
+				toolConfigRaw = bytes.Clone(val)
+			}
+		case "contents":
+			contentsRaw = bytes.Clone(val)
+		}
+	}
+
+	var firstUserParts jsontext.Value
+	if len(contentsRaw) > 0 {
+		cDec := jsontext.NewDecoder(bytes.NewReader(contentsRaw), jsontext.AllowInvalidUTF8(true))
+		if arrTok, err := cDec.ReadToken(); err == nil && arrTok.Kind() == '[' {
+			for cDec.PeekKind() != ']' {
+				turnVal, err := cDec.ReadValue()
+				if err != nil {
+					break
+				}
+				role, partsVal := extractGeminiTurnRoleAndParts(turnVal)
+				trimmedRole := strings.TrimSpace(role)
+				if (trimmedRole == "" || trimmedRole == "user") && geminiPartsArrayHasContent(partsVal) {
+					firstUserParts = partsVal
+					break
+				}
+			}
+		}
+	}
+
+	hasAnchor := len(sysRaw) > 0 || compatRawArrayNonEmpty(toolsRaw) || len(firstUserParts) > 0
+	if !hasAnchor {
+		return ""
+	}
+
+	seedParts := []string{"model=" + strings.TrimSpace(mappedModel)}
+	if len(toolConfigRaw) > 0 {
+		seedParts = append(seedParts, "tool_config="+canonicalCompatSeedValue(toolConfigRaw))
+	}
+	if compatRawArrayNonEmpty(toolsRaw) {
+		seedParts = append(seedParts, "tools="+canonicalCompatSeedValue(toolsRaw))
+	}
+	if len(sysRaw) > 0 {
+		seedParts = append(seedParts, "system="+canonicalCompatSeedValue(sysRaw))
+	}
+	if len(firstUserParts) > 0 {
+		seedParts = append(seedParts, "first_user="+canonicalCompatSeedValue(firstUserParts))
+	}
+	return compatPromptCacheKeyPrefix + upstream.HashSensitiveValueForLog(strings.Join(seedParts, "|"))
+}
+
+// geminiSystemInstructionHasContent reports whether raw holds a non-empty
+// Gemini systemInstruction string or Content object with at least one non-empty part.
+func geminiSystemInstructionHasContent(raw jsontext.Value) bool {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return false
+	}
+	if trimmed[0] == '"' {
+		var s string
+		return jsonv2.Unmarshal(trimmed, &s, jsontext.AllowInvalidUTF8(true)) == nil && strings.TrimSpace(s) != ""
+	}
+	_, parts := extractGeminiTurnRoleAndParts(trimmed)
+	return geminiPartsArrayHasContent(parts)
+}
+
+// geminiPartsArrayHasContent reports whether partsRaw is a JSON array
+// containing at least one part object with non-empty text or non-text media/tool data.
+func geminiPartsArrayHasContent(partsRaw jsontext.Value) bool {
+	if len(partsRaw) == 0 {
+		return false
+	}
+	dec := jsontext.NewDecoder(bytes.NewReader(partsRaw), jsontext.AllowInvalidUTF8(true))
+	tok, err := dec.ReadToken()
+	if err != nil || tok.Kind() != '[' {
+		return false
+	}
+	for dec.PeekKind() != ']' {
+		partVal, err := dec.ReadValue()
+		if err != nil {
+			return false
+		}
+		if geminiSinglePartHasContent(partVal) {
+			return true
+		}
+	}
+	return false
+}
+
+// geminiSinglePartHasContent reports whether rawPart is a JSON object carrying
+// either a non-empty text string or at least one non-null media/tool member.
+func geminiSinglePartHasContent(rawPart jsontext.Value) bool {
+	dec := jsontext.NewDecoder(bytes.NewReader(rawPart), jsontext.AllowInvalidUTF8(true))
+	tok, err := dec.ReadToken()
+	if err != nil || tok.Kind() != '{' {
+		return false
+	}
+	for dec.PeekKind() != '}' {
+		kTok, err := dec.ReadToken()
+		if err != nil {
+			return false
+		}
+		k := kTok.String()
+		val, err := dec.ReadValue()
+		if err != nil {
+			return false
+		}
+		trimmed := bytes.TrimSpace(val)
+		if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+			continue
+		}
+		if k == "text" {
+			var txt string
+			if jsonv2.Unmarshal(trimmed, &txt, jsontext.AllowInvalidUTF8(true)) == nil && txt != "" {
+				return true
+			}
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+// extractGeminiTurnRoleAndParts extracts the optional role string and parts
+// array bytes from a single Gemini Content JSON object inside contents.
+func extractGeminiTurnRoleAndParts(rawTurn jsontext.Value) (string, jsontext.Value) {
+	dec := jsontext.NewDecoder(bytes.NewReader(rawTurn), jsontext.AllowInvalidUTF8(true))
+	tok, err := dec.ReadToken()
+	if err != nil || tok.Kind() != '{' {
+		return "", nil
+	}
+	var role string
+	var parts jsontext.Value
+	for dec.PeekKind() != '}' {
+		kTok, err := dec.ReadToken()
+		if err != nil {
+			return "", nil
+		}
+		k := kTok.String()
+		val, err := dec.ReadValue()
+		if err != nil {
+			return "", nil
+		}
+		switch k {
+		case "role":
+			_ = jsonv2.Unmarshal(val, &role, jsontext.AllowInvalidUTF8(true))
+		case "parts":
+			parts = bytes.Clone(val)
+		}
+	}
+	return role, parts
+}

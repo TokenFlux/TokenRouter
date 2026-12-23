@@ -15,7 +15,7 @@ import (
 	"github.com/tidwall/gjson"
 
 	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
-	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
 	openaiprotocol "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -125,7 +125,7 @@ func newOpenAIImageIntentHintTestContext(transport OpenAIClientTransport) *gin.C
 func countingOpenAIImageIntentClassifier(calls *atomic.Int64) ImageIntentClassifier {
 	return func(endpoint string, requestedModel string, body []byte) bool {
 		calls.Add(1)
-		return gatewayprovider.ImageIntent().IsImageGenerationIntent(endpoint, requestedModel, body)
+		return modelinput.ImageIntent().IsImageGenerationIntent(endpoint, requestedModel, body)
 	}
 }
 
@@ -384,7 +384,7 @@ func BenchmarkOpenAIPassthroughImageIntentHintLargeBody(b *testing.B) {
 			c.Set(openAIImageIntentHintContextKey, struct{}{})
 			for range attempts {
 				calls++
-				openAIImageIntentHintBenchmarkSink = gatewayprovider.ImageIntent().IsImageGenerationIntent(gatewayimage.OpenAIResponsesEndpoint, "gpt-5.4", body)
+				openAIImageIntentHintBenchmarkSink = modelinput.ImageIntent().IsImageGenerationIntent(gatewayimage.OpenAIResponsesEndpoint, "gpt-5.4", body)
 			}
 		}
 		b.ReportMetric(float64(calls)/float64(b.N), "classifier_calls/op")
@@ -396,7 +396,7 @@ func BenchmarkOpenAIPassthroughImageIntentHintLargeBody(b *testing.B) {
 		calls := 0
 		classify := func(endpoint string, requestedModel string, candidate []byte) bool {
 			calls++
-			return gatewayprovider.ImageIntent().IsImageGenerationIntent(endpoint, requestedModel, candidate)
+			return modelinput.ImageIntent().IsImageGenerationIntent(endpoint, requestedModel, candidate)
 		}
 		for range b.N {
 			// Reset the hint to an unknown value for each benchmark

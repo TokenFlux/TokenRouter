@@ -3,6 +3,7 @@ package httpapi
 import (
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/images"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
@@ -27,7 +28,7 @@ func (s *OpenAIImagesExecutor) imageBackfillOptions(provider *gatewayprovider.Ex
 	if s != nil && s.Requests != nil {
 		options = images.OutputDownloader(provider, s.Requests, s.Requests.Transport)
 	}
-	options.Enabled = gatewayprovider.ImagesURLToB64JSONEnabled(provider)
+	options.Enabled = modelinput.ImagesURLToB64JSONEnabled(provider)
 	if provider != nil {
 		options.Failure = func(index int) {
 			logging.LegacyPrintf("service.openai_gateway", "[OpenAI] Images b64_json backfill skipped provider_id=%d index=%d: image download or conversion failed", provider.Record.ID, index)

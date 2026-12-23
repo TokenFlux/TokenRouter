@@ -10,7 +10,9 @@ import (
 
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
 	gatewayresponses "github.com/TokenFlux/TokenRouter/internal/gateway/provider/responses"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/transport"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -48,7 +50,7 @@ type OpenAIResponsesExecutor struct {
 	// shared encrypted-history rejection tracker
 	Lineage *OpenAIEncryptedLineage
 	// Responses image injection policy
-	ImageBridge *gatewayprovider.ResponseImagePolicy
+	ImageBridge *modelinput.ResponseImagePolicy
 }
 
 // Forward prepares and executes one selected Responses provider attempt,
@@ -73,7 +75,7 @@ func (s *OpenAIResponsesExecutor) Forward(ctx context.Context, c *gin.Context, p
 		return nil, routeErr
 	}
 	if requeststate.ResponsesFeatures(ctx).Native() {
-		if err := gatewayprovider.CheckResponsesFeatures(ctx, provider, requeststate.NewOpenAIRequestView(body).Model); err != nil {
+		if err := modelinput.CheckResponsesFeatures(ctx, provider, requeststate.NewOpenAIRequestView(body).Model); err != nil {
 			WriteOpenAIModelAttributeError(c, err, c.Writer.Written())
 			return nil, err
 		}
@@ -129,7 +131,7 @@ func (s *OpenAIResponsesExecutor) Forward(ctx context.Context, c *gin.Context, p
 		// Unpack matching trc1 encrypted_content or strip cross-account and
 		// foreign envelopes ahead of lineage digest lookup so transformed native
 		// Responses requests never leak gateway carriers or mark foreign digests.
-		rewritten, _, prepErr := gatewayprovider.PrepareNativeReplay(
+		rewritten, _, prepErr := modelinput.PrepareNativeReplay(
 			ctx,
 			provider,
 			upstreamModel,
@@ -196,7 +198,7 @@ func (s *OpenAIResponsesExecutor) Forward(ctx context.Context, c *gin.Context, p
 	imageSizeTier := ""
 	imageInputSize := ""
 	if imageIntent {
-		imageCfg, imageCfgErr := gatewayprovider.ResolveResponsesImageBilling(ctx, provider, body, s.Text.modelAttributes())
+		imageCfg, imageCfgErr := modelinput.ResolveResponsesImageBilling(ctx, provider, body, s.Text.modelAttributes())
 		if imageCfgErr != nil {
 			WriteOpenAIModelAttributeError(c, imageCfgErr, c.Writer.Written())
 			return nil, imageCfgErr
@@ -215,7 +217,7 @@ func (s *OpenAIResponsesExecutor) Forward(ctx context.Context, c *gin.Context, p
 	reasoningEffort := requeststate.ResponsesEffort(body, isCodexCLI)
 	// The mapped model guides enabled-thinking display effort after request
 	// transformation; this usage fallback does not add another outgoing reasoning control.
-	reasoningEffort = gatewayprovider.ApplyThinkingEnabledFallbackWithResolution(
+	reasoningEffort = modelinput.ApplyThinkingEnabledFallbackWithResolution(
 		reasoningEffort,
 		body,
 		gatewayprovider.ExecutionModelResolution(ctx, provider, reqModel, s.modelAttributes()),
@@ -242,7 +244,7 @@ func (s *OpenAIResponsesExecutor) Forward(ctx context.Context, c *gin.Context, p
 	exchange := openai.HTTPExchangeOptions{
 		StartedAt:          startTime,
 		FirstOutputTimeout: firstOutputTimeout,
-		RequestContext:     gatewayprovider.DetachUpstreamContext,
+		RequestContext:     transport.DetachUpstreamContext,
 		Build: func(ctx context.Context, body []byte) (*http.Request, error) {
 			return s.Requests.Build(ctx, c, provider, body, token, reqStream, promptCacheKey, isCodexCLI, tlsRouterMatch)
 		},

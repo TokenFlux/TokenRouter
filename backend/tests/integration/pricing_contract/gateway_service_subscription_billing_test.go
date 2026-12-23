@@ -9,6 +9,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/capture"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/querycache"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
@@ -376,9 +377,9 @@ func projectContractSettlement(p *contractSettlementInput) *completion.Settlemen
 	}
 	return &completion.SettlementInput{
 		Cost:                            p.Cost,
-		User:                            provider.ProjectCompletionPayer(p.User),
-		APIKey:                          provider.ProjectCompletionKey(p.APIKey),
-		Provider:                        provider.ProjectCompletionProvider(provider.ExecutionCompletionRecord(p.Provider)),
+		User:                            capture.ProjectCompletionPayer(p.User),
+		APIKey:                          capture.ProjectCompletionKey(p.APIKey),
+		Provider:                        capture.ProjectCompletionProvider(provider.ExecutionCompletionRecord(p.Provider)),
 		Subscription:                    p.Subscription,
 		RequestPayloadHash:              p.RequestPayloadHash,
 		ProviderRateMultiplier:          p.ProviderRateMultiplier,

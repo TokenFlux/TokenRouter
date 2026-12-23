@@ -14,7 +14,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/catalogue"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -49,7 +50,7 @@ func codingListRequest(p *modelsBackendStub, service *routing.ModelAttributeServ
 	c.Request = httptest.NewRequest(http.MethodGet, path, nil)
 	c.Request.Header.Set("User-Agent", ua)
 	c.Request.Header.Set("Originator", originator)
-	NewHandler(p.sources(), gatewayprovider.ModelDisplayCatalogue{}, service).Models(c)
+	NewHandler(p.sources(), catalogue.ModelDisplayCatalogue{}, service).Models(c)
 	return w
 }
 
@@ -203,7 +204,7 @@ func TestCodexCatalogComposite(t *testing.T) {
 		c.Request.URL.RawQuery = "client_version=0.177.4"
 		c.Request.Header.Set("Originator", "codex_cli_rs")
 		c.Set(gatewayhttp.ContextKeyAPIKeyBilling, &billing.APIKeyBillingContext{Mode: billing.APIKeyBillingModeSubscription, Subscription: plan})
-		NewHandler(p.sources(), gatewayprovider.ModelDisplayCatalogue{}, service).Models(c)
+		NewHandler(p.sources(), catalogue.ModelDisplayCatalogue{}, service).Models(c)
 		require.Equal(t, http.StatusOK, w.Code)
 		require.False(t, gjson.Get(w.Body.String(), "models").Exists())
 		require.NotContains(t, w.Body.String(), "on/m")
@@ -296,7 +297,7 @@ func TestCodexToolThinking(t *testing.T) {
 		route := codexRoute{resolution: modelrules.Resolution{Target: target, Attributes: attrs, Rules: modelrules.ExecutionRules{SignatureMode: "anthropic", ThinkingMode: mode}}}
 		require.True(t, codexRoutesAllow([]codexRoute{route}, ""))
 		for _, effort := range []string{"none", "high"} {
-			state := gatewayprovider.ModelRequestState([]byte(`{"reasoning":{"effort":"` + effort + `"}}`))
+			state := modelinput.ModelRequestState([]byte(`{"reasoning":{"effort":"` + effort + `"}}`))
 			require.Equal(t, effort == want, *route.resolution.ForRequest(state).Attributes.ToolCall)
 			require.Equal(t, effort == want, codexRoutesAllow([]codexRoute{route}, effort))
 			stripped := route

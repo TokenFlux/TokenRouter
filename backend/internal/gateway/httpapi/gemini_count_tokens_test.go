@@ -16,6 +16,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/messages"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/search"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
@@ -199,7 +200,7 @@ func TestForwardConvertedGeminiCountTokens_OpenAIAndAnthropicUpstreams(t *testin
 		messages := NewMessagesExecutor(messages.NewRuntime(messages.Dependencies{
 			Credentials: &provider.MessageCredentialSource{},
 			Transport:   transport,
-			Search:      gatewayadapter.NewSearchTools(nil, nil),
+			Search:      search.NewSearchTools(nil, nil),
 		}, messages.Options{Configured: true, ResponseReadLimit: 1 << 20}), nil)
 		target := gatewayadapter.NewExecutionProvider(&provider.Record{
 			ID:       23,

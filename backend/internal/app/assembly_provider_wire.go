@@ -106,6 +106,8 @@ var providerAssemblyProviders = wire.NewSet(
 	provideProviderDeferred,
 	provideProviderRefresh,
 	provideProviderStore,
+	wire.Bind(new(providerauth.TemporaryFailureStore), new(*providerpostgres.ProviderStore)),
+	wire.Bind(new(geminiRateLimits), new(*providerpostgres.ProviderStore)),
 	provideOAuthTokenCache,
 	provideQuotaSettings,
 	provideProviderSettings,

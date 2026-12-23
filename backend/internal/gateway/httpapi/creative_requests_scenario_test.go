@@ -14,6 +14,7 @@ import (
 
 	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	gatewaygrok "github.com/TokenFlux/TokenRouter/internal/gateway/provider/grok"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/images"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -49,7 +50,7 @@ func TestExecuteCreativeGrokEditUsesJSONEditEndpoint(t *testing.T) {
 		Credentials: requests.Credentials,
 		Identity:    requests.Identity,
 		Transport:   upstream,
-		Routes:      gatewayprovider.GrokRoutes{Validate: grok.ValidateBaseURL},
+		Routes:      gatewaygrok.GrokRoutes{Validate: grok.ValidateBaseURL},
 	}
 	provider := &gatewayprovider.ExecutionProvider{
 		Record: providercore.Record{
@@ -109,7 +110,7 @@ func TestCreativeGeminiInpaintIsRejectedBeforeUpstream(t *testing.T) {
 		Credentials: requests.Credentials,
 		Identity:    requests.Identity,
 		Transport:   upstream,
-		Routes:      gatewayprovider.GrokRoutes{Validate: grok.ValidateBaseURL},
+		Routes:      gatewaygrok.GrokRoutes{Validate: grok.ValidateBaseURL},
 	}
 	geminiTarget := &gatewayprovider.ExecutionProvider{
 		Record: providercore.Record{

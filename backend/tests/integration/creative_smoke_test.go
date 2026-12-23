@@ -21,7 +21,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/creative"
 	creativeredis "github.com/TokenFlux/TokenRouter/internal/creative/rediscache"
 	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
-	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/catalogue"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	catalogtestkit "github.com/TokenFlux/TokenRouter/internal/modelcatalog/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -509,7 +509,7 @@ func (r *smokeFakeGroupRepo) ListActive(context.Context) ([]creative.GroupView, 
 // model maps to itself. The supplied filters are ignored, keeping this fixture
 // focused on the scenario's single configured route.
 func (r *smokeFakeProviderRepo) ListSchedulableByGroupIDAndPlatform(context.Context, int64, string) ([]gatewayimage.CatalogProvider, error) {
-	return []gatewayimage.CatalogProvider{gatewayprovider.CreativeCatalogProvider(&provider.Record{ID: 55, Platform: "gemini", Type: "apikey", Status: billingcore.StatusActive, Schedulable: true, Credentials: map[string]any{"model_mapping": map[string]any{"gemini-3.1-flash-image": "gemini-3.1-flash-image"}}})}, nil
+	return []gatewayimage.CatalogProvider{catalogue.CreativeCatalogProvider(&provider.Record{ID: 55, Platform: "gemini", Type: "apikey", Status: billingcore.StatusActive, Schedulable: true, Credentials: map[string]any{"model_mapping": map[string]any{"gemini-3.1-flash-image": "gemini-3.1-flash-image"}}})}, nil
 }
 
 // GetByUserAndGroup returns no user-group rate override and no error for any

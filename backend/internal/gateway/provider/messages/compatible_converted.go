@@ -14,6 +14,8 @@ import (
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/compat"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -159,7 +161,7 @@ func ForwardConvertedAnthropic(
 	startTime := time.Now()
 
 	if source == protocol.ProtocolOpenAIResponses {
-		normalizedBody, normalized, err := gatewayprovider.NormalizeOpenAIResponsesLegacyIngress(body)
+		normalizedBody, normalized, err := compat.NormalizeOpenAIResponsesLegacyIngress(body)
 		if err != nil {
 			p.SourceError(source, http.StatusBadRequest, "invalid_request_error", "Failed to parse request body")
 			return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "Failed to parse request body").WithCause(err)
@@ -267,7 +269,7 @@ func (p *compatibleMessages) Prepare(ctx context.Context, body []byte, model str
 		return nil, err
 	}
 	body = p.CachePolicy(ctx, body, model)
-	policy, err := gatewayprovider.ApplyAnthropicOutboundPolicy(ctx, nil, nil, model, body, nil)
+	policy, err := modelinput.ApplyAnthropicOutboundPolicy(ctx, nil, nil, model, body, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -321,5 +323,5 @@ func (p *compatibleMessages) ThinkingFallback(effort *string, body []byte, _ str
 func (p *compatibleMessages) ReadConverted(ctx context.Context, exchange *convert.Exchange, _ bool, original, model string, effort *string, start time.Time) (*gatewayexecution.NativeResult, error) {
 	output := upstream.NewDeferredOutputContext(p.Sink())
 	opts := p.ConvertedOutputOptions(p.response, p.source, original, p.billingModel, model, p.bodyLen)
-	return gatewayprovider.ReadMessagesOutput(ctx, p.response, output, exchange, opts, original, model, effort, start)
+	return readConvertedOutput(ctx, p.response, output, exchange, opts, original, model, effort, start)
 }

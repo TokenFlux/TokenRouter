@@ -3,7 +3,7 @@ package httpapi
 import (
 	"testing"
 
-	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/transport"
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
@@ -32,7 +32,7 @@ func BenchmarkOpenAIWSErrorEventFieldReuse(b *testing.B) {
 	for range b.N {
 		codeRaw, errTypeRaw, errMsgRaw := protocolopenai.ParseWSErrorEventFields(event)
 		benchmarkOpenAIWSStringSink, benchmarkOpenAIWSBoolSink = openai.ClassifyWSErrorEventFromRaw(codeRaw, errTypeRaw, errMsgRaw)
-		code, errType, errMsg := gatewayprovider.SummarizeOpenAIWSErrorEventFieldsFromRaw(codeRaw, errTypeRaw, errMsgRaw)
+		code, errType, errMsg := transport.SummarizeOpenAIWSErrorEventFieldsFromRaw(codeRaw, errTypeRaw, errMsgRaw)
 		benchmarkOpenAIWSStringSink = code
 		benchmarkOpenAIWSStringSink = errType
 		benchmarkOpenAIWSStringSink = errMsg

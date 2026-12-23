@@ -20,6 +20,8 @@ import (
 	egressprovider "github.com/TokenFlux/TokenRouter/internal/egress/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/credentials"
+	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
@@ -41,9 +43,9 @@ type openAIImagesReadErrorBody struct {
 // countingModelRateLimitRepo captures image cooldown writes for
 // provider-state assertions.
 type countingModelRateLimitRepo struct {
-	// ExecutionProviderStore leaves unused operations unset. Cooldown policy uses
+	// ProviderStore leaves unused operations unset. Cooldown policy uses
 	// the SetModelRateLimit override to observe its selected image scope.
-	gatewayprovider.ExecutionProviderStore
+	gatewaytestkit.ProviderStore
 	// calls and scopes describe the same SetModelRateLimit invocations. Each
 	// accepted fixture call increments the count and appends its scope, allowing
 	// tests to check both cardinality and capability isolation.
@@ -500,7 +502,7 @@ func TestForwardOpenAIImagesOAuthPreservesTLSRouterMatchAcrossAgentTaskRecovery(
 
 	svc := newImagesFixture(imagesFixtureInputs{store: repo, transport: upstream})
 	svc.Requests.Profiles = &egressprovider.TLSProfiles{}
-	svc.Requests.Identity = gatewayprovider.NewExecutionAgentIdentity(
+	svc.Requests.Identity = credentials.NewExecutionAgentIdentity(
 		&providerimages.OpenAITaskCoordinator{},
 		repo,
 		func(ctx context.Context, value *providerimages.Record) (string, error) {

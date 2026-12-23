@@ -12,6 +12,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
@@ -29,10 +30,10 @@ var gatewayTransportFailoverBody = []byte(`{"type":"error","error":{"type":"upst
 // transportTempUnschedRepoStub records transport cooldown writes for the
 // selected test provider.
 type transportTempUnschedRepoStub struct {
-	// ExecutionProviderStore embeds unused repository methods; transport
+	// ProviderStore embeds unused repository methods; transport
 	// fixtures implement the exclusion write and expose unexpected
 	// repository operations through nil dispatch.
-	gatewayprovider.ExecutionProviderStore // unused provider repository methods
+	gatewaytestkit.ProviderStore // unused provider repository methods
 
 	calls      int       // recorded exclusion write count
 	lastID     int64     // last excluded provider identifier

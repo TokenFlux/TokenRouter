@@ -4,8 +4,9 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/credentials"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/transport"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
@@ -30,7 +31,7 @@ func provideOpenAIResponseHealth(observer *provideradapter.UpstreamHealth, block
 // health and session services. Nil cfg uses the default read bytes; positive
 // configured bytes replace them. Identity supplies redaction, and choices
 // supplies the response-lineage lifetime callback used during completion.
-func provideOpenAIResponseOutput(cfg *config.Config, health *provideradapter.OpenAIResponseHealth, grok *provideradapter.GrokHealth, observer *provideradapter.UpstreamHealth, headers *egress.CompiledHeaderFilter, turns *gatewayhttp.CodexTurnStateHeaders, circuit *egress.ProxyStreamCircuit, responses *session.OpenAIWSStateStore, choices *selection.Compatible, identity *gatewayadapter.ExecutionAgentIdentity) *gatewayhttp.OpenAIResponseOutput {
+func provideOpenAIResponseOutput(cfg *config.Config, health *provideradapter.OpenAIResponseHealth, grok *provideradapter.GrokHealth, observer *provideradapter.UpstreamHealth, headers *egress.CompiledHeaderFilter, turns *gatewayhttp.CodexTurnStateHeaders, circuit *egress.ProxyStreamCircuit, responses *session.OpenAIWSStateStore, choices *selection.Compatible, identity *credentials.ExecutionAgentIdentity) *gatewayhttp.OpenAIResponseOutput {
 	output := &gatewayhttp.OpenAIResponseOutput{
 		Redact: identity.Redact, Health: health, GrokHealth: grok, Observer: observer, Headers: headers, Turns: turns,
 		Corrector: openai.NewCodexToolCorrector(), ProxyCircuit: circuit, Responses: responses,
@@ -69,7 +70,7 @@ func imageLimits(cfg *config.Config) protocol.ImageLimits {
 // provideOpenAIResponseState constructs shared HTTP and WS continuation state
 // from cache.
 func provideOpenAIResponseState(cache session.GatewayCache) *session.OpenAIWSStateStore {
-	return session.NewOpenAIWSStateStore(cache, gatewayadapter.LogOpenAIWSModeInfo)
+	return session.NewOpenAIWSStateStore(cache, transport.LogOpenAIWSModeInfo)
 }
 
 // provideResponseHeaderFilter compiles response-header policy or returns nil

@@ -11,7 +11,9 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/compat"
 	gatewayresponses "github.com/TokenFlux/TokenRouter/internal/gateway/provider/responses"
+	gatewaytransport "github.com/TokenFlux/TokenRouter/internal/gateway/provider/transport"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -82,7 +84,7 @@ func (s *OpenAIRequests) responseOptions(ctx context.Context, c *gin.Context, pr
 		AllowHeader:    func(name string) bool { return openaiAllowedHeaders[name] },
 		GuardTurnState: func(headers http.Header) { s.Turns.Guard(c, provider, headers) },
 		MessagesBridge: func(body []byte) bool {
-			return IsOpenAICompatMessagesBridgeContext(c) || gatewayprovider.IsOpenAICompatMessagesBridgeBody(body)
+			return IsOpenAICompatMessagesBridgeContext(c) || compat.IsOpenAICompatMessagesBridgeBody(body)
 		},
 		Originator:     func() string { return ResolveOpenAIUpstreamOriginator(c, isCodexCLI, routerMatch...) },
 		CompactSession: func() string { return ResolveOpenAICompactSessionID(c) },
@@ -95,9 +97,9 @@ func (s *OpenAIRequests) responseOptions(ctx context.Context, c *gin.Context, pr
 			openai.ApplyCodexProviderIdentityHeaders(headers, provideradapter.CodexIdentityNamespace(CodexIdentityRecord(c, provider.View())), APIKeyIDFromContext(c))
 		},
 		ApplyFingerprint: func(headers http.Header) { ApplyStagedCodexFingerprintHeaders(c, provider.View(), headers) },
-		OverrideHeaders:  gatewayprovider.BindExecutionHeadersWithModel(ctx, provider, upstreamModel),
+		OverrideHeaders:  gatewaytransport.BindExecutionHeadersWithModel(ctx, provider, upstreamModel),
 		FinalizeProviderHeaders: func(headers http.Header) {
-			gatewayprovider.FinalizeRequestHeaders(provider, targetURL, clientHeaderReader(c), headers)
+			gatewaytransport.FinalizeRequestHeaders(provider, targetURL, clientHeaderReader(c), headers)
 		},
 		BetaFeatures: func(headers http.Header) {
 			ApplyOpenAICodexBetaFeatures(c, provider != nil && provider.View().IsOpenAIOAuthLike(), headers)
@@ -224,7 +226,7 @@ func applyDeepSeekOutboundUserID(
 	if _, ok := apikey.AccessSnapshotFromContext(ctx); !ok && c != nil && c.Request != nil {
 		ctx = c.Request.Context()
 	}
-	return gatewayprovider.ApplyDeepSeekOutboundUserID(ctx, provider, body, wireProtocol)
+	return gatewaytransport.ApplyDeepSeekOutboundUserID(ctx, provider, body, wireProtocol)
 }
 
 // isOpenAIPassthroughAllowedRequestHeader reports whether a lowercase header

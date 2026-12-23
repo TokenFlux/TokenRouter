@@ -14,6 +14,7 @@ import (
 	billingpricing "github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	billingtestkit "github.com/TokenFlux/TokenRouter/internal/billing/testkit"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelidentity"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	gatewayws "github.com/TokenFlux/TokenRouter/internal/gateway/ws"
@@ -80,7 +81,7 @@ func TestOpenAIWSTerminalFailureReturnsExplicitPolicyDecision(t *testing.T) {
 	require.Equal(t, "response.failed", terminalPolicy.TerminalEvent)
 	require.Equal(t, http.StatusUnprocessableEntity, terminalPolicy.StatusCode)
 	require.Equal(t, providercore.ErrorPolicyCustomMatched, terminalPolicy.Decision.Policy)
-	require.True(t, terminalPolicy.Decision.ShouldFailover(gatewayprovider.ExecutionErrorPolicy(provider), terminalPolicy.StatusCode, false))
+	require.True(t, terminalPolicy.Decision.ShouldFailover(health.ExecutionErrorPolicy(provider), terminalPolicy.StatusCode, false))
 	require.Equal(t, 1, repo.setErrorCalls)
 }
 
@@ -113,7 +114,7 @@ func TestOpenAIWSTerminalContentPolicyBypassesProviderPolicy(t *testing.T) {
 	require.Equal(t, http.StatusBadGateway, terminalPolicy.StatusCode)
 	require.Equal(t, providercore.ErrorPolicyNone, terminalPolicy.Decision.Policy)
 	require.False(t, terminalPolicy.Decision.ShouldFailover(
-		gatewayprovider.ExecutionErrorPolicy(provider), terminalPolicy.StatusCode, openai.OpenAIStreamFailedEventShouldFailover(payload, "request blocked by policy"),
+		health.ExecutionErrorPolicy(provider), terminalPolicy.StatusCode, openai.OpenAIStreamFailedEventShouldFailover(payload, "request blocked by policy"),
 	))
 	require.Zero(t, repo.setErrorCalls)
 }
@@ -203,7 +204,7 @@ func TestOpenAIWSPoolModeErrorUsesConfiguredRetry(t *testing.T) {
 	)
 
 	require.Equal(t, providercore.ErrorPolicyPoolBypassed, decision.Policy)
-	require.True(t, decision.RetryableOnSameProvider(gatewayprovider.ExecutionErrorPolicy(provider), http.StatusBadGateway))
+	require.True(t, decision.RetryableOnSameProvider(health.ExecutionErrorPolicy(provider), http.StatusBadGateway))
 	require.False(t, wsFixtureModelBlocked(svc, provider, "gpt-5.5"))
 }
 
@@ -240,7 +241,7 @@ func TestOpenAIWSCustomNonFailoverStatusStopsScheduling(t *testing.T) {
 
 	require.Equal(t, providercore.ErrorPolicyCustomMatched, decision.Policy)
 	require.True(t, decision.StopScheduling)
-	require.False(t, decision.RetryableOnSameProvider(gatewayprovider.ExecutionErrorPolicy(provider), http.StatusUnprocessableEntity))
+	require.False(t, decision.RetryableOnSameProvider(health.ExecutionErrorPolicy(provider), http.StatusUnprocessableEntity))
 	require.Equal(t, 1, repo.setErrorCalls)
 }
 

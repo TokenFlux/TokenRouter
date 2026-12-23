@@ -13,6 +13,7 @@ import (
 	billingtestkit "github.com/TokenFlux/TokenRouter/internal/billing/testkit"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/capture"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
@@ -89,7 +90,7 @@ func recordUsageWithConfigPricing(t *testing.T, requestedModel string, pricings 
 
 		RateMultiplier: 1,
 	}
-	err := svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{
+	err := svc.RecordOpenAI(context.Background(), &capture.OpenAICapture{
 		Result: &gatewayexecution.Observation{
 			RequestID:     "resp_luna_5256",
 			ModelIdentity: gatewayexecution.ModelIdentity{Model: requestedModel, BillingModel: requestedModel},

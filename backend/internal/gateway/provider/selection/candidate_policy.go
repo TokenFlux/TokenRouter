@@ -8,7 +8,9 @@ import (
 
 	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
+	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
@@ -230,7 +232,7 @@ func (s *Compatible) withCandidatePolicy(ctx context.Context, groupID *int64, se
 // gate that rejected this candidate so fresh and database checks can reuse the
 // same decision inputs.
 func (s *Compatible) candidateEligibilityReason(ctx context.Context, value *gatewayadapter.ExecutionProvider, platform, model string, compact bool, required provider.OpenAIEndpointCapability) string {
-	if reason := gatewayadapter.CompatibleEligibilityReason(ctx, value, platform, model, compact, required); reason != "" {
+	if reason := CompatibleEligibilityReason(ctx, value, platform, model, compact, required); reason != "" {
 		return reason
 	}
 	if preferred, configured := ctx.Value(preferredProvidersKey{}).(map[int64]struct{}); configured {
@@ -256,8 +258,14 @@ func (s *Compatible) candidateEligibilityReason(ctx context.Context, value *gate
 			return "scheduling_threshold"
 		}
 	}
-	if s.gemini != nil && value.Record.Platform == capability.PlatformGemini && !s.gemini.passesQuotaPrecheck(ctx, value, model) {
-		return "gemini_quota_exhausted"
+	if s.geminiQuota != nil && value.Record.Platform == capability.PlatformGemini && model != "" {
+		ok, err := s.geminiQuota.PreCheckUsage(ctx, gatewayadapter.ExecutionRecord(value), model)
+		if err != nil {
+			logging.LegacyPrintf("gateway.gemini", "[Gemini PreCheck] Provider %d precheck error: %v", value.Record.ID, err)
+		}
+		if !ok {
+			return "gemini_quota_exhausted"
+		}
 	}
 	return ""
 }
@@ -302,7 +310,7 @@ func (s *Compatible) chatToolEligibilityReason(ctx context.Context, value *gatew
 		return "protocol_unavailable"
 	}
 	finalModel := gatewayadapter.ExecutionModelPolicy(target).UpstreamModel(ctx, model)
-	err = gatewayadapter.CheckNativeChatFunctionTools(ctx, target, finalModel)
+	err = modelinput.CheckNativeChatFunctionTools(ctx, target, finalModel)
 	if state, ok := ctx.Value(capabilitySelectionKey{}).(*capabilitySelectionState); ok {
 		state.observeChatTools(value.Record.ID, chatToolObservation{stage: stage, qualified: true, err: err})
 	}
@@ -363,13 +371,13 @@ func candidateOutputEligibility(ctx context.Context, value *gatewayadapter.Execu
 		return "protocol_unavailable"
 	}
 	imageRequired = imageRequired || target.Route.Operation().IsImage()
-	if imageRequired && target.View().IsGrok() && !gatewayadapter.SupportsRequestCapability(ctx, target, provider.OpenAIEndpointCapabilityGrokMediaGeneration) {
+	if imageRequired && target.View().IsGrok() && !SupportsRequestCapability(ctx, target, provider.OpenAIEndpointCapabilityGrokMediaGeneration) {
 		return "capability_mismatch"
 	}
 	model = gatewayadapter.ExecutionModelPolicy(target).UpstreamModel(ctx, model)
 	resolution, err := gatewayadapter.ResolveModelAttributes(ctx, target, model, nil)
 	if err == nil {
-		err = gatewayadapter.CheckResolvedResponsesFeatures(ctx, target, resolution)
+		err = modelinput.CheckResolvedResponsesFeatures(ctx, target, resolution)
 	}
 	if err == nil {
 		if imageRequired {
@@ -392,7 +400,7 @@ func candidateOutputEligibility(ctx context.Context, value *gatewayadapter.Execu
 		if tools.Codex {
 			explicit = value.View().CodexImageGenerationExplicitToolPolicy()
 		}
-		explicit = gatewayadapter.GroupResponsesExplicitToolPolicy(gatewayadapter.ResponsesPolicyGroup(ctx, group), explicit)
+		explicit = modelinput.GroupResponsesExplicitToolPolicy(modelinput.ResponsesPolicyGroup(ctx, group), explicit)
 		routeProtocol := target.Route.Protocol()
 		// Grok and non-Responses converters remove hosted image tools. Provider or
 		// group stripping likewise removes the declared operation.
@@ -405,14 +413,14 @@ func candidateOutputEligibility(ctx context.Context, value *gatewayadapter.Execu
 				models = slices.Clone(models)
 				models[0] = model
 			}
-			err = gatewayadapter.ValidateResponsesImageModels(ctx, target, models, nil)
+			err = modelinput.ValidateResponsesImageModels(ctx, target, models, nil)
 			if err == nil {
 				for _, gifModel := range tools.GIFModels {
 					if gifModel == "" {
 						if source == protocol.ProtocolOpenAIResponses && !target.View().IsOpenAIPassthroughEnabled() && resolution.Attributes.OutputOnly("image") {
 							gifModel = model
 						} else {
-							gifModel, err = gatewayadapter.DefaultImageToolModel(ctx, target)
+							gifModel, err = modelinput.DefaultImageToolModel(ctx, target)
 							if err != nil {
 								break
 							}

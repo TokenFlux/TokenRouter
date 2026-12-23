@@ -13,6 +13,7 @@ import (
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	protocolgemini "github.com/TokenFlux/TokenRouter/internal/protocol/gemini"
@@ -122,7 +123,7 @@ func (b *textSession) prepareNativeAttemptBody(
 			// non-Base64 dummy signature placeholders on Google countTokens payloads.
 			res.Target.Endpoint = "countTokens"
 		}
-		rewritten, _, err := gatewaycapture.PrepareNativeReplayWithResolution(
+		rewritten, _, err := modelinput.PrepareNativeReplayWithResolution(
 			ctx,
 			target,
 			res,

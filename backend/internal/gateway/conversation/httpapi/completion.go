@@ -9,6 +9,7 @@ import (
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	gatewaycaptureadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider/capture"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/server/clientip"
@@ -22,7 +23,7 @@ func (b *textSession) Complete() {
 		return
 	}
 	recorder := b.bindings.Recorder
-	input := b.captureCompletion(gatewaycapture.OpenAICapture{
+	input := b.captureCompletion(gatewaycaptureadapter.OpenAICapture{
 		Result:             b.result,
 		RequestPayloadHash: b.payloadHash(),
 		PricingUsageFields: b.groupMapping.ToUsageFields(b.reqModel, b.result.UpstreamModel),
@@ -42,7 +43,7 @@ func (b *textSession) Complete() {
 	b.support().Submission.SubmitImages(b.c.Request.Context(), b.result.ImageCount, task)
 }
 
-func (b *textSession) captureCompletion(capture gatewaycapture.OpenAICapture) *completion.Input {
+func (b *textSession) captureCompletion(capture gatewaycaptureadapter.OpenAICapture) *completion.Input {
 	gatewayhttp.StampOpenAIRequestedReasoningEffort(capture.Result, b.c)
 	capture.UserAgent = b.c.GetHeader("User-Agent")
 	capture.IPAddress = clientip.GetClientIP(b.c)
@@ -56,5 +57,5 @@ func (b *textSession) captureCompletion(capture gatewaycapture.OpenAICapture) *c
 	capture.RequestBody = b.body
 	capture.APIKeyService = b.support().Quota
 	capture.CyberBlocked = b.cyberPolicyHandled
-	return gatewaycapture.CaptureOpenAI(gatewayhttp.CompletionContext(b.c), &capture)
+	return gatewaycaptureadapter.CaptureOpenAI(gatewayhttp.CompletionContext(b.c), &capture)
 }

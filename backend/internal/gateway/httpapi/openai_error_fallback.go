@@ -8,7 +8,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
-	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
 )
 
@@ -103,9 +103,9 @@ func (h OpenAIErrorOutput) EnsureResponse(c *gin.Context, streamStarted bool, er
 	errType := "upstream_error"
 	message := "Upstream request failed"
 	status := http.StatusBadGateway
-	if warning, ok := gatewayexecution.WarningFromError(err); ok && gatewayprovider.IsOpenAICyberWarningPayload(warning.ResponseBody, warning.Message) {
+	if warning, ok := gatewayexecution.WarningFromError(err); ok && health.IsOpenAICyberWarningPayload(warning.ResponseBody, warning.Message) {
 		errType = "invalid_request_error"
-		message = gatewayprovider.ExtractOpenAICyberWarningMessage(warning.ResponseBody, warning.Message)
+		message = health.ExtractOpenAICyberWarningMessage(warning.ResponseBody, warning.Message)
 		if warning.StatusCode >= 400 && warning.StatusCode <= 599 {
 			status = warning.StatusCode
 		}

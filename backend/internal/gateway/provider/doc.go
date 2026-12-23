@@ -1,24 +1,14 @@
-// Package provider adapts selected providers for gateway request execution and
-// completion capture. Request targets combine copied provider configuration with
-// attempt routes, while platform policies supply credentials, protocol changes,
-// model eligibility, and response observations for the gateway's provider loop.
+// Package provider binds a provider record to the current execution route.
+// Execution targets carry request-private configuration and capability evidence.
+// All exchange adapters depend on this package through the same target view.
 //
 // Start with:
-//   - execution_provider.go: execution targets and provider/protocol snapshots.
-//   - route_plan.go: candidate routes from group mappings and client protocols.
-//   - health_observation.go: platform health observations and classified failures.
+//   - execution_provider.go: copy a record and retain an attempt's resolved route.
+//   - route_plan.go: resolve group mapping and verify the selected target.
+//   - model_policy.go: apply platform mapping, support and scheduling rules.
 //
 // File groups:
-//   - text_ingress.go and text_profile.go: compatible client preparation and endpoint selection.
-//   - execution_*.go, runtime_readers.go and selection.go: targets, credentials, and selection results.
-//   - model_*.go, compact_models.go, and compatible_eligibility.go: mapping, catalog display, and request eligibility.
-//   - completion_*.go: completion snapshots and usage capture.
-//   - grok_*.go, qoder_*.go, and ollama_wire_policy.go: platform settings, encoding, and error policy.
-//   - openai_*.go, responses_*.go, and codex_request.go: request normalization and failures.
-//   - health_observation.go, failure_scope.go, and
-//     invalid_json.go: provider health and failure classification.
-//   - image_intent.go, response_image_policy.go, and creative_*.go: image intent, permissions, and creative targets.
-//   - fast_policy.go, claude_cache_policy.go, thinking_request.go, and input_tokens.go: service tiers, Claude cache TTL policy, thinking fields, and input-token estimation.
-//   - search_runtime.go, standalone_search*.go, and stats_pricing.go: search execution and price lookup.
-//   - upstream_*.go and ws_diagnostics.go: upstream context, request IDs, and WebSocket diagnostics.
+//   - model_attributes.go and model_qualification.go: model capabilities and eligibility.
+//   - selection.go and text_profile.go: selected targets and endpoint profiles.
+//   - runtime_readers.go: live settings shared across request adapters.
 package provider

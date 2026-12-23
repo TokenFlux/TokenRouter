@@ -17,6 +17,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/codec/images"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
@@ -29,11 +30,11 @@ import (
 // typed extra settings. Backfill is enabled by the tested boolean true value,
 // while missing, string and false settings leave it disabled.
 func TestImagesURLToB64JSONEnabled(t *testing.T) {
-	require.False(t, gatewayprovider.ImagesURLToB64JSONEnabled(nil))
-	require.False(t, gatewayprovider.ImagesURLToB64JSONEnabled(&gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation}}))
-	require.False(t, gatewayprovider.ImagesURLToB64JSONEnabled(&gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Extra: map[string]any{gatewayprovider.ProviderExtraImagesURLToB64JSON: "true"}}}))
-	require.False(t, gatewayprovider.ImagesURLToB64JSONEnabled(&gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Extra: map[string]any{gatewayprovider.ProviderExtraImagesURLToB64JSON: false}}}))
-	require.True(t, gatewayprovider.ImagesURLToB64JSONEnabled(b64BackfillProvider(true)))
+	require.False(t, modelinput.ImagesURLToB64JSONEnabled(nil))
+	require.False(t, modelinput.ImagesURLToB64JSONEnabled(&gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation}}))
+	require.False(t, modelinput.ImagesURLToB64JSONEnabled(&gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Extra: map[string]any{modelinput.ProviderExtraImagesURLToB64JSON: "true"}}}))
+	require.False(t, modelinput.ImagesURLToB64JSONEnabled(&gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Extra: map[string]any{modelinput.ProviderExtraImagesURLToB64JSON: false}}}))
+	require.True(t, modelinput.ImagesURLToB64JSONEnabled(b64BackfillProvider(true)))
 }
 
 // TestBackfillOpenAIImagesB64JSON mixes eligible URL entries, existing

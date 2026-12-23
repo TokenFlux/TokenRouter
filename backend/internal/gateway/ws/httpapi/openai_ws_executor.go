@@ -9,6 +9,7 @@ import (
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/promptpolicy"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	gatewayws "github.com/TokenFlux/TokenRouter/internal/gateway/ws"
 	openaiws "github.com/TokenFlux/TokenRouter/internal/upstream/openai/ws"
@@ -46,12 +47,12 @@ type OpenAIWSDependencies struct {
 	Requests    *gatewayhttp.OpenAIRequests         // shared authenticated request builder
 	Output      *gatewayhttp.OpenAIResponseOutput   // shared response policy services
 	Grok        *gatewayhttp.GrokExecutor           // Grok HTTP bridge executor
-	FastPolicy  *gatewayadapter.ExecutionFastPolicy // service tier policy evaluator
+	FastPolicy  *modelinput.ExecutionFastPolicy     // service tier policy evaluator
 	Prompts     *promptpolicy.Service               // user prompt replacement service
 	Selection   OpenAIWSSelection                   // transport and session selector
 	State       *session.OpenAIWSStateStore         // optional response affinity storage
 	Lineage     *gatewayhttp.OpenAIEncryptedLineage // rejected ciphertext session tracking
-	ImageBridge *gatewayadapter.ResponseImagePolicy // Codex image injection policy
+	ImageBridge *modelinput.ResponseImagePolicy     // Codex image injection policy
 	Cache       session.GatewayCache                // optional session isolation cache
 }
 

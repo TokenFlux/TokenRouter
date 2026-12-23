@@ -5,7 +5,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
-	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
@@ -44,10 +44,10 @@ func FailurePresentation(err *failover.UpstreamFailoverError) errorpolicy.Respon
 		return errorpolicy.Response{Status: status, Type: "upstream_error", Message: msg}
 	case err.Reason == failover.WriteOutcomeUnknown:
 		return errorpolicy.Response{Status: 502, Type: "write_outcome_unknown", Message: unknownWriteMessage}
-	case gatewayprovider.IsOpenAIRequestBodyTooLarge(err):
+	case health.IsOpenAIRequestBodyTooLarge(err):
 		return errorpolicy.Rejection(413)
 	case err.RequestScopedTransient:
-		return errorpolicy.Response{Status: 503, Type: "server_error", Message: gatewayprovider.OpenAICapacityShedClientMessage("", err.ResponseBody)}
+		return errorpolicy.Response{Status: 503, Type: "server_error", Message: health.OpenAICapacityShedClientMessage("", err.ResponseBody)}
 	case err.PlatformStatus != 0:
 		return errorpolicy.Response{Status: err.PlatformStatus, Type: errorpolicy.ClientType(err.PlatformStatus), Message: errorpolicy.SafeMessage(upstream.ExtractErrorMessage(err.ResponseBody))}
 	default:
@@ -69,8 +69,8 @@ func ProjectOpenAIFailoverError(err *failover.UpstreamFailoverError) *OpenAIFail
 	case failover.IsOpenAISilentRefusalErrorBody(err.ResponseBody):
 		f.UpstreamMessage = failover.OpenAISilentRefusalClientMessage()
 		f.Default = errorpolicy.Response{Status: 502, Type: "upstream_error", Message: f.UpstreamMessage}
-	case gatewayprovider.IsOpenAICyberWarningPayload(err.ResponseBody, ""):
-		f.UpstreamMessage = gatewayprovider.ExtractOpenAICyberWarningMessage(err.ResponseBody, "")
+	case health.IsOpenAICyberWarningPayload(err.ResponseBody, ""):
+		f.UpstreamMessage = health.ExtractOpenAICyberWarningMessage(err.ResponseBody, "")
 		f.Default = errorpolicy.Response{Status: errorpolicy.Classify(f.Status, 0, 502).Status, Type: "invalid_request_error", Message: f.UpstreamMessage}
 	default:
 		f.Protected = false

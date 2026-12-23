@@ -8,6 +8,10 @@ import (
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/chat"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/grok"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/tierpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
@@ -55,7 +59,7 @@ func (p *openAIRawChatAdapter) Error(status int, kind, message string) {
 // permission error; the runner stops before upstream sending on that returned
 // error.
 func (p *openAIRawChatAdapter) FastRaw(ctx context.Context, m string, b []byte) ([]byte, error) {
-	if err := gatewayprovider.CheckNativeChatFunctionTools(ctx, p.provider, m); err != nil {
+	if err := modelinput.CheckNativeChatFunctionTools(ctx, p.provider, m); err != nil {
 		WriteForwardChatError(p.c, http.StatusBadRequest, "invalid_request_error", err.Error())
 		return nil, err
 	}
@@ -99,7 +103,7 @@ func (p *openAIRawChatAdapter) GrokEffort(b []byte, m string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	codec := gatewayprovider.GrokBodyCodec()
+	codec := grok.GrokBodyCodec()
 	codec.Attributes = func(string) modelcatalog.Attributes { return result.Attributes }
 	return codec.NormalizeGrokChatReasoningEffort(b, m)
 }
@@ -107,7 +111,7 @@ func (p *openAIRawChatAdapter) GrokEffort(b []byte, m string) ([]byte, error) {
 // OllamaBody applies request repairs for recognized Ollama Cloud API-key Chat
 // targets.
 func (p *openAIRawChatAdapter) OllamaBody(b []byte) []byte {
-	return gatewayprovider.ApplyOllamaCloudRawChatCompletionsRequest(p.provider, b)
+	return chat.ApplyOllamaCloudRawChatCompletionsRequest(p.provider, b)
 }
 
 // RawTarget resolves the selected provider's native Chat Completions endpoint
@@ -151,8 +155,8 @@ func (p *openAIRawChatAdapter) RawOptions(r *http.Response, billing, model strin
 // with provider error settings and Grok payload classification; the runner
 // separately checks its response-output window.
 func (p *openAIRawChatAdapter) GrokDecision(ctx context.Context, resp *http.Response, b []byte, m string) *failover.UpstreamFailoverError {
-	d := gatewayprovider.ApplyGrokExecutionHealth(ctx, p.s.Grok.Health, p.provider, resp.StatusCode, resp.Header, b, "", m)
-	return gatewayprovider.GrokFailure(p.provider, resp.StatusCode, resp.Header, b, d)
+	d := health.ApplyGrokExecutionHealth(ctx, p.s.Grok.Health, p.provider, resp.StatusCode, resp.Header, b, "", m)
+	return health.GrokFailure(p.provider, resp.StatusCode, resp.Header, b, d)
 }
 
 // ObserveGrokError records the selected provider's native Chat rejection in

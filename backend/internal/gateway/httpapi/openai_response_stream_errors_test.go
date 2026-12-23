@@ -25,9 +25,9 @@ import (
 // openAIAuthPolicyProviderRepo counts authentication-policy provider writes
 // for stream fixtures.
 type openAIAuthPolicyProviderRepo struct {
-	// ExecutionProviderStore supplies the remaining methods; unimplemented
+	// ProviderStore supplies the remaining methods; unimplemented
 	// calls expose an unexpected fixture path while these overrides count selected writes.
-	gatewayprovider.ExecutionProviderStore
+	gatewaytestkit.ProviderStore
 
 	tempCalls     int // temporary provider-write count
 	setErrorCalls int // persistent provider-error write count
@@ -44,9 +44,9 @@ type openAIAuthPolicy403Counter struct {
 // capacityShedProviderRepoStub records temporary cooldown calls for
 // request-capacity fixtures.
 type capacityShedProviderRepoStub struct {
-	// ExecutionProviderStore supplies the remaining methods; unimplemented
+	// ProviderStore supplies the remaining methods; unimplemented
 	// calls expose an unexpected fixture path while these overrides count selected writes.
-	gatewayprovider.ExecutionProviderStore
+	gatewaytestkit.ProviderStore
 
 	tempUnschedCalls int // temporary provider-cooldown call count
 }
@@ -312,7 +312,7 @@ func TestOpenAIHTTPAccessStateBadRequestDoesNotDisableProvider(t *testing.T) {
 	provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, ID: 925, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth, Status: billing.StatusActive, Schedulable: true}}
 	body := []byte(`{"error":{"code":"unknown_parameter","message":"Unknown parameter: account disabled"}}`)
 
-	disabled := gatewayprovider.ApplyOpenAIResponseHealth(context.Background(), svc.Output.Health, provider, http.StatusBadRequest, nil, body, false).StopScheduling
+	disabled := gatewayhealth.ApplyOpenAIResponseHealth(context.Background(), svc.Output.Health, provider, http.StatusBadRequest, nil, body, false).StopScheduling
 
 	require.False(t, disabled)
 	require.Zero(t, repo.setErrorCalls)
@@ -349,9 +349,9 @@ func TestOpenAIHTTPAccessStateTrustsStructuredCode(t *testing.T) {
 	provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, ID: 930, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth, Status: billing.StatusActive, Schedulable: true}}
 	body := []byte(`{"error":{"code":"organization_deactivated","message":"request rejected"}}`)
 
-	require.True(t, gatewayprovider.IsOpenAIHTTPUpstreamAccessStateError(http.StatusBadRequest, "", body))
-	require.True(t, gatewayprovider.ShouldFailoverOpenAIResponse(http.StatusBadRequest, "", body))
-	require.True(t, gatewayprovider.ApplyOpenAIResponseHealth(context.Background(), svc.Output.Health, provider, http.StatusBadRequest, nil, body, false).StopScheduling)
+	require.True(t, gatewayhealth.IsOpenAIHTTPUpstreamAccessStateError(http.StatusBadRequest, "", body))
+	require.True(t, gatewayhealth.ShouldFailoverOpenAIResponse(http.StatusBadRequest, "", body))
+	require.True(t, gatewayhealth.ApplyOpenAIResponseHealth(context.Background(), svc.Output.Health, provider, http.StatusBadRequest, nil, body, false).StopScheduling)
 	require.Equal(t, 1, repo.setErrorCalls)
 	require.True(t, wsFixtureProviderBlocked(svc, provider))
 }
@@ -371,8 +371,8 @@ func TestOpenAIHTTPAuthMessagesUseExistingStatusPolicies(t *testing.T) {
 		}}
 		body := []byte(`{"error":{"message":"provider is disabled"}}`)
 
-		require.False(t, gatewayprovider.IsOpenAIHTTPUpstreamAccessStateError(http.StatusUnauthorized, "", body))
-		require.True(t, gatewayprovider.ApplyOpenAIResponseHealth(context.Background(), svc.Output.Health, provider, http.StatusUnauthorized, nil, body, false).StopScheduling)
+		require.False(t, gatewayhealth.IsOpenAIHTTPUpstreamAccessStateError(http.StatusUnauthorized, "", body))
+		require.True(t, gatewayhealth.ApplyOpenAIResponseHealth(context.Background(), svc.Output.Health, provider, http.StatusUnauthorized, nil, body, false).StopScheduling)
 		require.Zero(t, repo.setErrorCalls)
 		require.Equal(t, 1, repo.tempCalls)
 	})
@@ -394,8 +394,8 @@ func TestOpenAIHTTPAuthMessagesUseExistingStatusPolicies(t *testing.T) {
 		provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, ID: 932, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth, Status: billing.StatusActive, Schedulable: true}}
 		body := []byte(`{"error":{"message":"workspace has been suspended"}}`)
 
-		require.False(t, gatewayprovider.IsOpenAIHTTPUpstreamAccessStateError(http.StatusForbidden, "", body))
-		require.True(t, gatewayprovider.ApplyOpenAIResponseHealth(context.Background(), svc.Output.Health, provider, http.StatusForbidden, nil, body, false).StopScheduling)
+		require.False(t, gatewayhealth.IsOpenAIHTTPUpstreamAccessStateError(http.StatusForbidden, "", body))
+		require.True(t, gatewayhealth.ApplyOpenAIResponseHealth(context.Background(), svc.Output.Health, provider, http.StatusForbidden, nil, body, false).StopScheduling)
 		require.Zero(t, repo.setErrorCalls)
 		require.Equal(t, 1, repo.tempCalls)
 	})
@@ -408,9 +408,9 @@ func TestOpenAIHTTPAuthMessagesUseExistingStatusPolicies(t *testing.T) {
 func TestOpenAICapacityFailoverCarriesSafeTerminalResponse(t *testing.T) {
 	message := "Our servers are currently overloaded. Please try again later."
 	body := []byte(`{"error":{"code":"server_is_overloaded","message":"` + message + `"}}`)
-	err := gatewayprovider.NewOpenAIUpstreamFailure(http.StatusBadRequest, nil, body, message, false)
+	err := gatewayhealth.NewOpenAIUpstreamFailure(http.StatusBadRequest, nil, body, message, false)
 
-	require.True(t, gatewayprovider.IsOpenAICapacityShed(err))
+	require.True(t, gatewayhealth.IsOpenAICapacityShed(err))
 	require.Equal(t, http.StatusServiceUnavailable, FailurePresentation(err).Status)
 	require.Equal(t, message, FailurePresentation(err).Message)
 	require.NotContains(t, FailurePresentation(err).Message, "server_is_overloaded")
@@ -559,7 +559,7 @@ func TestOpenAIStreamOAuthLike429GetsDeadlineWithoutImmediateRuntimeBlock(t *tes
 			provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, ID: 920, Platform: capability.PlatformOpenAI, Type: providerType}}
 			payload := []byte(`{"type":"error","error":{"type":"rate_limit_error","code":"rate_limit_exceeded","message":"slow down"}}`)
 			status, disabled := svc.Output.TerminalProviderEffects(nil, provider, payload, "slow down", nil)
-			err := (gatewayprovider.OpenAIFailoverPolicy{Health: svc.Output.Health}).NewProviderFailure(provider, status, nil, payload, "slow down", disabled, false)
+			err := (gatewayhealth.OpenAIFailoverPolicy{Health: svc.Output.Health}).NewProviderFailure(provider, status, nil, payload, "slow down", disabled, false)
 
 			require.Equal(t, http.StatusTooManyRequests, status)
 			require.False(t, disabled)
@@ -593,13 +593,13 @@ func TestStreamFailedEventCapacityShedRetriesOnSameProvider(t *testing.T) {
 	for _, code := range []string{"server_is_overloaded", "slow_down"} {
 		payload := []byte(`{"type":"response.failed","response":{"error":{"code":"` + code + `"}}}`)
 		require.True(t, openai.IsOpenAIUpstreamCapacityShedEvent(payload), code)
-		require.True(t, gatewayprovider.OpenAIStreamFailureRetryable(nonPool, openai.ClassifyStreamFailure(payload, "overloaded")), code)
+		require.True(t, gatewayhealth.OpenAIStreamFailureRetryable(nonPool, openai.ClassifyStreamFailure(payload, "overloaded")), code)
 	}
 
 	// Non-capacity failed events do not request same-provider retries outside pool mode.
 	other := []byte(`{"type":"response.failed","response":{"error":{"code":"server_error"}}}`)
 	require.False(t, openai.IsOpenAIUpstreamCapacityShedEvent(other))
-	require.False(t, gatewayprovider.OpenAIStreamFailureRetryable(nonPool, openai.ClassifyStreamFailure(other, "boom")))
+	require.False(t, gatewayhealth.OpenAIStreamFailureRetryable(nonPool, openai.ClassifyStreamFailure(other, "boom")))
 }
 
 // TestOpenAIHTTPCapacityShedIsRequestScopedForOAuthProviders classifies
@@ -608,7 +608,7 @@ func TestStreamFailedEventCapacityShedRetriesOnSameProvider(t *testing.T) {
 // temporary-unscheduling call.
 func TestOpenAIHTTPCapacityShedIsRequestScopedForOAuthProviders(t *testing.T) {
 	payload := []byte(`{"error":{"type":"server_error","message":"Our servers are currently overloaded. Please try again later."}}`)
-	failoverErr := gatewayprovider.NewOpenAIUpstreamFailure(
+	failoverErr := gatewayhealth.NewOpenAIUpstreamFailure(
 		http.StatusBadRequest,
 		http.Header{"X-Request-Id": []string{"rid-http-capacity"}},
 		payload,
@@ -627,7 +627,7 @@ func TestOpenAIHTTPCapacityShedIsRequestScopedForOAuthProviders(t *testing.T) {
 
 	gateway := newResponsesFixture(responsesFixtureInputs{health: healthObserver})
 	provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, ID: 1, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth}}
-	require.False(t, gatewayprovider.ApplyOpenAIResponseHealth(context.Background(), gateway.Output.Health, provider, http.StatusBadRequest, nil, payload, false, "gpt-5").StopScheduling)
+	require.False(t, gatewayhealth.ApplyOpenAIResponseHealth(context.Background(), gateway.Output.Health, provider, http.StatusBadRequest, nil, payload, false, "gpt-5").StopScheduling)
 	require.Zero(t, repo.tempUnschedCalls)
 }
 
@@ -806,8 +806,8 @@ func TestOpenAI429FastPath_KeepsOAuthProviderSchedulableDuringRetryWindow(t *tes
 	setupTokenProvider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, ID: 44, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeSetupToken}}
 	grokOAuthProvider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, ID: 45, Platform: capability.PlatformGrok, Type: capability.ProviderTypeOAuth}}
 
-	shouldDisable := gatewayprovider.ApplyOpenAIResponseHealth(context.Background(), svc.Output.Health, provider, http.StatusTooManyRequests, http.Header{}, nil, false).StopScheduling
-	apiKeyShouldDisable := gatewayprovider.ApplyOpenAIResponseHealth(context.Background(), svc.Output.Health, apiKeyProvider, http.StatusTooManyRequests, http.Header{}, nil, false).StopScheduling
+	shouldDisable := gatewayhealth.ApplyOpenAIResponseHealth(context.Background(), svc.Output.Health, provider, http.StatusTooManyRequests, http.Header{}, nil, false).StopScheduling
+	apiKeyShouldDisable := gatewayhealth.ApplyOpenAIResponseHealth(context.Background(), svc.Output.Health, apiKeyProvider, http.StatusTooManyRequests, http.Header{}, nil, false).StopScheduling
 
 	require.False(t, shouldDisable)
 	require.False(t, apiKeyShouldDisable)
@@ -848,7 +848,7 @@ func TestOpenAI429FastPath_BlocksOAuthImmediatelyWhenSevenDayQuotaIsExhausted(t 
 	headers.Set("x-codex-secondary-reset-after-seconds", "3600")
 	headers.Set("x-codex-secondary-window-minutes", "300")
 
-	shouldDisable := gatewayprovider.ApplyOpenAIResponseHealth(context.Background(), svc.Output.Health, provider, http.StatusTooManyRequests, headers, []byte(`{"error":{"type":"rate_limit_error","code":"rate_limit_exceeded"}}`), false).StopScheduling
+	shouldDisable := gatewayhealth.ApplyOpenAIResponseHealth(context.Background(), svc.Output.Health, provider, http.StatusTooManyRequests, headers, []byte(`{"error":{"type":"rate_limit_error","code":"rate_limit_exceeded"}}`), false).StopScheduling
 
 	require.False(t, shouldDisable)
 	require.True(t, httpFixtureRuntimeBlocked(svc, provider))
@@ -927,7 +927,7 @@ func TestOpenAI429FastPath_OpenCodeGoUsageLimitUsesMessageResetDuration(t *testi
 	body := []byte(`{"type":"error","error":{"type":"GoUsageLimitError","message":"5-hour usage limit reached. Resets in 4hr 59min. To continue using this model now, enable usage from your available balance: https://opencode.ai/workspace/wrk_test/go"},"metadata":{"workspace":"wrk_test","limitName":"5 hour"}}`)
 
 	before := time.Now()
-	shouldDisable := gatewayprovider.ApplyOpenAIResponseHealth(context.Background(), svc.Output.Health, provider, http.StatusTooManyRequests, http.Header{}, body, false).StopScheduling
+	shouldDisable := gatewayhealth.ApplyOpenAIResponseHealth(context.Background(), svc.Output.Health, provider, http.StatusTooManyRequests, http.Header{}, body, false).StopScheduling
 	after := time.Now()
 
 	require.False(t, shouldDisable)
@@ -980,7 +980,7 @@ func TestOpenAIRuntimeBlocker_IgnoresNonOpenAIFromRateLimitService(t *testing.T)
 
 	provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, ID: 45, Platform: capability.PlatformGemini, Type: capability.ProviderTypeOAuth}}
 
-	shouldDisable := gatewayprovider.ApplyExecutionHealth(context.Background(), healthObserver, provider, gatewayhealth.FromContext(context.Background(), http.StatusForbidden, http.Header{}, []byte("forbidden"), nil)).StopScheduling
+	shouldDisable := gatewayhealth.ApplyExecutionHealth(context.Background(), healthObserver, provider, gatewayhealth.FromContext(context.Background(), http.StatusForbidden, http.Header{}, []byte("forbidden"), nil)).StopScheduling
 
 	require.True(t, shouldDisable)
 	require.False(t, httpFixtureRuntimeBlocked(gateway, provider))
@@ -1008,7 +1008,7 @@ func TestOpenAIPoolModeRetryable5xx_DoesNotCreateModelTransientBlock(t *testing.
 	}
 
 	for range 2 {
-		shouldDisable := gatewayprovider.ApplyOpenAIResponseHealth(context.Background(), gateway.Output.Health, provider, 524, http.Header{}, []byte(`{"error":{"message":"upstream timeout"}}`), false, "gpt-5.4").StopScheduling
+		shouldDisable := gatewayhealth.ApplyOpenAIResponseHealth(context.Background(), gateway.Output.Health, provider, 524, http.Header{}, []byte(`{"error":{"message":"upstream timeout"}}`), false, "gpt-5.4").StopScheduling
 		require.False(t, shouldDisable)
 	}
 
@@ -1036,7 +1036,7 @@ func TestOpenAIPoolModeNonRetryable5xx_DoesNotCreateModelTransientBlock(t *testi
 	}
 
 	for range 2 {
-		shouldDisable := gatewayprovider.ApplyOpenAIResponseHealth(context.Background(), gateway.Output.Health, provider, http.StatusServiceUnavailable, http.Header{}, []byte(`{"error":{"message":"upstream unavailable"}}`), false, "gpt-5.4").StopScheduling
+		shouldDisable := gatewayhealth.ApplyOpenAIResponseHealth(context.Background(), gateway.Output.Health, provider, http.StatusServiceUnavailable, http.Header{}, []byte(`{"error":{"message":"upstream unavailable"}}`), false, "gpt-5.4").StopScheduling
 		require.False(t, shouldDisable)
 	}
 
@@ -1060,7 +1060,7 @@ func TestOpenAINonPoolAPIKey5xx_StillCreatesModelTransientBlock(t *testing.T) {
 	}
 
 	for range 2 {
-		shouldDisable := gatewayprovider.ApplyOpenAIResponseHealth(context.Background(), gateway.Output.Health, provider, http.StatusGatewayTimeout, http.Header{}, []byte(`{"error":{"message":"upstream timeout"}}`), false, "gpt-5.4").StopScheduling
+		shouldDisable := gatewayhealth.ApplyOpenAIResponseHealth(context.Background(), gateway.Output.Health, provider, http.StatusGatewayTimeout, http.Header{}, []byte(`{"error":{"message":"upstream timeout"}}`), false, "gpt-5.4").StopScheduling
 		require.False(t, shouldDisable)
 	}
 
@@ -1075,7 +1075,7 @@ func TestOpenAIModelNotFound_DoesNotRuntimeBlockWholeProvider(t *testing.T) {
 	svc := newResponsesFixture(responsesFixtureInputs{health: newHTTPHealthFixture(repo, nil, nil, providercore.HealthOptions{}, nil)})
 	provider := gatewaytestkit.ModelNotFoundProvider()
 
-	shouldDisable := gatewayprovider.ApplyOpenAIResponseHealth(context.Background(), svc.Output.Health, provider, http.StatusNotFound, http.Header{}, []byte(`{"error":{"code":"model_not_found","message":"model not found"}}`), false, "gpt-5.4").StopScheduling
+	shouldDisable := gatewayhealth.ApplyOpenAIResponseHealth(context.Background(), svc.Output.Health, provider, http.StatusNotFound, http.Header{}, []byte(`{"error":{"code":"model_not_found","message":"model not found"}}`), false, "gpt-5.4").StopScheduling
 
 	require.True(t, shouldDisable)
 	require.False(t, httpFixtureRuntimeBlocked(svc, provider))
@@ -1091,7 +1091,7 @@ func TestOpenAIModelTempUnschedulable_DoesNotRuntimeBlockWholeProvider(t *testin
 	svc := newResponsesFixture(responsesFixtureInputs{health: newHTTPHealthFixture(repo, nil, nil, providercore.HealthOptions{}, nil)})
 	provider := gatewaytestkit.ModelNotFoundProvider()
 
-	shouldDisable := gatewayprovider.ApplyOpenAIResponseHealth(context.Background(), svc.Output.Health, provider, http.StatusNotFound, http.Header{}, []byte(`{"error":{"message":"endpoint not found"}}`), false, "gpt-5.4").StopScheduling
+	shouldDisable := gatewayhealth.ApplyOpenAIResponseHealth(context.Background(), svc.Output.Health, provider, http.StatusNotFound, http.Header{}, []byte(`{"error":{"message":"endpoint not found"}}`), false, "gpt-5.4").StopScheduling
 
 	require.True(t, shouldDisable)
 	require.False(t, httpFixtureRuntimeBlocked(svc, provider))
@@ -1109,7 +1109,7 @@ func TestOpenAIModelTempUnschedulable_WriteFailureDoesNotRuntimeBlockWholeProvid
 	svc := newResponsesFixture(responsesFixtureInputs{health: newHTTPHealthFixture(repo, nil, nil, providercore.HealthOptions{}, nil)})
 	provider := gatewaytestkit.ModelNotFoundProvider()
 
-	shouldDisable := gatewayprovider.ApplyOpenAIResponseHealth(context.Background(), svc.Output.Health, provider, http.StatusNotFound, http.Header{}, []byte(`{"error":{"message":"endpoint not found"}}`), false, "gpt-5.4").StopScheduling
+	shouldDisable := gatewayhealth.ApplyOpenAIResponseHealth(context.Background(), svc.Output.Health, provider, http.StatusNotFound, http.Header{}, []byte(`{"error":{"message":"endpoint not found"}}`), false, "gpt-5.4").StopScheduling
 
 	require.True(t, shouldDisable)
 	require.False(t, httpFixtureRuntimeBlocked(svc, provider))
@@ -1133,7 +1133,7 @@ func TestOpenAIOAuth429_MatchingModelTempRuleAvoidsProviderRuntimeBlock(t *testi
 		},
 	}
 
-	shouldDisable := gatewayprovider.ApplyOpenAIResponseHealth(context.Background(), svc.Output.Health, provider, http.StatusTooManyRequests, http.Header{}, []byte(`{"error":{"message":"model quota exhausted"}}`), false, "gpt-5.4").StopScheduling
+	shouldDisable := gatewayhealth.ApplyOpenAIResponseHealth(context.Background(), svc.Output.Health, provider, http.StatusTooManyRequests, http.Header{}, []byte(`{"error":{"message":"model quota exhausted"}}`), false, "gpt-5.4").StopScheduling
 
 	require.True(t, shouldDisable)
 	require.False(t, httpFixtureRuntimeBlocked(svc, provider))
@@ -1158,7 +1158,7 @@ func TestOpenAIOAuth429_NonmatchingModelTempRuleKeepsProviderRuntimeBlock(t *tes
 		},
 	}
 
-	shouldDisable := gatewayprovider.ApplyOpenAIResponseHealth(context.Background(), svc.Output.Health, provider, http.StatusTooManyRequests, http.Header{}, []byte(`{"error":{"message":"global rate limit"}}`), false, "gpt-5.4").StopScheduling
+	shouldDisable := gatewayhealth.ApplyOpenAIResponseHealth(context.Background(), svc.Output.Health, provider, http.StatusTooManyRequests, http.Header{}, []byte(`{"error":{"message":"global rate limit"}}`), false, "gpt-5.4").StopScheduling
 
 	require.False(t, shouldDisable)
 	require.False(t, httpFixtureRuntimeBlocked(svc, provider))
@@ -1174,7 +1174,7 @@ func TestOpenAITempUnschedulable_UnknownModelKeepsProviderRuntimeBlock(t *testin
 	svc := newResponsesFixture(responsesFixtureInputs{health: newHTTPHealthFixture(repo, nil, nil, providercore.HealthOptions{}, nil)})
 	provider := gatewaytestkit.ModelNotFoundProvider()
 
-	shouldDisable := gatewayprovider.ApplyOpenAIResponseHealth(context.Background(), svc.Output.Health, provider, http.StatusNotFound, http.Header{}, []byte(`{"error":{"message":"endpoint not found"}}`), false).StopScheduling
+	shouldDisable := gatewayhealth.ApplyOpenAIResponseHealth(context.Background(), svc.Output.Health, provider, http.StatusNotFound, http.Header{}, []byte(`{"error":{"message":"endpoint not found"}}`), false).StopScheduling
 
 	require.True(t, shouldDisable)
 	require.True(t, httpFixtureRuntimeBlocked(svc, provider))
@@ -1227,8 +1227,8 @@ func TestHandleOpenAITransientError_BlocksOnlyRequestedModel(t *testing.T) {
 		},
 	}
 
-	firstShouldDisable := gatewayprovider.ApplyOpenAIResponseHealth(context.Background(), svc.Output.Health, provider, http.StatusBadGateway, http.Header{}, []byte(`{"error":{"message":"Upstream request failed","type":"upstream_error"}}`), false, "gpt-5.5").StopScheduling
-	secondShouldDisable := gatewayprovider.ApplyOpenAIResponseHealth(context.Background(), svc.Output.Health, provider, http.StatusBadGateway, http.Header{}, []byte(`{"error":{"message":"Upstream request failed","type":"upstream_error"}}`), false, "gpt-5.5").StopScheduling
+	firstShouldDisable := gatewayhealth.ApplyOpenAIResponseHealth(context.Background(), svc.Output.Health, provider, http.StatusBadGateway, http.Header{}, []byte(`{"error":{"message":"Upstream request failed","type":"upstream_error"}}`), false, "gpt-5.5").StopScheduling
+	secondShouldDisable := gatewayhealth.ApplyOpenAIResponseHealth(context.Background(), svc.Output.Health, provider, http.StatusBadGateway, http.Header{}, []byte(`{"error":{"message":"Upstream request failed","type":"upstream_error"}}`), false, "gpt-5.5").StopScheduling
 
 	require.False(t, firstShouldDisable)
 	require.False(t, secondShouldDisable)
@@ -1254,8 +1254,8 @@ func TestHandleOpenAITransientError_TransientStatusesUseModelScope(t *testing.T)
 				},
 			}
 
-			firstShouldDisable := gatewayprovider.ApplyOpenAIResponseHealth(context.Background(), svc.Output.Health, provider, statusCode, http.Header{}, []byte(`{"error":{"message":"temporary upstream failure"}}`), false, "gpt-5.5").StopScheduling
-			secondShouldDisable := gatewayprovider.ApplyOpenAIResponseHealth(context.Background(), svc.Output.Health, provider, statusCode, http.Header{}, []byte(`{"error":{"message":"temporary upstream failure"}}`), false, "gpt-5.5").StopScheduling
+			firstShouldDisable := gatewayhealth.ApplyOpenAIResponseHealth(context.Background(), svc.Output.Health, provider, statusCode, http.Header{}, []byte(`{"error":{"message":"temporary upstream failure"}}`), false, "gpt-5.5").StopScheduling
+			secondShouldDisable := gatewayhealth.ApplyOpenAIResponseHealth(context.Background(), svc.Output.Health, provider, statusCode, http.Header{}, []byte(`{"error":{"message":"temporary upstream failure"}}`), false, "gpt-5.5").StopScheduling
 
 			require.False(t, firstShouldDisable)
 			require.False(t, secondShouldDisable)
@@ -1269,7 +1269,7 @@ func TestHandleOpenAITransientError_TransientStatusesUseModelScope(t *testing.T)
 // overload text to transient classification. It checks that this fixture
 // status is excluded from the ordinary transient-provider failure predicate.
 func TestHandleOpenAITransientError_529RemainsOverloadOnly(t *testing.T) {
-	require.False(t, gatewayprovider.IsTransientProviderFailure(529, []byte(`{"error":{"message":"overloaded"}}`)))
+	require.False(t, gatewayhealth.IsTransientProviderFailure(529, []byte(`{"error":{"message":"overloaded"}}`)))
 }
 
 // TestHandleOpenAITransientError_CanonicalModelIsNotMappedTwice configures
@@ -1297,7 +1297,7 @@ func TestHandleOpenAITransientError_CanonicalModelIsNotMappedTwice(t *testing.T)
 	require.Equal(t, "upstream-a", canonicalModel)
 
 	for range 2 {
-		gatewayprovider.ApplyOpenAIResponseHealth(context.Background(), svc.Output.Health, provider, http.StatusBadGateway, http.Header{}, []byte(`{"error":{"message":"temporary upstream failure"}}`), false, canonicalModel)
+		gatewayhealth.ApplyOpenAIResponseHealth(context.Background(), svc.Output.Health, provider, http.StatusBadGateway, http.Header{}, []byte(`{"error":{"message":"temporary upstream failure"}}`), false, canonicalModel)
 	}
 
 	require.True(t, wsFixtureModelBlocked(svc, provider, "public-alias"))
@@ -1320,7 +1320,7 @@ func TestHandleOpenAITransientError_DoesNotBlockParameter400(t *testing.T) {
 		},
 	}
 
-	shouldDisable := gatewayprovider.ApplyOpenAIResponseHealth(context.Background(), svc.Output.Health, provider, http.StatusBadRequest, http.Header{}, []byte(`{"error":{"message":"Invalid type for input[0].arguments"}}`), false, "gpt-5.5").StopScheduling
+	shouldDisable := gatewayhealth.ApplyOpenAIResponseHealth(context.Background(), svc.Output.Health, provider, http.StatusBadRequest, http.Header{}, []byte(`{"error":{"message":"Invalid type for input[0].arguments"}}`), false, "gpt-5.5").StopScheduling
 
 	require.False(t, shouldDisable)
 	require.False(t, wsFixtureProviderBlocked(svc, provider))

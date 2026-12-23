@@ -10,6 +10,8 @@ import (
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	gatewaycredentials "github.com/TokenFlux/TokenRouter/internal/gateway/provider/credentials"
+	gatewaygrok "github.com/TokenFlux/TokenRouter/internal/gateway/provider/grok"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	providerpostgres "github.com/TokenFlux/TokenRouter/internal/provider/postgres"
@@ -30,21 +32,21 @@ import (
 // resources and price policy. activity and connections provide required method
 // callbacks; attributes are taken from readers when supplied, and route
 // validation is built from startup configuration.
-func provideGrokExecutor(cfg *config.Config, credentials *gatewaycredentials.Resolver, transport httpclient.UpstreamTransport, output *gatewayhttp.OpenAIResponseOutput, health *provideradapter.GrokHealth, tls *egressprovider.TLSProfiles, readers *gatewayadapter.RuntimeReaders, blocks *provider.RuntimeBlockState, deferred *provider.DeferredService, store gatewayadapter.ExecutionProviderStore, activity *gatewayRequestActivity, prices *billing.PriceResolver, connections *openaiws.OpenAIWSConnections) *gatewayhttp.GrokExecutor {
+func provideGrokExecutor(cfg *config.Config, credentials *gatewaycredentials.Resolver, transport httpclient.UpstreamTransport, output *gatewayhttp.OpenAIResponseOutput, health *provideradapter.GrokHealth, tls *egressprovider.TLSProfiles, readers *gatewayadapter.RuntimeReaders, blocks *provider.RuntimeBlockState, deferred *provider.DeferredService, store provider.TemporaryFailureStore, activity *gatewayRequestActivity, prices *billing.PriceResolver, connections *openaiws.OpenAIWSConnections) *gatewayhttp.GrokExecutor {
 	routes := provideGrokRoutes(cfg, readers)
 	var attributes *routing.ModelAttributeService
 	if readers != nil {
 		attributes = readers.Attributes
 	}
-	return &gatewayhttp.GrokExecutor{Attributes: attributes, FastPolicy: &gatewayadapter.ExecutionFastPolicy{Readers: readers, Prices: prices}, Credentials: credentials, Transport: transport, Output: output, Health: health, Routes: routes, TLS: tls, Dialer: connections.Dialer(), Enter: activity.Enter, Failure: &gatewayhttp.UpstreamTransportFailure{Health: &provideradapter.TransportHealth{Runtime: blocks, Deferred: deferred, Store: store}}}
+	return &gatewayhttp.GrokExecutor{Attributes: attributes, FastPolicy: &modelinput.ExecutionFastPolicy{Attributes: attributes, Prices: prices}, Credentials: credentials, Transport: transport, Output: output, Health: health, Routes: routes, TLS: tls, Dialer: connections.Dialer(), Enter: activity.Enter, Failure: &gatewayhttp.UpstreamTransportFailure{Health: &provideradapter.TransportHealth{Runtime: blocks, Deferred: deferred, Store: store}}}
 }
 
 // provideGrokRoutes supplies Grok destination validation and optional request-
 // time base-URL mode lookup. Nil cfg uses Grok's built-in validator; supplied
 // configuration binds operator URL policy, and readers enables the dynamic mode
 // callback.
-func provideGrokRoutes(cfg *config.Config, readers *gatewayadapter.RuntimeReaders) gatewayadapter.GrokRoutes {
-	routes := gatewayadapter.GrokRoutes{Validate: grok.ValidateBaseURL}
+func provideGrokRoutes(cfg *config.Config, readers *gatewayadapter.RuntimeReaders) gatewaygrok.GrokRoutes {
+	routes := gatewaygrok.GrokRoutes{Validate: grok.ValidateBaseURL}
 	if cfg != nil {
 		routes.Validate = (egress.OperatorURLPolicy{Enabled: cfg.Security.URLAllowlist.Enabled, AllowInsecureHTTP: cfg.Security.URLAllowlist.AllowInsecureHTTP, AllowPrivateHosts: cfg.Security.URLAllowlist.AllowPrivateHosts, UpstreamHosts: cfg.Security.URLAllowlist.UpstreamHosts}).Validate
 	}

@@ -53,9 +53,9 @@ import (
 // gatewayExecutionProviderRows supplies grouped execution targets for Messages
 // preparation scenarios.
 type gatewayExecutionProviderRows struct {
-	// ExecutionProviderStore supplies unused reads; this fixture implements
+	// ProviderStore supplies unused reads; this fixture implements
 	// grouped candidate lookup for the Messages preparation paths exercised below.
-	gatewayprovider.ExecutionProviderStore
+	gatewaytestkit.ProviderStore
 
 	byGroup map[int64][]gatewayprovider.ExecutionProvider // grouped provider fixtures
 }

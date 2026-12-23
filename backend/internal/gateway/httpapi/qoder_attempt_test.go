@@ -21,6 +21,7 @@ import (
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	gatewayqoder "github.com/TokenFlux/TokenRouter/internal/gateway/provider/qoder"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	protocolcore "github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -2568,7 +2569,7 @@ func TestUnifiedTextExecutor_QoderIRConversionRoutingAndFailover(t *testing.T) {
 		if customClient != nil {
 			streamClient = customClient
 		}
-		fixture.Runtime = gatewayprovider.NewQoderRuntime(gatewayprovider.QoderRuntimeOptions{
+		fixture.Runtime = gatewayqoder.NewQoderRuntime(gatewayqoder.QoderRuntimeOptions{
 			Tokens:        fixture.Tokens,
 			Client:        streamClient,
 			Conversations: qoder.NewQoderConversationStore(qoder.QoderConversationTTL),

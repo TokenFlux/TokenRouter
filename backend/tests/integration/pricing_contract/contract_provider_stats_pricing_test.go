@@ -9,7 +9,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
-	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/capture"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	routingtestkit "github.com/TokenFlux/TokenRouter/internal/routing/testkit"
@@ -939,7 +939,7 @@ func TestResolveProviderStatsCost_TimePricingExplicitCard(t *testing.T) {
 		}},
 	}
 	cs := newTestPricingConfigServiceForStats(t, pricingConfig, 10, "anthropic")
-	resolver := billing.NewPriceResolver(nil, nil, nil, nil, gatewayprovider.ProviderStatsSource{Service: cs})
+	resolver := billing.NewPriceResolver(nil, nil, nil, nil, capture.ProviderStatsSource{Service: cs})
 
 	gotIn := resolver.ResolveProviderStats(context.Background(), billing.ProviderStatsCostInput{
 		PricingAt:     inWindow,
@@ -1006,7 +1006,7 @@ func TestResolveProviderStatsCost_TimePricingOnlyInheritsCatalog(t *testing.T) {
 			},
 		},
 	})
-	resolver := billing.NewPriceResolver(nil, calc, nil, nil, gatewayprovider.ProviderStatsSource{Service: cs})
+	resolver := billing.NewPriceResolver(nil, calc, nil, nil, capture.ProviderStatsSource{Service: cs})
 
 	// Priority input (0.002) * 100 tokens * max effort (2.0) = 0.4; card 0.8x -> 0.32 (not 0.16).
 	gotIn := resolver.ResolveProviderStats(context.Background(), billing.ProviderStatsCostInput{

@@ -15,6 +15,9 @@ import (
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/compat"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/credentials"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
@@ -95,7 +98,7 @@ func (s *Antigravity) ForwardConverted(
 		// Normalize legacy Responses messages payloads via jsontext so mixed client
 		// inputs keep 64-bit integer literals and unknown extensions intact through
 		// ingress normalization and convert.NewExchange IR decoding.
-		normalizedBody, normalized, err := gatewayprovider.NormalizeOpenAIResponsesLegacyIngress(body)
+		normalizedBody, normalized, err := compat.NormalizeOpenAIResponsesLegacyIngress(body)
 		if err != nil {
 			const msg = "Failed to parse request body"
 			s.writeAntigravityConvertedClientError(c, source, "", http.StatusBadRequest, "invalid_request_error", "", msg)
@@ -127,7 +130,7 @@ func (s *Antigravity) ForwardConverted(
 	// Derive thinking and routing effort from the inbound request before
 	// FinalAntigravityModel so -thinking suffixes, effort_model_mapping, and
 	// whitelist checks evaluate the same final model variant.
-	reqState := gatewayprovider.ModelRequestState(body)
+	reqState := modelinput.ModelRequestState(body)
 	thinkingEnabled := reqState.Thinking != nil && *reqState.Thinking
 	modelCtx := requeststate.WithThinkingEnabled(ctx, thinkingEnabled)
 	if requeststate.RoutingReasoningEffortFromContext(modelCtx) == "" {
@@ -147,7 +150,7 @@ func (s *Antigravity) ForwardConverted(
 	if s.Tokens == nil {
 		return nil, failover.ProviderPreparationFailure(targetProvider.Record.Platform)
 	}
-	accessToken, err := gatewayprovider.ExecutionToken(modelCtx, s.Tokens, targetProvider)
+	accessToken, err := credentials.ExecutionToken(modelCtx, s.Tokens, targetProvider)
 	if err != nil {
 		if modelCtx.Err() != nil {
 			return nil, modelCtx.Err()
@@ -168,7 +171,7 @@ func (s *Antigravity) ForwardConverted(
 	targetProvider.Capabilities = &baseAttrs
 
 	adjusted := attributes.ForRequest(reqState)
-	dialect := gatewayprovider.ConversionDialect(modelCtx, targetProvider, adjusted, protocol.ProtocolGeminiGenerateContent)
+	dialect := modelinput.ConversionDialect(modelCtx, targetProvider, adjusted, protocol.ProtocolGeminiGenerateContent)
 	if !dialect.StripEffort && gatewayprovider.ExecutionModelPolicy(targetProvider).ShouldStripWireEffort(modelCtx, originalModel) {
 		dialect.StripEffort = true
 	}

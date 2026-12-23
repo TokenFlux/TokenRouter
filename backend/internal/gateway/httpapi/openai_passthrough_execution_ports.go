@@ -13,6 +13,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/compact"
 	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/compat"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
 	gatewayresponses "github.com/TokenFlux/TokenRouter/internal/gateway/provider/responses"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/tierpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
@@ -142,18 +144,18 @@ func (p *openAIPassthroughExecutionAdapter) HasContext() bool {
 // LiteHeader reports whether the inbound request header selects Responses
 // Lite.
 func (p *openAIPassthroughExecutionAdapter) LiteHeader() bool {
-	return gatewayadapter.ImageIntent().IsOpenAIResponsesLiteHeader(p.c.GetHeader(gatewayimage.ResponsesLiteHeader))
+	return modelinput.ImageIntent().IsOpenAIResponsesLiteHeader(p.c.GetHeader(gatewayimage.ResponsesLiteHeader))
 }
 
 // CompatibilityBodyWithSkip runs credential-aware Responses compatibility
 // normalization while skipping stages already completed in PreparePrelude on the
 // identical input or tool schema bytes.
 func (p *openAIPassthroughExecutionAdapter) CompatibilityBodyWithSkip(body []byte, lite bool, skipToolSchemasPlatform string, skipReasoningReplay, skipInputItemIDs bool) ([]byte, bool, error) {
-	return gatewayadapter.NormalizeOpenAIResponsesCompatibilityBodyWithOptions(
+	return compat.NormalizeOpenAIResponsesCompatibilityBodyWithOptions(
 		body,
 		gatewayadapter.ExecutionProtocolRecord(p.provider),
 		lite,
-		gatewayadapter.ResponsesCompatibilitySkipOptions{
+		compat.ResponsesCompatibilitySkipOptions{
 			SkipReasoningContentReplay: skipReasoningReplay,
 			SkipInputItemIDs:           skipInputItemIDs,
 			SkipToolSchemasPlatform:    skipToolSchemasPlatform,
@@ -172,7 +174,7 @@ func (p *openAIPassthroughExecutionAdapter) MergeToolNames(value map[string]stri
 // errors return to the runner before a request with unsupported Lite controls
 // can be sent.
 func (p *openAIPassthroughExecutionAdapter) NormalizeLite(body []byte) ([]byte, bool, error) {
-	return gatewayadapter.NormalizeResponsesLiteForProvider(p.provider.View(), body)
+	return compat.NormalizeResponsesLiteForProvider(p.provider.View(), body)
 }
 
 // ApplyFastPass applies the selected provider's fast-tier policy to prepared
@@ -192,7 +194,7 @@ func (p *openAIPassthroughExecutionAdapter) ApplyFastPass(ctx context.Context, m
 // to reconsider mapped intent without replacing the original canonical cache
 // decision.
 func (p *openAIPassthroughExecutionAdapter) ImageIntent(model string, canonical []byte, policy string, body []byte, invalidated bool) bool {
-	return ResolveOpenAIPassthroughImageIntent(p.c, model, canonical, policy, body, invalidated, gatewayadapter.ImageIntent().IsImageGenerationIntent)
+	return ResolveOpenAIPassthroughImageIntent(p.c, model, canonical, policy, body, invalidated, modelinput.ImageIntent().IsImageGenerationIntent)
 }
 
 // ImageAllowed reports image admission for the current request's effective key
@@ -212,7 +214,7 @@ func (p *openAIPassthroughExecutionAdapter) FeatureDenied() {
 // fields. Capability failures receive a local protocol error with their
 // structured reason before passthrough stops the upstream exchange.
 func (p *openAIPassthroughExecutionAdapter) ImageBilling(body []byte, model string) (gatewayresponses.ImageBilling, error) {
-	v, err := gatewayadapter.ResolveResponsesImageBilling(p.c.Request.Context(), p.provider, body, p.s.modelAttributes())
+	v, err := modelinput.ResolveResponsesImageBilling(p.c.Request.Context(), p.provider, body, p.s.modelAttributes())
 	if err != nil {
 		WriteOpenAIModelAttributeError(p.c, err, p.c.Writer.Written())
 	}
@@ -475,7 +477,7 @@ func (p *openAIPassthroughExecutionAdapter) PrepareNativeResponsesReplay(ctx con
 		return body, nil
 	}
 	ctx = p.resolveContext(ctx)
-	rewritten, _, err := gatewayadapter.PrepareNativeReplay(
+	rewritten, _, err := modelinput.PrepareNativeReplay(
 		ctx,
 		p.provider,
 		model,
@@ -556,7 +558,7 @@ func (p *openAIPassthroughExecutionAdapter) resolveClientToolDialect(ctx context
 	if err != nil {
 		res = modelrules.Resolution{}
 	} else {
-		res = res.ForRequest(gatewayadapter.ModelRequestState(body))
+		res = res.ForRequest(modelinput.ModelRequestState(body))
 	}
-	return gatewayadapter.ConversionDialect(reqCtx, p.provider, res, protocol.ProtocolOpenAIResponses)
+	return modelinput.ConversionDialect(reqCtx, p.provider, res, protocol.ProtocolOpenAIResponses)
 }

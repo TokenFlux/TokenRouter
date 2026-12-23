@@ -12,6 +12,8 @@ import (
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/moderationflow"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/chat"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/grok"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
@@ -55,17 +57,17 @@ func (p *OpenAIResponseOutput) RawOptions(c *gin.Context, resp *http.Response, p
 		TransformLine: func(line string) string {
 			// The provider gate restricts Ollama repairs to recognized API-key Chat
 			// targets; other providers retain the framing supplied by their upstream.
-			return gatewayprovider.ApplyOllamaCloudRawChatCompletionsSSELine(provider, line)
+			return chat.ApplyOllamaCloudRawChatCompletionsSSELine(provider, line)
 		},
 		TransformBody: func(body []byte) []byte {
 			// Native JSON repairs use the same Ollama provider gate as line repairs,
 			// after the reader has already observed usage from the upstream bytes.
-			return gatewayprovider.ApplyOllamaCloudRawChatCompletionsResponse(provider, body)
+			return chat.ApplyOllamaCloudRawChatCompletionsResponse(provider, body)
 		},
 		MissingUsage: func(model string, usage wire.ForwardUsage) error {
 			// The reader supplies its observed model and usage; eligible Grok billing
 			// models turn missing usage into a failure even when payload forwarding succeeds.
-			if gatewayprovider.RequiresBillableGrokChatUsage(provider, billingModel, upstreamModel, model) && !gatewayprovider.HasBillableGrokChatUsage(usage) {
+			if grok.RequiresBillableGrokChatUsage(provider, billingModel, upstreamModel, model) && !grok.HasBillableGrokChatUsage(usage) {
 				return NewGrokMissingUsageFailure(c, provider, requeststate.FirstNonEmpty(resp.Header.Get("x-request-id"), resp.Header.Get("xai-request-id")))
 			}
 			return nil
@@ -199,7 +201,7 @@ func (p *OpenAIResponseOutput) ConvertedRawOptions(
 		MissingUsage: func(model string, usage wire.ForwardUsage) error {
 			// Enforce billable Grok Chat usage presence before delivering converted
 			// buffered replies so zero-usage responses fail before HTTP 200 commits.
-			if gatewayprovider.RequiresBillableGrokChatUsage(provider, billingModel, upstreamModel, model) && !gatewayprovider.HasBillableGrokChatUsage(usage) {
+			if grok.RequiresBillableGrokChatUsage(provider, billingModel, upstreamModel, model) && !grok.HasBillableGrokChatUsage(usage) {
 				var xaiReqID string
 				if respHeaders != nil {
 					xaiReqID = respHeaders.Get("xai-request-id")

@@ -18,7 +18,7 @@ import (
 
 // schedulerProviders supplies snapshot storage, selection dependencies, and
 // admission services, including the Redis SnapshotCache interface binding.
-var schedulerProviders = wire.NewSet(provideSelectionSnapshots, provideSelectionReads, provideSelectionShared, provideSelectionFreeQuota, provideSelectionModelTransient, provideSelectionProxyCircuit, provideGenericSelection, provideCompatibleSelection, provideGeminiSelection, provideSchedulerSharedState, provideUpstreamHealth, provideSchedulerDiagnosticsHTTP, provideSchedulerCache,
+var schedulerProviders = wire.NewSet(provideSelectionSnapshots, provideSelectionReads, provideSelectionShared, provideSelectionFreeQuota, provideSelectionModelTransient, provideSelectionProxyCircuit, provideGenericSelection, provideCompatibleSelection, provideSchedulerSharedState, provideUpstreamHealth, provideSchedulerDiagnosticsHTTP, provideSchedulerCache,
 	wire.Bind(new(scheduler.SnapshotCache), new(*schedulerredis.SnapshotCache)),
 	provideSchedulerSnapshot,
 	provideConcurrencyCache, provideConcurrency, provideSessionCache, provideMessageQueue,

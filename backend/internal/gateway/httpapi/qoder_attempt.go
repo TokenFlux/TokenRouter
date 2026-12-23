@@ -6,7 +6,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
-	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	gatewayqoder "github.com/TokenFlux/TokenRouter/internal/gateway/provider/qoder"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
@@ -42,7 +42,7 @@ import (
 func forwardQoderAttempt(
 	ctx context.Context,
 	c *gin.Context,
-	runtime *gatewayadapter.QoderRuntime,
+	runtime *gatewayqoder.QoderRuntime,
 	value *provider.Record,
 	body []byte,
 	wire protocol.ProtocolID,

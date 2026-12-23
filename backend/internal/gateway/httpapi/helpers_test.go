@@ -40,7 +40,13 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/moderationflow"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/catalogue"
+	gatewaycredentials "github.com/TokenFlux/TokenRouter/internal/gateway/provider/credentials"
+	gatewaygrok "github.com/TokenFlux/TokenRouter/internal/gateway/provider/grok"
+	gatewayhealth "github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
+	gatewaytransport "github.com/TokenFlux/TokenRouter/internal/gateway/provider/transport"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	gatewaysession "github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	sessiontestkit "github.com/TokenFlux/TokenRouter/internal/gateway/session/testkit"
@@ -102,8 +108,8 @@ var (
 	// These assertions keep provider lookup and sticky cache fixtures
 	// usable through the execution interfaces exercised by HTTP forwarding
 	// tests.
-	_ gatewayprovider.ExecutionProviderStore = (*stubOpenAIProviderRepo)(nil)
-	_ gatewaysession.GatewayCache            = (*sessiontestkit.StickyCache)(nil)
+	_ gatewaytestkit.ProviderStore = (*stubOpenAIProviderRepo)(nil)
+	_ gatewaysession.GatewayCache  = (*sessiontestkit.StickyCache)(nil)
 
 	// The signature and short fixture suffix are enough for MIME sniffing
 	// to report image/png; this payload is not a complete image for
@@ -228,12 +234,12 @@ type wsFixtureInputs struct {
 	// retained by the returned fixture. Nil selects constructor defaults;
 	// tests coordinate later changes with live callbacks and forwarding.
 	options   *wsFixtureOptions
-	providers gatewayprovider.ExecutionProviderStore // fixture execution provider storage
-	cache     gatewaysession.GatewayCache            // shared session/cache fixture dependency
-	health    *provideradapter.UpstreamHealth        // shared upstream health observer
-	transport httpclient.UpstreamTransport           // fixture upstream HTTP transport
-	dialer    openaicore.WSClientDialer              // fixture WebSocket client dialer
-	pool      *openaiws.WSConnPool                   // shared WebSocket connection pool
+	providers gatewaytestkit.ProviderStore    // fixture execution provider storage
+	cache     gatewaysession.GatewayCache     // shared session/cache fixture dependency
+	health    *provideradapter.UpstreamHealth // shared upstream health observer
+	transport httpclient.UpstreamTransport    // fixture upstream HTTP transport
+	dialer    openaicore.WSClientDialer       // fixture WebSocket client dialer
+	pool      *openaiws.WSConnPool            // shared WebSocket connection pool
 	// state optionally supplies shared Responses session state. Nil
 	// constructs state over cache, and callers keep supplied mutable stores
 	// valid until fixture connection cleanup completes.
@@ -259,7 +265,7 @@ type wsExecutionFixture struct {
 // openAIStream403ProviderRepo counts persistent health marking during fixture
 // forbidden-stream handling.
 type openAIStream403ProviderRepo struct {
-	gatewayprovider.ExecutionProviderStore // unconfigured fixture provider operations
+	gatewaytestkit.ProviderStore // unconfigured fixture provider operations
 
 	setErrorCalls int // counted persistent error markings
 }
@@ -267,7 +273,7 @@ type openAIStream403ProviderRepo struct {
 // agentIdentityForwardRepo retains provider credentials for registration and
 // forwarding fixture assertions.
 type agentIdentityForwardRepo struct {
-	gatewayprovider.ExecutionProviderStore // unconfigured fixture provider operations
+	gatewaytestkit.ProviderStore // unconfigured fixture provider operations
 
 	// provider retains mutable credential state for GetByID and
 	// UpdateCredentials. Tests serialize map replacement and forwarding
@@ -282,7 +288,7 @@ type auxiliaryFixtureInputs struct {
 	transport httpclient.UpstreamTransport // fixture upstream request transport
 	profiles  *egressprovider.TLSProfiles  // shared TLS fingerprint profiles
 	// fixture execution provider storage
-	store gatewayprovider.ExecutionProviderStore
+	store gatewaytestkit.ProviderStore
 	// credentials remains the supplied mutable credential resolver. When
 	// store is present, newAuxiliaryFixture replaces its Parent callback
 	// with a live fixture provider lookup.
@@ -384,7 +390,7 @@ type openAIResponseFlushRecorder struct {
 // stubOpenAIProviderRepo supplies shared provider records for execution and
 // platform-list fixture reads.
 type stubOpenAIProviderRepo struct {
-	gatewayprovider.ExecutionProviderStore // unconfigured fixture provider operations
+	gatewaytestkit.ProviderStore // unconfigured fixture provider operations
 
 	// providers supplies shared records for pointers and shallow list
 	// results. Tests configure platform/eligibility themselves because
@@ -408,7 +414,7 @@ type imagesFixtureInputs struct {
 	// fixture upstream image transport
 	transport httpclient.UpstreamTransport
 	// fixture image cooldown storage
-	store                          gatewayprovider.ExecutionProviderStore
+	store                          gatewaytestkit.ProviderStore
 	allowHTTP                      bool // fixture insecure HTTP permission
 	ImageStreamDataIntervalTimeout int  // configured image data timeout
 	ImageStreamKeepaliveInterval   int  // configured image heartbeat interval
@@ -426,7 +432,7 @@ type httpRuntimeClock struct {
 // transientCooldownProviderRepo accepts overload persistence and rejects
 // unexpected embedded repository calls.
 type transientCooldownProviderRepo struct {
-	gatewayprovider.ExecutionProviderStore // unconfigured fixture provider operations
+	gatewaytestkit.ProviderStore // unconfigured fixture provider operations
 }
 
 // responsesFixtureOptions contains request/output policy values and separate
@@ -444,7 +450,7 @@ type responsesFixtureOptions struct {
 // configuration dependencies for Responses construction.
 type responsesFixtureInputs struct {
 	// fixture execution provider storage
-	providers gatewayprovider.ExecutionProviderStore
+	providers gatewaytestkit.ProviderStore
 	health    *provideradapter.UpstreamHealth     // shared upstream health observer
 	headers   *egress.CompiledHeaderFilter        // shared compiled response filter
 	profiles  *egressprovider.TLSProfiles         // shared TLS fingerprint profiles
@@ -1099,7 +1105,7 @@ func (r *grokFixtureProviders) GetByID(_ context.Context, id int64) (*gatewaypro
 
 // newHTTPGrokTokenFixture constructs the shared Grok token source with fixture
 // storage and cache.
-func newHTTPGrokTokenFixture(store gatewayprovider.ExecutionProviderStore, cache providercore.AccessTokenCache) *providercore.GrokTokenSource {
+func newHTTPGrokTokenFixture(store gatewaytestkit.ProviderStore, cache providercore.AccessTokenCache) *providercore.GrokTokenSource {
 	return &providercore.GrokTokenSource{Repository: gatewaytestkit.TokenRepository(store), Cache: cache, Policy: providercore.GrokProviderRefreshPolicy()}
 }
 
@@ -1149,7 +1155,7 @@ func newWSFixture(v wsFixtureInputs) *wsExecutionFixture {
 	}
 	state := v.state
 	if state == nil {
-		state = gatewaysession.NewOpenAIWSStateStore(v.cache, gatewayprovider.LogOpenAIWSModeInfo)
+		state = gatewaysession.NewOpenAIWSStateStore(v.cache, gatewaytransport.LogOpenAIWSModeInfo)
 	}
 	output.Responses = state
 	output.ProxyCircuit = egress.NewProxyStreamCircuit(egress.DefaultProxyStreamCircuitSettings())
@@ -1168,7 +1174,7 @@ func newWSFixture(v wsFixtureInputs) *wsExecutionFixture {
 	requests.Turns.TTL = choices.SessionStickyTTL
 	output.Turns = requests.Turns
 	credentials := gatewaytestkit.RequestCredentials(v.providers, requests.Credentials, nil, output.Health.Runtime)
-	routes := gatewayprovider.GrokRoutes{Validate: xai.ValidateBaseURL}
+	routes := gatewaygrok.GrokRoutes{Validate: xai.ValidateBaseURL}
 	if v.options != nil {
 		routes.Validate = v.options.Request.URLPolicy.Validate
 	}
@@ -1176,19 +1182,19 @@ func newWSFixture(v wsFixtureInputs) *wsExecutionFixture {
 		routes.DefaultMode = v.readers.Gateway.GetGrokDefaultBaseURLMode
 	}
 	requests.GrokRoutes = routes
-	fast := &gatewayprovider.ExecutionFastPolicy{Readers: v.readers}
+	fast := &modelinput.ExecutionFastPolicy{Attributes: requests.Readers.Attributes}
 	connections := openaiws.NewOpenAIWSConnections(wsFixturePoolOptions(v.options), v.dialer, v.pool)
 	grokExecutor := &GrokExecutor{Attributes: requests.Readers.Attributes, Credentials: credentials, Transport: v.transport, Output: output, Health: output.GrokHealth, Routes: routes, Dialer: connections.Dialer(), FastPolicy: fast, Failure: requests.Failure}
 	text := &OpenAITextExecutor{Requests: requests, Output: output, Grok: grokExecutor, Credentials: credentials, FastPolicy: fast, Continuation: &gatewaysession.CompatResponses{TTL: choices.OpenAIHTTPResponseStickyTTL}, PromptCache: gatewaysession.NewAnthropicPromptCache(time.Now), CodexUsage: aux.CodexUsage, ResponseTTL: choices.OpenAIHTTPResponseStickyTTL, Compact: &CompactExecutor{}}
 	lineage := &OpenAIEncryptedLineage{Store: state, TTL: choices.SessionStickyTTL}
-	imagePolicy := &gatewayprovider.ResponseImagePolicy{}
+	imagePolicy := &modelinput.ResponseImagePolicy{}
 	responses := &OpenAIResponsesExecutor{Requests: requests, Output: output, Text: text, Grok: grokExecutor, Lineage: lineage, ImageBridge: imagePolicy}
 	return &wsExecutionFixture{OpenAIResponsesExecutor: responses, Responses: responses, Text: text, choices: choices, options: v.options}
 }
 
 // newUpstreamHealthForTest delegates fixture store, cache and settings to the
 // shared health constructor.
-func newUpstreamHealthForTest(store gatewayprovider.ExecutionProviderStore, _ *wsFixtureOptions, _ any, options providercore.HealthOptions, readers *gatewayprovider.RuntimeReaders) *provideradapter.UpstreamHealth {
+func newUpstreamHealthForTest(store gatewaytestkit.ProviderStore, _ *wsFixtureOptions, _ any, options providercore.HealthOptions, readers *gatewayprovider.RuntimeReaders) *provideradapter.UpstreamHealth {
 	return gatewaytestkit.NewHealthObserver(gatewaytestkit.HealthInput{Store: store, Options: options, Readers: readers})
 }
 
@@ -1258,7 +1264,7 @@ func newAuxiliaryFixture(v auxiliaryFixtureInputs) *OpenAIAuxiliary {
 	if credentials == nil {
 		credentials = &providercore.OpenAIExecutionCredentials{}
 	}
-	identity := gatewayprovider.NewExecutionAgentIdentity(&providercore.OpenAITaskCoordinator{}, v.store, nil, nil)
+	identity := gatewaycredentials.NewExecutionAgentIdentity(&providercore.OpenAITaskCoordinator{}, v.store, nil, nil)
 	turns := &CodexTurnStateHeaders{Origins: gatewaysession.NewCodexTurnOrigins(time.Now), TTL: func() time.Duration { return time.Hour }}
 	readers := gatewaytestkit.RuntimeReaders(&fakeSettingRepo{})
 	readers.Attributes = &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: catalogtestkit.OfflineView}}
@@ -1863,7 +1869,7 @@ func b64BackfillProvider(enabled bool) *gatewayprovider.ExecutionProvider {
 		},
 	}
 	if enabled {
-		provider.Record.Extra = map[string]any{gatewayprovider.ProviderExtraImagesURLToB64JSON: true}
+		provider.Record.Extra = map[string]any{modelinput.ProviderExtraImagesURLToB64JSON: true}
 	}
 	return provider
 }
@@ -2050,7 +2056,7 @@ func newResponsesFixture(v responsesFixtureInputs) *OpenAIResponsesExecutor {
 		aux.Requests.ClientPolicy.BrowserUserAgent = v.readers.Gateway.GetOpenAICodexUserAgent
 	}
 	if v.registerTaskURL != "" {
-		aux.Requests.Identity = gatewayprovider.NewExecutionAgentIdentity(&providercore.OpenAITaskCoordinator{}, v.providers, func(ctx context.Context, value *providercore.Record) (string, error) {
+		aux.Requests.Identity = gatewaycredentials.NewExecutionAgentIdentity(&providercore.OpenAITaskCoordinator{}, v.providers, func(ctx context.Context, value *providercore.Record) (string, error) {
 			return provideradapter.RegisterAgentIdentityTask(ctx, value, v.registerTaskURL)
 		}, nil)
 	}
@@ -2066,16 +2072,16 @@ func newResponsesFixture(v responsesFixtureInputs) *OpenAIResponsesExecutor {
 	}
 	aux.Output.Corrector = openaicore.NewCodexToolCorrector()
 	aux.Output.Turns = aux.Requests.Turns
-	store := gatewaysession.NewOpenAIWSStateStore(v.cache, gatewayprovider.LogOpenAIWSModeInfo)
+	store := gatewaysession.NewOpenAIWSStateStore(v.cache, gatewaytransport.LogOpenAIWSModeInfo)
 	aux.Output.Responses = store
 	aux.Output.ResponseTTL = func() time.Duration { return time.Hour }
 	requests := aux.Requests
 	credentials := gatewaytestkit.RequestCredentials(v.providers, aux.Requests.Credentials, v.grokTokens, aux.Output.Health.Runtime)
-	routes := gatewayprovider.GrokRoutes{Validate: options.Request.URLPolicy.Validate}
+	routes := gatewaygrok.GrokRoutes{Validate: options.Request.URLPolicy.Validate}
 	requests.GrokRoutes = routes
 	grok := &GrokExecutor{Attributes: requests.Readers.Attributes, Credentials: credentials, Transport: v.transport, Output: aux.Output, Health: aux.Output.GrokHealth, Routes: routes, Failure: requests.Failure}
-	text := &OpenAITextExecutor{ForcedTemplate: options.ForcedTemplate, Requests: requests, Output: aux.Output, Grok: grok, Credentials: credentials, FastPolicy: &gatewayprovider.ExecutionFastPolicy{Readers: v.readers}, Continuation: &gatewaysession.CompatResponses{TTL: aux.Output.ResponseTTL}, PromptCache: gatewaysession.NewAnthropicPromptCache(time.Now), CodexUsage: aux.CodexUsage, ResponseTTL: aux.Output.ResponseTTL, Compact: &CompactExecutor{Models: gatewayprovider.CompactModels{Default: v.compactModel}}}
-	return &OpenAIResponsesExecutor{Requests: requests, Output: aux.Output, Text: text, Grok: grok, Lineage: &OpenAIEncryptedLineage{Store: store, TTL: aux.Output.ResponseTTL}, ImageBridge: &gatewayprovider.ResponseImagePolicy{DefaultEnabled: options.ImageBridge}}
+	text := &OpenAITextExecutor{ForcedTemplate: options.ForcedTemplate, Requests: requests, Output: aux.Output, Grok: grok, Credentials: credentials, FastPolicy: &modelinput.ExecutionFastPolicy{Attributes: requests.Readers.Attributes}, Continuation: &gatewaysession.CompatResponses{TTL: aux.Output.ResponseTTL}, PromptCache: gatewaysession.NewAnthropicPromptCache(time.Now), CodexUsage: aux.CodexUsage, ResponseTTL: aux.Output.ResponseTTL, Compact: &CompactExecutor{Models: catalogue.CompactModels{Default: v.compactModel}}}
+	return &OpenAIResponsesExecutor{Requests: requests, Output: aux.Output, Text: text, Grok: grok, Lineage: &OpenAIEncryptedLineage{Store: store, TTL: aux.Output.ResponseTTL}, ImageBridge: &modelinput.ResponseImagePolicy{DefaultEnabled: options.ImageBridge}}
 }
 
 // newHTTPReadersFixture builds runtime-setting readers over optional fixture
@@ -2093,7 +2099,7 @@ func newHTTPReadersFixture(repo settings.Repository, _ *responsesFixtureOptions)
 // observer constructor. Optional fixture configuration replaces unauthorized,
 // overload and Kimi, Zhipu, and DeepSeek cooldown values in the supplied health
 // options; other option values stay supplied for that observer.
-func newHTTPHealthFixture(store gatewayprovider.ExecutionProviderStore, options *responsesFixtureOptions, _ any, health providercore.HealthOptions, readers *gatewayprovider.RuntimeReaders) *provideradapter.UpstreamHealth {
+func newHTTPHealthFixture(store gatewaytestkit.ProviderStore, options *responsesFixtureOptions, _ any, health providercore.HealthOptions, readers *gatewayprovider.RuntimeReaders) *provideradapter.UpstreamHealth {
 	if options != nil {
 		health.UnauthorizedCooldownMinutes = options.Health.UnauthorizedCooldownMinutes
 		health.OverloadMinutes = options.Health.OverloadMinutes
@@ -2362,7 +2368,7 @@ func (s *wsExecutionFixture) handleGrokProviderUpstreamError(
 	responseBody []byte,
 	requestedModel ...string,
 ) bool {
-	return gatewayprovider.ApplyGrokExecutionHealth(ctx, s.Output.GrokHealth, provider, statusCode, headers, responseBody, "", requestedModel...).StopScheduling
+	return gatewayhealth.ApplyGrokExecutionHealth(ctx, s.Output.GrokHealth, provider, statusCode, headers, responseBody, "", requestedModel...).StopScheduling
 }
 
 // SetError counts fixture persistent health marking and returns successful

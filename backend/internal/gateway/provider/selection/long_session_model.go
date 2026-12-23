@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 )
 
@@ -53,22 +54,21 @@ func (s *Compatible) ResolveOpenAIWSRoutingModelForProvider(
 	if routingModel == "" {
 		routingModel = requestedModel
 	}
-	if provider == nil || !gatewayprovider.
-		CompatibleProviderEligible(
-			ctx,
-			provider,
-			provider.Record.Platform,
-			routingModel,
-			false,
-			requiredCapability,
-		) {
+	if provider == nil || !CompatibleProviderEligible(
+		ctx,
+		provider,
+		provider.Record.Platform,
+		routingModel,
+		false,
+		requiredCapability,
+	) {
 		return "", fmt.Errorf("model %s is not supported by the selected websocket provider", requestedModel)
 	}
 	target, err := gatewayprovider.ProviderForProtocolAttempt(ctx, provider)
 	if err != nil {
 		return "", err
 	}
-	if err := gatewayprovider.CheckResponsesFeatures(ctx, target, routingModel); err != nil {
+	if err := modelinput.CheckResponsesFeatures(ctx, target, routingModel); err != nil {
 		return "", err
 	}
 	if s.isOpenAIProviderRequestRuntimeBlocked(ctx, provider, routingModel) {

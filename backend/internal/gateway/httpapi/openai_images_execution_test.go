@@ -32,6 +32,9 @@ import (
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/capture"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
+	gatewaytransport "github.com/TokenFlux/TokenRouter/internal/gateway/provider/transport"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
@@ -969,7 +972,7 @@ func TestOpenAIGatewayService_HandleOpenAIProviderUpstreamError_ImageRateLimitDo
 	provider := &gatewayprovider.ExecutionProvider{Record: providerimages.Record{LoadLocation: time.LoadLocation, ID: 203, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth}}
 	body := []byte(`{"error":{"type":"rate_limit_exceeded","message":"Rate limit reached for gpt-image-2-codex (for limit gpt-image) on input-images per min. Please try again in 1s."}}`)
 
-	disabled := gatewayprovider.ApplyOpenAIResponseHealth(context.Background(), svc.Output.Health, provider, http.StatusTooManyRequests, http.Header{}, body, false, "gpt-image-2").StopScheduling
+	disabled := health.ApplyOpenAIResponseHealth(context.Background(), svc.Output.Health, provider, http.StatusTooManyRequests, http.Header{}, body, false, "gpt-image-2").StopScheduling
 
 	require.False(t, disabled)
 	require.Len(t, repo.ModelRateLimitCalls, 1)
@@ -1209,7 +1212,7 @@ func TestOpenAIGatewayServiceHandleUpstreamError_PassthroughCapabilityLossDoesNo
 	provider := &gatewayprovider.ExecutionProvider{Record: providerimages.Record{LoadLocation: time.LoadLocation, ID: 206, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth}}
 	body := []byte(`{"error":{"message":"Tool choice 'image_generation' not found in 'tools' parameter.","param":"tool_choice","type":"invalid_request_error"}}`)
 
-	disabled := gatewayprovider.ApplyOpenAIResponseHealth(context.Background(), svc.Output.Health, provider, http.StatusBadRequest, http.Header{}, body, false, "gpt-5.5").StopScheduling
+	disabled := health.ApplyOpenAIResponseHealth(context.Background(), svc.Output.Health, provider, http.StatusBadRequest, http.Header{}, body, false, "gpt-5.5").StopScheduling
 
 	require.False(t, disabled)
 	require.Empty(t, repo.ModelRateLimitCalls)
@@ -1289,7 +1292,7 @@ func TestOpenAIGatewayServiceParseOpenAIImagesRequest_JSON(t *testing.T) {
 	require.Equal(t, "draw a cat", parsed.Messages[0].Parts[0].Text)
 	require.True(t, parsed.Stream)
 	require.Equal(t, "1024x1024", parsed.Image.Size)
-	require.Equal(t, "1K", gatewayprovider.ImagesForwardResult(upstreamcore.AttemptResult{}, parsed, 1).ImageSize)
+	require.Equal(t, "1K", capture.ImagesForwardResult(upstreamcore.AttemptResult{}, parsed, 1).ImageSize)
 	require.False(t, parsed.Multipart)
 }
 
@@ -1325,7 +1328,7 @@ func TestOpenAIGatewayServiceParseOpenAIImagesRequest_MultipartEdit(t *testing.T
 	require.Equal(t, "gpt-image-2", parsed.Model)
 	require.Equal(t, "replace background", parsed.Messages[0].Parts[0].Text)
 	require.Equal(t, "1536x1024", parsed.Image.Size)
-	require.Equal(t, "2K", gatewayprovider.ImagesForwardResult(upstreamcore.AttemptResult{}, parsed, 1).ImageSize)
+	require.Equal(t, "2K", capture.ImagesForwardResult(upstreamcore.AttemptResult{}, parsed, 1).ImageSize)
 	require.Len(t, parsed.ImageReferences(), 1)
 }
 
@@ -1379,7 +1382,7 @@ func TestOpenAIGatewayServiceParseOpenAIImagesRequest_NormalizesOfficialAndCusto
 			require.NoError(t, err)
 			require.NotNil(t, parsed)
 			require.Equal(t, tt.size, parsed.Image.Size)
-			require.Equal(t, tt.wantTier, gatewayprovider.ImagesForwardResult(upstreamcore.AttemptResult{}, parsed, 1).ImageSize)
+			require.Equal(t, tt.wantTier, capture.ImagesForwardResult(upstreamcore.AttemptResult{}, parsed, 1).ImageSize)
 		})
 	}
 }
@@ -1414,7 +1417,7 @@ func TestOpenAIGatewayServiceParseOpenAIImagesRequest_UnknownSizesDoNotBlockPass
 			require.NoError(t, err)
 			require.NotNil(t, parsed)
 			require.Equal(t, tt.size, parsed.Image.Size)
-			require.Equal(t, tt.wantTier, gatewayprovider.ImagesForwardResult(upstreamcore.AttemptResult{}, parsed, 1).ImageSize)
+			require.Equal(t, tt.wantTier, capture.ImagesForwardResult(upstreamcore.AttemptResult{}, parsed, 1).ImageSize)
 		})
 	}
 }
@@ -1435,7 +1438,7 @@ func TestOpenAIGatewayServiceParseOpenAIImagesRequest_LegacyImageModelUnknownSiz
 	require.NoError(t, err)
 	require.NotNil(t, parsed)
 	require.Equal(t, "2048x1152", parsed.Image.Size)
-	require.Equal(t, "2K", gatewayprovider.ImagesForwardResult(upstreamcore.AttemptResult{}, parsed, 1).ImageSize)
+	require.Equal(t, "2K", capture.ImagesForwardResult(upstreamcore.AttemptResult{}, parsed, 1).ImageSize)
 }
 
 // TestOpenAIGatewayServiceParseOpenAIImagesRequest_MultipartEditWithMaskAndNativeOptions
@@ -3164,7 +3167,7 @@ func TestDetachUpstreamContextSemantics(t *testing.T) {
 		// cancellation.
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
-		detached, release := gatewayprovider.DetachUpstreamContext(ctx)
+		detached, release := gatewaytransport.DetachUpstreamContext(ctx)
 		defer release()
 		require.NoError(t, detached.Err())
 	})
@@ -3175,7 +3178,7 @@ func TestDetachUpstreamContextSemantics(t *testing.T) {
 		// this mode.
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
-		same, release := gatewayprovider.DetachStreamUpstreamContext(ctx, false)
+		same, release := gatewaytransport.DetachStreamUpstreamContext(ctx, false)
 		defer release()
 		require.ErrorIs(t, same.Err(), context.Canceled,
 			"非流式时该函数原样返回请求 context —— 生图路径不能用它")
@@ -3187,7 +3190,7 @@ func TestDetachUpstreamContextSemantics(t *testing.T) {
 		// continue independently.
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
-		detached, release := gatewayprovider.DetachStreamUpstreamContext(ctx, true)
+		detached, release := gatewaytransport.DetachStreamUpstreamContext(ctx, true)
 		defer release()
 		require.NoError(t, detached.Err())
 	})
@@ -3217,7 +3220,7 @@ func TestImageBackfillFinishesObservedAttempts(t *testing.T) {
 	result, err := svc.ForwardImages(imagePlan(ctx, parsed), c, target, body, parsed)
 	require.NoError(t, err)
 	require.NotNil(t, result)
-	gatewayprovider.CaptureOpenAI(ctx, &gatewayprovider.OpenAICapture{Result: result, Provider: target.View()})
+	capture.CaptureOpenAI(ctx, &capture.OpenAICapture{Result: result, Provider: target.View()})
 	t.Logf("attempts: %+v", saved.Attempts)
 	require.Len(t, saved.Attempts, 1)
 	for _, attempt := range saved.Attempts {

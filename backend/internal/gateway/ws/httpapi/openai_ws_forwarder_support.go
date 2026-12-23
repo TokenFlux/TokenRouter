@@ -12,6 +12,7 @@ import (
 
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/ws"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
@@ -81,7 +82,7 @@ func openAIWSPayloadTransientStatus(payload []byte) int {
 		return 0
 	}
 	status := upstreamopenai.ExplicitEventStatus(payload)
-	if gatewayprovider.IsTransientProviderFailure(status, payload) {
+	if health.IsTransientProviderFailure(status, payload) {
 		return status
 	}
 	// An explicit nontransient status wins over textual server-error labels, so
@@ -211,7 +212,7 @@ func (s *OpenAIWebSocketExecutor) handleOpenAIWSFailureProviderSideEffects(ctx c
 	if status == 0 {
 		return false
 	}
-	gatewayprovider.ApplyOpenAIResponseHealth(ctx, s.Output.Health, provider, status, headers, payload, false, canonicalModel)
+	health.ApplyOpenAIResponseHealth(ctx, s.Output.Health, provider, status, headers, payload, false, canonicalModel)
 	return true
 }
 
@@ -241,13 +242,13 @@ func (s *OpenAIWebSocketExecutor) applyOpenAIWSEventErrorPolicy(
 	headers http.Header,
 	payload []byte,
 ) providercore.UpstreamErrorDecision {
-	if statusCode == 0 || gatewayprovider.OpenAIWSHTTPBridgeRequestScopedError(provider, statusCode, upstream.ExtractErrorMessage(payload), payload) {
+	if statusCode == 0 || health.OpenAIWSHTTPBridgeRequestScopedError(provider, statusCode, upstream.ExtractErrorMessage(payload), payload) {
 		return providercore.UpstreamErrorDecision{Policy: providercore.ErrorPolicyNone}
 	}
 	if provider != nil && provider.Record.Platform == capability.PlatformGrok {
-		return gatewayprovider.ApplyGrokExecutionHealth(ctx, s.Output.GrokHealth, provider, statusCode, headers, payload, "", canonicalModel)
+		return health.ApplyGrokExecutionHealth(ctx, s.Output.GrokHealth, provider, statusCode, headers, payload, "", canonicalModel)
 	}
-	return gatewayprovider.ApplyOpenAIResponseHealth(ctx, s.Output.Health, provider, statusCode, headers, payload, false, canonicalModel)
+	return health.ApplyOpenAIResponseHealth(ctx, s.Output.Health, provider, statusCode, headers, payload, false, canonicalModel)
 }
 
 // shouldFailoverOpenAIWSError reports the platform's default failover
@@ -259,10 +260,10 @@ func (s *OpenAIWebSocketExecutor) shouldFailoverOpenAIWSError(provider *gatewayp
 		return false
 	}
 	if provider != nil && provider.Record.Platform == capability.PlatformGrok {
-		return gatewayprovider.ShouldFailoverGrokResponse(statusCode, payload)
+		return health.ShouldFailoverGrokResponse(statusCode, payload)
 	}
 	upstreamMsg := logredact.SanitizeUpstreamQueries(strings.TrimSpace(upstream.ExtractErrorMessage(payload)))
-	return gatewayprovider.ShouldFailoverOpenAIResponse(statusCode, upstreamMsg, payload)
+	return health.ShouldFailoverOpenAIResponse(statusCode, upstreamMsg, payload)
 }
 
 // openAIWSGenericPolicyCloseError returns an internal-error close instruction

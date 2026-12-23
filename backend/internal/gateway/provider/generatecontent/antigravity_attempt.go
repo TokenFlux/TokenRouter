@@ -9,6 +9,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/credentials"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
@@ -121,7 +123,7 @@ func (a *geminiExecutionAdapter) FeatureDenied() {
 // error. Callers inspect the error before Execute binds the saved token into
 // the upstream retry inputs.
 func (a *geminiExecutionAdapter) Credential(ctx context.Context) error {
-	token, err := gatewayprovider.ExecutionToken(ctx, a.s.Tokens, a.provider)
+	token, err := credentials.ExecutionToken(ctx, a.s.Tokens, a.provider)
 	a.token = token
 	return err
 }
@@ -410,5 +412,5 @@ func antigravityFailure(target *gatewayprovider.ExecutionProvider, status int, h
 			f.RequestScopedTransient = true
 		}
 	}
-	return gatewayprovider.PoolFailure(target, f)
+	return health.PoolFailure(target, f)
 }

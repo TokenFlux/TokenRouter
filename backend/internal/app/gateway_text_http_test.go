@@ -36,6 +36,7 @@ import (
 	httptestkit "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/moderationflow"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/catalogue"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/generatecontent"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/messages"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
@@ -155,9 +156,9 @@ type openAIHTTPPassthroughSSERateLimitUpstream struct {
 // openAIResponsesFailoverProviderRepo supplies platform-filtered provider
 // values and ID rereads for failover tests.
 type openAIResponsesFailoverProviderRepo struct {
-	// ExecutionProviderStore supplies unimplemented methods through embedding;
+	// ProviderStore supplies unimplemented methods through embedding;
 	// tests use only the ID and platform reads overridden below.
-	gatewayprovider.ExecutionProviderStore
+	gatewaytestkit.ProviderStore
 
 	// providers supplies copied outer values to selection and rereads; nested
 	// maps and pointers stay shared with these stored fixture records.
@@ -1129,7 +1130,7 @@ func TestHandleGroupSelectionBusinessError(t *testing.T) {
 		c,
 		fmt.Errorf("select provider: %w", routing.ErrClaudeCodeOnly),
 		false,
-		keyhttp.GetAPIKeyFromContext, gatewayprovider.ModelDisplayCatalogue{},
+		keyhttp.GetAPIKeyFromContext, catalogue.ModelDisplayCatalogue{},
 		func(gotStatus int, gotErrType string, gotMessage string, _ bool) {
 			status = gotStatus
 			errType = gotErrType

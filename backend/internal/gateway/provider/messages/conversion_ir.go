@@ -21,7 +21,9 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/modeltrace"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/compat"
 	gatewayhealth "github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
@@ -167,7 +169,7 @@ func (r *bedrockEventStreamSSEReader) Close() error {
 // legacy fields return body unchanged with false, while malformed JSON returns
 // an error.
 func (*convertedAttempt) NormalizeResponses(body []byte) ([]byte, bool, error) {
-	return gatewayprovider.NormalizeOpenAIResponsesLegacyIngress(body)
+	return compat.NormalizeOpenAIResponsesLegacyIngress(body)
 }
 
 // ResolveModel resolves Bedrock regional inference routes or standard Anthropic
@@ -214,8 +216,8 @@ func (a *convertedAttempt) ResolveDialect(ctx context.Context, mappedModel strin
 		base := res
 		a.provider.Capabilities = &base
 	}
-	adjusted := res.ForRequest(gatewayprovider.ModelRequestState(clientBody))
-	dialect := gatewayprovider.ConversionDialect(ctx, a.provider, adjusted, protocol.ProtocolAnthropicMessages)
+	adjusted := res.ForRequest(modelinput.ModelRequestState(clientBody))
+	dialect := modelinput.ConversionDialect(ctx, a.provider, adjusted, protocol.ProtocolAnthropicMessages)
 	return dialect, adjusted.Rules.SignatureMode == "passback", nil
 }
 
@@ -232,9 +234,9 @@ func (*convertedAttempt) Effort(body []byte, chat bool, models ...string) *strin
 // ThinkingFallback derives display effort when thinking is enabled on model.
 func (a *convertedAttempt) ThinkingFallback(effort *string, body []byte, model string) *string {
 	if a != nil && a.provider != nil {
-		return gatewayprovider.ApplyThinkingEnabledFallbackWithResolution(effort, body, a.provider.Capabilities, model)
+		return modelinput.ApplyThinkingEnabledFallbackWithResolution(effort, body, a.provider.Capabilities, model)
 	}
-	return gatewayprovider.ApplyThinkingEnabledFallback(effort, body, model)
+	return modelinput.ApplyThinkingEnabledFallback(effort, body, model)
 }
 
 // ModelNotice logs structured provider, logical model, mapped model, and client
@@ -270,8 +272,8 @@ func (a *convertedAttempt) CachePolicy(ctx context.Context, body []byte, model s
 		clientHadCache = a.state.ClientHadCacheControl
 		preserveMimic = a.state.MimicApplied
 	}
-	return gatewayprovider.ApplyAnthropicCachePolicy(ctx, a.provider, body, gatewayprovider.AnthropicCachePolicyOptions{
-		Origin:                gatewayprovider.AnthropicCacheOriginConverted,
+	return modelinput.ApplyAnthropicCachePolicy(ctx, a.provider, body, modelinput.AnthropicCachePolicyOptions{
+		Origin:                modelinput.AnthropicCacheOriginConverted,
 		Models:                []string{model, a.originalModel},
 		ClientHadCacheControl: clientHadCache,
 		PreserveMimicBlocks:   preserveMimic,
@@ -323,7 +325,7 @@ func (a *convertedAttempt) Build(ctx context.Context, body []byte, model string,
 		if err != nil {
 			return nil, err
 		}
-		body, err = gatewayprovider.ApplyModelAttributeParameters(body, attributes)
+		body, err = modelinput.ApplyModelAttributeParameters(body, attributes)
 		if err != nil {
 			return nil, err
 		}
@@ -332,8 +334,8 @@ func (a *convertedAttempt) Build(ctx context.Context, body []byte, model string,
 		// when CachePolicy did not already run on this attempt, so Claude 4.5+
 		// routes retain 1h while older Bedrock models strip unsupported TTLs.
 		if a.state == nil || !a.state.CachePolicyApplied {
-			body = gatewayprovider.ApplyAnthropicCachePolicy(ctx, a.provider, body, gatewayprovider.AnthropicCachePolicyOptions{
-				Origin:       gatewayprovider.AnthropicCacheOriginConverted,
+			body = modelinput.ApplyAnthropicCachePolicy(ctx, a.provider, body, modelinput.AnthropicCachePolicyOptions{
+				Origin:       modelinput.AnthropicCacheOriginConverted,
 				Models:       []string{model, a.originalModel},
 				Resolution:   &attributes,
 				EnforceLimit: true,
@@ -510,13 +512,13 @@ func (a *convertedAttempt) ObserveSignatureRetry(status int, body []byte, messag
 // observation for HTTP >= 400 responses. Absent Health dependencies compute
 // Generic, Failover, and RetrySameProvider decisions without persistence writes.
 func (a *convertedAttempt) Health(ctx context.Context, status int, body []byte, model string) failover.ErrorDecision {
-	decision := providercore.ErrorDecisionWithoutPersistence(gatewayprovider.ExecutionErrorPolicy(a.provider), status)
+	decision := providercore.ErrorDecisionWithoutPersistence(gatewayhealth.ExecutionErrorPolicy(a.provider), status)
 	if a.s.dependencies.Health != nil {
 		var headers http.Header
 		if a.response != nil {
 			headers = a.response.Header
 		}
-		decision = gatewayprovider.ApplyExecutionHealth(
+		decision = gatewayhealth.ApplyExecutionHealth(
 			ctx,
 			a.s.dependencies.Health,
 			a.provider,
@@ -525,8 +527,8 @@ func (a *convertedAttempt) Health(ctx context.Context, status int, body []byte, 
 	}
 	return failover.ErrorDecision{
 		Generic:           decision.ShouldReturnGenericError(),
-		Failover:          decision.ShouldFailover(gatewayprovider.ExecutionErrorPolicy(a.provider), status, failover.ShouldFailover(status)),
-		RetrySameProvider: decision.RetryableOnSameProvider(gatewayprovider.ExecutionErrorPolicy(a.provider), status),
+		Failover:          decision.ShouldFailover(gatewayhealth.ExecutionErrorPolicy(a.provider), status, failover.ShouldFailover(status)),
+		RetrySameProvider: decision.RetryableOnSameProvider(gatewayhealth.ExecutionErrorPolicy(a.provider), status),
 	}
 }
 
@@ -608,7 +610,7 @@ func (a *convertedAttempt) ReadConverted(
 	outCtx := upstream.NewDeferredOutputContext(a.c.Sink())
 	opts := a.convertedOutputOptions(originalModel, mappedModel)
 
-	result, err := gatewayprovider.ReadMessagesOutput(ctx, a.response, outCtx, exchange, opts, originalModel, mappedModel, reasoningEffort, startTime)
+	result, err := readConvertedOutput(ctx, a.response, outCtx, exchange, opts, originalModel, mappedModel, reasoningEffort, startTime)
 	if result != nil {
 		result.UpstreamResponseServiceTier = a.c.ServiceTier()
 	}
@@ -640,7 +642,7 @@ func (a *convertedAttempt) convertedOutputOptions(originalModel, mappedModel str
 			return a.s.options.StreamInterval
 		},
 		UpdateWindow: func(ctx context.Context, headers http.Header) {
-			gatewayprovider.ObserveExecutionSessionWindow(ctx, a.s.dependencies.Health, a.provider, headers)
+			gatewayhealth.ObserveExecutionSessionWindow(ctx, a.s.dependencies.Health, a.provider, headers)
 		},
 		CopyHeaders: func(dst, src http.Header) {
 			if a.c != nil && a.c.HasHeaderFilter() {
@@ -728,13 +730,13 @@ func (a *convertedAttempt) classifyStreamFailure(
 		cleanMsg = "Upstream stream error"
 	}
 
-	decision := providercore.ErrorDecisionWithoutPersistence(gatewayprovider.ExecutionErrorPolicy(a.provider), semanticStatus)
+	decision := providercore.ErrorDecisionWithoutPersistence(gatewayhealth.ExecutionErrorPolicy(a.provider), semanticStatus)
 	if !clientOutputStarted && a.s.dependencies.Health != nil {
 		var headers http.Header
 		if a.response != nil {
 			headers = a.response.Header
 		}
-		decision = gatewayprovider.ApplyExecutionHealth(
+		decision = gatewayhealth.ApplyExecutionHealth(
 			ctx,
 			a.s.dependencies.Health,
 			a.provider,
@@ -743,13 +745,13 @@ func (a *convertedAttempt) classifyStreamFailure(
 	}
 
 	if !clientOutputStarted && !decision.ShouldReturnGenericError() &&
-		decision.ShouldFailover(gatewayprovider.ExecutionErrorPolicy(a.provider), semanticStatus, failover.ShouldFailover(semanticStatus)) {
+		decision.ShouldFailover(gatewayhealth.ExecutionErrorPolicy(a.provider), semanticStatus, failover.ShouldFailover(semanticStatus)) {
 		a.FailoverNotice(semanticStatus, cleanMsg, payload)
 		return anthropic.ConvertedFailure{
 			Failover: a.FailoverError(
 				semanticStatus,
 				payload,
-				decision.RetryableOnSameProvider(gatewayprovider.ExecutionErrorPolicy(a.provider), semanticStatus),
+				decision.RetryableOnSameProvider(gatewayhealth.ExecutionErrorPolicy(a.provider), semanticStatus),
 			),
 		}
 	}

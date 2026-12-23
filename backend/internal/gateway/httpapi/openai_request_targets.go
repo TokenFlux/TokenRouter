@@ -11,6 +11,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/transport"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -110,7 +112,7 @@ func (s *OpenAIRequests) SendChat(
 	wireModel, _ := readOpenAIRoutingBodyFields(body)
 	return openai.SendChatRequest(ctx, body, openai.CCRequestOptions{
 		URL: targetURL, Token: bearerToken, Stream: stream, Headers: c.Request.Header,
-		RequestContext:  gatewayprovider.DetachUpstreamContext,
+		RequestContext:  transport.DetachUpstreamContext,
 		ObserveEndpoint: func() { SetActualOpenAIUpstreamEndpoint(c, "/v1/chat/completions") },
 		AllowHeader:     func(name string) bool { return openaiCCRawAllowedHeaders[name] },
 		PrepareTransport: func(upstreamReq *http.Request) {
@@ -137,8 +139,8 @@ func (s *OpenAIRequests) SendChat(
 			}
 		},
 		FinalizeHeaders: func(headers http.Header) {
-			gatewayprovider.ApplyExecutionHeadersWithModel(ctx, provider, wireModel, headers)
-			gatewayprovider.FinalizeRequestHeaders(provider, targetURL, clientHeaderReader(c), headers)
+			transport.ApplyExecutionHeadersWithModel(ctx, provider, wireModel, headers)
+			transport.FinalizeRequestHeaders(provider, targetURL, clientHeaderReader(c), headers)
 		},
 		Do: func(req *http.Request) (*http.Response, error) {
 			proxyURL := ""
@@ -180,27 +182,27 @@ func (s *OpenAIRequests) BuildAnthropic(ctx context.Context, c *gin.Context, pro
 	}
 	policyCtx := anthropicPolicyContext(ctx, c)
 	req, prepared, err := anthropic.BuildNativeAnthropicRequest(ctx, body, apiKey, targetURL, anthropic.NativeAnthropicRequestOptions{
-		Headers: headers, GetHeader: anthropic.GetHeaderRaw, OverrideValue: gatewayprovider.BindExecutionHeaderValueWithModel(ctx, provider, wireModel),
+		Headers: headers, GetHeader: anthropic.GetHeaderRaw, OverrideValue: transport.BindExecutionHeaderValueWithModel(ctx, provider, wireModel),
 		Sanitize: anthropic.SanitizeAnthropicBodyForBetaTokens, AllowedHeader: func(key string) bool { return anthropic.AllowedHeaders[key] },
 		WireCasing: anthropic.ResolveWireCasing, AddHeader: anthropic.AddHeaderRaw, SetHeader: anthropic.SetHeaderRaw,
 		AuthHeader: func(h http.Header, key string) {
 			anthropic.SetAPIKeyAuthHeader(h, gatewayprovider.ExecutionProtocolRecord(provider).GetAnthropicAPIKeyAuthScheme() == providercore.AnthropicAPIKeyAuthSchemeAuthorizationBearer, key)
-		}, ApplyOverrides: gatewayprovider.BindExecutionHeadersWithModel(ctx, provider, wireModel),
+		}, ApplyOverrides: transport.BindExecutionHeadersWithModel(ctx, provider, wireModel),
 		ApplyPolicy: func(_ context.Context, payload []byte, inbound http.Header) ([]byte, http.Header, map[string]struct{}, error) {
-			result, policyErr := gatewayprovider.ApplyAnthropicOutboundPolicy(policyCtx, nil, provider, wireModel, payload, inbound)
+			result, policyErr := modelinput.ApplyAnthropicOutboundPolicy(policyCtx, nil, provider, wireModel, payload, inbound)
 			if policyErr != nil {
 				return nil, nil, nil, policyErr
 			}
 			return result.Body, result.Headers, result.FilterSet, nil
 		},
 		CheckFinalBeta: func(_ context.Context, beta string) error {
-			return gatewayprovider.CheckAnthropicBetaHeaderBlock(policyCtx, beta)
+			return modelinput.CheckAnthropicBetaHeaderBlock(policyCtx, beta)
 		},
 	})
 	if err != nil {
 		return nil, nil, err
 	}
-	gatewayprovider.FinalizeRequestHeaders(provider, targetURL, clientHeaderReader(c), req.Header)
+	transport.FinalizeRequestHeaders(provider, targetURL, clientHeaderReader(c), req.Header)
 	return req, prepared, nil
 }
 

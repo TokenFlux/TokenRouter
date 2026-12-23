@@ -5,10 +5,9 @@ import (
 
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	providerpostgres "github.com/TokenFlux/TokenRouter/internal/provider/postgres"
-	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 )
 
-// gateway_provider_store.go adapts stored provider records and capacity
+// gateway_provider_store.go adapts stored provider records and candidate
 // queries for gateway execution.
 // Gateway execution reads provider configuration through the application's
 // provider store and sends quota increments to billing storage. Read adapters
@@ -27,58 +26,6 @@ type executionProviderStore struct {
 func (r *executionProviderStore) GetByID(ctx context.Context, id int64) (*gatewayprovider.ExecutionProvider, error) {
 	v, err := r.data.GetByID(ctx, id)
 	return gatewayprovider.NewExecutionProvider(v), err
-}
-
-// GetByIDs converts requested provider records into copied execution targets.
-// Nil repository slices remain nil, while each available element follows
-// NewExecutionProvider's copying and clock rules; any repository error is
-// retained.
-func (r *executionProviderStore) GetByIDs(ctx context.Context, ids []int64) ([]*gatewayprovider.ExecutionProvider, error) {
-	values, err := r.data.GetByIDs(ctx, ids)
-	if values == nil {
-		return nil, err
-	}
-	out := make([]*gatewayprovider.ExecutionProvider, len(values))
-	for i := range values {
-		out[i] = gatewayprovider.NewExecutionProvider(values[i])
-	}
-	return out, err
-}
-
-// ListByPlatform converts stored platform records into gateway execution
-// targets.
-func (r *executionProviderStore) ListByPlatform(ctx context.Context, platform string) ([]gatewayprovider.ExecutionProvider, error) {
-	v, err := r.data.ListByPlatform(ctx, platform)
-	return gatewayprovider.ExecutionProviders(v), err
-}
-
-// ListSchedulable converts stored scheduling candidates into gateway execution
-// targets.
-func (r *executionProviderStore) ListSchedulable(ctx context.Context) ([]gatewayprovider.ExecutionProvider, error) {
-	v, err := r.data.ListSchedulable(ctx)
-	return gatewayprovider.ExecutionProviders(v), err
-}
-
-// ListSchedulableProviderLoads returns candidate IDs and their maximum
-// concurrency for scheduler reads. It stops on repository error and otherwise
-// creates rows from the store's lightweight load data.
-func (r *executionProviderStore) ListSchedulableProviderLoads(ctx context.Context) ([]scheduler.ProviderWithConcurrency, error) {
-	rows, err := r.data.ListSchedulableProviderLoads(ctx)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]scheduler.ProviderWithConcurrency, len(rows))
-	for i, v := range rows {
-		out[i] = scheduler.ProviderWithConcurrency{ID: v.ID, MaxConcurrency: v.MaxConcurrency}
-	}
-	return out, nil
-}
-
-// ListSchedulableByGroupID converts eligible group providers into gateway
-// execution targets.
-func (r *executionProviderStore) ListSchedulableByGroupID(ctx context.Context, groupID int64) ([]gatewayprovider.ExecutionProvider, error) {
-	v, err := r.data.ListSchedulableByGroupID(ctx, groupID)
-	return gatewayprovider.ExecutionProviders(v), err
 }
 
 // ListSchedulableByPlatform converts eligible platform providers into gateway

@@ -6,6 +6,8 @@ import (
 	"net/http"
 
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/credentials"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/transport"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	gemininative "github.com/TokenFlux/TokenRouter/internal/upstream/gemini"
@@ -47,15 +49,15 @@ func (s *Gemini) geminiRequestPlan(ctx context.Context, value *gatewayprovider.E
 		if s.Tokens == nil {
 			return gemininative.TokenSnapshot{}, errors.New("gemini token provider not configured")
 		}
-		token, err := gatewayprovider.ExecutionToken(ctx, s.Tokens, value)
+		token, err := credentials.ExecutionToken(ctx, s.Tokens, value)
 		if err != nil {
 			return gemininative.TokenSnapshot{}, err
 		}
 		return gemininative.TokenSnapshot{AccessToken: token, ProjectID: value.View().GetCredential("project_id")}, nil
 	}
 	plan.ApplyHeaders = func(h http.Header) {
-		gatewayprovider.ApplyExecutionHeadersWithModel(ctx, value, model, h)
-		gatewayprovider.FinalizeRequestHeaders(value, "", read, h)
+		transport.ApplyExecutionHeadersWithModel(ctx, value, model, h)
+		transport.FinalizeRequestHeaders(value, "", read, h)
 	}
 	return plan
 }

@@ -17,6 +17,7 @@ import (
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/capture"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/realtime"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
@@ -60,7 +61,7 @@ func grokRealtimeBillingResult(model string, elapsed time.Duration, audioObserve
 	if usage == nil {
 		return nil
 	}
-	return &gatewayexecution.Observation{RequestID: gatewaycapture.StableRealtimeBillingRequestID(""), ModelIdentity: gatewayexecution.ModelIdentity{Model: model}, Duration: elapsed, AudioResult: gatewayexecution.AudioResult{AudioUsage: usage}}
+	return &gatewayexecution.Observation{RequestID: capture.StableRealtimeBillingRequestID(""), ModelIdentity: gatewayexecution.ModelIdentity{Model: model}, Duration: elapsed, AudioResult: gatewayexecution.AudioResult{AudioUsage: usage}}
 }
 
 // SelectRealtime selects a Grok provider under the current Key group, planned

@@ -11,6 +11,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	gatewayhealth "github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
@@ -101,7 +102,7 @@ func (a *countAttempt) RectifyCount(ctx context.Context, body []byte, model stri
 // callback records their digests under this provider, API Key, and model after
 // the retried count request succeeds; unchanged bodies return a nil callback.
 func (a *countAttempt) FilterCountRetry(body, errBody []byte, model string) ([]byte, func()) {
-	repaired, removed := gatewayprovider.FilterThinkingBlocksForRetryFromError(body, errBody, model)
+	repaired, removed := modelinput.FilterThinkingBlocksForRetryFromError(body, errBody, model)
 	if a.s == nil || a.s.rejectedSignatures == nil || a.provider == nil || len(removed) == 0 || bytes.Equal(repaired, body) {
 		return repaired, nil
 	}
@@ -144,14 +145,14 @@ func (a *countAttempt) UnsupportedCount(status int, body []byte) bool {
 // observation. Status defaults remain available when Health is absent, and the
 // result carries generic, failover, and same-provider retry choices.
 func (a *countAttempt) CountHealth(ctx context.Context, status int, headers map[string][]string, body []byte, model string) failover.ErrorDecision {
-	d := providercore.ErrorDecisionWithoutPersistence(gatewayprovider.ExecutionErrorPolicy(a.provider), status)
+	d := providercore.ErrorDecisionWithoutPersistence(gatewayhealth.ExecutionErrorPolicy(a.provider), status)
 	if a.s.dependencies.Health != nil {
-		d = gatewayprovider.ApplyExecutionHealth(ctx, a.s.dependencies.Health, a.provider, gatewayhealth.FromContext(ctx, status, headers, body, []string{model}))
+		d = gatewayhealth.ApplyExecutionHealth(ctx, a.s.dependencies.Health, a.provider, gatewayhealth.FromContext(ctx, status, headers, body, []string{model}))
 	}
 	return failover.ErrorDecision{
 		Generic:           d.ShouldReturnGenericError(),
-		Failover:          d.ShouldFailover(gatewayprovider.ExecutionErrorPolicy(a.provider), status, failover.ShouldFailover(status)),
-		RetrySameProvider: d.RetryableOnSameProvider(gatewayprovider.ExecutionErrorPolicy(a.provider), status),
+		Failover:          d.ShouldFailover(gatewayhealth.ExecutionErrorPolicy(a.provider), status, failover.ShouldFailover(status)),
+		RetrySameProvider: d.RetryableOnSameProvider(gatewayhealth.ExecutionErrorPolicy(a.provider), status),
 	}
 }
 

@@ -423,11 +423,11 @@ func (s *Gemini) buildGeminiFailureOutcome(
 		message := strings.ToLower(strings.TrimSpace(upstream.ExtractErrorMessage(body)))
 		outcome.googleConfigError = !isGeminiRelay(provider) && resp.StatusCode == http.StatusBadRequest && upstream.IsGoogleProjectConfigError(message)
 		defaultFailover := outcome.googleConfigError || s.shouldFailoverGeminiUpstreamError(resp.StatusCode)
-		if !decision.ShouldFailover(gatewayprovider.ExecutionErrorPolicy(provider), resp.StatusCode, defaultFailover) {
+		if !decision.ShouldFailover(gatewayhealth.ExecutionErrorPolicy(provider), resp.StatusCode, defaultFailover) {
 			return outcome
 		}
 	}
-	outcome.failover = gatewayprovider.HTTPFailure(provider, resp, body, decision)
+	outcome.failover = gatewayhealth.HTTPFailure(provider, resp, body, decision)
 	return outcome
 }
 
@@ -473,7 +473,7 @@ func (s *Gemini) applyGeminiUpstreamErrorPolicy(
 	body []byte,
 	mappedModel string,
 ) providercore.UpstreamErrorDecision {
-	decision := providercore.ErrorDecisionWithoutPersistence(gatewayprovider.ExecutionErrorPolicy(provider), statusCode)
+	decision := providercore.ErrorDecisionWithoutPersistence(gatewayhealth.ExecutionErrorPolicy(provider), statusCode)
 	if s == nil || provider == nil {
 		return decision
 	}

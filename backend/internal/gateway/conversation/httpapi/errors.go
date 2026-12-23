@@ -11,7 +11,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
-	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/catalogue"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -46,7 +47,7 @@ func (b *textSession) SelectionFailure(err error, excluded int, last *failover.A
 	if b.localFailure(err) {
 		return
 	}
-	if gatewayhttp.WriteGroupSelectionBusinessError(b.c, err, b.streamStarted != nil && *b.streamStarted, keyhttp.GetAPIKeyFromContext, gatewaycapture.ModelDisplayCatalogue{}, func(status int, kind, msg string, _ bool) { b.writeError(status, kind, "", msg) }) {
+	if gatewayhttp.WriteGroupSelectionBusinessError(b.c, err, b.streamStarted != nil && *b.streamStarted, keyhttp.GetAPIKeyFromContext, catalogue.ModelDisplayCatalogue{}, func(status int, kind, msg string, _ bool) { b.writeError(status, kind, "", msg) }) {
 		return
 	}
 	if b.requireCompact && errors.Is(err, scheduler.ErrNoAvailableCompactProviders) {
@@ -135,7 +136,7 @@ func (b *textSession) OtherFailure(err error) {
 func (b *textSession) localFailure(err error) bool {
 	reason := apperror.Reason(err)
 	switch reason {
-	case "IMAGE_GIF_UNSUPPORTED", "IMAGE_GIF_PARAMS_INVALID", "CONTINUATION_UNSUPPORTED", gatewaycapture.NativeChatFunctionToolsUnsupported:
+	case "IMAGE_GIF_UNSUPPORTED", "IMAGE_GIF_PARAMS_INVALID", "CONTINUATION_UNSUPPORTED", modelinput.NativeChatFunctionToolsUnsupported:
 	default:
 		if !routing.IsModelAttributeError(err) {
 			return false

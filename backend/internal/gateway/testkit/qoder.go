@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	gatewayqoder "github.com/TokenFlux/TokenRouter/internal/gateway/provider/qoder"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/provider/qodermodel"
@@ -39,7 +39,7 @@ type QoderClient struct {
 // QoderFixture holds runtime dependencies; blocking-stream tests can replace
 // Client before execution.
 type QoderFixture struct {
-	Runtime *gatewayprovider.QoderRuntime       // shared production Qoder runtime fixture
+	Runtime *gatewayqoder.QoderRuntime          // shared production Qoder runtime fixture
 	Tokens  *provideradapter.QoderTokenProvider // shared production Qoder token source
 	// Client is read through qoderFixtureClient at each execution call. Tests
 	// replace it before execution begins and serialize replacement with runtime use.
@@ -121,7 +121,7 @@ func (c qoderFixtureClient) StreamRequestContext(ctx context.Context, session *q
 // attempts.
 func NewQoderFixture(tokens *provideradapter.QoderTokenProvider, client qoder.StreamClient, conversations *qoder.QoderConversationStore) *QoderFixture {
 	f := &QoderFixture{Tokens: tokens, Client: client}
-	f.Runtime = gatewayprovider.NewQoderRuntime(gatewayprovider.QoderRuntimeOptions{Tokens: tokens, Client: qoderFixtureClient{fixture: f}, Conversations: conversations})
+	f.Runtime = gatewayqoder.NewQoderRuntime(gatewayqoder.QoderRuntimeOptions{Tokens: tokens, Client: qoderFixtureClient{fixture: f}, Conversations: conversations})
 	return f
 }
 
@@ -156,4 +156,13 @@ func SetQoderCatalog(value *provider.Record) {
 		value.Extra = map[string]any{}
 	}
 	value.Extra[provider.QoderCatalogExtraKey] = &provider.QoderCatalogSnapshot{Identity: provider.QoderCatalogIdentity(value), Version: "fixture", FetchedAt: time.Now(), Models: models}
+}
+
+// QoderAvailabilityRecord attaches an account-scoped catalog to a synthetic
+// provider. The snapshot matches the fixture's credentials and current time;
+// callers changing credentials must update or intentionally invalidate it.
+func QoderAvailabilityRecord(id int64, site string, models []map[string]any) provider.Record {
+	row := provider.Record{ID: id, Platform: capability.PlatformQoder, Type: capability.ProviderTypeCosy, Status: provider.StatusActive, Schedulable: true, Credentials: map[string]any{"site": site}}
+	row.Extra = map[string]any{provider.QoderCatalogExtraKey: map[string]any{"identity": provider.QoderCatalogIdentity(&row), "version": "test", "fetched_at": time.Now(), "models": models}}
+	return row
 }

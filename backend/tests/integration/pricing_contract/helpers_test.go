@@ -11,7 +11,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
-	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/capture"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/catalogue"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelidentity"
 	completiontestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
@@ -128,7 +129,7 @@ func contractProviderStatsWithMapping(
 	}
 	var source billing.ProviderStatsSource
 	if pricingConfigService != nil {
-		source = gatewayprovider.ProviderStatsSource{Service: pricingConfigService}
+		source = capture.ProviderStatsSource{Service: pricingConfigService}
 	}
 	var calculator *billing.Calculator
 	if billingService != nil {
@@ -200,7 +201,7 @@ func (g marketplaceFixtureGroups) ListActive(ctx context.Context) ([]routing.Gro
 
 // ServiceTierPolicy uses the gateway's default public rules for offline quotes.
 func (p marketplaceFixturePrices) ServiceTierPolicy(context.Context) routing.MarketplaceTierPolicy {
-	return gatewayprovider.MarketplaceTierPolicy()
+	return catalogue.MarketplaceTierPolicy()
 }
 
 // Quote resolves a marketplace model quote using the fixture's resolver and

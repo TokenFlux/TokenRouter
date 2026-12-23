@@ -19,6 +19,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	gatewayqoder "github.com/TokenFlux/TokenRouter/internal/gateway/provider/qoder"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog/testkit"
@@ -337,7 +338,7 @@ func TestQoderAttributeRoutesAcrossPreviewProbeAndGateway(t *testing.T) {
 	tokens := provideradapter.NewQoderTokenProvider(qoder.SessionBuilder{})
 	tokens.SetHTTPUpstream(transport, nil)
 	t.Cleanup(func() { require.NoError(t, tokens.StopContext(context.Background())) })
-	runtime := gatewayprovider.NewQoderRuntime(gatewayprovider.QoderRuntimeOptions{Attributes: attrs, Transport: transport, Tokens: tokens})
+	runtime := gatewayqoder.NewQoderRuntime(gatewayqoder.QoderRuntimeOptions{Attributes: attrs, Transport: transport, Tokens: tokens})
 	body, err := json.Marshal(map[string]any{"model": "public-name", "input": "test"})
 	require.NoError(t, err)
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())

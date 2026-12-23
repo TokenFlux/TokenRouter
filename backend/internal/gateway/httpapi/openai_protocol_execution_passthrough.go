@@ -14,6 +14,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
 	gatewayresponses "github.com/TokenFlux/TokenRouter/internal/gateway/provider/responses"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -94,8 +95,8 @@ func shouldFailoverOpenAIPassthroughResponse(provider *gatewayprovider.Execution
 		APIKey:        provider != nil && provider.Record.Type == capability.ProviderTypeAPIKey,
 		Cyber:         func(b []byte) bool { hit, _, _ := openai.DetectOpenAICyberPolicy(b); return hit },
 		ContextWindow: func(b []byte) bool { return openai.IsOpenAIContextWindowError("", b) },
-		AccessState:   func(s int, b []byte) bool { return gatewayprovider.IsOpenAIHTTPUpstreamAccessStateError(s, "", b) },
-		BodyTooLarge:  func(s int, b []byte) bool { return gatewayprovider.IsOpenAIRequestBodyTooLargeError(s, "", b) },
+		AccessState:   func(s int, b []byte) bool { return health.IsOpenAIHTTPUpstreamAccessStateError(s, "", b) },
+		BodyTooLarge:  func(s int, b []byte) bool { return health.IsOpenAIRequestBodyTooLargeError(s, "", b) },
 		PoolRetryable: func(s int) bool {
 			return provider != nil && provider.View().IsPoolMode() && provider.View().IsPoolModeRetryableStatus(s)
 		},

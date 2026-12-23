@@ -4,7 +4,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
-	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
@@ -39,7 +39,7 @@ type ImageIntentClassifier func(endpoint string, requestedModel string, body []b
 func GroupMappedImageIntent(endpoint, model string, body []byte, mapping routing.GroupMappingResult, platform string, replace requeststate.ModelBodyReplacer) ([]byte, string, bool) {
 	target := requeststate.GroupMappedModel(model, mapping)
 	rewritten := requeststate.ModelMappedBody(body, mapping.Mapped, target, replace)
-	return rewritten, target, gatewayadapter.ImageIntentForPlatform(endpoint, target, rewritten, platform)
+	return rewritten, target, modelinput.ImageIntentForPlatform(endpoint, target, rewritten, platform)
 }
 
 // SeedOpenAIForwardImageIntentHint stores a canonical decision only for

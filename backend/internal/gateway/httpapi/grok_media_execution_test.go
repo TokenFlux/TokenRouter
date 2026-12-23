@@ -23,6 +23,8 @@ import (
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/capture"
+	gatewaygrok "github.com/TokenFlux/TokenRouter/internal/gateway/provider/grok"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	gatewayvideo "github.com/TokenFlux/TokenRouter/internal/gateway/video"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
@@ -82,7 +84,7 @@ type grokPoolPolicyProviderRepo struct {
 // usable API credentials.
 func grokMediaFixture(transport httpclient.UpstreamTransport) *GrokExecutor {
 	// Use the shared 128 MiB bounded-read cap for scripted media response bodies.
-	return &GrokExecutor{Attributes: grokMediaFixtureAttributes(), Credentials: gatewaytestkit.RequestCredentials(nil, nil, nil, nil), Transport: transport, Output: &OpenAIResponseOutput{Options: OpenAIResponseOptions{ReadLimit: 128 * 1024 * 1024}}, Health: &provideradapter.GrokHealth{}, Routes: gatewayprovider.GrokRoutes{Validate: (egress.OperatorURLPolicy{}).Validate}, Failure: &UpstreamTransportFailure{}}
+	return &GrokExecutor{Attributes: grokMediaFixtureAttributes(), Credentials: gatewaytestkit.RequestCredentials(nil, nil, nil, nil), Transport: transport, Output: &OpenAIResponseOutput{Options: OpenAIResponseOptions{ReadLimit: 128 * 1024 * 1024}}, Health: &provideradapter.GrokHealth{}, Routes: gatewaygrok.GrokRoutes{Validate: (egress.OperatorURLPolicy{}).Validate}, Failure: &UpstreamTransportFailure{}}
 }
 
 // Do retains the submitted request pointer, then consumes the first queued
@@ -379,7 +381,7 @@ func TestGrokMediaSignedVideoContentURLRejectsDeceptiveOrigins(t *testing.T) {
 		"http://vidgen.x.ai/video.mp4",
 	} {
 		t.Run(rawURL, func(t *testing.T) {
-			_, err := gatewayprovider.GrokMediaCodec().GrokMediaSignedVideoContentURL([]byte(`{"video":{"url":"`+rawURL+`"}}`), "task-1")
+			_, err := gatewaygrok.GrokMediaCodec().GrokMediaSignedVideoContentURL([]byte(`{"video":{"url":"`+rawURL+`"}}`), "task-1")
 			require.ErrorContains(t, err, "unsupported video content URL")
 		})
 	}
@@ -389,7 +391,7 @@ func TestGrokMediaSignedVideoContentURLRejectsDeceptiveOrigins(t *testing.T) {
 // content URL naming another task. It checks extraction rejects that URL when
 // the caller requests a different task identity for the download.
 func TestGrokMediaSignedVideoContentURLRejectsDifferentRelayTask(t *testing.T) {
-	_, err := gatewayprovider.GrokMediaCodec().GrokMediaSignedVideoContentURL(
+	_, err := gatewaygrok.GrokMediaCodec().GrokMediaSignedVideoContentURL(
 		[]byte(`{"video":{"url":"/v1/videos/task-2/content"}}`),
 		"task-1",
 	)
@@ -486,7 +488,7 @@ func mediaErrorResponseFixture(executor *GrokExecutor, ctx context.Context, resp
 func TestApplyGrokImagineImageGeometryMapsOpenAISize(t *testing.T) {
 	t.Parallel()
 
-	out, err := gatewayprovider.GrokMediaCodec().ApplyGrokImagineImageGeometry([]byte(`{"model":"grok-imagine-image-2.0","prompt":"hi","size":"1152x1536"}`))
+	out, err := gatewaygrok.GrokMediaCodec().ApplyGrokImagineImageGeometry([]byte(`{"model":"grok-imagine-image-2.0","prompt":"hi","size":"1152x1536"}`))
 	require.NoError(t, err)
 	require.False(t, gjson.GetBytes(out, "size").Exists())
 	require.Equal(t, "2k", gjson.GetBytes(out, "resolution").String())
@@ -499,7 +501,7 @@ func TestApplyGrokImagineImageGeometryMapsOpenAISize(t *testing.T) {
 func TestApplyGrokImagineImageGeometryKeepsClientGeometry(t *testing.T) {
 	t.Parallel()
 
-	out, err := gatewayprovider.GrokMediaCodec().ApplyGrokImagineImageGeometry([]byte(`{"size":"1024x1024","resolution":"2K","aspect_ratio":"16:9"}`))
+	out, err := gatewaygrok.GrokMediaCodec().ApplyGrokImagineImageGeometry([]byte(`{"size":"1024x1024","resolution":"2K","aspect_ratio":"16:9"}`))
 	require.NoError(t, err)
 	require.False(t, gjson.GetBytes(out, "size").Exists())
 	require.Equal(t, "2k", gjson.GetBytes(out, "resolution").String())
@@ -512,7 +514,7 @@ func TestApplyGrokImagineImageGeometryKeepsClientGeometry(t *testing.T) {
 func TestSanitizeGrokMediaForwardBodyConvertsImageSize(t *testing.T) {
 	t.Parallel()
 
-	out, contentType, err := gatewayprovider.GrokMediaCodec().SanitizeGrokMediaForwardBody(
+	out, contentType, err := gatewaygrok.GrokMediaCodec().SanitizeGrokMediaForwardBody(
 		grok.GrokMediaEndpointImagesGenerations,
 		[]byte(`{"model":"grok-imagine-image","prompt":"hi","size":"1024x1024"}`),
 		"application/json",
@@ -531,7 +533,7 @@ func TestSanitizeGrokMediaForwardBodyConvertsImageSize(t *testing.T) {
 func TestParseGrokMediaRequestRetainsBothResolutionInterpretations(t *testing.T) {
 	t.Parallel()
 
-	info := gatewayprovider.GrokMediaCodec().ParseGrokMediaRequest("application/json", []byte(`{"model":"grok-imagine-image-2.0","resolution":"2K","aspect_ratio":"16:9"}`))
+	info := gatewaygrok.GrokMediaCodec().ParseGrokMediaRequest("application/json", []byte(`{"model":"grok-imagine-image-2.0","resolution":"2K","aspect_ratio":"16:9"}`))
 	require.Equal(t, "2k", info.ImageResolution)
 	require.Equal(t, "16:9", info.AspectRatio)
 	require.Equal(t, "2k", info.Resolution)
@@ -542,10 +544,10 @@ func TestParseGrokMediaRequestRetainsBothResolutionInterpretations(t *testing.T)
 // aspect-ratio labels for the four explicit size fixtures.
 func TestGrokImagineAspectRatioFromSize(t *testing.T) {
 	t.Parallel()
-	require.Equal(t, "1:1", gatewayprovider.GrokMediaCodec().GrokImagineAspectRatioFromSize("1024x1024"))
-	require.Equal(t, "3:4", gatewayprovider.GrokMediaCodec().GrokImagineAspectRatioFromSize("1152x1536"))
-	require.Equal(t, "4:3", gatewayprovider.GrokMediaCodec().GrokImagineAspectRatioFromSize("1536x1152"))
-	require.Equal(t, "16:9", gatewayprovider.GrokMediaCodec().GrokImagineAspectRatioFromSize("1792x1024"))
+	require.Equal(t, "1:1", gatewaygrok.GrokMediaCodec().GrokImagineAspectRatioFromSize("1024x1024"))
+	require.Equal(t, "3:4", gatewaygrok.GrokMediaCodec().GrokImagineAspectRatioFromSize("1152x1536"))
+	require.Equal(t, "4:3", gatewaygrok.GrokMediaCodec().GrokImagineAspectRatioFromSize("1536x1152"))
+	require.Equal(t, "16:9", gatewaygrok.GrokMediaCodec().GrokImagineAspectRatioFromSize("1792x1024"))
 }
 
 // TestGrokVideoE2EDurationFromCreatedAt compares a past creation stamp with
@@ -739,7 +741,7 @@ func TestGrokMediaUsageFromResponseVideoStatusBillsOnOfficialDone(t *testing.T) 
 // JSON and multipart form data. It checks both input representations yield
 // their explicit model value through the shared media codec.
 func TestExtractGrokMediaModelSupportsJSONAndMultipart(t *testing.T) {
-	require.Equal(t, "grok-imagine", gatewayprovider.GrokMediaCodec().ParseGrokMediaRequest("application/json", []byte(`{"model":"grok-imagine"}`)).Model)
+	require.Equal(t, "grok-imagine", gatewaygrok.GrokMediaCodec().ParseGrokMediaRequest("application/json", []byte(`{"model":"grok-imagine"}`)).Model)
 
 	var buf bytes.Buffer
 	writer := multipart.NewWriter(&buf)
@@ -747,7 +749,7 @@ func TestExtractGrokMediaModelSupportsJSONAndMultipart(t *testing.T) {
 	require.NoError(t, writer.WriteField("model", "grok-imagine-edit"))
 	require.NoError(t, writer.Close())
 
-	require.Equal(t, "grok-imagine-edit", gatewayprovider.GrokMediaCodec().ParseGrokMediaRequest(writer.FormDataContentType(), buf.Bytes()).Model)
+	require.Equal(t, "grok-imagine-edit", gatewaygrok.GrokMediaCodec().ParseGrokMediaRequest(writer.FormDataContentType(), buf.Bytes()).Model)
 }
 
 // TestForwardGrokMediaImagesGenerationNormalizesImagineAlias executes an image
@@ -1735,7 +1737,7 @@ func TestVideoContentKeepsDispatchAndTerminalOutcomes(t *testing.T) {
 					require.Equal(t, "completed", saved.Attempts[1].Outcome)
 					if mode == "billable" {
 						require.Equal(t, 1, result.VideoCount)
-						gatewayprovider.CaptureOpenAI(ctx, &gatewayprovider.OpenAICapture{Result: result, Provider: target.View()})
+						capture.CaptureOpenAI(ctx, &capture.OpenAICapture{Result: result, Provider: target.View()})
 						require.Equal(t, "completed", saved.Attempts[1].Outcome)
 					}
 				} else {

@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/transport"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
@@ -41,7 +43,7 @@ func (r *Runtime) buildRequest(ctx context.Context, output HTTPBoundary, state *
 		return nil, nil, err
 	}
 	if state == nil || !state.NativeReplayPrepared {
-		body, _, err = gatewayadapter.PrepareNativeReplayWithResolution(
+		body, _, err = modelinput.PrepareNativeReplayWithResolution(
 			ctx,
 			target,
 			attributes,
@@ -56,7 +58,7 @@ func (r *Runtime) buildRequest(ctx context.Context, output HTTPBoundary, state *
 			state.NativeReplayPrepared = true
 		}
 	}
-	body, err = gatewayadapter.ApplyModelAttributeParameters(body, attributes)
+	body, err = modelinput.ApplyModelAttributeParameters(body, attributes)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -65,8 +67,8 @@ func (r *Runtime) buildRequest(ctx context.Context, output HTTPBoundary, state *
 	// rules when outer forwarding has not already executed this attempt's cache
 	// pass.
 	if state == nil || !state.CachePolicyApplied {
-		body = gatewayadapter.ApplyAnthropicCachePolicy(ctx, target, body, gatewayadapter.AnthropicCachePolicyOptions{
-			Origin:     gatewayadapter.AnthropicCacheOriginNative,
+		body = modelinput.ApplyAnthropicCachePolicy(ctx, target, body, modelinput.AnthropicCachePolicyOptions{
+			Origin:     modelinput.AnthropicCacheOriginNative,
 			Models:     []string{model},
 			Resolution: &attributes,
 		})
@@ -137,7 +139,7 @@ func (r *Runtime) buildPassthroughRequest(ctx context.Context, output HTTPBounda
 		return nil, nil, err
 	}
 	if state == nil || !state.NativeReplayPrepared {
-		body, _, err = gatewayadapter.PrepareNativeReplayWithResolution(
+		body, _, err = modelinput.PrepareNativeReplayWithResolution(
 			ctx,
 			target,
 			attributes,
@@ -152,7 +154,7 @@ func (r *Runtime) buildPassthroughRequest(ctx context.Context, output HTTPBounda
 			state.NativeReplayPrepared = true
 		}
 	}
-	body, err = gatewayadapter.ApplyModelAttributeParameters(body, attributes)
+	body, err = modelinput.ApplyModelAttributeParameters(body, attributes)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -160,8 +162,8 @@ func (r *Runtime) buildPassthroughRequest(ctx context.Context, output HTTPBounda
 	// Enforce group prompt-cache breakpoint and TTL policy for direct
 	// passthrough builders when not already applied by the outer passthrough flow.
 	if state == nil || !state.CachePolicyApplied {
-		body = gatewayadapter.ApplyAnthropicCachePolicy(ctx, target, body, gatewayadapter.AnthropicCachePolicyOptions{
-			Origin:     gatewayadapter.AnthropicCacheOriginNative,
+		body = modelinput.ApplyAnthropicCachePolicy(ctx, target, body, modelinput.AnthropicCachePolicyOptions{
+			Origin:     modelinput.AnthropicCacheOriginNative,
 			Models:     []string{model},
 			Resolution: &attributes,
 		})
@@ -237,8 +239,8 @@ func (r *Runtime) buildCountRequest(ctx context.Context, output HTTPBoundary, st
 		if state != nil {
 			state.CachePolicyApplied = true
 		}
-		body = gatewayadapter.ApplyAnthropicCachePolicy(ctx, target, body, gatewayadapter.AnthropicCachePolicyOptions{
-			Origin:       gatewayadapter.AnthropicCacheOriginNative,
+		body = modelinput.ApplyAnthropicCachePolicy(ctx, target, body, modelinput.AnthropicCachePolicyOptions{
+			Origin:       modelinput.AnthropicCacheOriginNative,
 			Models:       []string{countModel},
 			EnforceLimit: !passthrough,
 		})
@@ -284,7 +286,7 @@ func (r *Runtime) prepareNativeMessagesReplay(
 	model string,
 	body []byte,
 ) ([]byte, error) {
-	rewritten, _, err := gatewayadapter.PrepareNativeReplay(
+	rewritten, _, err := modelinput.PrepareNativeReplay(
 		ctx,
 		target,
 		model,
@@ -310,7 +312,7 @@ func (r *Runtime) requestOptions(ctx context.Context, output HTTPBoundary, state
 		APIKeyBearer:     gatewayadapter.ExecutionProtocolRecord(target).GetAnthropicAPIKeyAuthScheme() == provider.AnthropicAPIKeyAuthSchemeAuthorizationBearer,
 		ClientHeaders:    output.RequestHeaders(),
 		ApplyOverrides: func(headers http.Header) {
-			gatewayadapter.ApplyExecutionHeadersWithModel(ctx, target, model, headers)
+			transport.ApplyExecutionHeadersWithModel(ctx, target, model, headers)
 		},
 	}
 	if r.dependencies.Fingerprint != nil {
@@ -320,7 +322,7 @@ func (r *Runtime) requestOptions(ctx context.Context, output HTTPBoundary, state
 		return r.requestURL(target, false, false)
 	}
 	options.FastMode = func(ctx context.Context, body []byte, headers http.Header) ([]byte, http.Header, error) {
-		result, err := gatewayadapter.ApplyAnthropicOutboundPolicy(ctx, r.dependencies.Prices, target, model, body, headers)
+		result, err := modelinput.ApplyAnthropicOutboundPolicy(ctx, r.dependencies.Prices, target, model, body, headers)
 		return result.Body, result.Headers, err
 	}
 	options.Forwarding = func(ctx context.Context) (bool, bool) {
@@ -334,10 +336,10 @@ func (r *Runtime) requestOptions(ctx context.Context, output HTTPBoundary, state
 		return r.betaFilters(ctx, state)
 	}
 	options.BetaOverride = func() (string, bool) {
-		return gatewayadapter.BindExecutionHeaderValueWithModel(ctx, target, model)("anthropic-beta")
+		return transport.BindExecutionHeaderValueWithModel(ctx, target, model)("anthropic-beta")
 	}
 	options.CheckFinalBeta = func(ctx context.Context, betaHeader string) error {
-		return gatewayadapter.CheckAnthropicBetaHeaderBlock(ctx, betaHeader)
+		return modelinput.CheckAnthropicBetaHeaderBlock(ctx, betaHeader)
 	}
 	options.Debug = func(req *http.Request, body []byte, fields map[string]string) {
 		if r.dependencies.Debug != nil {
@@ -414,5 +416,5 @@ func (r *Runtime) countOptions(ctx context.Context, output HTTPBoundary, state *
 // admitted group's Anthropic beta policy. Empty token input returns nil while
 // construction continues its remaining beta rules.
 func (r *Runtime) checkBetaTokens(ctx context.Context, tokens []string) error {
-	return gatewayadapter.CheckAnthropicBetaTokensBlock(ctx, tokens)
+	return modelinput.CheckAnthropicBetaTokensBlock(ctx, tokens)
 }

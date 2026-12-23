@@ -15,7 +15,11 @@ import (
 	"go.uber.org/zap"
 
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
-	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/capture"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/compat"
+	gatewaygrok "github.com/TokenFlux/TokenRouter/internal/gateway/provider/grok"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/transport"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
@@ -66,7 +70,7 @@ type convertedResponsesBodyPatch struct {
 
 // RunConvertedResponses runs a prepared Responses exchange. Native Messages,
 // raw Chat and Grok dispatch have already left the shared ingress.
-func RunConvertedResponses(ctx context.Context, in gatewayprovider.ResponsesInput, p ConvertedResponsesPorts) (*gatewayexecution.Observation, error) {
+func RunConvertedResponses(ctx context.Context, in compat.ResponsesInput, p ConvertedResponsesPorts) (*gatewayexecution.Observation, error) {
 	switch in.Source {
 	case protocol.ProtocolAnthropicMessages:
 		return runConvertedMessagesToResponses(ctx, in, p)
@@ -79,7 +83,7 @@ func RunConvertedResponses(ctx context.Context, in gatewayprovider.ResponsesInpu
 
 // runConvertedMessagesToResponses retains full history and the caller cache
 // seed. Recovery starts from client bytes instead of a partially encoded body.
-func runConvertedMessagesToResponses(ctx context.Context, in gatewayprovider.ResponsesInput, p ConvertedResponsesPorts) (*gatewayexecution.Observation, error) {
+func runConvertedMessagesToResponses(ctx context.Context, in compat.ResponsesInput, p ConvertedResponsesPorts) (*gatewayexecution.Observation, error) {
 	profile := in.Profile.MessagesProfile
 	body, promptCacheKey, defaultMappedModel := in.Body, in.CacheKey, in.MappedModel
 	sourceLosses := in.Losses
@@ -121,10 +125,10 @@ func runConvertedMessagesToResponses(ctx context.Context, in gatewayprovider.Res
 	}
 	// Derive automatic compatibility cache keys from lossless raw-byte metadata,
 	// ephemeral cache_control anchors, or digest-prefix chains before conversion.
-	if promptCacheKey == "" && gatewayprovider.ShouldAutoInjectPromptCacheKeyForCompat(upstreamModel) {
+	if promptCacheKey == "" && compat.ShouldAutoInjectPromptCacheKeyForCompat(upstreamModel) {
 		promptCacheKey = session.AnthropicMetadataPromptCacheKeyBytes(body)
 		if promptCacheKey == "" {
-			promptCacheKey = gatewayprovider.DeriveAnthropicCacheControlPromptCacheKeyBytes(body)
+			promptCacheKey = compat.DeriveAnthropicCacheControlPromptCacheKeyBytes(body)
 		}
 		if promptCacheKey == "" {
 			anthropicDigestChain = session.BuildAnthropicDigestChainBytes(body)
@@ -138,7 +142,7 @@ func runConvertedMessagesToResponses(ctx context.Context, in gatewayprovider.Res
 		compatPromptCacheInjected = promptCacheKey != ""
 	}
 
-	compatTodoGuardEnabled := gatewayprovider.ShouldAutoInjectPromptCacheKeyForCompat(upstreamModel)
+	compatTodoGuardEnabled := compat.ShouldAutoInjectPromptCacheKeyForCompat(upstreamModel)
 	compatTurnState := ""
 
 	dialect, err := p.ResolveResponsesDialect(upstreamModel, body)
@@ -194,7 +198,7 @@ func runConvertedMessagesToResponses(ctx context.Context, in gatewayprovider.Res
 	isStream := true
 
 	if compatTodoGuardEnabled && !profile.UsesCodex {
-		responsesBody, _ = gatewayprovider.AppendOpenAICompatClaudeCodeTodoGuardBytes(responsesBody)
+		responsesBody, _ = compat.AppendOpenAICompatClaudeCodeTodoGuardBytes(responsesBody)
 	}
 
 	if profile.UsesCodex && profile.Platform != "grok" {
@@ -219,7 +223,7 @@ func runConvertedMessagesToResponses(ctx context.Context, in gatewayprovider.Res
 			}
 			return nil, codexErr
 		}
-		if gatewayprovider.ShouldAutoInjectPromptCacheKeyForCompat(upstreamModel) {
+		if compat.ShouldAutoInjectPromptCacheKeyForCompat(upstreamModel) {
 			compatTurnState = p.TurnState(ctx, promptCacheKey)
 		}
 		isStream = true
@@ -287,7 +291,7 @@ func runConvertedMessagesToResponses(ctx context.Context, in gatewayprovider.Res
 	if profile.UsesCodex && profile.Platform != "grok" {
 		p.BindMessagesBridge(true)
 	}
-	upstreamCtx, releaseUpstreamCtx := gatewayprovider.DetachUpstreamContext(ctx)
+	upstreamCtx, releaseUpstreamCtx := transport.DetachUpstreamContext(ctx)
 	upstreamReq, err := p.Build(ctx, upstreamCtx, responsesBody, token, isStream, promptCacheKey, grokCacheIdentity)
 	releaseUpstreamCtx()
 	if err != nil {
@@ -322,7 +326,7 @@ func runConvertedMessagesToResponses(ctx context.Context, in gatewayprovider.Res
 			if profile.Platform != "grok" {
 				break
 			}
-			upstreamCtxRetry, releaseRetry := gatewayprovider.DetachUpstreamContext(ctx)
+			upstreamCtxRetry, releaseRetry := transport.DetachUpstreamContext(ctx)
 			upstreamReq, err = p.Build(ctx, upstreamCtxRetry, responsesBody, token, isStream, promptCacheKey, grokCacheIdentity)
 			releaseRetry()
 			if err != nil {
@@ -341,8 +345,8 @@ func runConvertedMessagesToResponses(ctx context.Context, in gatewayprovider.Res
 		if resp.Body != nil {
 			_ = resp.Body.Close()
 		}
-		shouldStrip := gatewayprovider.GrokBodyCodec().IsGrokInvalidEncryptedContentResponse(resp.StatusCode, respBody) ||
-			gatewayprovider.GrokBodyCodec().RequestHasGrokEncryptedReasoning(responsesBody)
+		shouldStrip := gatewaygrok.GrokBodyCodec().IsGrokInvalidEncryptedContentResponse(resp.StatusCode, respBody) ||
+			gatewaygrok.GrokBodyCodec().RequestHasGrokEncryptedReasoning(responsesBody)
 		if !shouldStrip {
 			resp.Body = io.NopCloser(bytes.NewReader(respBody))
 			break
@@ -357,7 +361,7 @@ func runConvertedMessagesToResponses(ctx context.Context, in gatewayprovider.Res
 		logging.L().Info("openai messages (ir): retrying after stripping invalid Grok encrypted_content",
 			zap.Int64("provider_id", profile.ID),
 			zap.Bool("cache_identity_present", strings.TrimSpace(grokCacheIdentity) != ""),
-			zap.String("upstream_error_preview", gatewayprovider.TruncateOpenAIWSLogValue(string(respBody), 240)),
+			zap.String("upstream_error_preview", transport.TruncateOpenAIWSLogValue(string(respBody), 240)),
 		)
 	}
 	defer func() { _ = resp.Body.Close() }()
@@ -378,8 +382,8 @@ func runConvertedMessagesToResponses(ctx context.Context, in gatewayprovider.Res
 		resp.Body = io.NopCloser(bytes.NewReader(respBody))
 		upstreamMsg := logredact.SanitizeUpstreamQueries(strings.TrimSpace(upstream.ExtractErrorMessage(respBody)))
 		if profile.Platform == "grok" &&
-			gatewayprovider.GrokBodyCodec().IsGrokInvalidEncryptedContentResponse(resp.StatusCode, respBody) &&
-			!gatewayprovider.GrokBodyCodec().GrokEncryptedContentStripRetried(ctx) {
+			gatewaygrok.GrokBodyCodec().IsGrokInvalidEncryptedContentResponse(resp.StatusCode, respBody) &&
+			!gatewaygrok.GrokBodyCodec().GrokEncryptedContentStripRetried(ctx) {
 			// Strip rejected thinking signatures and empty redacted blocks losslessly via
 			// jsontext in an isolated conversion scope so a subsequent Grok replay
 			// retains readable thinking text without summing prior attempt losses.
@@ -387,7 +391,7 @@ func runConvertedMessagesToResponses(ctx context.Context, in gatewayprovider.Res
 				logging.L().Info("openai messages (ir): stripping thinking signatures for Grok failover retry",
 					zap.Int64("provider_id", profile.ID),
 				)
-				retryCtx := telemetry.WithProtocolConversionScope(gatewayprovider.GrokBodyCodec().MarkGrokEncryptedContentStripRetried(ctx))
+				retryCtx := telemetry.WithProtocolConversionScope(gatewaygrok.GrokBodyCodec().MarkGrokEncryptedContentStripRetried(ctx))
 				in.Body, in.Losses = strippedBody, losses
 				return p.Rebuild(retryCtx, in.TextInput)
 			}
@@ -421,7 +425,7 @@ func runConvertedMessagesToResponses(ctx context.Context, in gatewayprovider.Res
 	} else {
 		nativeResult, handleErr = openai.ReadConvertedBuffered(resp, output, exchange, convOpts, originalModel, upstreamModel, startTime)
 	}
-	result := gatewayprovider.ChatForwardResult(nativeResult, billingModel)
+	result := capture.ChatForwardResult(nativeResult, billingModel)
 	if p.CyberPolicy() {
 		if handleErr == nil {
 			handleErr = gatewayexecution.ErrCyberPolicyForwarded
@@ -448,7 +452,7 @@ func runConvertedMessagesToResponses(ctx context.Context, in gatewayprovider.Res
 
 // runConvertedChatToResponses retains the source protocol for tool and event
 // restoration even when Cursor supplied Responses-shaped input over Chat.
-func runConvertedChatToResponses(ctx context.Context, in gatewayprovider.ResponsesInput, p ConvertedResponsesPorts) (*gatewayexecution.Observation, error) {
+func runConvertedChatToResponses(ctx context.Context, in compat.ResponsesInput, p ConvertedResponsesPorts) (*gatewayexecution.Observation, error) {
 	profile, source, body := in.Profile, in.Source, in.Body
 	promptCacheKey, defaultMappedModel := in.CacheKey, in.MappedModel
 	compatPromptCacheTenantIsolated := in.CacheIsolated
@@ -467,12 +471,12 @@ func runConvertedChatToResponses(ctx context.Context, in gatewayprovider.Respons
 			compatPromptCacheTenantIsolated = true
 		}
 	}
-	if promptCacheKey == "" && (profile.UsesCodex || profile.OpenAIAPIKey) && gatewayprovider.ShouldAutoInjectPromptCacheKeyForCompat(upstreamModel) {
+	if promptCacheKey == "" && (profile.UsesCodex || profile.OpenAIAPIKey) && compat.ShouldAutoInjectPromptCacheKeyForCompat(upstreamModel) {
 		switch {
 		case source == protocol.ProtocolOpenAIChatCompletions && !isResponsesShape:
-			promptCacheKey = gatewayprovider.DeriveCompatPromptCacheKeyBytes(body, upstreamModel)
+			promptCacheKey = compat.DeriveCompatPromptCacheKeyBytes(body, upstreamModel)
 		case source == protocol.ProtocolGeminiGenerateContent:
-			promptCacheKey = gatewayprovider.DeriveGeminiCompatPromptCacheKeyBytes(body, upstreamModel)
+			promptCacheKey = compat.DeriveGeminiCompatPromptCacheKeyBytes(body, upstreamModel)
 		}
 		compatPromptCacheInjected = promptCacheKey != ""
 		if compatPromptCacheInjected && profile.OpenAIAPIKey {
@@ -613,14 +617,14 @@ func runConvertedChatToResponses(ctx context.Context, in gatewayprovider.Respons
 			reasoningEffort = &norm
 		}
 	}
-	reasoningEffort = gatewayprovider.ApplyThinkingEnabledFallback(reasoningEffort, responsesBody, billingModel)
+	reasoningEffort = modelinput.ApplyThinkingEnabledFallback(reasoningEffort, responsesBody, billingModel)
 
 	token, err := p.AccessToken(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("get access token: %w", err)
 	}
 
-	upstreamCtx, releaseUpstreamCtx := gatewayprovider.DetachUpstreamContext(ctx)
+	upstreamCtx, releaseUpstreamCtx := transport.DetachUpstreamContext(ctx)
 	upstreamReq, err := p.BuildChat(upstreamCtx, responsesBody, token, promptCacheKey)
 	releaseUpstreamCtx()
 	if err != nil {
@@ -679,7 +683,7 @@ func runConvertedChatToResponses(ctx context.Context, in gatewayprovider.Respons
 	} else {
 		nativeResult, handleErr = openai.ReadConvertedBuffered(resp, output, exchange, convOpts, originalModel, upstreamModel, startTime)
 	}
-	result := gatewayprovider.ChatForwardResult(nativeResult, billingModel)
+	result := capture.ChatForwardResult(nativeResult, billingModel)
 	if p.CyberPolicy() {
 		if handleErr == nil {
 			handleErr = gatewayexecution.ErrCyberPolicyForwarded

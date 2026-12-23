@@ -13,6 +13,7 @@ import (
 	billingtestkit "github.com/TokenFlux/TokenRouter/internal/billing/testkit"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/capture"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
@@ -79,7 +80,7 @@ func TestMediaAllocationRatesPreserveBalanceMultiplier(t *testing.T) {
 							result.VideoDurationSeconds = 2
 							result.VideoResolution = "480p"
 						}
-						require.NoError(t, svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{Result: result, APIKey: key, User: user, Provider: gatewaycapture.ExecutionCompletionRecord(provider), Subscription: subscription}))
+						require.NoError(t, svc.RecordOpenAI(context.Background(), &capture.OpenAICapture{Result: result, APIKey: key, User: user, Provider: gatewaycapture.ExecutionCompletionRecord(provider), Subscription: subscription}))
 					} else {
 						svc := newGatewayRecordUsageServiceWithBillingRepoForTest(logs, billingRepo, &gatewaytestkit.UserStore{}, &gatewaytestkit.SubscriptionStore{})
 						svc.Dependencies.Prices = billingtestkit.SharedPriceResolver(svc.Dependencies.Calculator, group.ID, settings, []pricing.ModelPricingEntry{card})
@@ -89,7 +90,7 @@ func TestMediaAllocationRatesPreserveBalanceMultiplier(t *testing.T) {
 							result.ImageCount = 0
 							result.Usage.InputTokens = 10
 						}
-						require.NoError(t, svc.RecordMessages(context.Background(), &gatewaycapture.MessagesCapture{Result: result, APIKey: key, User: user, Provider: gatewaycapture.ExecutionCompletionRecord(provider), Subscription: subscription}))
+						require.NoError(t, svc.RecordMessages(context.Background(), &capture.MessagesCapture{Result: result, APIKey: key, User: user, Provider: gatewaycapture.ExecutionCompletionRecord(provider), Subscription: subscription}))
 					}
 					// These expected command factors include the configured
 					// peak only for token mode; preliminary plan pricing is

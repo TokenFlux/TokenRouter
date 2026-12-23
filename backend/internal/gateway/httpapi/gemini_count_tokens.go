@@ -15,7 +15,10 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	gatewayhealth "github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/messages"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/transport"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/tokenestimate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
@@ -151,7 +154,7 @@ func forwardGeminiCountViaOpenAI(
 	if origModel == "" {
 		origModel = effectiveModel
 	}
-	prepared, err := gatewayadapter.PrepareGeminiInputTokensWithAttributes(
+	prepared, err := modelinput.PrepareGeminiInputTokensWithAttributes(
 		ctx,
 		unwrappedBody,
 		origModel,
@@ -165,7 +168,7 @@ func forwardGeminiCountViaOpenAI(
 	}
 	// Estimate locally on custom non-official OpenAI relays that often omit the
 	// /v1/responses/input_tokens endpoint while retaining official API accuracy.
-	if gatewayadapter.EstimateInputTokensLocally(target) {
+	if modelinput.EstimateInputTokensLocally(target) {
 		writeGeminiOpenAIOAuthInputTokensFallback(c, target, prepared, 0)
 		return nil
 	}
@@ -191,7 +194,7 @@ func forwardGeminiCountViaOpenAI(
 		}
 	}
 
-	ctx = gatewayadapter.WithClientModelIfAbsent(ctx, prepared.OriginalModel)
+	ctx = transport.WithClientModelIfAbsent(ctx, prepared.OriginalModel)
 	upstreamReq, err := auxiliary.buildInputTokensUpstreamRequest(ctx, c, target, upstreamBody, token)
 	if err != nil {
 		WriteGoogleError(c, http.StatusInternalServerError, "Failed to build request")
@@ -271,12 +274,12 @@ func forwardGeminiCountViaOpenAI(
 				Detail:             upstreamDetail,
 			})
 
-			decision := gatewayadapter.ApplyOpenAIResponseHealth(ctx, health, target, resp.StatusCode, resp.Header, respBody, false, prepared.UpstreamModel)
+			decision := gatewayhealth.ApplyOpenAIResponseHealth(ctx, health, target, resp.StatusCode, resp.Header, respBody, false, prepared.UpstreamModel)
 			if decision.ShouldReturnGenericError() {
 				WriteGoogleError(c, http.StatusInternalServerError, "Upstream gateway error")
 				return fmt.Errorf("input_tokens upstream error: %d (not in custom error codes)", resp.StatusCode)
 			}
-			if failure := (gatewayadapter.OpenAIFailoverPolicy{Health: health}).ResponseFailure(target, resp, respBody, upstreamMsg, decision); failure != nil {
+			if failure := (gatewayhealth.OpenAIFailoverPolicy{Health: health}).ResponseFailure(target, resp, respBody, upstreamMsg, decision); failure != nil {
 				return failure
 			}
 
@@ -307,7 +310,7 @@ func forwardGeminiCountViaOpenAI(
 func writeGeminiOpenAIOAuthInputTokensFallback(
 	c *gin.Context,
 	provider *gatewayadapter.ExecutionProvider,
-	prepared *gatewayadapter.InputTokensPrepared,
+	prepared *modelinput.InputTokensPrepared,
 	statusCode int,
 ) {
 	estimated := openAIInputTokensFallbackMinimum
@@ -364,8 +367,8 @@ func forwardGeminiCountViaAnthropic(
 		WriteGoogleError(c, http.StatusBadRequest, err.Error())
 		return err
 	}
-	adjusted := attributes.ForRequest(gatewayadapter.ModelRequestState(unwrappedBody))
-	dialect := gatewayadapter.ConversionDialect(ctx, target, adjusted, protocol.ProtocolAnthropicMessages)
+	adjusted := attributes.ForRequest(modelinput.ModelRequestState(unwrappedBody))
+	dialect := modelinput.ConversionDialect(ctx, target, adjusted, protocol.ProtocolAnthropicMessages)
 	// Clear ReplayScheme and PlaceholderToken on countTokens preflight payloads
 	// so historical signatures never inflate token counts or trigger 400 retries.
 	dialect.ReplayScheme = ""

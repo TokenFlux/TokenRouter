@@ -26,7 +26,9 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/capture"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/messages"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/search"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
@@ -57,10 +59,10 @@ type gatewayTTLSettingRepo struct {
 // gatewayForwardErrorPolicyRepoStub records health persistence operations from
 // external Messages attempts.
 type gatewayForwardErrorPolicyRepoStub struct {
-	// ExecutionProviderStore embeds unused provider methods; partial-stream
+	// ProviderStore embeds unused provider methods; partial-stream
 	// fixtures record the exercised health writes and expose unexpected
 	// repository calls through nil dispatch.
-	gatewayprovider.ExecutionProviderStore // unused provider repository methods
+	gatewaytestkit.ProviderStore // unused provider repository methods
 
 	tempCalls     int // provider temporary exclusion count
 	overloadCalls int // global overload observation count
@@ -1072,7 +1074,7 @@ func newHTTPRuntimeFixture(options *messages.Options, deps messages.Dependencies
 	if options != nil {
 		value = *options
 	}
-	deps.Search = gatewayprovider.NewSearchTools(nil, nil)
+	deps.Search = search.NewSearchTools(nil, nil)
 	return gatewayhttp.NewMessagesExecutor(messages.NewRuntime(deps, value), filter)
 }
 
@@ -1267,10 +1269,10 @@ func newForwardPartialUsageServiceForTest(upstream *anthropicHTTPUpstreamRecorde
 // newPartialRuntime builds ordinary Messages forwarding with default test
 // search, health, and response limits. The optional provider store receives
 // health writes, and the supplied transport is retained through the attempt.
-func newPartialRuntime(upstream *anthropicHTTPUpstreamRecorder, store gatewayprovider.ExecutionProviderStore) *messages.Runtime {
+func newPartialRuntime(upstream *anthropicHTTPUpstreamRecorder, store gatewaytestkit.ProviderStore) *messages.Runtime {
 	return messages.NewRuntime(messages.Dependencies{
 		Transport: upstream,
-		Search:    gatewayprovider.NewSearchTools(nil, nil),
+		Search:    search.NewSearchTools(nil, nil),
 		Health:    gatewaytestkit.NewHealthObserver(gatewaytestkit.HealthInput{Store: store}),
 		Deferred:  &providercore.DeferredService{},
 	}, messages.Options{Configured: true, MaxLineSize: 500 * 1024 * 1024, ResponseReadLimit: 128 * 1024 * 1024, PreserveContentType: true})
@@ -1697,7 +1699,7 @@ func TestAnthropicConversionPreservesResponseModel(t *testing.T) {
 					require.Equal(t, declaration.want, result.UpstreamResponseModel)
 					require.Equal(t, 100, result.Usage.InputTokens)
 					require.Equal(t, 1, result.Usage.OutputTokens)
-					captured := gatewayprovider.ProjectMessagesCompletionResult(result, &target.Record)
+					captured := capture.ProjectMessagesCompletionResult(result, &target.Record)
 					require.Equal(t, declaration.want, captured.UpstreamResponseModel)
 
 					// The client sees its alias; the

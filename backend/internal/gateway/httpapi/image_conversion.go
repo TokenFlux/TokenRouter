@@ -13,6 +13,7 @@ import (
 	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/images"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/transport"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -82,7 +83,7 @@ func (s *ImageConversion) execute(ctx context.Context, c *gin.Context, target *g
 	SetActualUpstreamEndpoint(c, endpoint)
 	// Keep generation independent of the client connection, but retain server
 	// cancellation and the request's shared accounting/telemetry scope.
-	detached, release := gatewayprovider.DetachUpstreamContext(ctx)
+	detached, release := transport.DetachUpstreamContext(ctx)
 	defer release()
 	if req.Stream && client != protocol.ProtocolGeminiGenerateContent {
 		stop := StartOpenAISSEKeepalive(c, s.Keepalive)

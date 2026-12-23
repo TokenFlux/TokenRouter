@@ -11,7 +11,8 @@ import (
 	"go.uber.org/zap"
 
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
-	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/capture"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
@@ -152,7 +153,7 @@ func RunRawChat(ctx context.Context, body []byte, defaultMappedModel string, p R
 
 	// Record effort after applying platform parameter conversions.
 	reasoningEffort := requeststate.ExtractOpenAIReasoningEffortFromBody(upstreamBody)
-	reasoningEffort = gatewayprovider.ApplyThinkingEnabledFallback(reasoningEffort, upstreamBody, billingModel)
+	reasoningEffort = modelinput.ApplyThinkingEnabledFallback(reasoningEffort, upstreamBody, billingModel)
 
 	p.Debug("openai chat_completions raw: forwarding without protocol conversion",
 		zap.Int64("provider_id", profile.ID),
@@ -209,7 +210,7 @@ func RunRawChat(ctx context.Context, body []byte, defaultMappedModel string, p R
 		options.ClientStream = clientStream
 		observed, forwardErr = openai.ReadRawChatBuffered(output, resp, options, originalModel, upstreamModel, reasoningEffort, startTime)
 	}
-	result := gatewayprovider.ChatForwardResult(observed, billingModel)
+	result := capture.ChatForwardResult(observed, billingModel)
 	if result != nil {
 		protocolopenai.AddForwardUsage(&result.Usage, bridgeUsage)
 		result.UpstreamEndpoint = RawChatEndpoint

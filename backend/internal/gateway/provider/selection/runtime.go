@@ -16,11 +16,11 @@ import (
 	schedulercore "github.com/TokenFlux/TokenRouter/internal/scheduler"
 )
 
-// runtime.go constructs generic, compatible, Gemini, and diagnostic selectors
+// runtime.go constructs generic, compatible, and diagnostic selectors
 // from application-owned dependencies.
 // Provider selection combines persistent group data with application-owned
 // caches and scheduling observations. Constructors bind those instances to
-// generic, compatible, Gemini, and diagnostic entry points; compatible runtimes
+// generic, compatible, and diagnostic entry points; compatible runtimes
 // also create omitted process-local health stores and sticky counters for their
 // own use.
 
@@ -49,7 +49,7 @@ type Generic struct {
 // Compatible supplies platform eligibility rules and shared state for compatible requests.
 type Compatible struct {
 	generic             *Generic                                             // Anthropic eligibility checks
-	gemini              *Gemini                                              // Gemini quota checks
+	geminiQuota         *provider.GeminiPrecheck                             // local Gemini quota precheck
 	options             Options                                              // startup compatible options
 	providerRepo        Providers                                            // database recheck reader
 	schedulerSnapshot   Snapshots                                            // cached candidate reader
@@ -76,18 +76,6 @@ type Compatible struct {
 	// metrics, and diagnostics then reuse this picker for the lifetime of the compatible selector.
 	pickerOnce sync.Once    // picker publication barrier
 	picker     pickerEngine // shared advanced selector
-}
-
-// Gemini supports quota checks and metadata endpoints only.
-type Gemini struct {
-	providerRepo        Providers                 // Gemini provider reads
-	groupRepo           Groups                    // admitted group reads
-	schedulerSnapshot   Snapshots                 // Gemini candidate snapshots
-	schedulerParameters *schedulercore.Parameters // effective Gemini settings
-	// advancedProviderStats uses injected feedback or an unsynchronized lazy
-	// allocation. Callers complete that optional first initialization before concurrent Gemini selection.
-	advancedProviderStats *schedulercore.RuntimeStats // shared provider observations
-	quotaPrecheck         *provider.GeminiPrecheck    // local quota eligibility
 }
 
 // DiagnosticSource supplies records used by the scheduler to build diagnostic results.
@@ -166,7 +154,7 @@ func NewCompatible(deps CompatibleDependencies, options Options) *Compatible {
 		groups = deps.Groups.GetByID
 	}
 	return &Compatible{
-		generic: deps.Generic, gemini: deps.Gemini,
+		generic: deps.Generic, geminiQuota: deps.GeminiQuota,
 		options:           options,
 		providerRepo:      deps.Providers,
 		schedulerSnapshot: deps.Snapshot,
@@ -187,19 +175,6 @@ func NewCompatible(deps CompatibleDependencies, options Options) *Compatible {
 		modelTransient: deps.ModelTransient,
 		proxyCircuit:   deps.ProxyCircuit,
 		responseState:  deps.Responses,
-	}
-}
-
-// NewGemini binds quota and AI Studio metadata dependencies.
-func NewGemini(deps GeminiDependencies) *Gemini {
-	return &Gemini{
-		providerRepo:      deps.Providers,
-		groupRepo:         deps.Groups,
-		schedulerSnapshot: deps.Snapshot,
-
-		schedulerParameters:   deps.Parameters,
-		advancedProviderStats: deps.Feedback,
-		quotaPrecheck:         deps.QuotaPrecheck,
 	}
 }
 

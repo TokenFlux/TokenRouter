@@ -18,6 +18,7 @@ import (
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/generatecontent"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/messages"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/search"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
@@ -156,7 +157,7 @@ func TestSelectedCountFinalizesObservedExchange(t *testing.T) {
 				messages := gatewayhttp.NewMessagesExecutor(messages.NewRuntime(messages.Dependencies{
 					Credentials: &provider.MessageCredentialSource{},
 					Transport:   transport,
-					Search:      gatewayadapter.NewSearchTools(nil, nil),
+					Search:      search.NewSearchTools(nil, nil),
 				}, messages.Options{Configured: true, ResponseReadLimit: 1 << 20}), nil)
 				gemini := &gatewayhttp.GeminiExecutor{Runtime: &generatecontent.Gemini{
 					Transport: transport,

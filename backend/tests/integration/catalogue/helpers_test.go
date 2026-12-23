@@ -8,7 +8,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
-	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	gatewaycatalogue "github.com/TokenFlux/TokenRouter/internal/gateway/provider/catalogue"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelidentity"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -141,7 +141,7 @@ func newCatalogueFixture(rows catalogueRows, pricingConfigs *routing.PricingConf
 					}
 				}
 			}
-			return gatewayprovider.CatalogueProviders(values), nil
+			return gatewaycatalogue.CatalogueProviders(values), nil
 		}
 	}
 	var pricingConfigPort routing.CataloguePolicies
@@ -181,7 +181,7 @@ func cataloguePriceResolver(pricingConfigs *routing.PricingConfigService, calcul
 
 // ServiceTierPolicy uses the gateway's default public rules for offline quotes.
 func (p cataloguePrices) ServiceTierPolicy(context.Context) routing.MarketplaceTierPolicy {
-	return gatewayprovider.MarketplaceTierPolicy()
+	return gatewaycatalogue.MarketplaceTierPolicy()
 }
 
 // Quote requests the public billing price for the marketplace's resolved model

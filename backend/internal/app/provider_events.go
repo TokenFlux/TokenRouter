@@ -8,7 +8,6 @@ import (
 	dbent "github.com/TokenFlux/TokenRouter/ent"
 	billingpostgres "github.com/TokenFlux/TokenRouter/internal/billing/postgres"
 	egresspostgres "github.com/TokenFlux/TokenRouter/internal/egress/postgres"
-	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	postgresinfra "github.com/TokenFlux/TokenRouter/internal/infra/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/infra/timingwheel"
@@ -162,6 +161,6 @@ func provideProviderStore(client *dbent.Client, db *sql.DB, cache scheduler.Snap
 
 // provideExecutionProviderStore adapts provider configuration reads for
 // gateway execution.
-func provideExecutionProviderStore(store *providerpostgres.ProviderStore) gatewayprovider.ExecutionProviderStore {
+func provideExecutionProviderStore(store *providerpostgres.ProviderStore) *executionProviderStore {
 	return &executionProviderStore{data: store}
 }

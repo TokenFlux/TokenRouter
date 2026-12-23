@@ -13,6 +13,7 @@ import (
 	"github.com/tidwall/gjson"
 
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	gatewaygrok "github.com/TokenFlux/TokenRouter/internal/gateway/provider/grok"
 	gatewaysession "github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/grok"
@@ -42,9 +43,9 @@ func TestGrokResponsesCacheIdentityIncludesPromotedCodexTools(t *testing.T) {
 	lookupBody := []byte(`{"model":"grok","input":[{"type":"additional_tools","tools":[{"type":"function","name":"lookup","parameters":{"type":"object"}}]},{"type":"message","role":"user","content":"same prompt"}]}`)
 	readBody := []byte(`{"model":"grok","input":[{"type":"additional_tools","tools":[{"type":"function","name":"read_file","parameters":{"type":"object"}}]},{"type":"message","role":"user","content":"same prompt"}]}`)
 
-	patchedLookup, err := gatewayprovider.GrokBodyCodec().PatchGrokResponsesBody(lookupBody, "grok-4.5")
+	patchedLookup, err := gatewaygrok.GrokBodyCodec().PatchGrokResponsesBody(lookupBody, "grok-4.5")
 	require.NoError(t, err)
-	patchedRead, err := gatewayprovider.GrokBodyCodec().PatchGrokResponsesBody(readBody, "grok-4.5")
+	patchedRead, err := gatewaygrok.GrokBodyCodec().PatchGrokResponsesBody(readBody, "grok-4.5")
 	require.NoError(t, err)
 
 	lookupIdentity := ResolveGrokCacheIdentity(c, patchedLookup, "", "grok-4.5")
@@ -500,7 +501,7 @@ func TestGrokFreeMessagesClientToolCacheDefaultsOnForKnownFree(t *testing.T) {
 			intentBody := []byte(`{"model":"grok","tools":[{"type":"function","name":"lookup","description":"look up a value","parameters":{"type":"object"}},{"type":"function","name":"save","parameters":{"type":"object"}}]` + tt.toolChoiceJSON + `}`)
 			body, err := xai.ApplyGrokResponsesCacheIdentity(intentBody, intentBody, "isolated-id", true)
 			require.NoError(t, err)
-			body, err = gatewayprovider.ApplyGrokFreeMessagesFunctionToolCacheRoute(body, intentBody, provider, "isolated-id")
+			body, err = gatewaygrok.ApplyGrokFreeMessagesFunctionToolCacheRoute(body, intentBody, provider, "isolated-id")
 
 			require.NoError(t, err)
 			require.Equal(t, "isolated-id", gjson.GetBytes(body, "prompt_cache_key").String())
@@ -535,7 +536,7 @@ func TestGrokFreeFunctionToolCacheRouteConvertsNamedSearchFunctions(t *testing.T
 		"tool_choice":"auto"
 	}`)
 
-	patched, err := gatewayprovider.ApplyGrokFreeMessagesFunctionToolCacheRoute(intentBody, intentBody, provider, "isolated-id")
+	patched, err := gatewaygrok.ApplyGrokFreeMessagesFunctionToolCacheRoute(intentBody, intentBody, provider, "isolated-id")
 	require.NoError(t, err)
 	tools := gjson.GetBytes(patched, "tools").Array()
 	require.Len(t, tools, 3)
@@ -546,7 +547,7 @@ func TestGrokFreeFunctionToolCacheRouteConvertsNamedSearchFunctions(t *testing.T
 	require.Equal(t, "x_search", tools[2].Get("type").String())
 	require.False(t, tools[2].Get("name").Exists())
 
-	second, err := gatewayprovider.ApplyGrokFreeMessagesFunctionToolCacheRoute(patched, intentBody, provider, "isolated-id")
+	second, err := gatewaygrok.ApplyGrokFreeMessagesFunctionToolCacheRoute(patched, intentBody, provider, "isolated-id")
 	require.NoError(t, err)
 	require.JSONEq(t, string(patched), string(second))
 }
@@ -572,7 +573,7 @@ func TestGrokFreeMessagesClientToolCacheDefaultsWithMissingProviderSetting(t *te
 			provider.Record.Credentials["subscription_tier"] = "free"
 			provider.Record.Extra = tt.extra
 
-			patched, err := gatewayprovider.ApplyGrokFreeMessagesFunctionToolCacheRoute(body, body, provider, "isolated-id")
+			patched, err := gatewaygrok.ApplyGrokFreeMessagesFunctionToolCacheRoute(body, body, provider, "isolated-id")
 
 			require.NoError(t, err)
 			tools := gjson.GetBytes(patched, "tools").Array()
@@ -595,7 +596,7 @@ func TestApplyGrokCacheIdentityAppendsNativeToolsWhenSearchPresent(t *testing.T)
 	intentBody := []byte(`{"model":"grok","tools":[{"type":"function","name":"lookup","description":"look up a value","parameters":{"type":"object"}},{"type":"function","name":"web_search","description":"search","parameters":{"type":"object"}}]}`)
 	body, err := xai.ApplyGrokResponsesCacheIdentity(intentBody, intentBody, "isolated-id", true)
 	require.NoError(t, err)
-	body, err = gatewayprovider.ApplyGrokFreeMessagesFunctionToolCacheRoute(body, intentBody, provider, "isolated-id")
+	body, err = gatewaygrok.ApplyGrokFreeMessagesFunctionToolCacheRoute(body, intentBody, provider, "isolated-id")
 	require.NoError(t, err)
 
 	tools := gjson.GetBytes(body, "tools").Array()
@@ -617,7 +618,7 @@ func TestGrokFreeClientToolCacheProviderOptIn(t *testing.T) {
 
 	body, err := xai.ApplyGrokResponsesCacheIdentity(intentBody, intentBody, "isolated-id", true)
 	require.NoError(t, err)
-	body, err = gatewayprovider.ApplyGrokFreeMessagesFunctionToolCacheRoute(body, intentBody, provider, "isolated-id")
+	body, err = gatewaygrok.ApplyGrokFreeMessagesFunctionToolCacheRoute(body, intentBody, provider, "isolated-id")
 	require.NoError(t, err)
 
 	tools := gjson.GetBytes(body, "tools").Array()
@@ -650,7 +651,7 @@ func TestGrokFreeMessagesClientToolCacheProviderOptOut(t *testing.T) {
 			provider.Record.Credentials["subscription_tier"] = "free"
 			provider.Record.Extra = map[string]any{"grok_client_tool_cache_enabled": tt.value}
 
-			patched, err := gatewayprovider.ApplyGrokFreeMessagesFunctionToolCacheRoute(body, body, provider, "isolated-id")
+			patched, err := gatewaygrok.ApplyGrokFreeMessagesFunctionToolCacheRoute(body, body, provider, "isolated-id")
 
 			require.NoError(t, err)
 			require.JSONEq(t, string(body), string(patched))
@@ -953,7 +954,7 @@ func TestGrokFreeCacheRoutePreservesMixedSupportedToolsWithSearchIntent(t *testi
 
 	body, err := xai.ApplyGrokResponsesCacheIdentity(intentBody, intentBody, "isolated-id", true)
 	require.NoError(t, err)
-	body, err = gatewayprovider.ApplyGrokFreeMessagesFunctionToolCacheRoute(body, intentBody, provider, "isolated-id")
+	body, err = gatewaygrok.ApplyGrokFreeMessagesFunctionToolCacheRoute(body, intentBody, provider, "isolated-id")
 	require.NoError(t, err)
 
 	tools := gjson.GetBytes(body, "tools").Array()
@@ -974,7 +975,7 @@ func TestGrokClientToolCacheOptInDoesNotOverridePaidTier(t *testing.T) {
 	provider.Record.Extra = map[string]any{"grok_client_tool_cache_enabled": true}
 	body := []byte(`{"model":"grok","tools":[{"type":"function","name":"view_image","parameters":{"type":"object"}}],"tool_choice":"auto"}`)
 
-	patched, err := gatewayprovider.ApplyGrokFreeMessagesFunctionToolCacheRoute(body, body, provider, "isolated-id")
+	patched, err := gatewaygrok.ApplyGrokFreeMessagesFunctionToolCacheRoute(body, body, provider, "isolated-id")
 
 	require.NoError(t, err)
 	require.JSONEq(t, string(body), string(patched))
@@ -1003,7 +1004,7 @@ func TestApplyGrokCacheIdentityRequiresPatchedFunctionTools(t *testing.T) {
 			beforeTools := gjson.Get(tt.patchedBody, "tools")
 			body, err := xai.ApplyGrokResponsesCacheIdentity([]byte(tt.patchedBody), intentBody, "isolated-id", true)
 			require.NoError(t, err)
-			body, err = gatewayprovider.ApplyGrokFreeMessagesFunctionToolCacheRoute(body, intentBody, provider, "isolated-id")
+			body, err = gatewaygrok.ApplyGrokFreeMessagesFunctionToolCacheRoute(body, intentBody, provider, "isolated-id")
 
 			require.NoError(t, err)
 			require.Equal(t, "isolated-id", gjson.GetBytes(body, "prompt_cache_key").String())
@@ -1145,7 +1146,7 @@ func TestGrokFreeMessagesFunctionToolCacheRouteRequiresKnownFreeTier(t *testing.
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			body, err := gatewayprovider.ApplyGrokFreeMessagesFunctionToolCacheRoute(intentBody, intentBody, tt.provider, "isolated-id")
+			body, err := gatewaygrok.ApplyGrokFreeMessagesFunctionToolCacheRoute(intentBody, intentBody, tt.provider, "isolated-id")
 
 			require.NoError(t, err)
 			tools := gjson.GetBytes(body, "tools").Array()
@@ -1169,7 +1170,7 @@ func TestGrokFreeMessagesFunctionToolCacheRouteRequiresIdentity(t *testing.T) {
 	provider.Record.Credentials["subscription_tier"] = "free"
 	body := []byte(`{"model":"grok","tools":[{"type":"function","name":"lookup"}],"tool_choice":"auto"}`)
 
-	patched, err := gatewayprovider.ApplyGrokFreeMessagesFunctionToolCacheRoute(body, body, provider, "")
+	patched, err := gatewaygrok.ApplyGrokFreeMessagesFunctionToolCacheRoute(body, body, provider, "")
 
 	require.NoError(t, err)
 	require.JSONEq(t, string(body), string(patched))
@@ -1396,7 +1397,7 @@ func TestCodexUnsupportedAdditionalToolsDoNotBecomeToolFreeCacheIntent(t *testin
 			{"type":"message","role":"user","content":"hello"}
 		]
 	}`)
-	patched, err := gatewayprovider.GrokBodyCodec().PatchGrokResponsesBody(body, "grok-4.5")
+	patched, err := gatewaygrok.GrokBodyCodec().PatchGrokResponsesBody(body, "grok-4.5")
 	require.NoError(t, err)
 	require.False(t, gjson.GetBytes(patched, "tools").Exists())
 	require.False(t, gjson.GetBytes(patched, "tool_choice").Exists())

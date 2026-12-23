@@ -60,9 +60,14 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/moderationflow"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/promptpolicy"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	gatewaycatalogue "github.com/TokenFlux/TokenRouter/internal/gateway/provider/catalogue"
+	gatewaycredentials "github.com/TokenFlux/TokenRouter/internal/gateway/provider/credentials"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/generatecontent"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/messages"
+	gatewayqoder "github.com/TokenFlux/TokenRouter/internal/gateway/provider/qoder"
+	gatewaysearch "github.com/TokenFlux/TokenRouter/internal/gateway/provider/search"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
+	gatewaytransport "github.com/TokenFlux/TokenRouter/internal/gateway/provider/transport"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/searchtools"
 	searchhttp "github.com/TokenFlux/TokenRouter/internal/gateway/searchtools/httpapi"
@@ -197,10 +202,10 @@ type messageExecutionFixture struct {
 // fixtureRetryStore adapts execution-provider rereads to the provider cooldown
 // repository interface.
 type fixtureRetryStore struct {
-	// ExecutionProviderStore supplies provider rereads for cooldown; the
+	// ProviderStore supplies provider rereads for cooldown; the
 	// adapter overrides GetByID and inherits the remaining execution-store
 	// methods from this supplied source.
-	gatewayprovider.ExecutionProviderStore
+	gatewaytestkit.ProviderStore
 }
 
 // gatewayHTTPFixtureInput supplies mutable handler dependencies and
@@ -389,10 +394,10 @@ type handlerInMemoryLogSink struct {
 // grokCredentialHandlerRepo records credential and health mutations while
 // serving selectable provider fixtures.
 type grokCredentialHandlerRepo struct {
-	// ExecutionProviderStore supplies unimplemented methods through
+	// ProviderStore supplies unimplemented methods through
 	// embedding; tests use the selection, reread, and credential-state
 	// mutation methods overridden by this fixture.
-	gatewayprovider.ExecutionProviderStore
+	gatewaytestkit.ProviderStore
 
 	// mu protects providers, setErrorIDs, setTempIDs, rateLimitIDs,
 	// updateExtraIDs, selectionCalls, setErrorErr, setTempErr, and
@@ -526,10 +531,10 @@ type openAIHandlerTestWarningError struct {
 // openAIWSFailoverHandlerProviderRepoStub supplies selectable providers and
 // records their rate-limit reset updates.
 type openAIWSFailoverHandlerProviderRepoStub struct {
-	// ExecutionProviderStore supplies unimplemented methods through
+	// ProviderStore supplies unimplemented methods through
 	// embedding; fixture consumers use the selection, ID reread, and
 	// rate-limit writes overridden below.
-	gatewayprovider.ExecutionProviderStore
+	gatewaytestkit.ProviderStore
 
 	// providers supplies selection and reread records, while rateLimitedIDs
 	// records every attempted reset update. Both are mutated without
@@ -612,10 +617,10 @@ type gatewayExecutionFixture struct {
 // mixedHTTPProviders serves copied provider records with stored group
 // membership for mixed-platform selection.
 type mixedHTTPProviders struct {
-	// ExecutionProviderStore supplies unimplemented methods through
+	// ProviderStore supplies unimplemented methods through
 	// embedding; mixed-platform tests use the group-aware selection and
 	// record rereads overridden by this fixture.
-	gatewayprovider.ExecutionProviderStore
+	gatewaytestkit.ProviderStore
 	// values stores complete group memberships; selection requires those
 	// memberships, and NewExecutionProvider converts each returned record
 	// using provider-module copying rules.
@@ -801,10 +806,10 @@ type routeCountUnavailable struct{}
 // provider fixtures. Stored memberships are retained so tests can still reject
 // a candidate belonging to another group.
 type selectionGroupFixture struct {
-	// ExecutionProviderStore supplies the single-platform reads adapted for
+	// ProviderStore supplies the single-platform reads adapted for
 	// group selection; its other methods remain available through this
 	// retained source.
-	gatewayprovider.ExecutionProviderStore
+	gatewaytestkit.ProviderStore
 	// mu protects groups writes during missing-membership completion and
 	// reads during GetByID; only the remembered association is locked,
 	// while the supplied store owns its own synchronization.
@@ -1025,7 +1030,7 @@ type protocolLabGroupRepo struct {
 // protocolLabProviderStore serves thread-safe provider queries, model-list
 // catalogue reads, and live health or rate-limit mutations in memory.
 type protocolLabProviderStore struct {
-	gatewayprovider.ExecutionProviderStore // unused persistence methods
+	gatewaytestkit.ProviderStore // unused persistence methods
 
 	// mu serializes concurrent candidate reads, retry cooldown lookups, live
 	// health or cooldown mutations, and SetProviders replacements of values
@@ -1184,7 +1189,7 @@ func (s *mcpSettingsFixture) GetValue(_ context.Context, key string) (string, er
 // usage repository are supplied. It returns separate execution inputs, choices,
 // and forwarding components for callers to bind and record.
 func newGenericExecutionAndSelectionFixture(
-	providerRepo gatewayprovider.ExecutionProviderStore,
+	providerRepo gatewaytestkit.ProviderStore,
 	groupRepo routing.GroupRepository,
 	usageLogRepo usage.UsageLogRepository,
 	cache session.GatewayCache,
@@ -1255,7 +1260,7 @@ func newGenericExecutionAndSelectionFixture(
 // through ExecutionRecord. The repository error passes through; nil records
 // follow that conversion helper's nil handling.
 func (s fixtureRetryStore) GetByID(ctx context.Context, id int64) (*providercore.Record, error) {
-	value, err := s.ExecutionProviderStore.GetByID(ctx, id)
+	value, err := s.ProviderStore.GetByID(ctx, id)
 	return gatewayprovider.ExecutionRecord(value), err
 }
 
@@ -1365,7 +1370,7 @@ func newGatewayHTTPEndpoints(input gatewayHTTPFixtureInput) *gatewayHTTPEndpoint
 		// same lineage store so continuation validation observes the
 		// fixture's shared response ownership.
 		if input.Source.Responses == nil {
-			input.Source.Responses = &gatewayhttp.OpenAIResponsesExecutor{Requests: input.Source.Requests, Text: input.Source.Text, Lineage: &gatewayhttp.OpenAIEncryptedLineage{Store: session.NewOpenAIWSStateStore(input.Source.Cache, gatewayprovider.LogOpenAIWSModeInfo), TTL: func() time.Duration { return time.Hour }}}
+			input.Source.Responses = &gatewayhttp.OpenAIResponsesExecutor{Requests: input.Source.Requests, Text: input.Source.Text, Lineage: &gatewayhttp.OpenAIEncryptedLineage{Store: session.NewOpenAIWSStateStore(input.Source.Cache, gatewaytransport.LogOpenAIWSModeInfo), TTL: func() time.Duration { return time.Hour }}}
 		}
 		if input.Source.WebSockets == nil {
 			input.Source.WebSockets = &wshttp.OpenAIWebSocketExecutor{OpenAIWSDependencies: wshttp.OpenAIWSDependencies{
@@ -1532,7 +1537,7 @@ func (s *gatewayExecutionPricingConfigRows) GetGroupPlatforms(ctx context.Contex
 // handlers to the provider store and group pricing configuration. It uses
 // default body limits with zero switch budgets and supplies model-availability
 // diagnostics from the same inputs.
-func newGatewayExecutionHandlerWithPricingConfigForTest(repo gatewayprovider.ExecutionProviderStore, pricingConfigService *routing.PricingConfigService) *messageEndpointsFixture {
+func newGatewayExecutionHandlerWithPricingConfigForTest(repo gatewaytestkit.ProviderStore, pricingConfigService *routing.PricingConfigService) *messageEndpointsFixture {
 	source, choices, messages := newGenericExecutionAndSelectionFixture(repo, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, pricingConfigService, nil, responseHeaderFilterForTest(nil))
 	return newMessageEndpointsFixture(source, messages, nil, nil, conversationhttp.TextOptions{MaxBodyBytes: textOptions(nil).MaxBodyBytes, MaxSwitches: 0}, newExecutionAvailabilityForTest(repo, pricingConfigService, nil), choices)
 }
@@ -3124,14 +3129,14 @@ func responseHeaderFilterForTest(cfg *config.Config) *egress.CompiledHeaderFilte
 // to general and compatible model diagnostics. Nil storage leaves availability
 // reads absent; cfg is unused, and the resolved diagnostic uses compatible
 // routing checks.
-func newExecutionAvailabilityForTest(store gatewayprovider.ExecutionProviderStore, modelConfigs *routing.PricingConfigService, cfg *config.Config) *gatewayModelAvailability {
-	var source gatewayprovider.AvailabilityProviders
+func newExecutionAvailabilityForTest(store gatewaytestkit.ProviderStore, modelConfigs *routing.PricingConfigService, cfg *config.Config) *gatewayModelAvailability {
+	var source gatewaycatalogue.AvailabilityProviders
 	if store != nil {
 		source = gatewaytestkit.AvailabilityStore{Source: store}
 	}
 
-	general := gatewayprovider.NewModelAvailability(source, modelConfigs, false)
-	compatible := gatewayprovider.NewModelAvailability(source, modelConfigs, true)
+	general := gatewaycatalogue.NewModelAvailability(source, modelConfigs, false)
+	compatible := gatewaycatalogue.NewModelAvailability(source, modelConfigs, true)
 	return &gatewayModelAvailability{
 		Messages:   routing.ModelAvailabilityDiagnoserFunc(general.DiagnoseGeneral),
 		Compatible: routing.ModelAvailabilityDiagnoserFunc(compatible.DiagnoseCompatible),
@@ -3159,7 +3164,7 @@ func (modelCatalogueEmptyPrices) ListAll(context.Context) ([]routing.PricingConf
 // application lifecycle for those constructed components; callers own any
 // runtime resources used by their tests.
 func newOpenAIExecutionAndSelectionFixture(
-	providerRepo gatewayprovider.ExecutionProviderStore,
+	providerRepo gatewaytestkit.ProviderStore,
 	cache session.GatewayCache,
 	cfg *config.Config,
 	schedulerSnapshot *scheduler.SnapshotService,
@@ -3187,7 +3192,7 @@ func newOpenAIExecutionAndSelectionFixture(
 		proxyCircuit = provideSelectionProxyCircuit(cfg)
 	}
 	if stateStore == nil {
-		stateStore = session.NewOpenAIWSStateStore(cache, gatewayprovider.LogOpenAIWSModeInfo)
+		stateStore = session.NewOpenAIWSStateStore(cache, gatewaytransport.LogOpenAIWSModeInfo)
 	}
 	blocks := providercore.NewRuntimeBlockState(time.Now)
 	feedback := scheduler.NewRuntimeStats(time.Now)
@@ -3224,7 +3229,7 @@ func newOpenAIExecutionAndSelectionFixture(
 		return (gatewayprovider.ModelPolicy{Record: value}).NormalizeOpenAI(model)
 	}}
 	connections := openaiws.NewOpenAIWSConnections(openAIWSPoolOptions(cfg), nil)
-	identity := gatewayprovider.NewExecutionAgentIdentity(&providercore.OpenAITaskCoordinator{}, providerRepo, nil, connections.InvalidateProvider)
+	identity := gatewaycredentials.NewExecutionAgentIdentity(&providercore.OpenAITaskCoordinator{}, providerRepo, nil, connections.InvalidateProvider)
 	output := provideOpenAIResponseOutput(cfg, provideOpenAIResponseHealth(healthObserver, blocks, modelTransient, deferredService), grokHealth, healthObserver, headerFilter, turnHeaders, proxyCircuit, stateStore, choices, identity)
 	activity := &gatewayRequestActivity{Operations: lifecycle.NewOperations("GatewayRequestsAndAttempts")}
 	grokExecutor := provideGrokExecutor(cfg, credentials, httpUpstream, output, grokHealth, tlsFPProfileService, settingService, blocks, deferredService, providerRepo, activity, resolver, connections)
@@ -3375,7 +3380,7 @@ func testEndpoints() map[protocolcore.ProtocolID]string {
 // store. A nil config uses zero option values; otherwise OAuth unauthorized,
 // overload, and Kimi, Zhipu, and DeepSeek-provider intervals come from that
 // configuration.
-func newAppHealthObserverFixture(store gatewayprovider.ExecutionProviderStore, cfg *config.Config) *provideradapter.UpstreamHealth {
+func newAppHealthObserverFixture(store gatewaytestkit.ProviderStore, cfg *config.Config) *provideradapter.UpstreamHealth {
 	options := providercore.HealthOptions{}
 	if cfg != nil {
 		options.UnauthorizedCooldownMinutes = cfg.Provider.Cooldown.OAuth401Minutes
@@ -4005,7 +4010,7 @@ func (routeCountUnavailable) CheckKey(context.Context, *apikey.APIKey, *billing.
 // unless it declares completeGroupProjection. Nil remains nil; otherwise a
 // wrapper remembers memberships filled during batch selection for later
 // provider rereads.
-func withSelectionGroupFixture(source gatewayprovider.ExecutionProviderStore) gatewayprovider.ExecutionProviderStore {
+func withSelectionGroupFixture(source gatewaytestkit.ProviderStore) gatewaytestkit.ProviderStore {
 	if _, ok := source.(interface {
 		// completeGroupProjection marks stores whose group memberships need no fixture completion.
 		completeGroupProjection()
@@ -4015,7 +4020,7 @@ func withSelectionGroupFixture(source gatewayprovider.ExecutionProviderStore) ga
 	if source == nil {
 		return nil
 	}
-	return &selectionGroupFixture{ExecutionProviderStore: source, groups: make(map[int64][]int64)}
+	return &selectionGroupFixture{ProviderStore: source, groups: make(map[int64][]int64)}
 }
 
 // ListSchedulableByGroupIDAndPlatforms filters a single-platform fixture read
@@ -4069,7 +4074,7 @@ func (s *selectionGroupFixture) ListSchedulableByGroupID(ctx context.Context, id
 // and nil values pass through, and existing membership takes precedence over
 // the saved test association.
 func (s *selectionGroupFixture) GetByID(ctx context.Context, id int64) (*gatewayprovider.ExecutionProvider, error) {
-	value, err := s.ExecutionProviderStore.GetByID(ctx, id)
+	value, err := s.ProviderStore.GetByID(ctx, id)
 	if value == nil || err != nil {
 		return value, err
 	}
@@ -5518,7 +5523,7 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 	calculator := recording.Dependencies.Calculator
 	prices := billingtestkit.PriceResolver(pricingConfigs, calculator)
 	planner := gatewayprovider.NewRoutePlanner(pricingConfigs)
-	stateStore := session.NewOpenAIWSStateStore(cache, gatewayprovider.LogOpenAIWSModeInfo)
+	stateStore := session.NewOpenAIWSStateStore(cache, gatewaytransport.LogOpenAIWSModeInfo)
 	schedulerState := &schedulerSharedState{
 		Feedback: scheduler.NewRuntimeStats(time.Now),
 	}
@@ -5536,10 +5541,10 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 		Shared:           selectionShared,
 		SetProviderError: providerStore.SetError,
 	}, selectionOptions(cfg))
-	geminiChoices := provideGeminiSelection(selectionReads, selectionShared, nil)
+
 	compatChoices := selection.NewCompatible(selection.CompatibleDependencies{
-		Generic:        genericChoices,
-		Gemini:         geminiChoices,
+		Generic: genericChoices,
+
 		Reads:          selectionReads,
 		Shared:         selectionShared,
 		Responses:      stateStore,
@@ -5586,7 +5591,7 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 		connections.Pool().SetClientDialerForTest(opts.SocketDialer)
 	}
 	tb.Cleanup(connections.Close)
-	agentIdentity := gatewayprovider.NewExecutionAgentIdentity(&providercore.OpenAITaskCoordinator{}, providerStore, nil, connections.InvalidateProvider)
+	agentIdentity := gatewaycredentials.NewExecutionAgentIdentity(&providercore.OpenAITaskCoordinator{}, providerStore, nil, connections.InvalidateProvider)
 	output := provideOpenAIResponseOutput(
 		cfg,
 		provideOpenAIResponseHealth(health, blocks, modelTransient, deferred),
@@ -5697,7 +5702,7 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 
 	antigravityExec, antigravityTokens := buildProtocolLabAntigravityExecutor(providerStore, tokenCache, transport, health, readers, cache, googleOpts, dailyReset, activity, googleToolCalls)
 	lab.antigravityTokens = antigravityTokens
-	qoderRuntime := gatewayprovider.NewQoderRuntime(gatewayprovider.QoderRuntimeOptions{
+	qoderRuntime := gatewayqoder.NewQoderRuntime(gatewayqoder.QoderRuntimeOptions{
 		Attributes:    readers.Attributes,
 		Tokens:        qoderTokens,
 		Client:        qoderClient,
@@ -5769,7 +5774,7 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 
 	catalogue := &routing.RequestableCatalogue{
 		Read: func(_ context.Context, id *int64) ([]routing.CatalogueProvider, error) {
-			return gatewayprovider.CatalogueProviders(providerStore.catalogueRecords(id)), nil
+			return gatewaycatalogue.CatalogueProviders(providerStore.catalogueRecords(id)), nil
 		},
 		Resolver: routing.RequestableResolver{
 			Attributes:    readers.Attributes,
@@ -5793,7 +5798,7 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 	)
 	op := provideOperationAdmission(commonOpenAI, source.Responses, keys, funding, resources, planner, cfg, activity)
 	generation := provideGenerationHTTP(op, nil, nil, resources, nil, cfg, source.Grok, provideGrokVideoTasks(cache, cfg), provideOpenAIImages(source.Text, activity), cache)
-	searchHTTP := ProvideGatewaySearchHTTP(&gatewayprovider.GrokSearchExecutor{Transport: transport}, compatChoices, funding, concurrency, keys, nil, nil, cfg, nil, activity, recorders)
+	searchHTTP := ProvideGatewaySearchHTTP(&gatewaysearch.GrokSearchExecutor{Transport: transport}, compatChoices, funding, concurrency, keys, nil, nil, cfg, nil, activity, recorders)
 	operations := provideOperationHTTP(op, generation,
 		provideSystemOneExecutor(cfg, transport, nil, health, prices, activity),
 		provideDeepSeekToolsExecutor(cfg, transport, nil, nil, health, activity),

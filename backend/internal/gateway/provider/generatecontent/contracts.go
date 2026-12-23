@@ -262,7 +262,7 @@ type Antigravity struct {
 	// Antigravity upstream error observer
 	Errors *provideradapter.AntigravityErrorObserver
 	// provider model cooldown store
-	Store gatewayadapter.ExecutionProviderStore
+	Store provider.AntigravityHealthStore
 	// upstream HTTP exchange transport
 	Transport httpclient.UpstreamTransport
 	// request-time gateway policy reader

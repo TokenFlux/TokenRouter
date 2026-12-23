@@ -32,7 +32,7 @@ func (r *snapshotGroupBindingReader) GetByID(context.Context, int64) (*routing.G
 // while configuring scheduling snapshots for each selector. Each reads the full
 // group once and applies its Top-K override to effective settings.
 func TestSnapshotNativeBindingPreservesGroupOverrides(t *testing.T) {
-	for _, platform := range []string{"gateway", "gemini", "openai"} {
+	for _, platform := range []string{"gateway", "compatible"} {
 		t.Run(platform, func(t *testing.T) {
 			topK := 17
 			group := &routing.Group{
@@ -50,15 +50,7 @@ func TestSnapshotNativeBindingPreservesGroupOverrides(t *testing.T) {
 				}, nil)
 
 				read = gateway.advancedSchedulerEffectiveSettingsForRequest
-			case "gemini":
-				gateway := newGeminiSelectionForTest(
-					GeminiDependencies{
-						Reads:  Reads{Groups: reader, Snapshot: schedulerredis.NewSnapshotReader(snapshot)},
-						Shared: Shared{},
-					}, nil)
-
-				read = gateway.advancedSchedulerEffectiveSettingsForRequest
-			case "openai":
+			case "compatible":
 				gateway := newCompatibleSelectionForTest(CompatibleDependencies{
 					Reads:  Reads{Groups: reader, Snapshot: schedulerredis.NewSnapshotReader(snapshot)},
 					Shared: Shared{},

@@ -6,7 +6,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/moderationflow"
-	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 )
 
@@ -78,7 +78,7 @@ func ClearOpsCyberPolicy(c *gin.Context) {
 // the context is nil or an earlier saved marker prevents replacement; usage
 // values are captured by the provider parser before publication.
 func MarkOpenAICyberPolicyEvent(c *gin.Context, payload []byte, upstreamStatus int, usage *openai.ForwardUsage) bool {
-	mark := gatewayadapter.ParseOpenAICyberPolicyEvent(payload, upstreamStatus, usage)
+	mark := health.ParseOpenAICyberPolicyEvent(payload, upstreamStatus, usage)
 	if mark == nil {
 		return false
 	}

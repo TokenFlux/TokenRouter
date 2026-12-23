@@ -8,6 +8,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/clientmeta"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	gatewaygrok "github.com/TokenFlux/TokenRouter/internal/gateway/provider/grok"
 	gatewaysession "github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	protocolgrok "github.com/TokenFlux/TokenRouter/internal/protocol/grok"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/grok"
@@ -71,7 +72,7 @@ func ResolveGrokCacheIdentity(c *gin.Context, body []byte, explicitKey, upstream
 // opt-in flags are false. That branch retains the current body's choice;
 // callers retain none there to keep tools disabled.
 func ApplyGrokFreeRequestToolCacheRoute(c *gin.Context, body, intentSourceBody []byte, provider *gatewayprovider.ExecutionProvider, cacheIdentity string) ([]byte, error) {
-	allowPureClientTools, providerPolicyExplicit := gatewayprovider.GrokClientToolCacheProviderPolicy(provider)
+	allowPureClientTools, providerPolicyExplicit := gatewaygrok.GrokClientToolCacheProviderPolicy(provider)
 	requestOptOut := false
 	if c != nil {
 		// Header presence, including an empty current value, prevents consulting the
@@ -95,7 +96,7 @@ func ApplyGrokFreeRequestToolCacheRoute(c *gin.Context, body, intentSourceBody [
 	}
 	// Forward the selected policy flags beside retained tool intent. The platform
 	// still handles tool_choice=none separately by appending disabled native search tools.
-	return gatewayprovider.ApplyGrokFreeToolCacheRoute(body, intentSourceBody, provider, cacheIdentity, allowPureClientTools, allowPureClientTools)
+	return gatewaygrok.ApplyGrokFreeToolCacheRoute(body, intentSourceBody, provider, cacheIdentity, allowPureClientTools, allowPureClientTools)
 }
 
 // isGrokClaudeDesktopResponsesCacheRequest reports whether path and client

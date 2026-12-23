@@ -32,10 +32,10 @@ import (
 // anthropicHealthRecordStub counts overload, auth-error, and model-cooldown
 // updates triggered by StreamFailure during compatible Anthropic stream error tests.
 type anthropicHealthRecordStub struct {
-	gatewayprovider.ExecutionProviderStore     // unused repository methods
-	overloadedCalls                        int // number of SetOverloaded invocations
-	errorCalls                             int // number of SetError invocations
-	modelRateLimitCalls                    int // number of SetModelRateLimit invocations
+	gatewaytestkit.ProviderStore     // unused repository methods
+	overloadedCalls              int // number of SetOverloaded invocations
+	errorCalls                   int // number of SetError invocations
+	modelRateLimitCalls          int // number of SetModelRateLimit invocations
 }
 
 // TestOpenAINativeAnthropicAdapter_DialectAndCommittedSSE verifies that

@@ -16,6 +16,7 @@ import (
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	gatewayqoder "github.com/TokenFlux/TokenRouter/internal/gateway/provider/qoder"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
@@ -56,10 +57,10 @@ type UnifiedTextExecutor struct {
 	CostGuard *admission.APICostGuard
 	// OpenAI-compatible single exchange executor
 	OpenAI      *OpenAIResponsesExecutor
-	Anthropic   *MessagesExecutor            // native Messages and conversion executor
-	Gemini      *GeminiExecutor              // native Gemini and conversion executor
-	Antigravity *AntigravityExecutor         // Antigravity text conversion executor
-	Qoder       *gatewayadapter.QoderRuntime // native Qoder exchange runtime
+	Anthropic   *MessagesExecutor          // native Messages and conversion executor
+	Gemini      *GeminiExecutor            // native Gemini and conversion executor
+	Antigravity *AntigravityExecutor       // Antigravity text conversion executor
+	Qoder       *gatewayqoder.QoderRuntime // native Qoder exchange runtime
 	// QoderRefresh optionally recovers eligible credential failures when the first
 	// exchange returns nil result and leaves writer size unchanged. Nil disables
 	// recovery and retains the first forwarding error.
@@ -348,7 +349,7 @@ func (e *UnifiedTextExecutor) forwardQoderConverted(
 	}
 	if !IsResponseCommitted(c) && !TerminalSSEDelivered(c) {
 		model, _ := qoder.ExtractTopLevelModelJSON(body)
-		if view := gatewayadapter.DescribeQoderError(err); view.Recognized {
+		if view := gatewayqoder.DescribeQoderError(err); view.Recognized {
 			SetOpsUpstreamError(c, view.SourceStatus, view.Message, "")
 			if view.SourceStatus >= 400 && view.SourceStatus != http.StatusUnauthorized && !qoder.MayRefreshAttempt(err) {
 				out := resolveUpstreamResponse(c, target.Record.Platform, view.SourceStatus, []byte(view.Body), errorpolicy.Response{Status: view.Status, Type: view.Kind, Message: view.Message})
@@ -378,7 +379,7 @@ func (e *UnifiedTextExecutor) forwardQoderConverted(
 // Unrecognized transport failures default to HTTP 502 Bad Gateway under the
 // provider inference scope.
 func buildQoderFailoverError(err error) *failover.UpstreamFailoverError {
-	view := gatewayadapter.DescribeQoderError(err)
+	view := gatewayqoder.DescribeQoderError(err)
 	statusCode := http.StatusBadGateway
 
 	var respBody []byte

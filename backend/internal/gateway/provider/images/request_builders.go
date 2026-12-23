@@ -11,6 +11,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	gatewaygrok "github.com/TokenFlux/TokenRouter/internal/gateway/provider/grok"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
@@ -149,7 +150,7 @@ func projectImageOptions(req *ir.Request, route convert.Route, attributes modelc
 			}
 		}
 	case route.Dialect.Image.Grok:
-		codec := gatewayprovider.GrokMediaCodec()
+		codec := gatewaygrok.GrokMediaCodec()
 		o.Size = codec.GrokImagineImageResolutionFromSize(size)
 		if o.Size == "" {
 			o.Size = "2k"

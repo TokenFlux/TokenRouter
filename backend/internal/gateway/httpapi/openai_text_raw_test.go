@@ -18,6 +18,7 @@ import (
 	billingcore "github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/chat"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	openaicore "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
@@ -900,7 +901,7 @@ func TestIsOllamaCloudRawChatCompletionsProvider(t *testing.T) {
 
 	t.Run("ollama.com + force_chat_completions", func(t *testing.T) {
 		t.Parallel()
-		require.True(t, gatewayprovider.IsOllamaCloudRawChatCompletionsProvider(ollamaCloudRawChatCompletionsTestProvider()))
+		require.True(t, chat.IsOllamaCloudRawChatCompletionsProvider(ollamaCloudRawChatCompletionsTestProvider()))
 	})
 
 	t.Run("ollama.com + historical probe is ignored", func(t *testing.T) {
@@ -909,7 +910,7 @@ func TestIsOllamaCloudRawChatCompletionsProvider(t *testing.T) {
 		provider.Record.Extra = map[string]any{
 			providercore.ExtraKeyTextRouteMode: string(providercore.TextRouteModePreserveClientProtocol),
 		}
-		require.False(t, gatewayprovider.IsOllamaCloudRawChatCompletionsProvider(provider))
+		require.False(t, chat.IsOllamaCloudRawChatCompletionsProvider(provider))
 	})
 
 	t.Run("extra usage signal without ollama host", func(t *testing.T) {
@@ -920,7 +921,7 @@ func TestIsOllamaCloudRawChatCompletionsProvider(t *testing.T) {
 			providercore.ExtraKeyTextRouteMode:            string(providercore.TextRouteModeForceChatCompletions),
 			providercore.OllamaCloudUsageSnapshotExtraKey: map[string]any{"status": "ok"},
 		}
-		require.True(t, gatewayprovider.IsOllamaCloudRawChatCompletionsProvider(provider))
+		require.True(t, chat.IsOllamaCloudRawChatCompletionsProvider(provider))
 	})
 
 	t.Run("official DeepSeek", func(t *testing.T) {
@@ -931,7 +932,7 @@ func TestIsOllamaCloudRawChatCompletionsProvider(t *testing.T) {
 		provider.Record.Extra = map[string]any{
 			providercore.ExtraKeyTextRouteMode: string(providercore.TextRouteModeForceChatCompletions),
 		}
-		require.False(t, gatewayprovider.IsOllamaCloudRawChatCompletionsProvider(provider))
+		require.False(t, chat.IsOllamaCloudRawChatCompletionsProvider(provider))
 	})
 
 	t.Run("OpenCode Go extra", func(t *testing.T) {
@@ -942,21 +943,21 @@ func TestIsOllamaCloudRawChatCompletionsProvider(t *testing.T) {
 			providercore.ExtraKeyTextRouteMode: string(providercore.TextRouteModeForceChatCompletions),
 			"opencode_go_usage_auto_refresh":   true,
 		}
-		require.False(t, gatewayprovider.IsOllamaCloudRawChatCompletionsProvider(provider))
+		require.False(t, chat.IsOllamaCloudRawChatCompletionsProvider(provider))
 	})
 
 	t.Run("ollama.com without force_chat_completions", func(t *testing.T) {
 		t.Parallel()
 		provider := ollamaCloudRawChatCompletionsTestProvider()
 		provider.Record.Extra = nil
-		require.False(t, gatewayprovider.IsOllamaCloudRawChatCompletionsProvider(provider))
+		require.False(t, chat.IsOllamaCloudRawChatCompletionsProvider(provider))
 	})
 
 	t.Run("anthropic ollama.com", func(t *testing.T) {
 		t.Parallel()
 		provider := ollamaCloudRawChatCompletionsTestProvider()
 		provider.Record.Platform = capability.PlatformAnthropic
-		require.False(t, gatewayprovider.IsOllamaCloudRawChatCompletionsProvider(provider))
+		require.False(t, chat.IsOllamaCloudRawChatCompletionsProvider(provider))
 	})
 }
 
@@ -1056,9 +1057,9 @@ func TestApplyOllamaCloudRawChatCompletionsLeavesForeignProvidersUnchanged(t *te
 	}
 
 	for _, provider := range []*gatewayprovider.ExecutionProvider{official, opencode} {
-		require.Equal(t, reqBody, gatewayprovider.ApplyOllamaCloudRawChatCompletionsRequest(provider, reqBody))
-		require.Equal(t, respBody, gatewayprovider.ApplyOllamaCloudRawChatCompletionsResponse(provider, respBody))
-		require.Equal(t, sseLine, gatewayprovider.ApplyOllamaCloudRawChatCompletionsSSELine(provider, sseLine))
+		require.Equal(t, reqBody, chat.ApplyOllamaCloudRawChatCompletionsRequest(provider, reqBody))
+		require.Equal(t, respBody, chat.ApplyOllamaCloudRawChatCompletionsResponse(provider, respBody))
+		require.Equal(t, sseLine, chat.ApplyOllamaCloudRawChatCompletionsSSELine(provider, sseLine))
 	}
 }
 

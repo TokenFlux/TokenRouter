@@ -20,7 +20,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/creative"
 	creativepostgres "github.com/TokenFlux/TokenRouter/internal/creative/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
-	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/capture"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelidentity"
 	identitypostgres "github.com/TokenFlux/TokenRouter/internal/identity/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/infra/lease"
@@ -155,7 +155,7 @@ func provideBillingCalculator(catalog *catalogprovider.Service, calendar timezon
 func provideBillingPriceResolver(modelConfigs *routing.PricingConfigService, calculator *billing.Calculator) *billing.PriceResolver {
 	return billing.NewPriceResolver(modelConfigs, calculator, modelidentity.Identity, func(model string, err error) {
 		slog.DebugContext(context.Background(), "model catalog pricing unavailable", "model", model, "error", err)
-	}, gatewayprovider.ProviderStatsSource{Service: modelConfigs})
+	}, capture.ProviderStatsSource{Service: modelConfigs})
 }
 
 // provideCostHoldStore creates the Redis-backed store for per-request API cost holds.

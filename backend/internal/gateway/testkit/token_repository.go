@@ -22,7 +22,7 @@ import (
 
 // tokenRepositoryReader adapts provider fixtures for production credential refresh.
 type tokenRepositoryReader struct {
-	source gatewayprovider.ExecutionProviderStore // retained execution-provider fixture reader
+	source ProviderReader // retained execution-provider fixture reader
 }
 
 // GetByID converts the execution-store result through the production record
@@ -43,7 +43,7 @@ func (r tokenRepositoryReader) GetByID(ctx context.Context, id int64) (*acctcore
 // read-only source returns the base reader. This prevents adaptation from
 // silently stripping the fixture's supported persistence methods during
 // credential refresh.
-func TokenRepository(repo gatewayprovider.ExecutionProviderStore) acctcore.RefreshRepository {
+func TokenRepository(repo ProviderReader) acctcore.RefreshRepository {
 	if repo == nil {
 		return nil
 	}

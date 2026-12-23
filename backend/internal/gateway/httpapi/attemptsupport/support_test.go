@@ -18,6 +18,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -36,7 +37,7 @@ func TestHandleOpenAISelectionBusinessErrorWritesChatFunctionToolError(t *testin
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
-	err := apperror.BadRequest(gatewayprovider.NativeChatFunctionToolsUnsupported, "Use /v1/responses instead.")
+	err := apperror.BadRequest(modelinput.NativeChatFunctionToolsUnsupported, "Use /v1/responses instead.")
 	require.True(t, (&Support{}).HandleOpenAISelectionBusinessError(c, err, false))
 	require.Equal(t, http.StatusBadRequest, recorder.Code)
 	require.Contains(t, recorder.Body.String(), "invalid_request_error")

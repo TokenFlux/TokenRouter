@@ -14,6 +14,8 @@ import (
 
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/capture"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -281,9 +283,9 @@ func RunConvertedRawChat(
 		}
 	}
 	if source == protocol.ProtocolAnthropicMessages {
-		reasoningEffort = gatewayprovider.ApplyThinkingEnabledFallback(reasoningEffort, body, billingModel)
+		reasoningEffort = modelinput.ApplyThinkingEnabledFallback(reasoningEffort, body, billingModel)
 	} else {
-		reasoningEffort = gatewayprovider.ApplyThinkingEnabledFallback(reasoningEffort, chatBody, billingModel)
+		reasoningEffort = modelinput.ApplyThinkingEnabledFallback(reasoningEffort, chatBody, billingModel)
 	}
 
 	debugMsg := "openai responses (ir): forwarding via raw chat completions"
@@ -334,7 +336,7 @@ func RunConvertedRawChat(
 	} else {
 		observed, readErr = openai.ReadRawChatConvertedBuffered(output, resp, exchange, convOpts, originalModel, upstreamModel, reasoningEffort, startTime)
 	}
-	result := gatewayprovider.ChatForwardResult(observed, billingModel)
+	result := capture.ChatForwardResult(observed, billingModel)
 	// Suppress partial usage settlement when upstream cyber-policy moderation
 	// rejected the response mid-stream or inside an HTTP 200 error envelope.
 	if p.CyberPolicy() {

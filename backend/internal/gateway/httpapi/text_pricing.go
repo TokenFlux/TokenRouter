@@ -14,6 +14,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/tierpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/ws"
@@ -222,7 +223,7 @@ func resolveEstimatedServiceTier(
 	isAnthropicRoute := (target != nil && (target.View().IsAnthropic() || target.Route.Protocol() == protocol.ProtocolAnthropicMessages)) ||
 		(target == nil && (source == protocol.ProtocolAnthropicMessages || (!tierResult.Exists() && strings.TrimSpace(gjson.GetBytes(body, "speed").String()) != "")))
 	if isAnthropicRoute {
-		settings := gatewayprovider.GroupAnthropicSettings(ctx)
+		settings := modelinput.GroupAnthropicSettings(ctx)
 		if routing.IsGroupContextValid(group) {
 			settings = group.EffectiveAnthropicPolicySettings()
 		}

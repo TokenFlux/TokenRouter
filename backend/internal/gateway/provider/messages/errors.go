@@ -65,7 +65,7 @@ func (e *errorExchange) ReadBody() ([]byte, error) {
 // model, while the result supplies the presentation flow generic and retry
 // choices.
 func (e *errorExchange) Health(ctx context.Context, status int, models []string) failover.ErrorDecision {
-	decision := provider.ErrorDecisionWithoutPersistence(gatewayadapter.ExecutionErrorPolicy(e.target), status)
+	decision := provider.ErrorDecisionWithoutPersistence(gatewayhealth.ExecutionErrorPolicy(e.target), status)
 	if e.runtime.dependencies.Health != nil {
 		if len(models) > 0 {
 			// Scope this default observation to the first requested
@@ -74,7 +74,7 @@ func (e *errorExchange) Health(ctx context.Context, status int, models []string)
 		} else {
 			models = nil
 		}
-		decision = gatewayadapter.ApplyExecutionHealth(ctx, e.runtime.dependencies.Health, e.target, gatewayhealth.FromContext(ctx, status, e.response.Header, e.body, models))
+		decision = gatewayhealth.ApplyExecutionHealth(ctx, e.runtime.dependencies.Health, e.target, gatewayhealth.FromContext(ctx, status, e.response.Header, e.body, models))
 	}
 	return e.decision(decision, status)
 }
@@ -82,7 +82,7 @@ func (e *errorExchange) Health(ctx context.Context, status int, models []string)
 // decision translates a provider health result into generic, failover, and
 // retry choices.
 func (e *errorExchange) decision(decision provider.UpstreamErrorDecision, status int) failover.ErrorDecision {
-	policy := gatewayadapter.ExecutionErrorPolicy(e.target)
+	policy := gatewayhealth.ExecutionErrorPolicy(e.target)
 	return failover.ErrorDecision{Generic: decision.ShouldReturnGenericError(), Failover: decision.ShouldFailover(policy, status, false), RetrySameProvider: decision.RetryableOnSameProvider(policy, status)}
 }
 
@@ -111,7 +111,7 @@ func (r *Runtime) failoverHealth(ctx context.Context, response *http.Response, t
 	// upstream response.
 	body, _ := r.readErrorBody(response)
 	if r.dependencies.Health == nil {
-		return provider.ErrorDecisionWithoutPersistence(gatewayadapter.ExecutionErrorPolicy(target), response.StatusCode)
+		return provider.ErrorDecisionWithoutPersistence(gatewayhealth.ExecutionErrorPolicy(target), response.StatusCode)
 	}
 	if len(models) > 0 {
 		// Scope this default observation to the first requested model.
@@ -119,7 +119,7 @@ func (r *Runtime) failoverHealth(ctx context.Context, response *http.Response, t
 	} else {
 		models = nil
 	}
-	return gatewayadapter.ApplyExecutionHealth(ctx, r.dependencies.Health, target, gatewayhealth.FromContext(ctx, response.StatusCode, response.Header, body, models))
+	return gatewayhealth.ApplyExecutionHealth(ctx, r.dependencies.Health, target, gatewayhealth.FromContext(ctx, response.StatusCode, response.Header, body, models))
 }
 
 // claudeScopeError recognizes both Claude Code authorization phrases in

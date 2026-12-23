@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/config"
@@ -11,6 +12,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
+	providerpostgres "github.com/TokenFlux/TokenRouter/internal/provider/postgres"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/gemini"
@@ -23,6 +25,11 @@ import (
 // rate-limit observation uses its daily quota reset as a parser fallback, while
 // both runtimes receive startup response limits and platform-specific
 // credential and health services.
+
+// geminiRateLimits accepts daily quota deadlines from Gemini forwarding.
+type geminiRateLimits interface {
+	SetRateLimited(context.Context, int64, time.Time) error
+}
 
 // provideGeminiToolCalls constructs the process-local scoped tool-call store
 // shared by Gemini and Antigravity forwarding runtimes.
@@ -58,7 +65,7 @@ func googleForwardOptions(cfg *config.Config) generatecontent.Options {
 // observation, shared tool-call bindings, and activity tracking. cfg and
 // activity are required; the reset-time parser receives a daily fallback
 // computed at observation time in the Gemini quota location.
-func provideGeminiForward(store gatewayadapter.ExecutionProviderStore, tokens *provider.GeminiTokenSource, health *provideradapter.UpstreamHealth, precheck *provider.GeminiPrecheck, transport httpclient.UpstreamTransport, filter *egress.CompiledHeaderFilter, cfg *config.Config, activity *gatewayRequestActivity, attributes *routing.ModelAttributeService, toolCalls *session.GeminiToolCalls) *generatecontent.Gemini {
+func provideGeminiForward(store geminiRateLimits, tokens *provider.GeminiTokenSource, health *provideradapter.UpstreamHealth, precheck *provider.GeminiPrecheck, transport httpclient.UpstreamTransport, filter *egress.CompiledHeaderFilter, cfg *config.Config, activity *gatewayRequestActivity, attributes *routing.ModelAttributeService, toolCalls *session.GeminiToolCalls) *generatecontent.Gemini {
 	daily := func() *int64 {
 		// The reset parser expects a Unix-second timestamp for the quota deadline.
 		value := provider.GeminiDailyResetTime(time.Now(), geminiQuotaLocation()).Unix()
@@ -93,7 +100,7 @@ func provideGeminiExecutor(runtime *generatecontent.Gemini) *gatewayhttp.GeminiE
 // shared tool-call bindings, and runtime setting readers. cfg, readers, and
 // activity are required by construction; credential, tool-call, and
 // sticky-session dependencies are shared with the application graph.
-func provideAntigravityForward(store gatewayadapter.ExecutionProviderStore, tokens *provider.AntigravityTokenSource, retry *provideradapter.AntigravityRetry, observer *provideradapter.AntigravityErrorObserver, transport httpclient.UpstreamTransport, readers *gatewayadapter.RuntimeReaders, sticky session.GatewayCache, cfg *config.Config, activity *gatewayRequestActivity, toolCalls *session.GeminiToolCalls) *generatecontent.Antigravity {
+func provideAntigravityForward(store *providerpostgres.ProviderStore, tokens *provider.AntigravityTokenSource, retry *provideradapter.AntigravityRetry, observer *provideradapter.AntigravityErrorObserver, transport httpclient.UpstreamTransport, readers *gatewayadapter.RuntimeReaders, sticky session.GatewayCache, cfg *config.Config, activity *gatewayRequestActivity, toolCalls *session.GeminiToolCalls) *generatecontent.Antigravity {
 	return &generatecontent.Antigravity{
 		Attributes: readers.Attributes,
 		Options:    googleForwardOptions(cfg),

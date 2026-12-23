@@ -18,7 +18,7 @@ import (
 // HealthInput supplies store, cache, options, and optional readers for health
 // fixtures.
 type HealthInput struct {
-	Store gatewayadapter.ExecutionProviderStore // execution-provider fixture storage source
+	Store ProviderStore // execution-provider fixture storage source
 	// Options seeds the health service. NewHealthObserver replaces its clock,
 	// loggers, session-window source and recovery callback before constructing
 	// the service.
@@ -31,14 +31,14 @@ type HealthInput struct {
 // healthStore converts execution fixture records for production health and
 // recovery reads.
 type healthStore struct {
-	gatewayadapter.ExecutionProviderStore // inherited execution-provider fixture operations
+	ProviderStore // inherited execution-provider fixture operations
 }
 
 // GetByID returns the source provider through production ExecutionRecord
 // conversion with its read error. A nil provider remains nil, allowing health
 // callers to interpret absent data themselves.
 func (s healthStore) GetByID(ctx context.Context, id int64) (*provider.Record, error) {
-	value, err := s.ExecutionProviderStore.GetByID(ctx, id)
+	value, err := s.ProviderStore.GetByID(ctx, id)
 	return gatewayadapter.ExecutionRecord(value), err
 }
 
@@ -46,7 +46,7 @@ func (s healthStore) GetByID(ctx context.Context, id int64) (*provider.Record, e
 // record and retains its read error. A nil collection remains nil; the result
 // slice is newly allocated for nonnil input.
 func (s healthStore) ListByPlatform(ctx context.Context, platform string) ([]provider.Record, error) {
-	values, err := s.ExecutionProviderStore.ListByPlatform(ctx, platform)
+	values, err := s.ProviderStore.ListByPlatform(ctx, platform)
 	if values == nil {
 		return nil, err
 	}

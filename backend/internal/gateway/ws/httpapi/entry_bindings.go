@@ -25,6 +25,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/moderationflow"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider/capture"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	gatewayws "github.com/TokenFlux/TokenRouter/internal/gateway/ws"
@@ -302,7 +304,7 @@ func (p *openAIWSEntryAdapter) Plan(ctx context.Context, model string) (context.
 func (p *openAIWSEntryAdapter) ImageIntent(model string, body []byte, mapping routing.GroupMappingResult) ([]byte, bool) {
 	target := requeststate.GroupMappedModel(model, mapping)
 	payload := requeststate.ModelMappedBody(body, mapping.Mapped, target, p.bindings.Common.Forward.ReplaceModelInBody)
-	return payload, gatewayprovider.ImageIntent().IsExplicitImageGenerationIntent("/v1/responses", target, payload)
+	return payload, modelinput.ImageIntent().IsExplicitImageGenerationIntent("/v1/responses", target, payload)
 }
 
 // PolicyDenied marks a local policy refusal in the Gin request's Ops
@@ -748,7 +750,7 @@ func (t *openAIWSEntryTarget) PrepareCompletion(ctx context.Context, result *gat
 		captureContext = context.WithValue(captureContext, telemetry.RequestID, id)
 	}
 	captureContext = telemetry.CopyRequestCapture(captureContext, ctx)
-	return gatewayprovider.CaptureOpenAI(captureContext, &gatewayprovider.OpenAICapture{
+	return gatewaycapture.CaptureOpenAI(captureContext, &gatewaycapture.OpenAICapture{
 		Result: result, APIKey: p.key, User: p.key.User, Provider: gatewayprovider.ExecutionCompletionRecord(t.provider), Subscription: p.subscription,
 		InboundEndpoint: gatewayhttp.GetInboundEndpoint(p.c), UpstreamEndpoint: attemptsupport.ResolveOpenAIUpstreamEndpoint(p.c, t.provider, result), UserAgent: p.call.UserAgent, IPAddress: p.call.ClientIP,
 		RequestPayloadHash: billing.HashUsageRequestPayload(body), RequestBody: append([]byte(nil), body...), PricingAt: capture.StartedAt, APIKeyService: p.bindings.Common.Support.Quota,

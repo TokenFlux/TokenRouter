@@ -12,6 +12,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/compat"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
 	gatewayresponses "github.com/TokenFlux/TokenRouter/internal/gateway/provider/responses"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
@@ -64,12 +66,12 @@ func (s *OpenAITextExecutor) newConvertedResponsesAdapterForSource(
 	}
 }
 
-func (p *openAIConvertedResponsesAdapter) SendResponses(ctx context.Context, in gatewayprovider.ResponsesInput) (*gatewayexecution.Observation, error) {
+func (p *openAIConvertedResponsesAdapter) SendResponses(ctx context.Context, in compat.ResponsesInput) (*gatewayexecution.Observation, error) {
 	return gatewayresponses.RunConvertedResponses(ctx, in, p)
 }
 
-func (p *openAIConvertedResponsesAdapter) Rebuild(ctx context.Context, in gatewayprovider.TextInput) (*gatewayexecution.Observation, error) {
-	return gatewayprovider.RunCompatibleText(ctx, in, p)
+func (p *openAIConvertedResponsesAdapter) Rebuild(ctx context.Context, in compat.TextInput) (*gatewayexecution.Observation, error) {
+	return compat.RunCompatibleText(ctx, in, p)
 }
 
 // SourceError marks response commitment on p.c and writes a local error in
@@ -100,7 +102,7 @@ func (p *openAIConvertedResponsesAdapter) ResolveResponsesDialect(model string, 
 	if err != nil {
 		return ir.Dialect{}, err
 	}
-	return gatewayprovider.ConversionDialect(ctx, p.provider, res, protocol.ProtocolOpenAIResponses), nil
+	return modelinput.ConversionDialect(ctx, p.provider, res, protocol.ProtocolOpenAIResponses), nil
 }
 
 // ConversionRuntime returns the default wall-clock and crypto/rand ID runtime
@@ -129,7 +131,7 @@ func (p *openAIConvertedResponsesAdapter) ConvertCursorResponsesToChat(body []by
 	if err != nil {
 		return nil, err
 	}
-	dialect := gatewayprovider.ConversionDialect(ctx, p.provider, res, protocol.ProtocolOpenAIChatCompletions)
+	dialect := modelinput.ConversionDialect(ctx, p.provider, res, protocol.ProtocolOpenAIChatCompletions)
 	ex, err := convert.NewExchange(body, convert.Options{
 		Route: convert.Route{
 			Client:   protocol.ProtocolOpenAIChatCompletions,
@@ -152,7 +154,7 @@ func (p *openAIConvertedResponsesAdapter) ConvertCursorResponsesToChat(body []by
 // MessagesEffortValue reconciles explicit Anthropic max effort against the
 // resolved catalog attributes on p.provider.
 func (p *openAIConvertedResponsesAdapter) MessagesEffortValue(clientEffort, model, convertedEffort string) string {
-	return gatewayprovider.OpenAICompatAnthropicReasoningEffortValue(
+	return compat.OpenAICompatAnthropicReasoningEffortValue(
 		clientEffort,
 		model,
 		convertedEffort,
@@ -216,7 +218,7 @@ func (p *openAIMessagesExecutionAdapter) modelResolutionFromBytes(
 	if p.provider != nil {
 		p.provider.Capabilities = &result
 	}
-	return result.ForRequest(gatewayprovider.ModelRequestState(body)), nil
+	return result.ForRequest(modelinput.ModelRequestState(body)), nil
 }
 
 // extractCursorRequestModelBytes reads the top-level string model field from

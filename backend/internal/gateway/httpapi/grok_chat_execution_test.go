@@ -19,6 +19,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	gatewaygrok "github.com/TokenFlux/TokenRouter/internal/gateway/provider/grok"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
@@ -228,7 +229,7 @@ func TestGrokChatResponsesBridgeEligibility(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, reason := gatewayprovider.GrokBodyCodec().GrokChatResponsesBridgeEligibility([]byte(tt.body))
+			got, reason := gatewaygrok.GrokBodyCodec().GrokChatResponsesBridgeEligibility([]byte(tt.body))
 			require.Equal(t, tt.want, got)
 			require.Equal(t, tt.reason, reason)
 		})
@@ -241,13 +242,13 @@ func TestGrokChatResponsesBridgeEligibility(t *testing.T) {
 // fixtures.
 func TestGrokChatResponsesRuntimeEligibility(t *testing.T) {
 	t.Parallel()
-	require.True(t, gatewayprovider.GrokBodyCodec().GrokChatResponsesRuntimeEligible("grok-4.5", "isolated-id"))
-	require.True(t, gatewayprovider.GrokBodyCodec().GrokChatResponsesRuntimeEligible("grok-4.6", "isolated-id"))
-	require.True(t, gatewayprovider.GrokBodyCodec().GrokChatResponsesRuntimeEligible("grok-4.6-latest", "isolated-id"))
-	require.False(t, gatewayprovider.GrokBodyCodec().GrokChatResponsesRuntimeEligible("grok-4.3", "isolated-id"))
-	require.False(t, gatewayprovider.GrokBodyCodec().GrokChatResponsesRuntimeEligible("grok-4.5-build-free", "isolated-id"))
-	require.False(t, gatewayprovider.GrokBodyCodec().GrokChatResponsesRuntimeEligible("grok-4.5", ""))
-	require.False(t, gatewayprovider.GrokBodyCodec().GrokChatResponsesRuntimeEligible("grok-4.6", ""))
+	require.True(t, gatewaygrok.GrokBodyCodec().GrokChatResponsesRuntimeEligible("grok-4.5", "isolated-id"))
+	require.True(t, gatewaygrok.GrokBodyCodec().GrokChatResponsesRuntimeEligible("grok-4.6", "isolated-id"))
+	require.True(t, gatewaygrok.GrokBodyCodec().GrokChatResponsesRuntimeEligible("grok-4.6-latest", "isolated-id"))
+	require.False(t, gatewaygrok.GrokBodyCodec().GrokChatResponsesRuntimeEligible("grok-4.3", "isolated-id"))
+	require.False(t, gatewaygrok.GrokBodyCodec().GrokChatResponsesRuntimeEligible("grok-4.5-build-free", "isolated-id"))
+	require.False(t, gatewaygrok.GrokBodyCodec().GrokChatResponsesRuntimeEligible("grok-4.5", ""))
+	require.False(t, gatewaygrok.GrokBodyCodec().GrokChatResponsesRuntimeEligible("grok-4.6", ""))
 }
 
 // newGrokIRTestProvider constructs an active Grok OAuth or API Key provider

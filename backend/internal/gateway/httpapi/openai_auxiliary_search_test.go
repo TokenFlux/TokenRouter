@@ -48,7 +48,7 @@ type alphaResponseBody struct {
 // alphaSearchProviderStateRepo records search health writes and persisted PAT
 // metadata.
 type alphaSearchProviderStateRepo struct {
-	gatewayprovider.ExecutionProviderStore // unused embedded repository methods
+	gatewaytestkit.ProviderStore // unused embedded repository methods
 
 	setErrorCalls int    // persistent provider-error write count
 	lastError     string // last provider-error message written

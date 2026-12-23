@@ -23,6 +23,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	gatewaygrok "github.com/TokenFlux/TokenRouter/internal/gateway/provider/grok"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	gatewayvideo "github.com/TokenFlux/TokenRouter/internal/gateway/video"
@@ -46,7 +47,7 @@ type Handler struct {
 	ImageKeepalive    time.Duration
 	Isolate           func(context.Context, *apikey.APIKey, int64, string, string) error
 	AcquireImage      func(*gin.Context, bool) (func(), bool)
-	EligibilityProber gatewayadapter.GrokMediaEligibilityProber
+	EligibilityProber gatewaygrok.GrokMediaEligibilityProber
 	SelectImages      func(context.Context, *int64, string, string, map[int64]struct{}) (*gatewayadapter.SelectionResult, scheduler.PlatformDecision, error)
 	ForwardImages     func(context.Context, *gin.Context, *gatewayadapter.ExecutionProvider, []byte, *upstream.ImageRequest, ...egress.TLSFingerprintRouterMatchResult) (*gatewayexecution.Observation, error)
 	ForwardGrokMedia  func(context.Context, *gin.Context, *gatewayadapter.ExecutionProvider, grok.GrokMediaEndpoint, string, *upstream.ImageRequest, []byte, string) (*gatewayexecution.Observation, error)
@@ -232,7 +233,7 @@ func (h *Handler) GrokMedia(c *gin.Context, endpoint, requestID string) {
 	if !h.Dependencies.Ensure(c, log) {
 		return
 	}
-	operation := gatewayadapter.GrokMediaPlan(grok.GrokMediaEndpoint(endpoint)).Operation
+	operation := gatewaygrok.GrokMediaPlan(grok.GrokMediaEndpoint(endpoint)).Operation
 	lookup := operation.Lifecycle() == capability.ResourceLifecycle
 	generation := operation.Lifecycle() == capability.JobLifecycle || operation.IsImage()
 	var body []byte
@@ -349,7 +350,7 @@ func (h *Handler) GrokMedia(c *gin.Context, endpoint, requestID string) {
 }
 
 func parseGrok(contentType string, body []byte) GrokMediaInput {
-	value := gatewayadapter.GrokMediaCodec().ParseGrokMediaRequest(contentType, body)
+	value := gatewaygrok.GrokMediaCodec().ParseGrokMediaRequest(contentType, body)
 	size := value.ImageResolution
 	if size == "" {
 		size = value.Size
@@ -396,9 +397,9 @@ func (h *Handler) handleOpenAISessionIsolationError(c *gin.Context, err error, s
 }
 
 func (h *Handler) ensureGrokMediaProviderEligibility(ctx context.Context, value *gatewayadapter.ExecutionProvider) (bool, string, error) {
-	var probe gatewayadapter.GrokMediaEligibilityProber
+	var probe gatewaygrok.GrokMediaEligibilityProber
 	if h != nil {
 		probe = h.EligibilityProber
 	}
-	return gatewayadapter.CheckGrokMediaEligibility(ctx, value, probe)
+	return gatewaygrok.CheckGrokMediaEligibility(ctx, value, probe)
 }

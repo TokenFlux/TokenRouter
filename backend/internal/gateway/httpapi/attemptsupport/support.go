@@ -18,6 +18,9 @@ import (
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/moderationflow"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/capture"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/catalogue"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
 	gatewaysession "github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
@@ -109,7 +112,7 @@ func AppendOpenAIProviderProxyLogFields(fields []zap.Field, provider *gatewaypro
 // error. Callers continue availability or exhausted-retry classification only
 // when this returns false.
 func (h *Support) HandleOpenAISelectionBusinessError(c *gin.Context, err error, streamStarted bool) bool {
-	if apperror.Reason(err) == gatewayprovider.NativeChatFunctionToolsUnsupported {
+	if apperror.Reason(err) == modelinput.NativeChatFunctionToolsUnsupported {
 		gatewayhttp.MarkOpsClientBusinessLimited(c, gatewayhttp.OpsClientBusinessLimitedReasonLocalModelConfiguration)
 		gatewayhttp.DefaultOpenAIErrorOutput().StreamError(c, http.StatusBadRequest, "invalid_request_error", apperror.Message(err), streamStarted)
 		return true
@@ -308,7 +311,7 @@ func (h *Support) RecordCyberPolicyIfMarked(c *gin.Context, apiKey *apikey.APIKe
 	if provider != nil && strings.TrimSpace(provider.Record.Platform) != "" {
 		platform = provider.Record.Platform
 	}
-	call.Usage = gatewayprovider.CaptureCyber(c.Request.Context(), gatewayprovider.CyberCapture{
+	call.Usage = capture.CaptureCyber(c.Request.Context(), capture.CyberCapture{
 		APIKey:             apiKey,
 		Provider:           gatewayprovider.ExecutionCompletionRecord(provider),
 		Subscription:       subscription,
@@ -407,7 +410,7 @@ func cyberSessionScopeKey(apiKeyID int64, c *gin.Context) string {
 // model-display catalog for client text. False leaves further availability or
 // retry-exhaustion output to the caller.
 func handleGroupSelectionBusinessError(c *gin.Context, err error, started bool, write func(int, string, string, bool)) bool {
-	return gatewayhttp.WriteGroupSelectionBusinessError(c, err, started, keyhttp.GetAPIKeyFromContext, gatewayprovider.ModelDisplayCatalogue{}, write)
+	return gatewayhttp.WriteGroupSelectionBusinessError(c, err, started, keyhttp.GetAPIKeyFromContext, catalogue.ModelDisplayCatalogue{}, write)
 }
 
 // ResolveOpenAIUpstreamEndpoint chooses endpoint metadata for compatible

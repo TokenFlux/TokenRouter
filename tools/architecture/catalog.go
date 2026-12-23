@@ -118,7 +118,7 @@ internal/identity/httpapi/authctx internal/infra/telemetry/... internal/pkg/ int
 internal/settings`, Tests: `internal/provider internal/provider/httpapi internal/provider/provider internal/apikey
 internal/apikey/testkit internal/billing internal/billing/httpapi internal/billing/postgres
 internal/config internal/egress internal/gateway internal/gateway/clientmeta internal/gateway/httpapi internal/gateway/modeltrace internal/gateway/provider
-internal/gateway/provider/selection internal/gateway/requeststate internal/gateway/session
+internal/gateway/provider/credentials internal/gateway/provider/modelinput internal/gateway/provider/selection internal/gateway/provider/transport internal/gateway/requeststate internal/gateway/session
 internal/gateway/testkit internal/gateway/tierpolicy internal/identity/authconfig internal/identity/contact internal/identity/testkit
 internal/infra/httpclient/... internal/notification internal/ops internal/payment internal/promotion
 internal/protocol internal/protocol/openai internal/routing internal/routing/accessview internal/routing/capability

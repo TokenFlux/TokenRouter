@@ -8,6 +8,7 @@ import (
 
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/generatecontent"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
@@ -290,7 +291,7 @@ func TestAntigravityCallMemoryScoping(t *testing.T) {
 			}
 			res, err := gatewayprovider.ResolveModelAttributes(t.Context(), prov, family.model, attrSvc, "gemini_generate_content")
 			require.NoError(t, err)
-			dialect := gatewayprovider.ConversionDialect(t.Context(), prov, res, protocol.ProtocolGeminiGenerateContent)
+			dialect := modelinput.ConversionDialect(t.Context(), prov, res, protocol.ProtocolGeminiGenerateContent)
 			require.Equal(t, family.wantScheme, dialect.ReplayScheme)
 			require.Equal(t, ir.SchemaAntigravity, dialect.SchemaDialect)
 

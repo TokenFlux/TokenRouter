@@ -12,6 +12,7 @@ import (
 
 	egressadapter "github.com/TokenFlux/TokenRouter/internal/egress/provider"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
 	responseprotocol "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/grok"
@@ -41,7 +42,7 @@ import (
 // JSON or Compact envelope. Cyber diagnostics remain protected.
 func (p *OpenAIResponseOutput) failedResponseTerminal(ctx context.Context, c *gin.Context, provider *gatewayprovider.ExecutionProvider, resp *http.Response, event string, terminalPayload []byte, msg, mappedModel string, passthrough bool) error {
 	if hit, _, _ := openai.DetectOpenAICyberPolicy(terminalPayload); hit || IsResponseCommitted(c) {
-		return gatewayprovider.WrapOpenAIUpstreamWarningIfCyber(resp.StatusCode, terminalPayload, msg, p.ProtocolError(resp, c, msg))
+		return health.WrapOpenAIUpstreamWarningIfCyber(resp.StatusCode, terminalPayload, msg, p.ProtocolError(resp, c, msg))
 	}
 	if passthrough || event == "error" {
 		failure := openai.ClassifyStreamFailure(terminalPayload, msg)
@@ -61,7 +62,7 @@ func (p *OpenAIResponseOutput) failedResponseTerminal(ctx context.Context, c *gi
 	}
 	// A terminal inside HTTP 200 still permits provider recovery before response
 	// commitment; pass health evidence so the next builder does not apply it again.
-	if decision.ShouldFailover(gatewayprovider.ExecutionErrorPolicy(provider), policyStatus, evidence.ShouldFailover(false)) && !openai.IsOpenAIContextWindowError(msg, terminalPayload) {
+	if decision.ShouldFailover(health.ExecutionErrorPolicy(provider), policyStatus, evidence.ShouldFailover(false)) && !openai.IsOpenAIContextWindowError(msg, terminalPayload) {
 		return p.NewStreamPolicyFailureWithModel(
 			c, provider, false, strings.TrimSpace(resp.Header.Get("x-request-id")), resp.Header,
 			terminalPayload, msg,

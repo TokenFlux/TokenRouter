@@ -10,7 +10,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
-	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/capture"
 	gatewaytelemetry "github.com/TokenFlux/TokenRouter/internal/gateway/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
@@ -70,7 +70,7 @@ func ProvideGatewayCompletionRecorders(
 	stats := func() *billing.PriceResolver {
 		var source billing.ProviderStatsSource
 		if modelConfigs != nil {
-			source = gatewayprovider.ProviderStatsSource{Service: modelConfigs}
+			source = capture.ProviderStatsSource{Service: modelConfigs}
 		}
 		return billing.NewPriceResolver(nil, calculator, nil, nil, source)
 	}
@@ -84,7 +84,7 @@ func ProvideGatewayCompletionRecorders(
 			Funds:          funds,
 			Subscriptions:  subscriptions,
 			Rates:          rate,
-			Models:         gatewayprovider.CompletionModels{},
+			Models:         capture.CompletionModels{},
 			Logs:           completion.SnapshotLogWriter(logs),
 			Effects:        effects(),
 			Observe:        gatewaytelemetry.ObserveCompletion,

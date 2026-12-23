@@ -17,7 +17,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/execution"
-	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/capture"
 	gatewayredis "github.com/TokenFlux/TokenRouter/internal/gateway/rediscache"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/video"
@@ -170,7 +170,7 @@ func verifyVideoSettlementReplay(t *testing.T, f *databaseFixture, recorder *com
 		require.Nil(t, jobs.ClaimObservation(ctx, task, observed, nil))
 		input := &completion.Input{
 			RequestID: requestID, BillingKey: receipt.RequestID, QuotaUpdates: true,
-			Result:             gatewayprovider.ProjectOpenAICompletionResult(receipt, &provider.Record{ID: target.ID, Platform: "grok"}),
+			Result:             capture.ProjectOpenAICompletionResult(receipt, &provider.Record{ID: target.ID, Platform: "grok"}),
 			APIKey:             &completion.KeySnapshot{ID: key.ID, Key: key.Key, BillingMode: "balance", Quota: 100},
 			User:               &completion.PayerSnapshot{ID: user.ID, Balance: 10},
 			Provider:           &completion.ProviderSnapshot{ID: target.ID, Platform: "grok", Type: "apikey", RateMultiplier: 1},

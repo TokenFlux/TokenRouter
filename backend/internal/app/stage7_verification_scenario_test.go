@@ -144,10 +144,11 @@ func TestStage7RoutesLineByLineCoverage(t *testing.T) {
 	require.Len(t, parsedLines, 111)
 
 	testPackages := map[string]map[string]bool{
-		"internal/protocol/convert":      scanPackageTopLevelDecls(t, filepath.Join(backendRoot, "internal", "protocol", "convert"), true),
-		"internal/gateway/provider":      scanPackageTopLevelDecls(t, filepath.Join(backendRoot, "internal", "gateway", "provider"), true),
-		"internal/gateway/tokenestimate": scanPackageTopLevelDecls(t, filepath.Join(backendRoot, "internal", "gateway", "tokenestimate"), true),
-		"internal/app":                   scanPackageTopLevelDecls(t, filepath.Join(backendRoot, "internal", "app"), true),
+		"internal/protocol/convert":            scanPackageTopLevelDecls(t, filepath.Join(backendRoot, "internal", "protocol", "convert"), true),
+		"internal/gateway/provider/compat":     scanPackageTopLevelDecls(t, filepath.Join(backendRoot, "internal", "gateway", "provider", "compat"), true),
+		"internal/gateway/provider/modelinput": scanPackageTopLevelDecls(t, filepath.Join(backendRoot, "internal", "gateway", "provider", "modelinput"), true),
+		"internal/gateway/tokenestimate":       scanPackageTopLevelDecls(t, filepath.Join(backendRoot, "internal", "gateway", "tokenestimate"), true),
+		"internal/app":                         scanPackageTopLevelDecls(t, filepath.Join(backendRoot, "internal", "app"), true),
 	}
 
 	assertTestRefsExist := func(lineNo int, tier string, refs []string) {
@@ -1219,9 +1220,9 @@ func buildStage7CoverageForLine(
 			Section:    pl.Section,
 			RouteSpec:  pl.RawLine,
 			T3Tests: []string{
-				"internal/gateway/provider:TestPrepareAnthropicInputTokens_FiveFieldProjectionAndCarrierUnpacking",
-				"internal/gateway/provider:TestPrepareNativeInputTokensAndEstimateLocally",
-				"internal/gateway/provider:TestPrepareInputTokens_CorpusAndWireValidation",
+				"internal/gateway/provider/modelinput:TestPrepareAnthropicInputTokens_FiveFieldProjectionAndCarrierUnpacking",
+				"internal/gateway/provider/modelinput:TestPrepareNativeInputTokensAndEstimateLocally",
+				"internal/gateway/provider/modelinput:TestPrepareInputTokens_CorpusAndWireValidation",
 			},
 			T5Tests: []string{
 				"internal/app:TestProtocolLabStage7RouteMatrixComplete",
@@ -1252,8 +1253,8 @@ func buildStage7CoverageForLine(
 			Section:    pl.Section,
 			RouteSpec:  pl.RawLine,
 			T3Tests: []string{
-				"internal/gateway/provider:TestNormalizeOpenAIResponsesLegacyIngress_LosslessHybridAndUint64Preservation",
-				"internal/gateway/provider:TestNormalizeOpenAIResponsesLegacyIngress_CorpusValidation",
+				"internal/gateway/provider/compat:TestNormalizeOpenAIResponsesLegacyIngress_LosslessHybridAndUint64Preservation",
+				"internal/gateway/provider/compat:TestNormalizeOpenAIResponsesLegacyIngress_CorpusValidation",
 			},
 			T5Tests: []string{
 				"internal/app:TestProtocolLabStage7RouteMatrixComplete",

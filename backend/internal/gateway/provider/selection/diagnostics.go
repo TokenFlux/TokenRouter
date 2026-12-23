@@ -138,12 +138,12 @@ func (s *Diagnostics) diagnosticPlatformFilterReason(
 			return "model_runtime_blocked"
 		}
 		if provider.View().IsOpenAI() {
-			if paused, _ := gatewayprovider.OpenAIQuotaPause(ctx, provider); paused {
+			if paused, _ := OpenAIQuotaPause(ctx, provider); paused {
 				return "quota_auto_pause"
 			}
 		}
 		if provider.View().IsGrok() {
-			if paused, _ := gatewayprovider.GrokQuotaPause(provider); paused {
+			if paused, _ := GrokQuotaPause(provider); paused {
 				return "quota_auto_pause"
 			}
 		}

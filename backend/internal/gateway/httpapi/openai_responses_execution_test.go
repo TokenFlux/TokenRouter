@@ -34,6 +34,7 @@ import (
 	httptestkit "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/testkit"
 	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/compat"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
@@ -1567,7 +1568,7 @@ func TestSanitizeOpenAIResponsesInputItemIDs_AllocationGrowthIsLinear(t *testing
 		runtime.GC()
 		var before, after runtime.MemStats
 		runtime.ReadMemStats(&before)
-		sanitized, changed, err := gatewayprovider.SanitizeOpenAIResponsesInputItemIDs(body)
+		sanitized, changed, err := compat.SanitizeOpenAIResponsesInputItemIDs(body)
 		runtime.ReadMemStats(&after)
 		require.NoError(t, err)
 		require.True(t, changed)
@@ -1596,7 +1597,7 @@ func TestNormalizeOpenAIResponsesWebSocketCompatibilityBodyPreservesOpaqueRefere
 
 	for _, providerType := range []string{capability.ProviderTypeAPIKey, capability.ProviderTypeOAuth} {
 		t.Run(providerType, func(t *testing.T) {
-			normalized, changed, err := gatewayprovider.NormalizeOpenAIResponsesWebSocketCompatibilityBody(body, gatewayprovider.ExecutionProtocolRecord(&gatewayprovider.ExecutionProvider{
+			normalized, changed, err := compat.NormalizeOpenAIResponsesWebSocketCompatibilityBody(body, gatewayprovider.ExecutionProtocolRecord(&gatewayprovider.ExecutionProvider{
 				Record: providercore.Record{
 					LoadLocation: time.LoadLocation, Platform: capability.PlatformOpenAI,
 					Type: providerType,
@@ -1612,7 +1613,7 @@ func TestNormalizeOpenAIResponsesWebSocketCompatibilityBodyPreservesOpaqueRefere
 			require.Equal(t, "ctco_bad", gjson.GetBytes(normalized, "input.2.id").String())
 			require.Equal(t, "item_future", gjson.GetBytes(normalized, "input.3.id").String())
 
-			second, changedAgain, err := gatewayprovider.NormalizeOpenAIResponsesWebSocketCompatibilityBody(normalized, gatewayprovider.ExecutionProtocolRecord(&gatewayprovider.ExecutionProvider{
+			second, changedAgain, err := compat.NormalizeOpenAIResponsesWebSocketCompatibilityBody(normalized, gatewayprovider.ExecutionProtocolRecord(&gatewayprovider.ExecutionProvider{
 				Record: providercore.Record{
 					LoadLocation: time.LoadLocation, Platform: capability.PlatformOpenAI,
 					Type: providerType,

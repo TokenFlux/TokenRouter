@@ -14,7 +14,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
-	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
@@ -221,7 +221,7 @@ func (h *TextHandler) prepareResponses(c *gin.Context, in *textIngress) {
 	}
 	// Client-declared image intent controls permissions, concurrency, and provider capability; broader intent
 	// guides tools and billing.
-	imageIntent := gatewayprovider.ImageIntent().IsExplicitImageGenerationIntent("/v1/responses", routingModel, forwardBody)
+	imageIntent := modelinput.ImageIntent().IsExplicitImageGenerationIntent("/v1/responses", routingModel, forwardBody)
 	if imageIntent && !routing.GroupAllowsResponsesImages(apikey.CopyAPIKey(apiKey).Group) {
 		gatewayhttp.MarkOpsClientBusinessLimited(c, gatewayhttp.OpsClientBusinessLimitedReasonLocalFeatureGate)
 		h.errorResponse(c, http.StatusForbidden, "permission_error", gatewayimage.ImageGenerationPermissionMessage)

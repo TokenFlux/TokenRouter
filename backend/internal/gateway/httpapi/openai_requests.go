@@ -1,12 +1,16 @@
 package httpapi
 
 import (
+	"context"
 	"fmt"
+	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	egressprovider "github.com/TokenFlux/TokenRouter/internal/egress/provider"
 	"github.com/TokenFlux/TokenRouter/internal/egress/urlpolicy"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/credentials"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/grok"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
@@ -27,6 +31,13 @@ type OpenAIRequestOptions struct {
 	URLPolicy           egress.OperatorURLPolicy // operator target-validation rules
 }
 
+// OpenAIRequestStore limits request-side writes to credential persistence
+// and the model-specific cooldown for image tool failures.
+type OpenAIRequestStore interface {
+	credentials.CredentialWriter
+	SetModelRateLimit(context.Context, int64, string, time.Time, ...string) error
+}
+
 // OpenAIRequests binds request construction to a selected provider and shared
 // app services. Builders use these references synchronously while preparing
 // each outgoing attempt.
@@ -36,19 +47,19 @@ type OpenAIRequests struct {
 	// reference services supplied by app assembly. Request preparation
 	// consults them for the current selected provider; the app controls
 	// their wider lifetimes.
-	Options      OpenAIRequestOptions                   // startup outgoing-request permissions
-	Providers    gatewayadapter.ExecutionProviderStore  // execution-provider record reader
-	Identity     *gatewayadapter.ExecutionAgentIdentity // upstream authentication-header builder
-	Credentials  *provider.OpenAIExecutionCredentials   // selected execution credential resolver
-	Transport    httpclient.UpstreamTransport           // shared upstream exchange transport
-	Failure      *UpstreamTransportFailure              // exchange-error client output adapter
-	Turns        *CodexTurnStateHeaders                 // response-turn provenance header guard
-	Profiles     *egressprovider.TLSProfiles            // outgoing TLS profile reader
-	Routers      *egress.TLSFingerprintRouterService    // outgoing TLS fingerprint-rule matcher
-	Readers      *gatewayadapter.RuntimeReaders         // dynamic gateway policy readers
-	Detector     provider.ClientRestrictionDetector     // configured caller-identity restriction detector
-	ClientPolicy *provideradapter.OpenAIProbePolicy     // TLS-router client-policy input builder
-	GrokRoutes   gatewayadapter.GrokRoutes              // Grok-specific proxy resolution functions
+	Options      OpenAIRequestOptions                 // startup outgoing-request permissions
+	Providers    OpenAIRequestStore                   // credential and image cooldown writes
+	Identity     *credentials.ExecutionAgentIdentity  // upstream authentication-header builder
+	Credentials  *provider.OpenAIExecutionCredentials // selected execution credential resolver
+	Transport    httpclient.UpstreamTransport         // shared upstream exchange transport
+	Failure      *UpstreamTransportFailure            // exchange-error client output adapter
+	Turns        *CodexTurnStateHeaders               // response-turn provenance header guard
+	Profiles     *egressprovider.TLSProfiles          // outgoing TLS profile reader
+	Routers      *egress.TLSFingerprintRouterService  // outgoing TLS fingerprint-rule matcher
+	Readers      *gatewayadapter.RuntimeReaders       // dynamic gateway policy readers
+	Detector     provider.ClientRestrictionDetector   // configured caller-identity restriction detector
+	ClientPolicy *provideradapter.OpenAIProbePolicy   // TLS-router client-policy input builder
+	GrokRoutes   grok.GrokRoutes                      // Grok-specific proxy resolution functions
 }
 
 // ValidateBaseURL validates and normalizes an operator-configured upstream base

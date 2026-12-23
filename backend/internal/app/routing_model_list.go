@@ -4,7 +4,7 @@ import (
 	"context"
 	"log/slog"
 
-	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/catalogue"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	providerpostgres "github.com/TokenFlux/TokenRouter/internal/provider/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -32,7 +32,7 @@ func catalogueReader(store *providerpostgres.ProviderStore) func(context.Context
 		if err != nil {
 			return nil, err
 		}
-		return gatewayprovider.CatalogueProviders(values), nil
+		return catalogue.CatalogueProviders(values), nil
 	}
 }
 

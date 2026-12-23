@@ -12,6 +12,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/grok"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
 	gatewayresponses "github.com/TokenFlux/TokenRouter/internal/gateway/provider/responses"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/tierpolicy"
@@ -285,14 +287,14 @@ func (p *openAIMessagesExecutionAdapter) GrokCacheIdentity(body []byte, key, mod
 // and errors return to RunConvertedResponses before the outgoing request can be
 // serialized or sent.
 func (p *openAIMessagesExecutionAdapter) PatchGrokBody(body []byte, model string) ([]byte, error) {
-	return gatewayprovider.PrepareGrokResponses(p.c.Request.Context(), p.provider, model, body, p.s.modelAttributes())
+	return modelinput.PrepareGrokResponses(p.c.Request.Context(), p.provider, model, body, p.s.modelAttributes())
 }
 
 // GrokFreeToolRoute delegates cache-route preparation for free Grok Messages
 // function tools. Provider policy and canonical intent determine the route;
 // the returned body or error reaches RunConvertedResponses before the exchange begins.
 func (p *openAIMessagesExecutionAdapter) GrokFreeToolRoute(body, intent []byte, key string) ([]byte, error) {
-	return gatewayprovider.ApplyGrokFreeMessagesFunctionToolCacheRoute(body, intent, p.provider, key)
+	return grok.ApplyGrokFreeMessagesFunctionToolCacheRoute(body, intent, p.provider, key)
 }
 
 // Credential resolves this attempt's text credential using request budget and

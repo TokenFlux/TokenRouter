@@ -15,6 +15,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/transport"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
@@ -136,8 +138,8 @@ func (s *SystemOneExecutor) Forward(ctx context.Context, c *gin.Context, target 
 		Token: selected.View().GetCredential("api_key"), ReadLimit: s.ReadLimit, Enter: s.Enter,
 		ContentType: contentType, ImagesOptIn: c.GetHeader(systemone.ImagesHeader),
 		ApplyHeaders: func(h http.Header) {
-			gatewayprovider.ApplyExecutionHeadersWithModel(ctx, selected, mapped, h)
-			gatewayprovider.FinalizeRequestHeaders(selected, jev.EndpointURL(base, "systemone"), clientHeaderReader(c), h)
+			transport.ApplyExecutionHeadersWithModel(ctx, selected, mapped, h)
+			transport.FinalizeRequestHeaders(selected, jev.EndpointURL(base, "systemone"), clientHeaderReader(c), h)
 		},
 		Do: func(req *http.Request) (*http.Response, error) {
 			return s.Transport.Do(req, proxy, selected.Record.ID, selected.Record.Concurrency)
@@ -181,8 +183,8 @@ func (s *SystemOneExecutor) Forward(ctx context.Context, c *gin.Context, target 
 			cancel()
 		}
 		retry := failure.Status == 401 || failure.Status == 403 || failure.Status == 429 || failure.Status >= 500
-		if decision.ShouldFailover(gatewayprovider.ExecutionErrorPolicy(selected), failure.Status, retry) && !decision.ShouldReturnGenericError() {
-			retryFailure := &failover.UpstreamFailoverError{Platform: selected.Record.Platform, StatusCode: failure.Status, ResponseBody: failure.Body, ResponseHeaders: failure.Header.Clone(), RetryableOnSameProvider: decision.RetryableOnSameProvider(gatewayprovider.ExecutionErrorPolicy(selected), failure.Status)}
+		if decision.ShouldFailover(health.ExecutionErrorPolicy(selected), failure.Status, retry) && !decision.ShouldReturnGenericError() {
+			retryFailure := &failover.UpstreamFailoverError{Platform: selected.Record.Platform, StatusCode: failure.Status, ResponseBody: failure.Body, ResponseHeaders: failure.Header.Clone(), RetryableOnSameProvider: decision.RetryableOnSameProvider(health.ExecutionErrorPolicy(selected), failure.Status)}
 			// Preserve a longer upstream reset interval for same-provider retry, so
 			// the outer loop does not resend before that provider's requested wait has elapsed.
 			if retryFailure.RetryableOnSameProvider {

@@ -13,6 +13,9 @@ import (
 
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/capture"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/transport"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	upstreamcore "github.com/TokenFlux/TokenRouter/internal/upstream"
@@ -60,7 +63,7 @@ func (s *GrokExecutor) ForwardGrokVoice(ctx context.Context, c *gin.Context, pro
 	}
 	// Platform execution retains request values and server-abort state while
 	// detaching client cancellation; its result still reports observed audio usage.
-	upstreamCtx, release := gatewayprovider.DetachUpstreamContext(ctx)
+	upstreamCtx, release := transport.DetachUpstreamContext(ctx)
 	defer release()
 	upstreamCtx = upstreamcore.WithHTTPUpstreamProfile(upstreamCtx, upstreamcore.HTTPUpstreamProfileGrok)
 	method := http.MethodPost
@@ -71,7 +74,7 @@ func (s *GrokExecutor) ForwardGrokVoice(ctx context.Context, c *gin.Context, pro
 		if provider.View().IsGrokOAuth() && isGrokCLIProxyTarget(targetURL) {
 			grok.ApplyCLIHeaders(headers)
 		}
-		gatewayprovider.ApplyExecutionHeaders(upstreamCtx, provider, headers)
+		transport.ApplyExecutionHeaders(upstreamCtx, provider, headers)
 	})
 	if err != nil {
 		return nil, err
@@ -146,7 +149,7 @@ func (s *GrokExecutor) ForwardGrokVoice(ctx context.Context, c *gin.Context, pro
 	}
 	return &gatewayexecution.Observation{
 		RequestAttempt:  result.RequestAttempt,
-		RequestID:       gatewayprovider.StableAudioBillingRequestID(result.RequestID),
+		RequestID:       capture.StableAudioBillingRequestID(result.RequestID),
 		UpstreamHeaders: result.UpstreamHeaders,
 		ModelIdentity:   gatewayexecution.ModelIdentity{Model: result.Model, UpstreamModel: result.UpstreamModel},
 		Duration:        result.Duration,
@@ -177,7 +180,7 @@ func (s *GrokExecutor) HandleGrokRealtimeUpstreamError(ctx context.Context, prov
 	}
 	// The caller already owns the failed handshake's response and retry decision.
 	// This observation hook discards the returned policy after recording provider health.
-	_ = gatewayprovider.ApplyGrokExecutionHealth(ctx, s.Health, provider, statusCode, nil, body, "")
+	_ = health.ApplyGrokExecutionHealth(ctx, s.Health, provider, statusCode, nil, body, "")
 }
 
 // ReadFrame reads the shared connection's message bytes and labels them as
@@ -211,7 +214,7 @@ func (s *GrokExecutor) grokRealtimeOptions(ctx context.Context, provider *gatewa
 		BaseURL:      base,
 		Token:        token,
 		Model:        model,
-		ApplyHeaders: gatewayprovider.BindExecutionHeadersWithModel(ctx, provider, model),
+		ApplyHeaders: transport.BindExecutionHeadersWithModel(ctx, provider, model),
 		Enter:        s.Enter,
 		Dial: func(ctx context.Context, target string, headers http.Header) (upstreamcore.FrameConn, int, error) {
 			conn, status, _, err := s.Dialer.Dial(ctx, target, headers, proxyURL, s.TLSProfile(provider))

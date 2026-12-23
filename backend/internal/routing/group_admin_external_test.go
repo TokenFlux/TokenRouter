@@ -13,7 +13,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
-	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/catalogue"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/pagination"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -1784,7 +1784,7 @@ func (s *groupModelsListProviderRepoStub) ListSchedulableByGroupID(_ context.Con
 			records[i].Type = capability.ProviderTypeAPIKey
 		}
 	}
-	return gatewayprovider.CatalogueProviders(records), nil
+	return catalogue.CatalogueProviders(records), nil
 }
 
 // groupAdvancedSchedulerOverrideTestPointer allocates a supplied optional

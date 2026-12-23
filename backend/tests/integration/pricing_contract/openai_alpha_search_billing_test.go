@@ -11,7 +11,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
-	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/capture"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog/provider"
 )
 
@@ -77,7 +77,7 @@ func TestCalculateOpenAIRecordUsageCostWebSearchPerCall(t *testing.T) {
 	// 3x token multiplier.
 	apiKey := &completion.KeySnapshot{ID: 1, GroupID: &groupID, Group: &completion.GroupSnapshot{ID: groupID}}
 	result := &gatewayexecution.Observation{ModelIdentity: gatewayexecution.ModelIdentity{Model: "gpt-5.6-sol", UpstreamModel: "gpt-5.6-sol"}, ToolResult: gatewayexecution.ToolResult{WebSearchCalls: 1}}
-	cost, err := svc.CalculateOpenAIRecordUsageCostAt(context.Background(), gatewaycapture.ProjectOpenAICompletionResult(result, nil), apiKey, []string{"gpt-5.6-sol"}, 3.0, 1.0, 1.0, 2.0, pricing.UsageTokens{}, "", time.Time{})
+	cost, err := svc.CalculateOpenAIRecordUsageCostAt(context.Background(), capture.ProjectOpenAICompletionResult(result, nil), apiKey, []string{"gpt-5.6-sol"}, 3.0, 1.0, 1.0, 2.0, pricing.UsageTokens{}, "", time.Time{})
 	require.NoError(t, err)
 	require.Equal(t, string(pricing.BillingModePerRequest), cost.BillingMode)
 	// Search-operation USD totals allow absolute tolerances for
@@ -88,7 +88,7 @@ func TestCalculateOpenAIRecordUsageCostWebSearchPerCall(t *testing.T) {
 	// A present group amount overrides the catalog operation default for this
 	// per-call branch, including independently configured zero prices.
 	apiKey.Group.WebSearchPricePerCall = testPtrFloat64(0.005)
-	cost, err = svc.CalculateOpenAIRecordUsageCostAt(context.Background(), gatewaycapture.ProjectOpenAICompletionResult(result, nil), apiKey, []string{"gpt-5.6-sol"}, 1.0, 1.0, 1.0, 1.0, pricing.UsageTokens{}, "", time.Time{})
+	cost, err = svc.CalculateOpenAIRecordUsageCostAt(context.Background(), capture.ProjectOpenAICompletionResult(result, nil), apiKey, []string{"gpt-5.6-sol"}, 1.0, 1.0, 1.0, 1.0, pricing.UsageTokens{}, "", time.Time{})
 	require.NoError(t, err)
 	// Search-operation USD totals allow absolute tolerances for
 	// rate multiplication rounding.
@@ -98,7 +98,7 @@ func TestCalculateOpenAIRecordUsageCostWebSearchPerCall(t *testing.T) {
 	// Zero search calls select token billing. The missing token price makes
 	// that branch return a pricing error.
 	result.WebSearchCalls = 0
-	_, err = svc.CalculateOpenAIRecordUsageCostAt(context.Background(), gatewaycapture.ProjectOpenAICompletionResult(result, nil), apiKey, []string{"gpt-5.6-sol"}, 1.0, 1.0, 1.0, 1.0, pricing.UsageTokens{InputTokens: 10}, "", time.Time{})
+	_, err = svc.CalculateOpenAIRecordUsageCostAt(context.Background(), capture.ProjectOpenAICompletionResult(result, nil), apiKey, []string{"gpt-5.6-sol"}, 1.0, 1.0, 1.0, 1.0, pricing.UsageTokens{InputTokens: 10}, "", time.Time{})
 	require.Error(t, err)
 }
 

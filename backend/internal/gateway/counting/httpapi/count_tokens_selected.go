@@ -14,6 +14,7 @@ import (
 
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/tokenestimate"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -127,8 +128,8 @@ func forwardGeminiMessagesCount(
 		return err
 	}
 	attributes.Target.Endpoint = "count_tokens"
-	adjusted := attributes.ForRequest(gatewayadapter.ModelRequestState(rawClient))
-	dialect := gatewayadapter.ConversionDialect(ctx, target, adjusted, protocol.ProtocolGeminiGenerateContent)
+	adjusted := attributes.ForRequest(modelinput.ModelRequestState(rawClient))
+	dialect := modelinput.ConversionDialect(ctx, target, adjusted, protocol.ProtocolGeminiGenerateContent)
 	// Clear ReplayScheme and PlaceholderToken on count_tokens preflight payloads
 	// so historical signatures and dummy placeholders never inflate token counts.
 	dialect.ReplayScheme = ""

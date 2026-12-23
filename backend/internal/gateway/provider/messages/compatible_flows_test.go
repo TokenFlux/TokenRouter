@@ -18,6 +18,7 @@ import (
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	protocolanthropic "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
@@ -119,7 +120,7 @@ func (p *nativeFlowTestPorts) PrepareNativeMessagesReplay(ctx context.Context, m
 	if p.replayFn != nil {
 		return p.replayFn(body, model)
 	}
-	out, _, err := gatewayprovider.PrepareNativeReplay(ctx, p.provider, model, body, nil, "anthropic_messages", "anthropic_messages")
+	out, _, err := modelinput.PrepareNativeReplay(ctx, p.provider, model, body, nil, "anthropic_messages", "anthropic_messages")
 	return out, err
 }
 
@@ -146,8 +147,8 @@ func (*nativeFlowTestPorts) FilterSearch(body []byte, _ string) []byte { return 
 // models keep body unchanged.
 func (p *nativeFlowTestPorts) CachePolicy(ctx context.Context, body []byte, model string) []byte {
 	p.cacheModels = append(p.cacheModels, model)
-	return gatewayprovider.ApplyAnthropicCachePolicy(ctx, p.provider, body, gatewayprovider.AnthropicCachePolicyOptions{
-		Origin: gatewayprovider.AnthropicCacheOriginNative,
+	return modelinput.ApplyAnthropicCachePolicy(ctx, p.provider, body, modelinput.AnthropicCachePolicyOptions{
+		Origin: modelinput.AnthropicCacheOriginNative,
 		Models: []string{model},
 	})
 }
@@ -375,7 +376,7 @@ func TestForwardNativeMessages_PrepareNativeMessagesReplay(t *testing.T) {
 				return nil, rErr
 			}
 			res.Target.AttributeModel = "anthropic/claude-sonnet-4-6"
-			out, _, rErr := gatewayprovider.PrepareNativeReplayWithResolution(context.Background(), openCodeTarget, res, b, "anthropic_messages", "anthropic_messages")
+			out, _, rErr := modelinput.PrepareNativeReplayWithResolution(context.Background(), openCodeTarget, res, b, "anthropic_messages", "anthropic_messages")
 			return out, rErr
 		},
 	}
@@ -462,7 +463,7 @@ func TestForwardNativeMessages_EnforcesAnthropicFastPolicy(t *testing.T) {
 	require.Equal(t, "fast", gjson.GetBytes(followPorts.builtBodies[0], "speed").String())
 
 	forceOffPorts := newPorts()
-	_, err = ForwardNativeMessages(gatewayprovider.WithAPIKeyFastModePolicy(followCtx, apikey.APIKeyFastModePolicyForceOff), fastBody, "", forceOffPorts)
+	_, err = ForwardNativeMessages(modelinput.WithAPIKeyFastModePolicy(followCtx, apikey.APIKeyFastModePolicyForceOff), fastBody, "", forceOffPorts)
 	require.NoError(t, err)
 	require.False(t, gjson.GetBytes(forceOffPorts.builtBodies[0], "speed").Exists())
 }

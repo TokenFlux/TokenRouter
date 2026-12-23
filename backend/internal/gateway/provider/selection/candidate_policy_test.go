@@ -11,6 +11,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog/testkit"
@@ -76,7 +77,7 @@ func TestNativeChatFunctionToolsWithReasoning(t *testing.T) {
 
 				selected, err = selectProvider(functions, official)
 				require.Nil(t, selected)
-				require.Equal(t, gatewayadapter.NativeChatFunctionToolsUnsupported, apperror.Reason(err), "%v", err)
+				require.Equal(t, modelinput.NativeChatFunctionToolsUnsupported, apperror.Reason(err), "%v", err)
 				require.Contains(t, err.Error(), "/v1/responses")
 
 				selected, err = selectProvider(functions, official, relay)
@@ -146,9 +147,9 @@ func TestChatToolExhaustionRespectsUpstreamWhitelist(t *testing.T) {
 			})
 			t.Run("disallowed relay hides real incompatibility", func(t *testing.T) {
 				baseline := selectOne(true, model, official)
-				require.Equal(t, gatewayadapter.NativeChatFunctionToolsUnsupported, apperror.Reason(baseline))
+				require.Equal(t, modelinput.NativeChatFunctionToolsUnsupported, apperror.Reason(baseline))
 				err := selectOne(true, model, official, relay)
-				require.Equal(t, gatewayadapter.NativeChatFunctionToolsUnsupported, apperror.Reason(err))
+				require.Equal(t, modelinput.NativeChatFunctionToolsUnsupported, apperror.Reason(err))
 			})
 		})
 	}
@@ -178,7 +179,7 @@ func TestChatToolExhaustionUsesAuthoritativeCandidate(t *testing.T) {
 			ctx = requeststate.WithChatFunctionTools(requeststate.WithRoutePlan(ctx, plan))
 			result, _, err := svc.SelectProviderWithSchedulerForCapability(ctx, &group.ID, "", "", model, nil, egress.OpenAIUpstreamTransportAny, providercore.OpenAIEndpointCapabilityTextGeneration, false, false)
 			require.Nil(t, result)
-			require.Equal(t, gatewayadapter.NativeChatFunctionToolsUnsupported, apperror.Reason(err))
+			require.Equal(t, modelinput.NativeChatFunctionToolsUnsupported, apperror.Reason(err))
 		})
 	}
 }
@@ -411,15 +412,15 @@ func TestNativeResponsesRelayAttributes(t *testing.T) {
 		Model: "custom", Platform: "openai", ProviderType: "apikey", BaseURL: "https://relay.example/v1",
 	}}
 	ctx := requeststate.WithResponsesFeatures(t.Context(), openai.ResponsesFeatures{Audio: true})
-	require.NoError(t, gatewayadapter.CheckResolvedResponsesFeatures(ctx, &target, route))
+	require.NoError(t, modelinput.CheckResolvedResponsesFeatures(ctx, &target, route))
 	route.Attributes.InputModalities = &[]string{"text", "image"}
-	require.Equal(t, "MODEL_CAPABILITY_UNSUPPORTED", apperror.Reason(gatewayadapter.CheckResolvedResponsesFeatures(ctx, &target, route)))
+	require.Equal(t, "MODEL_CAPABILITY_UNSUPPORTED", apperror.Reason(modelinput.CheckResolvedResponsesFeatures(ctx, &target, route)))
 	route.Attributes.InputModalities = &[]string{"text", "audio"}
-	require.NoError(t, gatewayadapter.CheckResolvedResponsesFeatures(ctx, &target, route))
+	require.NoError(t, modelinput.CheckResolvedResponsesFeatures(ctx, &target, route))
 }
 
 // TestChatFunctionToolSelectionHonorsResolvedToolCallAttributes evaluates
-// CheckNativeChatFunctionTools with profile rules disabling or conditionally
+// modelinput.CheckNativeChatFunctionTools with profile rules disabling or conditionally
 // gating tool_call on Chat Completions routes, as well as explicit positive
 // overrides on first-party GPT-6.2 routes.
 func TestChatFunctionToolSelectionHonorsResolvedToolCallAttributes(t *testing.T) {
@@ -459,16 +460,16 @@ func TestChatFunctionToolSelectionHonorsResolvedToolCallAttributes(t *testing.T)
 	routedRelay, err := gatewayadapter.ProviderForProtocolAttempt(functions, &relay)
 	require.NoError(t, err)
 
-	require.Equal(t, gatewayadapter.NativeChatFunctionToolsUnsupported, apperror.Reason(gatewayadapter.CheckNativeChatFunctionTools(functions, routedRelay, "no-tools-relay")))
-	require.Equal(t, gatewayadapter.NativeChatFunctionToolsUnsupported, apperror.Reason(gatewayadapter.CheckNativeChatFunctionTools(functions, routedRelay, "conditional-tools-relay")))
+	require.Equal(t, modelinput.NativeChatFunctionToolsUnsupported, apperror.Reason(modelinput.CheckNativeChatFunctionTools(functions, routedRelay, "no-tools-relay")))
+	require.Equal(t, modelinput.NativeChatFunctionToolsUnsupported, apperror.Reason(modelinput.CheckNativeChatFunctionTools(functions, routedRelay, "conditional-tools-relay")))
 	noneEffort := requeststate.WithRoutingReasoningEffort(functions, "none")
-	require.NoError(t, gatewayadapter.CheckNativeChatFunctionTools(noneEffort, routedRelay, "conditional-tools-relay"))
+	require.NoError(t, modelinput.CheckNativeChatFunctionTools(noneEffort, routedRelay, "conditional-tools-relay"))
 
 	official := mixedGroupProvider(2, capability.PlatformOpenAI, "gpt-6.2-astra", group.ID)
 	official.Record.Credentials[providercore.UpstreamProtocolsKey] = []string{string(chat)}
 	routedOfficial, err := gatewayadapter.ProviderForProtocolAttempt(functions, &official)
 	require.NoError(t, err)
-	require.NoError(t, gatewayadapter.CheckNativeChatFunctionTools(functions, routedOfficial, "gpt-6.2-astra"))
+	require.NoError(t, modelinput.CheckNativeChatFunctionTools(functions, routedOfficial, "gpt-6.2-astra"))
 }
 
 // TestImageOperationSelection exercises the real basic and advanced pools and

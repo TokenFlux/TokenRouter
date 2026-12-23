@@ -10,6 +10,9 @@ import (
 	egressprovider "github.com/TokenFlux/TokenRouter/internal/egress/provider"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	gatewaycredentials "github.com/TokenFlux/TokenRouter/internal/gateway/provider/credentials"
+	gatewaygrok "github.com/TokenFlux/TokenRouter/internal/gateway/provider/grok"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/transport"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -30,14 +33,14 @@ import (
 // @project-doc docs/interfaces/grok_upstream.md#grok_account_contract
 // GrokExecutor binds single-attempt platform dependencies; the request owner handles failover and completion.
 type GrokExecutor struct {
-	Attributes  *routing.ModelAttributeService      // resolved model capability service
-	FastPolicy  *gatewayadapter.ExecutionFastPolicy // request service-tier policy
-	Credentials *gatewaycredentials.Resolver        // shared request credential resolver
-	Transport   httpclient.UpstreamTransport        // provider-isolated HTTP transport
-	Failure     *UpstreamTransportFailure           // transport failure presentation
-	Output      *OpenAIResponseOutput               // shared Responses output handling
-	Health      *provideradapter.GrokHealth         // Grok provider health observer
-	Routes      gatewayadapter.GrokRoutes           // provider endpoint route resolver
+	Attributes  *routing.ModelAttributeService  // resolved model capability service
+	FastPolicy  *modelinput.ExecutionFastPolicy // request service-tier policy
+	Credentials *gatewaycredentials.Resolver    // shared request credential resolver
+	Transport   httpclient.UpstreamTransport    // provider-isolated HTTP transport
+	Failure     *UpstreamTransportFailure       // transport failure presentation
+	Output      *OpenAIResponseOutput           // shared Responses output handling
+	Health      *provideradapter.GrokHealth     // Grok provider health observer
+	Routes      gatewaygrok.GrokRoutes          // provider endpoint route resolver
 	// TLS selects a request fingerprint; a nil service lets TLSProfile return nil
 	// for the shared transport's ordinary profile.
 	TLS    *egressprovider.TLSProfiles
@@ -77,6 +80,6 @@ func (s *GrokExecutor) BuildResponsesRequest(ctx context.Context, c *gin.Context
 		Profile: func(ctx context.Context) context.Context {
 			return upstream.WithHTTPUpstreamProfile(ctx, upstream.HTTPUpstreamProfileGrok)
 		},
-		ApplyOverrides: gatewayadapter.BindExecutionHeadersWithModel(ctx, target, wireModel),
+		ApplyOverrides: transport.BindExecutionHeadersWithModel(ctx, target, wireModel),
 	})
 }

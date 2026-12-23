@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/catalogue"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -54,7 +55,7 @@ func TestCatalogueIncludesGroupMappingTargets(t *testing.T) {
 			}})}
 			resolver := routing.RequestableResolver{GroupPolicies: policies}
 			records := []provider.Record{{Platform: "openai", Type: "apikey", Credentials: map[string]any{}}}
-			providers := gatewayprovider.CatalogueProviders(records)
+			providers := catalogue.CatalogueProviders(records)
 			result := resolver.ResolveWithProviders(context.Background(), &groupID, "", nil, providers)
 			want := []string{"gpt-5.6-sol"}
 			if source == "client-alias" {
@@ -72,7 +73,7 @@ func TestCatalogueIncludesGroupMappingTargets(t *testing.T) {
 
 			group.RoutingPolicy.RestrictModels = false
 			records[0].Credentials["model_whitelist"] = []string{"other-model"}
-			result = resolver.ResolveWithProviders(context.Background(), &groupID, "", nil, gatewayprovider.CatalogueProviders(records))
+			result = resolver.ResolveWithProviders(context.Background(), &groupID, "", nil, catalogue.CatalogueProviders(records))
 			require.NotContains(t, routing.RequestableModelIDs(result.Models), "gpt-5.6-sol")
 		})
 	}
@@ -96,7 +97,7 @@ func TestCatalogueReadsGroupOnce(t *testing.T) {
 			resolver := routing.RequestableResolver{GroupPolicies: policies}
 			records := []provider.Record{{Platform: "openai", Type: "apikey", Credentials: map[string]any{"model_whitelist": []string{"allowed"}}}}
 			group := int64(1)
-			result := resolver.ResolveWithProviders(context.Background(), &group, "", ids, gatewayprovider.CatalogueProviders(records))
+			result := resolver.ResolveWithProviders(context.Background(), &group, "", ids, catalogue.CatalogueProviders(records))
 			require.Equal(t, []string{"allowed"}, routing.RequestableModelIDs(result.Models))
 			require.Equal(t, "allowed", result.Models[0].PricingModel)
 			require.Equal(t, 1, reads)
@@ -148,7 +149,7 @@ func TestSelectedCatalogueChecksOnlyTargets(t *testing.T) {
 	}})}
 	resolver := routing.RequestableResolver{GroupPolicies: policies}
 	records := []provider.Record{{Platform: "openai", Type: "apikey", Credentials: map[string]any{"model_whitelist": []string{}, "model_mapping": map[string]any{"alias": "target"}}}}
-	providers := gatewayprovider.CatalogueProviders(records)
+	providers := catalogue.CatalogueProviders(records)
 	checks := 0
 	providers[0].Rules = countedCatalogueRules{providers[0].Rules, &checks}
 	result := resolver.ResolveSelectedWithProviders(context.Background(), &groupID, "", []string{"target", "manual", "not-declared"}, providers)
@@ -183,7 +184,7 @@ func BenchmarkRequestableConfiguredProviders(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for range b.N {
-		result := resolver.ResolveWithProviders(context.Background(), &groupID, "", nil, gatewayprovider.CatalogueProviders(records))
+		result := resolver.ResolveWithProviders(context.Background(), &groupID, "", nil, catalogue.CatalogueProviders(records))
 		if len(result.Models) != 186 {
 			b.Fatalf("models=%d", len(result.Models))
 		}
@@ -201,7 +202,7 @@ func TestRequestableCompactAttributesUseFinalModel(t *testing.T) {
 	group := &routing.Group{ID: id, AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolResponsesCompact}}
 	policies := routing.NewPricingConfigService(nil, nil, routing.PricingConfigOptions{ReadGroup: func(context.Context, int64) (*routing.Group, error) { return group, nil }})
 	resolver := routing.RequestableResolver{GroupPolicies: &countedCataloguePolicies{PricingConfigService: policies}}
-	result := resolver.ResolveSelectedWithProviders(ctx, &id, "", []string{"gpt-5.4"}, gatewayprovider.CatalogueProviders([]provider.Record{record}))
+	result := resolver.ResolveSelectedWithProviders(ctx, &id, "", []string{"gpt-5.4"}, catalogue.CatalogueProviders([]provider.Record{record}))
 	require.Len(t, result.Models, 1)
 	require.Len(t, result.Models[0].Routes, 1)
 	_, runtimeModel := (gatewayprovider.ModelPolicy{Record: &record}).ForwardMappedModels("gpt-5.4", true)
@@ -234,7 +235,7 @@ func TestCatalogueUsesFinalRouteOutput(t *testing.T) {
 		{Platform: "openai", Type: "apikey", Credentials: map[string]any{"model_mapping": map[string]any{"alias": "canvas"}, "model_whitelist": []string{"canvas", "image-named-text", "mixed"}}},
 	}
 	resolver := routing.RequestableResolver{GroupPolicies: policies, Attributes: attributes}
-	result := resolver.ResolveWithProviders(context.Background(), &groupID, "", nil, gatewayprovider.CatalogueProviders(records))
+	result := resolver.ResolveWithProviders(context.Background(), &groupID, "", nil, catalogue.CatalogueProviders(records))
 	require.NoError(t, result.Err)
 	byID := map[string]routing.RequestableModel{}
 	for _, model := range result.Models {
@@ -262,7 +263,7 @@ func TestCatalogueRecognizesGeminiLiteImage(t *testing.T) {
 	policies := &countedCataloguePolicies{PricingConfigService: routing.NewPricingConfigService(nil, nil, routing.PricingConfigOptions{ReadGroup: func(context.Context, int64) (*routing.Group, error) { return group, nil }})}
 	record := provider.Record{Platform: "gemini", Type: "apikey", Credentials: map[string]any{"model_whitelist": []string{"gemini-3.1-flash-lite-image"}}}
 	resolver := routing.RequestableResolver{GroupPolicies: policies, Attributes: &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView}}}
-	result := resolver.ResolveWithProviders(context.Background(), &groupID, "", nil, gatewayprovider.CatalogueProviders([]provider.Record{record}))
+	result := resolver.ResolveWithProviders(context.Background(), &groupID, "", nil, catalogue.CatalogueProviders([]provider.Record{record}))
 	require.NoError(t, result.Err)
 	require.Len(t, result.Models, 1)
 	require.Contains(t, result.Models[0].Protocols, protocol.ProtocolGeminiGenerateContent)
@@ -298,7 +299,7 @@ func TestCatalogueExposesEffortMappedAliasWithSuffixedTargets(t *testing.T) {
 		GroupPolicies: policies,
 		Attributes:    &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView}},
 	}
-	result := resolver.ResolveWithProviders(context.Background(), &groupID, "", nil, gatewayprovider.CatalogueProviders([]provider.Record{record}))
+	result := resolver.ResolveWithProviders(context.Background(), &groupID, "", nil, catalogue.CatalogueProviders([]provider.Record{record}))
 	require.NoError(t, result.Err)
 	byID := map[string]routing.RequestableModel{}
 	for _, m := range result.Models {
@@ -320,7 +321,7 @@ func TestCatalogueConditionalImageRoutes(t *testing.T) {
 	policies := &countedCataloguePolicies{PricingConfigService: routing.NewPricingConfigService(nil, nil, routing.PricingConfigOptions{ReadGroup: func(context.Context, int64) (*routing.Group, error) { return group, nil }})}
 	resolver := routing.RequestableResolver{GroupPolicies: policies, Attributes: &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView}}}
 	record := provider.Record{Platform: "openai", Type: "apikey", Credentials: map[string]any{"model_whitelist": []string{"gpt-image-2", "gpt-5.4"}, provider.UpstreamProtocolsKey: []string{string(protocol.ProtocolImagesGenerations)}}}
-	providers := gatewayprovider.CatalogueProviders([]provider.Record{record})
+	providers := catalogue.CatalogueProviders([]provider.Record{record})
 	result := resolver.ResolveWithProviders(t.Context(), &groupID, "", nil, providers)
 	require.NoError(t, result.Err)
 	require.Equal(t, []string{"gpt-image-2"}, routing.RequestableModelIDs(result.Models))
@@ -339,7 +340,7 @@ func TestCatalogueAccountRestrictions(t *testing.T) {
 	group := &routing.Group{ID: 1, AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolOpenAIResponses, protocol.ProtocolAnthropicMessages}}
 	resolver := routing.RequestableResolver{}
 	resolve := func(record provider.Record) []routing.RequestableModel {
-		result := resolver.ResolveWithGroupPolicy(t.Context(), &group.ID, routing.BuildGroupPolicyView(group), "", nil, gatewayprovider.CatalogueProviders([]provider.Record{record}))
+		result := resolver.ResolveWithGroupPolicy(t.Context(), &group.ID, routing.BuildGroupPolicyView(group), "", nil, catalogue.CatalogueProviders([]provider.Record{record}))
 		require.NoError(t, result.Err)
 		return result.Models
 	}

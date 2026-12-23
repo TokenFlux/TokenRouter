@@ -14,6 +14,8 @@ import (
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/transport"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	gatewayws "github.com/TokenFlux/TokenRouter/internal/gateway/ws"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
@@ -52,8 +54,7 @@ func openAIWSFastModePolicyContext(ctx context.Context, hooks *gatewayws.OpenAII
 	if hooks == nil || hooks.ResolveFastModePolicy == nil {
 		return ctx
 	}
-	return gatewayprovider.
-		WithAPIKeyFastModePolicy(ctx, hooks.ResolveFastModePolicy(turn))
+	return modelinput.WithAPIKeyFastModePolicy(ctx, hooks.ResolveFastModePolicy(turn))
 }
 
 // resolveOpenAIWSTurnModels returns routing and provider-normalized upstream
@@ -209,7 +210,7 @@ func (s *OpenAIWebSocketExecutor) bindOpenAIWSResponseIdentity(ctx context.Conte
 	// provider affinity so a reconnected movable turn strips the local ID cleanly.
 	if s.State != nil && provider != nil && provider.Record.ID > 0 && !strings.HasPrefix(responseID, "resp_ws_warmup_") {
 		groupID := gatewayhttp.OpenAIResponseGroupID(c)
-		gatewayprovider.LogOpenAIWSBindResponseProviderWarn(
+		transport.LogOpenAIWSBindResponseProviderWarn(
 			groupID,
 			provider.Record.ID,
 			responseID,
@@ -260,7 +261,7 @@ func (s *OpenAIWebSocketExecutor) bindOpenAIWSResponseSessionOwner(ctx context.C
 				zap.Int64("group_id", groupID),
 				zap.Int64("user_id", userID),
 				zap.Int64("api_key_id", apiKey.ID),
-				zap.String("response_id", gatewayprovider.TruncateOpenAIWSLogValue(responseID, gatewayprovider.OpenAIWSIDValueMaxLen)),
+				zap.String("response_id", transport.TruncateOpenAIWSLogValue(responseID, transport.OpenAIWSIDValueMaxLen)),
 				zap.Error(err),
 			)
 		}

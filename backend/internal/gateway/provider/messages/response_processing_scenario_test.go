@@ -33,10 +33,10 @@ import (
 // nonJSONTempUnschedProviderRepo records default and model-scoped writes for
 // invalid-response tests.
 type nonJSONTempUnschedProviderRepo struct {
-	// ExecutionProviderStore embeds unused fixture methods;
+	// ProviderStore embeds unused fixture methods;
 	// invalid-response tests record exclusion operations and expose any
 	// unexpected repository method through nil dispatch.
-	gatewayprovider.ExecutionProviderStore // unused provider repository methods
+	gatewaytestkit.ProviderStore // unused provider repository methods
 
 	tempUnschedCalls    int    // provider exclusion write count
 	tempReason          string // provider exclusion diagnostic text

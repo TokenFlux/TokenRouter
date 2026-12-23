@@ -18,7 +18,7 @@ import (
 	creativehttp "github.com/TokenFlux/TokenRouter/internal/creative/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/image"
-	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/catalogue"
 	identitypostgres "github.com/TokenFlux/TokenRouter/internal/identity/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
@@ -607,7 +607,7 @@ func (r creativeProviders) ListSchedulableByGroupIDAndPlatform(ctx context.Conte
 	}
 	out := make([]image.CatalogProvider, len(v))
 	for i := range v {
-		out[i] = gatewayprovider.CreativeCatalogProvider(&v[i])
+		out[i] = catalogue.CreativeCatalogProvider(&v[i])
 	}
 	return out, nil
 }

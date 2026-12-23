@@ -99,7 +99,7 @@ type geminiDependencies struct {
 	// optional startup option pointer
 	cfg *generatecontent.Options
 	// fixture provider persistence adapter
-	providerRepo gatewayprovider.ExecutionProviderStore
+	providerRepo gatewaytestkit.ProviderStore
 	// fixture Gemini credential source
 	tokenProvider *providercore.GeminiTokenSource
 	// fixture HTTP exchange transport
@@ -123,7 +123,7 @@ type antigravityDependencies struct {
 	// fixture gateway runtime readers
 	settingService *gatewayprovider.RuntimeReaders
 	// fixture provider persistence adapter
-	providerRepo gatewayprovider.ExecutionProviderStore
+	providerRepo gatewaytestkit.ProviderStore
 	// fixture Antigravity credential source
 	tokenProvider *providercore.AntigravityTokenSource
 	// fixture HTTP exchange transport
@@ -589,6 +589,6 @@ func newAntigravityTokenSourceForTest(cache providercore.AccessTokenCache) *prov
 // newUpstreamHealthForTest binds borrowed store, cache, options, and runtime
 // readers into a health observer. The supplied Google options parameter is
 // unused, leaving health behavior controlled by the explicit fixture inputs.
-func newUpstreamHealthForTest(store gatewayprovider.ExecutionProviderStore, _ *generatecontent.Options, _ any, options providercore.HealthOptions, readers *gatewayprovider.RuntimeReaders) *provideradapter.UpstreamHealth {
+func newUpstreamHealthForTest(store gatewaytestkit.ProviderStore, _ *generatecontent.Options, _ any, options providercore.HealthOptions, readers *gatewayprovider.RuntimeReaders) *provideradapter.UpstreamHealth {
 	return gatewaytestkit.NewHealthObserver(gatewaytestkit.HealthInput{Store: store, Options: options, Readers: readers})
 }

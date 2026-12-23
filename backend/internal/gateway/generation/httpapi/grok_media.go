@@ -16,6 +16,8 @@ import (
 	gatewaygeneration "github.com/TokenFlux/TokenRouter/internal/gateway/generation"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/capture"
+	gatewaygrok "github.com/TokenFlux/TokenRouter/internal/gateway/provider/grok"
 	gatewayvideo "github.com/TokenFlux/TokenRouter/internal/gateway/video"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
@@ -113,14 +115,14 @@ func grokMediaScheduleModel(provider *gatewaycapture.ExecutionProvider, routingM
 // isGrokVideoCreateEndpoint reports whether this media endpoint starts
 // asynchronous video work.
 func isGrokVideoCreateEndpoint(endpoint grok.GrokMediaEndpoint) bool {
-	return gatewaycapture.GrokMediaPlan(endpoint).Operation.Lifecycle() == capability.JobLifecycle
+	return gatewaygrok.GrokMediaPlan(endpoint).Operation.Lifecycle() == capability.JobLifecycle
 }
 
 // shouldRecordGrokMediaUsage permits immediate recording for a nonnil image
 // result with a usable request model and positive image count. Video creation,
 // status and content paths use their separate completion logic.
 func shouldRecordGrokMediaUsage(endpoint grok.GrokMediaEndpoint, requestModel string, result *gatewayexecution.Observation) bool {
-	return result != nil && gatewaygeneration.RecordImmediateImages(gatewaycapture.GrokMediaPlan(endpoint).Operation, requestModel, result.ImageCount)
+	return result != nil && gatewaygeneration.RecordImmediateImages(gatewaygrok.GrokMediaPlan(endpoint).Operation, requestModel, result.ImageCount)
 }
 
 // recordGrokMediaUsage captures media observations and funding before
@@ -172,7 +174,7 @@ func recordGrokMediaUsage(
 	requestPayloadHash := billing.HashUsageRequestPayload(payloadForHash)
 	// Capture values before queueing so completion uses this request's selected
 	// provider, funding and pricing even after the HTTP handler releases its state.
-	completionInput := gatewaycapture.CaptureOpenAI(c.Request.Context(), &gatewaycapture.OpenAICapture{
+	completionInput := capture.CaptureOpenAI(c.Request.Context(), &capture.OpenAICapture{
 		Result:             result,
 		APIKey:             apiKey,
 		User:               apiKey.User,

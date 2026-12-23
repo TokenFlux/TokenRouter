@@ -8,6 +8,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -53,7 +54,7 @@ func (s *OpenAITextExecutor) httpFailover(
 ) *failover.UpstreamFailoverError {
 	// These payloads describe input or content rejection for the current request;
 	// provider cooldown or pool recovery would attribute that rejection to another scope.
-	if detectHit, _, _ := openai.DetectOpenAICyberPolicy(respBody); detectHit || gatewayprovider.IsOpenAICyberWarningPayload(respBody, upstreamMsg) ||
+	if detectHit, _, _ := openai.DetectOpenAICyberPolicy(respBody); detectHit || health.IsOpenAICyberWarningPayload(respBody, upstreamMsg) ||
 		openai.IsOpenAIClientInvalidRequestError(resp.StatusCode, upstreamMsg, respBody) ||
 		openai.IsOpenAIContextWindowError(upstreamMsg, respBody) ||
 		(provider != nil && provider.Record.Platform == capability.PlatformGrok && grok.IsGrokContentPolicyRejection(resp.StatusCode, respBody)) {
@@ -61,11 +62,11 @@ func (s *OpenAITextExecutor) httpFailover(
 	}
 	// Direct non-Grok calls without HTTP state follow the default rejection gate;
 	// only default failover reaches health, while Grok still uses its platform policy.
-	if c == nil && (provider == nil || !provider.View().IsGrok()) && !gatewayprovider.ShouldFailoverOpenAIResponse(resp.StatusCode, upstreamMsg, respBody) {
+	if c == nil && (provider == nil || !provider.View().IsGrok()) && !health.ShouldFailoverOpenAIResponse(resp.StatusCode, upstreamMsg, respBody) {
 		return nil
 	}
 	decision := s.Output.ApplyHTTPFailure(ctx, resp, provider, respBody, upstreamModel)
-	failure := (gatewayprovider.OpenAIFailoverPolicy{Health: s.Output.Health}).ResponseFailure(provider, resp, respBody, upstreamMsg, decision)
+	failure := (health.OpenAIFailoverPolicy{Health: s.Output.Health}).ResponseFailure(provider, resp, respBody, upstreamMsg, decision)
 	if failure == nil {
 		return nil
 	}
