@@ -5,7 +5,10 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
+	"errors"
+	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 
@@ -13,56 +16,41 @@ import (
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/compat"
+	gatewaygrok "github.com/TokenFlux/TokenRouter/internal/gateway/provider/grok"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
 	gatewayresponses "github.com/TokenFlux/TokenRouter/internal/gateway/provider/responses"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/tierpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
+	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
+	claude "github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/grok"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
 
 // openai_response_converted_ports.go adapts OpenAITextExecutor attempt state to
 // responses.ConvertedResponsesPorts for merged IR Responses execution.
-// Sharing openAIChatExecutionAdapter's transport, credential, session, and
-// policy methods keeps provider selection and error handling identical while
-// resolving model rules directly from raw request bytes for convert.Exchange.
+// Chat, Gemini and Messages share this adapter for ingress and conversion.
+// The source determines error projection even after a local repair.
 
-// openAIConvertedResponsesAdapter implements ConvertedResponsesPorts for one
-// text execution attempt.
 type openAIConvertedResponsesAdapter struct {
-	*openAIChatExecutionAdapter // shared Messages and Chat attempt services
+	*openAIMessagesExecutionAdapter
+	source protocol.ProtocolID
 }
 
-// newConvertedResponsesAdapter constructs an attempt-scoped adapter for
-// converted Messages and Chat execution through RunConvertedResponses.
 func (s *OpenAITextExecutor) newConvertedResponsesAdapter(
-	c *gin.Context,
-	provider *gatewayprovider.ExecutionProvider,
-	tls []egress.TLSFingerprintRouterMatchResult,
-) *openAIConvertedResponsesAdapter {
-	return s.newConvertedResponsesAdapterForSource(c, provider, "", tls)
-}
-
-// newConvertedResponsesAdapterForSource constructs an attempt-scoped adapter
-// bound to source's inbound client protocol for RunConvertedResponses.
-func (s *OpenAITextExecutor) newConvertedResponsesAdapterForSource(
 	c *gin.Context,
 	provider *gatewayprovider.ExecutionProvider,
 	source protocol.ProtocolID,
 	tls []egress.TLSFingerprintRouterMatchResult,
 ) *openAIConvertedResponsesAdapter {
 	return &openAIConvertedResponsesAdapter{
-		openAIChatExecutionAdapter: &openAIChatExecutionAdapter{
-			openAIMessagesExecutionAdapter: &openAIMessagesExecutionAdapter{
-				s:        s,
-				c:        c,
-				provider: provider,
-				tls:      tls,
-			},
-			source: source,
-		},
+		openAIMessagesExecutionAdapter: &openAIMessagesExecutionAdapter{s: s, c: c, provider: provider, tls: tls},
+		source:                         source,
 	}
 }
 
@@ -105,12 +93,6 @@ func (p *openAIConvertedResponsesAdapter) ResolveResponsesDialect(model string, 
 	return modelinput.ConversionDialect(ctx, p.provider, res, protocol.ProtocolOpenAIResponses), nil
 }
 
-// ConversionRuntime returns the default wall-clock and crypto/rand ID runtime
-// used by convert.Exchange.
-func (p *openAIConvertedResponsesAdapter) ConversionRuntime() ir.Runtime {
-	return ir.DefaultRuntime()
-}
-
 // ConvertCursorResponsesToChat resolves target Chat Completions model rules for
 // body's mapped model and converts an input-shaped Cursor Chat request into
 // Chat Completions JSON bytes via convert.NewExchange. Capability or syntax
@@ -138,7 +120,7 @@ func (p *openAIConvertedResponsesAdapter) ConvertCursorResponsesToChat(body []by
 			Upstream: protocol.ProtocolOpenAIChatCompletions,
 			Dialect:  dialect,
 		},
-		Runtime: p.ConversionRuntime(),
+		Runtime: ir.DefaultRuntime(),
 	})
 	if err != nil {
 		return nil, err
@@ -194,7 +176,7 @@ func (p *openAIConvertedResponsesAdapter) ConvertedResponseOptions(
 // headers are absent. Nil adapters, executors, providers, or Grok health
 // services return safely without mutating provider state.
 func (p *openAIConvertedResponsesAdapter) UpdateGrokUsage(ctx context.Context, model string, headers http.Header, status int) {
-	if p == nil || p.openAIChatExecutionAdapter == nil || p.openAIMessagesExecutionAdapter == nil ||
+	if p == nil || p.openAIMessagesExecutionAdapter == nil ||
 		p.s == nil || p.s.Grok == nil || p.s.Grok.Health == nil || p.provider == nil {
 		return
 	}
@@ -249,4 +231,76 @@ func extractCursorRequestModelBytes(body []byte) string {
 		}
 	}
 	return model
+}
+
+// ConversionPlan resolves request and billing identity together before
+// conversion. A later credential repair obtains a new plan from the target.
+func (p *openAIConvertedResponsesAdapter) ConversionPlan(model, fallback string) gatewayresponses.ConversionPlan {
+	var headers http.Header
+	if p.c != nil && p.c.Request != nil {
+		headers = p.c.Request.Header
+	}
+	billing := p.BillingModel(model, fallback)
+	return gatewayresponses.ConversionPlan{
+		BillingModel: billing, UpstreamModel: p.UpstreamModel(billing),
+		APIKeyID:          APIKeyIDFromContext(p.c),
+		IdentityNamespace: provideradapter.CodexIdentityNamespace(CodexIdentityRecord(p.c, p.provider.View())),
+		ForcedTemplate:    p.s.ForcedTemplate,
+		BetaFast:          claude.ContainsBetaToken(headers.Get("anthropic-beta"), anthropic.BetaFastMode),
+		HasConversationID: strings.TrimSpace(headers.Get("conversation_id")) != "",
+	}
+}
+
+// ApplyConvertedTier retains the source-specific public error kind.
+func (p *openAIConvertedResponsesAdapter) ApplyConvertedTier(ctx context.Context, source protocol.ProtocolID, model string, body []byte) ([]byte, error) {
+	if source == protocol.ProtocolAnthropicMessages {
+		return p.ApplyFast(ctx, model, body)
+	}
+	updated, err := tierpolicy.ApplyBody(body, p.s.FastPolicy.Input(ctx, p.provider, model))
+	if blocked, ok := errors.AsType[*tierpolicy.BlockedError](err); ok {
+		p.PolicyDenied()
+		p.ChatError(403, "permission_error", blocked.Message)
+	}
+	return updated, err
+}
+
+// PrepareGrok retains the original request for tool and cache intent while
+// model policy rewrites the outbound Responses body.
+func (p *openAIConvertedResponsesAdapter) PrepareGrok(intent []byte, key, model string, oauth bool) ([]byte, string, error) {
+	identity := ResolveGrokCacheIdentity(p.c, intent, key, model)
+	body, err := modelinput.PrepareGrokResponses(p.c.Request.Context(), p.provider, model, intent, p.s.modelAttributes())
+	if err != nil {
+		return nil, "", err
+	}
+	body, err = grok.ApplyGrokResponsesCacheIdentity(body, intent, identity, oauth)
+	if err != nil {
+		return nil, "", fmt.Errorf("apply grok prompt cache identity: %w", err)
+	}
+	body, err = gatewaygrok.ApplyGrokFreeMessagesFunctionToolCacheRoute(body, intent, p.provider, identity)
+	if err != nil {
+		return nil, "", fmt.Errorf("apply grok Free function-tool cache route: %w", err)
+	}
+	return body, identity, nil
+}
+
+// ConvertedCredential shares the Messages credential budget and its observer.
+// Chat and Gemini resolve the selected record directly.
+func (p *openAIConvertedResponsesAdapter) ConvertedCredential(ctx context.Context, source protocol.ProtocolID, bridge bool) (string, error) {
+	if source != protocol.ProtocolAnthropicMessages {
+		token, _, err := p.s.Requests.Credentials.Resolve(ctx, gatewayprovider.ExecutionRecord(p.provider))
+		return token, err
+	}
+	token, _, err := p.s.Credentials.Resolve(ctx, RequestCredentialBudget(p.c), CredentialObserver{Context: p.c}, p.provider)
+	if err == nil && bridge {
+		SetOpenAICompatMessagesBridgeContext(p.c, true)
+	}
+	return token, err
+}
+
+// BuildConverted always requests upstream streaming, independent of client delivery.
+func (p *openAIConvertedResponsesAdapter) BuildConverted(ctx context.Context, body []byte, token, key, grokIdentity string, grokMessages bool) (*http.Request, error) {
+	if grokMessages {
+		return p.s.Grok.BuildResponsesRequest(ctx, p.c, p.provider, body, token, grokIdentity, true)
+	}
+	return p.s.Requests.Build(ctx, p.c, p.provider, body, token, true, key, false, p.tls...)
 }

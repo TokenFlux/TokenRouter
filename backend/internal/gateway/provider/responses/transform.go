@@ -83,19 +83,15 @@ type convertedCodexValidationError struct {
 // convertedCodexTransformInput supplies model identities, flags, and request-
 // scoped callbacks to applyConvertedCodexTransform.
 type convertedCodexTransformInput struct {
+	ConversionPlan
 	ForMessages      bool                                                     // true for Messages-to-Responses, false for Chat-to-Responses
 	IsResponsesShape bool                                                     // true when Chat received a Cursor input-shaped body
 	IsJSONObject     bool                                                     // true when text.format.type equals "json_object"
 	OriginalModel    string                                                   // client-requested model identifier
 	NormalizedModel  string                                                   // pre-mapping client model identifier
-	BillingModel     string                                                   // resolved charge model identifier
-	UpstreamModel    string                                                   // vendor model before Codex normalization
 	PromptCacheKey   string                                                   // current prompt-cache seed before Codex normalization
-	APIKeyID         int64                                                    // authenticated downstream API key identifier
-	ForcedTemplate   string                                                   // optional Messages-to-Codex instruction template
 	ToolNameReverse  func(map[string]string)                                  // publishes reverse Codex tool aliases
 	RenderTemplate   func(map[string]any, string, TemplateData) (bool, error) // renders configured instructions
-	ProviderIdentity func(map[string]any, int64)                              // injects Codex namespace metadata
 }
 
 // TransformRequest prepares an ordinary Responses body and returns its final
@@ -672,10 +668,6 @@ func applyConvertedCodexTransform(body []byte, in convertedCodexTransformInput) 
 		if codexResult.PromptCacheKey != "" {
 			promptCacheKey = codexResult.PromptCacheKey
 		}
-		if in.ProviderIdentity != nil {
-			in.ProviderIdentity(reqBody, in.APIKeyID)
-		}
-		delete(reqBody, "prompt_cache_key")
 	} else {
 		codexResult := compat.ApplyCodexOAuthTransformWithOptions(reqBody, openai.CodexOAuthTransformOptions{
 			SkipDefaultInstructions:             !in.IsResponsesShape,
@@ -698,11 +690,12 @@ func applyConvertedCodexTransform(body []byte, in convertedCodexTransformInput) 
 		} else if promptCacheKey != "" {
 			reqBody["prompt_cache_key"] = promptCacheKey
 		}
-		if in.ProviderIdentity != nil {
-			in.ProviderIdentity(reqBody, in.APIKeyID)
-		}
 	}
 
+	openai.ApplyCodexProviderIdentityClientMetadataMap(reqBody, in.IdentityNamespace, in.APIKeyID)
+	if in.ForMessages {
+		delete(reqBody, "prompt_cache_key")
+	}
 	encoded, err := wirejson.Marshal(reqBody)
 	if err != nil {
 		return nil, "", "", fmt.Errorf("remarshal after codex transform: %w", err)

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
@@ -12,19 +13,13 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/grok"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
 	gatewayresponses "github.com/TokenFlux/TokenRouter/internal/gateway/provider/responses"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/tierpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
-	"github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
-	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
-	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
-	claude "github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
 
@@ -50,9 +45,7 @@ const OpenAICompatMessagesBridgeContextKey = "openai_compat_messages_bridge"
 // openAIMessagesExecutionAdapter binds one text attempt to provider, HTTP and
 // session services.
 type openAIMessagesExecutionAdapter struct {
-	// proxyURL is replaced by PrepareTransport before Send. Each adapter keeps
-	// this URL local to its currently resolved provider attempt.
-	proxyURL string
+	proxyURL string // proxy selected for native Messages dispatch only
 	// s, c, provider and tls are borrowed for one synchronous attempt. Services
 	// remain shared across calls, while Prepare can replace provider before
 	// credential, request and output callbacks consume that attempt state.
@@ -172,28 +165,6 @@ func (p *openAIMessagesExecutionAdapter) Error(status int, kind, message string)
 	WriteAnthropicError(p.c, status, kind, "", message)
 }
 
-// BillingModel applies effort-aware provider model policy to the requested and
-// group-fallback model.
-func (p *openAIMessagesExecutionAdapter) BillingModel(model, fallback string) string {
-	policy := gatewayprovider.ExecutionModelPolicy(p.provider)
-	if p.c != nil && p.c.Request != nil {
-		policy = policy.WithContext(p.c.Request.Context())
-	}
-	return policy.ForwardModel(model, fallback)
-}
-
-// UpstreamModel normalizes the billing model for this provider's
-// OpenAI-compatible upstream.
-func (p *openAIMessagesExecutionAdapter) UpstreamModel(model string) string {
-	return gatewayprovider.ExecutionModelPolicy(p.provider).NormalizeOpenAI(model)
-}
-
-// APIKeyID reads the authenticated downstream key identifier for this HTTP
-// request.
-func (p *openAIMessagesExecutionAdapter) APIKeyID() int64 {
-	return APIKeyIDFromContext(p.c)
-}
-
 // ClaudeSession extracts the supported Claude Code session seed from headers
 // or body.
 func (p *openAIMessagesExecutionAdapter) ClaudeSession(body []byte) string {
@@ -211,11 +182,6 @@ func (p *openAIMessagesExecutionAdapter) FindDigestKey(key int64, chain string) 
 	return p.s.PromptCache.Find(id, key, chain)
 }
 
-// BetaFast reports whether the inbound Anthropic beta list contains fast mode.
-func (p *openAIMessagesExecutionAdapter) BetaFast() bool {
-	return claude.ContainsBetaToken(p.c.GetHeader("anthropic-beta"), anthropic.BetaFastMode)
-}
-
 // Debug writes supplied structured execution diagnostics through the shared
 // logger.
 func (p *openAIMessagesExecutionAdapter) Debug(msg string, fields ...zap.Field) {
@@ -228,26 +194,12 @@ func (p *openAIMessagesExecutionAdapter) ToolNameReverse(value map[string]string
 	SetCodexToolNameReverse(p.c, value)
 }
 
-// ForcedTemplate returns the configured Messages-to-Codex instructions
-// template text for execution.
-func (p *openAIMessagesExecutionAdapter) ForcedTemplate() string {
-	return p.s.ForcedTemplate
-}
-
 // ForcedInstructions delegates template rendering using the writable request
 // map and supplied template data. The returned change flag identifies
 // installed instructions, and a render error stops RunConvertedResponses before outgoing
 // request serialization.
 func (p *openAIMessagesExecutionAdapter) ForcedInstructions(body map[string]any, text string, data gatewayresponses.TemplateData) (bool, error) {
 	return applyForcedCodexInstructionsTemplate(body, text, forcedCodexInstructionsTemplateData(data))
-}
-
-// ProviderIdentity applies the current Codex namespace and key ID to writable
-// client metadata. The identity record comes from this request's prepared
-// provider state, so body metadata and later isolated session construction use
-// that attempt identity.
-func (p *openAIMessagesExecutionAdapter) ProviderIdentity(body map[string]any, key int64) {
-	openai.ApplyCodexProviderIdentityClientMetadataMap(body, provideradapter.CodexIdentityNamespace(CodexIdentityRecord(p.c, p.provider.View())), key)
 }
 
 // TurnState reads opaque process-local state for this provider/key/prompt
@@ -276,106 +228,12 @@ func (p *openAIMessagesExecutionAdapter) ResolvedServiceTier(tier *string) *stri
 	return ResolvedOpenAIUpstreamServiceTier(p.c, tier)
 }
 
-// GrokCacheIdentity resolves the request's isolated Grok cache identity from
-// body, key and model.
-func (p *openAIMessagesExecutionAdapter) GrokCacheIdentity(body []byte, key, model string) string {
-	return ResolveGrokCacheIdentity(p.c, body, key, model)
-}
-
-// PatchGrokBody prepares Grok Responses fields with the selected model and
-// runtime attributes. It uses the live HTTP request context for resolution,
-// and errors return to RunConvertedResponses before the outgoing request can be
-// serialized or sent.
-func (p *openAIMessagesExecutionAdapter) PatchGrokBody(body []byte, model string) ([]byte, error) {
-	return modelinput.PrepareGrokResponses(p.c.Request.Context(), p.provider, model, body, p.s.modelAttributes())
-}
-
-// GrokFreeToolRoute delegates cache-route preparation for free Grok Messages
-// function tools. Provider policy and canonical intent determine the route;
-// the returned body or error reaches RunConvertedResponses before the exchange begins.
-func (p *openAIMessagesExecutionAdapter) GrokFreeToolRoute(body, intent []byte, key string) ([]byte, error) {
-	return grok.ApplyGrokFreeMessagesFunctionToolCacheRoute(body, intent, p.provider, key)
-}
-
-// Credential resolves this attempt's text credential using request budget and
-// observation callbacks. It returns the token or resolution error, while the
-// credential service owns refresh and identity recovery for the selected
-// provider.
-func (p *openAIMessagesExecutionAdapter) Credential(ctx context.Context) (string, error) {
-	token, _, err := p.s.Credentials.Resolve(ctx, RequestCredentialBudget(p.c), CredentialObserver{Context: p.c}, p.provider)
-	return token, err
-}
-
-// BindMessagesBridge publishes the request's enabled Messages-compatibility
-// marker through the shared helper. A false value is ignored by that helper,
-// so this call does not clear an existing true marker.
-func (p *openAIMessagesExecutionAdapter) BindMessagesBridge(v bool) {
-	SetOpenAICompatMessagesBridgeContext(p.c, v)
-}
-
-// Build constructs the prepared Responses exchange for this selected provider.
-// Grok uses its request builder with streaming forced true; other platforms
-// use the supplied stream/cache values and TLS matches, and the first context
-// argument is unused.
-func (p *openAIMessagesExecutionAdapter) Build(_ context.Context, ctx context.Context, body []byte, token string, stream bool, key, grokIdentity string) (*http.Request, error) {
-	if p.provider.Record.Platform == capability.PlatformGrok {
-		return p.s.Grok.BuildResponsesRequest(ctx, p.c, p.provider, body, token, grokIdentity, true)
-	}
-	return p.s.Requests.Build(ctx, p.c, p.provider, body, token, stream, key, false, p.tls...)
-}
-
-// IsolatedSessionID derives the session UUID from key, Codex namespace and
-// prompt seed.
-func (p *openAIMessagesExecutionAdapter) IsolatedSessionID(key int64, cache string) string {
-	return upstream.GenerateSessionUUID(openai.IsolateOpenAIUpstreamSessionID(key, provideradapter.CodexIdentityNamespace(CodexIdentityRecord(p.c, p.provider.View())), cache))
-}
-
-// Header reads the named inbound header from the active HTTP request.
-func (p *openAIMessagesExecutionAdapter) Header(key string) string {
-	return p.c.GetHeader(key)
-}
-
-// PrepareTransport resolves the provider proxy URL into this adapter before
-// sending. It resets a previously stored URL and uses the attached Proxy when
-// present, so later Send reads current attempt transport state.
-func (p *openAIMessagesExecutionAdapter) PrepareTransport() {
-	p.proxyURL = ""
-	if p.provider.Record.Proxy != nil {
-		p.proxyURL = p.provider.Record.Proxy.URL()
-	}
-}
-
-// Send clears response-model observation and performs the prepared request
-// with proxy, provider concurrency and TLS policy. Callers run
-// PrepareTransport first and own the successful response body until reading or
-// error handling has finished.
-func (p *openAIMessagesExecutionAdapter) Send(r *http.Request) (*http.Response, error) {
-	resetResponseModel(p.c)
-	return p.s.Requests.Transport.DoWithTLS(r, p.proxyURL, p.provider.Record.ID, p.provider.Record.Concurrency, p.s.Requests.TLSProfile(p.provider, p.tls...))
-}
-
-// TransportError delegates sanitized transport observation with the ordinary
-// text Ops marker. Client cancellation remains its cause, while other failures
-// return a provider recovery signal; the outer text loop enforces the actual
-// retry window.
-func (p *openAIMessagesExecutionAdapter) TransportError(ctx context.Context, err error) error {
-	return p.s.Requests.Failure.Handle(ctx, p.c, p.provider, err, false)
-}
-
 // ReadErrorBody delegates bounded upstream error capture while retaining
 // available partial bytes. The shared reader suppresses read errors and leaves
 // body cleanup with the caller, which can replace the capture for later
 // protocol handling.
 func (p *openAIMessagesExecutionAdapter) ReadErrorBody(r *http.Response) []byte {
 	return p.s.Output.ReadErrorBody(r)
-}
-
-// ReadUpstreamError delegates bounded capture, original-body closure and
-// replay-body replacement. Callers supply a live response/body; the returned
-// message is query-sanitized while returned bytes are the captured content for
-// subsequent identity redaction and classification.
-func (p *openAIMessagesExecutionAdapter) ReadUpstreamError(r *http.Response) ([]byte, string) {
-	return p.s.Output.ReadReplayableError(r)
 }
 
 // IsAgentIdentity reports whether this selected provider uses Agent Identity
@@ -465,4 +323,65 @@ func (p *openAIMessagesExecutionAdapter) UpdateCodexUsage(ctx context.Context, h
 	if snapshot := openai.ParseCodexRateLimitHeaders(h); snapshot != nil {
 		p.s.CodexUsage.Observe(ctx, p.provider.Record.ID, snapshot)
 	}
+}
+
+// DispatchResponses performs one HTTP exchange. Pass-through observes latency
+// and requires an attached proxy ID. Conversion uses any loaded proxy.
+func (p *openAIMessagesExecutionAdapter) DispatchResponses(ctx context.Context, r *http.Request, passthrough bool) (*http.Response, error) {
+	record := p.provider.View()
+	proxy := ""
+	if record.Proxy != nil && (!passthrough || record.ProxyID != nil) {
+		proxy = record.Proxy.URL()
+	}
+	var started time.Time
+	if passthrough {
+		started = time.Now()
+	}
+	resetResponseModel(p.c)
+	resp, err := p.s.Requests.Transport.DoWithTLS(r, proxy, record.ID, record.Concurrency, p.s.Requests.TLSProfile(p.provider, p.tls...))
+	if passthrough {
+		SetOpsLatencyMs(p.c, OpsUpstreamLatencyMsKey, time.Since(started).Milliseconds())
+	}
+	if err != nil {
+		return nil, p.s.Requests.Failure.Handle(ctx, p.c, p.provider, err, passthrough)
+	}
+	return resp, nil
+}
+
+// BillingModel applies effort-aware provider model policy to the requested and
+// group-fallback model.
+func (p *openAIMessagesExecutionAdapter) BillingModel(model, fallback string) string {
+	policy := gatewayprovider.ExecutionModelPolicy(p.provider)
+	if p.c != nil && p.c.Request != nil {
+		policy = policy.WithContext(p.c.Request.Context())
+	}
+	return policy.ForwardModel(model, fallback)
+}
+
+// UpstreamModel normalizes the billing model for this provider's
+// OpenAI-compatible upstream.
+func (p *openAIMessagesExecutionAdapter) UpstreamModel(model string) string {
+	return gatewayprovider.ExecutionModelPolicy(p.provider).NormalizeOpenAI(model)
+}
+
+// GrokCacheIdentity resolves the request's isolated Grok cache identity from
+// body, key and model.
+func (p *openAIMessagesExecutionAdapter) GrokCacheIdentity(body []byte, key, model string) string {
+	return ResolveGrokCacheIdentity(p.c, body, key, model)
+}
+
+// PrepareTransport refreshes the selected proxy for native Messages only.
+func (p *openAIMessagesExecutionAdapter) PrepareTransport() {
+	p.proxyURL = ""
+	if p.provider.Record.Proxy != nil {
+		p.proxyURL = p.provider.Record.Proxy.URL()
+	}
+}
+
+// ReadUpstreamError delegates bounded capture, original-body closure and
+// replay-body replacement. Callers supply a live response/body; the returned
+// message is query-sanitized while returned bytes are the captured content for
+// subsequent identity redaction and classification.
+func (p *openAIMessagesExecutionAdapter) ReadUpstreamError(r *http.Response) ([]byte, string) {
+	return p.s.Output.ReadReplayableError(r)
 }

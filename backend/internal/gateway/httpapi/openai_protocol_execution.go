@@ -76,7 +76,7 @@ func (s *OpenAITextExecutor) Chat(
 // carries API-key isolation, preventing RunCompatibleText from isolating
 // that seed again; returned partial observations can accompany an error.
 func (s *OpenAITextExecutor) ChatWithCacheIsolation(ctx context.Context, c *gin.Context, provider *gatewayprovider.ExecutionProvider, body []byte, promptCacheKey, defaultMappedModel string, compatPromptCacheTenantIsolated bool, tlsRouterMatch ...egress.TLSFingerprintRouterMatchResult) (*gatewayexecution.Observation, error) {
-	p := s.newConvertedResponsesAdapter(c, provider, tlsRouterMatch)
+	p := s.newConvertedResponsesAdapter(c, provider, protocol.ProtocolOpenAIChatCompletions, tlsRouterMatch)
 	result, err := compat.RunCompatibleText(ctx, compat.TextInput{Source: protocol.ProtocolOpenAIChatCompletions, Body: body, CacheKey: promptCacheKey, MappedModel: defaultMappedModel, CacheIsolated: compatPromptCacheTenantIsolated}, p)
 	out := result.DetachUsage()
 	captureResponseModel(c, out)
@@ -101,7 +101,7 @@ func (s *OpenAITextExecutor) chatError(
 // through synchronous output and model capture; callers inspect both returned
 // observation and error before deciding completion or another provider.
 func (s *OpenAITextExecutor) Messages(ctx context.Context, c *gin.Context, provider *gatewayprovider.ExecutionProvider, body []byte, promptCacheKey, defaultMappedModel string, tlsRouterMatch ...egress.TLSFingerprintRouterMatchResult) (*gatewayexecution.Observation, error) {
-	ports := s.newConvertedResponsesAdapter(c, provider, tlsRouterMatch)
+	ports := s.newConvertedResponsesAdapter(c, provider, protocol.ProtocolAnthropicMessages, tlsRouterMatch)
 	result, err := compat.RunCompatibleText(ctx, compat.TextInput{Source: protocol.ProtocolAnthropicMessages, Body: body, CacheKey: promptCacheKey, MappedModel: defaultMappedModel}, ports)
 	out := result.DetachUsage()
 	captureResponseModel(c, out)
@@ -133,7 +133,7 @@ func (s *OpenAITextExecutor) GenerateContent(
 	promptCacheKey, defaultMappedModel string,
 	tlsRouterMatch ...egress.TLSFingerprintRouterMatchResult,
 ) (*gatewayexecution.Observation, error) {
-	ports := s.newConvertedResponsesAdapterForSource(c, provider, protocol.ProtocolGeminiGenerateContent, tlsRouterMatch)
+	ports := s.newConvertedResponsesAdapter(c, provider, protocol.ProtocolGeminiGenerateContent, tlsRouterMatch)
 	result, err := compat.RunCompatibleText(ctx, compat.TextInput{Source: protocol.ProtocolGeminiGenerateContent, Body: body, CacheKey: promptCacheKey, MappedModel: defaultMappedModel}, ports)
 	out := result.DetachUsage()
 	captureResponseModel(c, out)

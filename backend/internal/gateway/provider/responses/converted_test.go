@@ -28,6 +28,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/grok"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
 
@@ -39,12 +40,13 @@ type fakeConvertedPorts struct {
 	dispatchedRoute    protocol.ProtocolID             // recorded DispatchChat/DispatchMessages target
 	dispatchedBody     []byte                          // recorded body passed to DispatchChat/DispatchMessages
 	cursorConverted    bool                            // true when ConvertCursorResponsesToChat ran
-	sentBodies         [][]byte                        // outbound HTTP request bodies sent via Send
-	sentConversions    []*telemetry.ProtocolConversion // conversion snapshots observed on each Send request context
-	traceHTTPAttempts  bool                            // when true, Send registers HTTP attempts via timing.BeginHTTPTrace
+	sentSessions       []string                        // upstream session IDs across repairs
+	sentBodies         [][]byte                        // outbound HTTP request bodies sent via DispatchResponses
+	sentConversions    []*telemetry.ProtocolConversion // conversion snapshots observed on each exchange context
+	traceHTTPAttempts  bool                            // when true, DispatchResponses registers HTTP attempts via timing.BeginHTTPTrace
 	agentIdentity      bool                            // simulated IsAgentIdentity flag for task-recovery tests
 	responseRequestCtx context.Context                 // optional stale RequestContext injected into ConvertedResponseOptions
-	responses          []*http.Response                // queued HTTP responses returned by Send
+	responses          []*http.Response                // queued HTTP responses returned by DispatchResponses
 	sinkBuf            bytes.Buffer                    // downstream bytes captured by Sink
 	sinkStatus         int                             // committed HTTP status on Sink
 	boundDigestChain   string                          // last Anthropic digest chain bound after success
@@ -125,28 +127,6 @@ func (f *fakeConvertedPorts) SourceError(_ protocol.ProtocolID, status int, _, _
 	f.sinkStatus = status
 }
 
-// BillingModel returns model when non-empty or falls back to fallback otherwise.
-func (f *fakeConvertedPorts) BillingModel(model, fallback string) string {
-	if model != "" {
-		return model
-	}
-	return fallback
-}
-
-// UpstreamModel maps claude-sonnet-4-5 onto gpt-5.4 and leaves other model names unchanged.
-func (f *fakeConvertedPorts) UpstreamModel(model string) string {
-	if model == "claude-sonnet-4-5" {
-		return "gpt-5.4"
-	}
-	return model
-}
-
-// APIKeyID returns a deterministic synthetic downstream API key identifier.
-func (f *fakeConvertedPorts) APIKeyID() int64 { return 7 }
-
-// IsolateCacheKey prefixes key with the synthetic API key namespace for isolation tests.
-func (f *fakeConvertedPorts) IsolateCacheKey(key string) string { return "k7:" + key }
-
 // ClaudeSession returns an empty string so metadata or digest cache derivation executes.
 func (f *fakeConvertedPorts) ClaudeSession([]byte) string { return "" }
 
@@ -168,9 +148,6 @@ func (f *fakeConvertedPorts) ResolveResponsesDialect(string, []byte) (ir.Dialect
 	}, nil
 }
 
-// ConversionRuntime returns the default wall-clock and random ID runtime for test exchanges.
-func (f *fakeConvertedPorts) ConversionRuntime() ir.Runtime { return ir.DefaultRuntime() }
-
 // ConvertCursorResponsesToChat marks cursorConverted and converts body into Chat Completions JSON via Exchange.
 func (f *fakeConvertedPorts) ConvertCursorResponsesToChat(body []byte) ([]byte, error) {
 	f.cursorConverted = true
@@ -186,9 +163,6 @@ func (f *fakeConvertedPorts) ConvertCursorResponsesToChat(body []byte) ([]byte, 
 	return ex.UpstreamRequest()
 }
 
-// BetaFast returns false so unit tests omit beta priority tier overrides by default.
-func (f *fakeConvertedPorts) BetaFast() bool { return false }
-
 // MessagesEffortValue promotes explicit "max" client effort and returns convertedEffort otherwise.
 func (f *fakeConvertedPorts) MessagesEffortValue(clientEffort, _, convertedEffort string) string {
 	if strings.EqualFold(strings.TrimSpace(clientEffort), "max") {
@@ -200,105 +174,21 @@ func (f *fakeConvertedPorts) MessagesEffortValue(clientEffort, _, convertedEffor
 // ToolNameReverse performs no operation because unit test fixtures omit Codex tool aliases.
 func (f *fakeConvertedPorts) ToolNameReverse(map[string]string) {}
 
-// ForcedTemplate returns an empty template string to skip forced Codex instruction rendering.
-func (f *fakeConvertedPorts) ForcedTemplate() string { return "" }
-
 // ForcedInstructions reports no template change and nil error in unit test stubs.
 func (f *fakeConvertedPorts) ForcedInstructions(map[string]any, string, TemplateData) (bool, error) {
 	return false, nil
 }
 
-// ProviderIdentity performs no operation on decoded Codex maps in unit test stubs.
-func (f *fakeConvertedPorts) ProviderIdentity(map[string]any, int64) {}
-
 // TurnState returns an empty turn-state header string in unit test stubs.
 func (f *fakeConvertedPorts) TurnState(context.Context, string) string { return "" }
 
-// ApplyFast returns body unchanged without blocking fast-tier requests in unit tests.
-func (f *fakeConvertedPorts) ApplyFast(_ context.Context, _ string, body []byte) ([]byte, error) {
-	return body, nil
-}
-
-// ApplyChatFast returns body unchanged without blocking Chat fast-tier requests in unit tests.
-func (f *fakeConvertedPorts) ApplyChatFast(_ context.Context, _ string, body []byte) ([]byte, error) {
-	return body, nil
-}
-
 // ResolvedServiceTier echoes the supplied outbound service tier pointer unchanged.
 func (f *fakeConvertedPorts) ResolvedServiceTier(tier *string) *string { return tier }
-
-// GrokCacheIdentity returns key directly as the resolved Grok cache identity in tests.
-func (f *fakeConvertedPorts) GrokCacheIdentity(_ []byte, key, _ string) string { return key }
-
-// PatchGrokBody returns body unchanged with nil error in unit test stubs.
-func (f *fakeConvertedPorts) PatchGrokBody(body []byte, _ string) ([]byte, error) { return body, nil }
-
-// GrokFreeToolRoute returns body unchanged with nil error in unit test stubs.
-func (f *fakeConvertedPorts) GrokFreeToolRoute(body, _ []byte, _ string) ([]byte, error) {
-	return body, nil
-}
-
-// Credential returns a fixed synthetic bearer token for Messages test requests.
-func (f *fakeConvertedPorts) Credential(context.Context) (string, error) { return "tok", nil }
-
-// AccessToken returns a fixed synthetic bearer token for Chat test requests.
-func (f *fakeConvertedPorts) AccessToken(context.Context) (string, error) { return "tok", nil }
-
-// BindMessagesBridge performs no operation in unit test stubs.
-func (f *fakeConvertedPorts) BindMessagesBridge(bool) {}
-
-// Build constructs a synthetic HTTP POST request carrying body to the test Responses URL.
-func (f *fakeConvertedPorts) Build(_ context.Context, ctx context.Context, body []byte, _ string, _ bool, _, _ string) (*http.Request, error) {
-	return http.NewRequestWithContext(ctx, http.MethodPost, "http://upstream.test/v1/responses", bytes.NewReader(body))
-}
-
-// BuildChat constructs a synthetic HTTP POST request carrying body for Chat bridge tests.
-func (f *fakeConvertedPorts) BuildChat(ctx context.Context, body []byte, _, _ string) (*http.Request, error) {
-	return http.NewRequestWithContext(ctx, http.MethodPost, "http://upstream.test/v1/responses", bytes.NewReader(body))
-}
-
-// IsolatedSessionID prefixes cache with a deterministic session label for header assertions.
-func (f *fakeConvertedPorts) IsolatedSessionID(_ int64, cache string) string { return "sess-" + cache }
-
-// UpstreamSessionKey returns key unchanged as the session seed in unit test stubs.
-func (f *fakeConvertedPorts) UpstreamSessionKey(_ int64, key string) string { return key }
-
-// Header returns an empty inbound HTTP header value in unit test stubs.
-func (f *fakeConvertedPorts) Header(string) string { return "" }
-
-// PrepareTransport performs no proxy setup in unit test stubs.
-func (f *fakeConvertedPorts) PrepareTransport() {}
-
-// Send records the outbound request body bytes and conversion snapshot,
-// optionally registers an HTTP attempt on r.Context(), and returns the next
-// queued HTTP response on f.
-func (f *fakeConvertedPorts) Send(r *http.Request) (*http.Response, error) {
-	raw, _ := io.ReadAll(r.Body)
-	f.sentBodies = append(f.sentBodies, raw)
-	f.sentConversions = append(f.sentConversions, telemetry.ProtocolConversionFromContext(r.Context()))
-	resp := f.responses[0]
-	f.responses = f.responses[1:]
-	if f.traceHTTPAttempts {
-		traceCtx := timing.BeginHTTPTrace(r.Context())
-		resp.Request = r.WithContext(traceCtx)
-		timing.ObserveResponse(traceCtx, resp)
-	}
-	return resp, nil
-}
-
-// TransportError returns err unchanged to surface transport failures directly in tests.
-func (f *fakeConvertedPorts) TransportError(_ context.Context, err error) error { return err }
 
 // ReadErrorBody reads and returns all bytes from r.Body without closing it.
 func (f *fakeConvertedPorts) ReadErrorBody(r *http.Response) []byte {
 	b, _ := io.ReadAll(r.Body)
 	return b
-}
-
-// ReadUpstreamError reads all bytes from r.Body and returns both raw bytes and text.
-func (f *fakeConvertedPorts) ReadUpstreamError(r *http.Response) ([]byte, string) {
-	b, _ := io.ReadAll(r.Body)
-	return b, string(b)
 }
 
 // IsAgentIdentity returns the configured Agent Identity flag for task recovery tests.
@@ -957,6 +847,9 @@ func TestRunConvertedResponses_RetrySuccessFinalizesResponseLossesOnRetryAttempt
 	reqBody := []byte(`{"model":"gpt-5.4","stream":false,"messages":[{"role":"user","content":"hi"}]}`)
 	res, err := runTestIngress(outerCtx, protocol.ProtocolOpenAIChatCompletions, reqBody, "", "", false, ports)
 	require.NoError(t, err)
+	require.Len(t, ports.sentSessions, 2)
+	require.NotEmpty(t, ports.sentSessions[0])
+	require.Equal(t, ports.sentSessions[0], ports.sentSessions[1], "a credential repair must preserve the isolated Chat session")
 	require.NotNil(t, res)
 	require.NotNil(t, res.ProtocolConversion)
 	require.Equal(t, 1, res.ProtocolConversion.LossCounts[string(ir.LossReplayTokenDropped)])
@@ -1035,4 +928,47 @@ func BenchmarkPatchConvertedResponsesBodyCursorNoDeletedFields(b *testing.B) {
 			b.Fatalf("unexpected patch result: err=%v len=%d losses=%d", err, len(out), len(losses))
 		}
 	}
+}
+
+func (f *fakeConvertedPorts) ConversionPlan(model, fallback string) ConversionPlan {
+	if model == "" {
+		model = fallback
+	}
+	upstreamModel := model
+	if model == "claude-sonnet-4-5" {
+		upstreamModel = "gpt-5.4"
+	}
+	return ConversionPlan{BillingModel: model, UpstreamModel: upstreamModel, APIKeyID: 7}
+}
+
+func (f *fakeConvertedPorts) ApplyConvertedTier(_ context.Context, _ protocol.ProtocolID, _ string, body []byte) ([]byte, error) {
+	return body, nil
+}
+
+func (f *fakeConvertedPorts) PrepareGrok(body []byte, key, model string, oauth bool) ([]byte, string, error) {
+	patched, err := grok.ApplyGrokResponsesCacheIdentity(body, body, key, oauth)
+	return patched, key, err
+}
+
+func (f *fakeConvertedPorts) ConvertedCredential(context.Context, protocol.ProtocolID, bool) (string, error) {
+	return "tok", nil
+}
+
+func (f *fakeConvertedPorts) BuildConverted(ctx context.Context, body []byte, token, key, grokIdentity string, grokMessages bool) (*http.Request, error) {
+	return http.NewRequestWithContext(ctx, http.MethodPost, "http://upstream.test/v1/responses", bytes.NewReader(body))
+}
+
+func (f *fakeConvertedPorts) DispatchResponses(_ context.Context, r *http.Request, _ bool) (*http.Response, error) {
+	raw, _ := io.ReadAll(r.Body)
+	f.sentSessions = append(f.sentSessions, r.Header.Get("session_id"))
+	f.sentBodies = append(f.sentBodies, raw)
+	f.sentConversions = append(f.sentConversions, telemetry.ProtocolConversionFromContext(r.Context()))
+	resp := f.responses[0]
+	f.responses = f.responses[1:]
+	if f.traceHTTPAttempts {
+		traceCtx := timing.BeginHTTPTrace(r.Context())
+		resp.Request = r.WithContext(traceCtx)
+		timing.ObserveResponse(traceCtx, resp)
+	}
+	return resp, nil
 }

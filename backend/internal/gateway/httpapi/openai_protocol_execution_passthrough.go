@@ -13,10 +13,13 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
 	gatewayresponses "github.com/TokenFlux/TokenRouter/internal/gateway/provider/responses"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
+	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
@@ -33,6 +36,11 @@ import (
 // compatibility markers already satisfied during PreparePrelude.
 func (s *OpenAITextExecutor) passthroughWithPreludeState(ctx context.Context, c *gin.Context, provider *gatewayprovider.ExecutionProvider, body, canonicalImageIntentBody []byte, reqModel string, attemptImageIntentInvalidated bool, reasoningEffort *string, reqStream bool, startTime time.Time, sanitizedSchemasPlatform string, sanitizedReasoningReplay, sanitizedInputItemIDs bool, tlsRouterMatch ...egress.TLSFingerprintRouterMatchResult) (*gatewayexecution.Observation, error) {
 	input := gatewayresponses.PassthroughInput{
+		Target:                       provider,
+		Profile:                      gatewayprovider.MessagesProfile{Profile: openAIForwardProfile(provider), ID: provider.Record.ID},
+		Compact:                      IsOpenAIResponsesCompactPath(c),
+		LiteHeader:                   c != nil && modelinput.ImageIntent().IsOpenAIResponsesLiteHeader(c.GetHeader(gatewayimage.ResponsesLiteHeader)),
+		ImageAllowed:                 routing.GroupAllowsResponsesImages(openAIRequestGroup(c)),
 		Body:                         body,
 		CanonicalImageIntentBody:     canonicalImageIntentBody,
 		Model:                        reqModel,

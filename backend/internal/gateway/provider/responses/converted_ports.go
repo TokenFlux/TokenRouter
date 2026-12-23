@@ -24,9 +24,38 @@ type TemplateData struct {
 	ExistingInstructions, OriginalModel, NormalizedModel, BillingModel, UpstreamModel string
 }
 
-// ConvertedResponsesPorts supplies provider preparation, IR dialect resolution,
-// transport execution, and merged response-reading callbacks for one attempt.
+// ConversionPlan freezes identity at the point the upstream model is resolved.
+// Body transformation and header construction must isolate a key identically.
+type ConversionPlan struct {
+	BillingModel, UpstreamModel string
+	APIKeyID                    int64
+	IdentityNamespace           string
+	ForcedTemplate              string
+	BetaFast, HasConversationID bool
+}
+
+// ResponsesExchange is the common transport and observation boundary for both
+// Responses adapters. The caller owns the request, repair budget and response body.
+type ResponsesExchange interface {
+	ReadErrorBody(*http.Response) []byte
+	IsAgentIdentity(context.Context) bool
+	RecoverAgentTask(context.Context) error
+	Sink() upstream.OutputSink
+	ResolvedServiceTier(*string) *string
+	UpdateCodexUsage(context.Context, http.Header)
+	DispatchResponses(context.Context, *http.Request, bool) (*http.Response, error)
+}
+
+// ConvertedResponsesPorts binds conversion-specific policy, re-entry and source
+// delivery to one selected attempt. Conversion owns the exchange and its body.
 type ConvertedResponsesPorts interface {
+	ResponsesExchange
+	ConversionPlan(model, fallback string) ConversionPlan
+	ApplyConvertedTier(context.Context, protocol.ProtocolID, string, []byte) ([]byte, error)
+	PrepareGrok(body []byte, key, model string, oauth bool) ([]byte, string, error)
+	ConvertedCredential(ctx context.Context, source protocol.ProtocolID, bridge bool) (string, error)
+	BuildConverted(ctx context.Context, body []byte, token, key, grokIdentity string, grokMessages bool) (*http.Request, error)
+
 	// Rebuild repeats source preparation on this same target after an
 	// admitted repair. It does not select a provider or acquire a new slot.
 	Rebuild(context.Context, compat.TextInput) (*gatewayexecution.Observation, error)
@@ -37,14 +66,6 @@ type ConvertedResponsesPorts interface {
 	// terminal SSE error event instead of raw JSON.
 	SourceError(source protocol.ProtocolID, status int, kind, message string)
 
-	// BillingModel selects the charge model from requested and group-mapped names.
-	BillingModel(model, fallback string) string
-	// UpstreamModel normalizes the billing model for the selected upstream provider.
-	UpstreamModel(model string) string
-	// APIKeyID returns the authenticated downstream API key identifier for isolation.
-	APIKeyID() int64
-	// IsolateCacheKey namespaces a derived Chat prompt-cache key by API key ID.
-	IsolateCacheKey(key string) string
 	// ClaudeSession extracts Claude Code session identity from request headers or body.
 	ClaudeSession(body []byte) string
 	// FindDigestKey looks up a reusable prompt-cache key by Anthropic digest prefix.
@@ -54,102 +75,19 @@ type ConvertedResponsesPorts interface {
 	// target convert.Dialect for the selected provider and Responses upstream.
 	// Successful capability lookup updates attempt provider state before returning.
 	ResolveResponsesDialect(model string, body []byte) (ir.Dialect, error)
-	// ConversionRuntime returns the wall-clock and random ID source for convert.Exchange.
-	ConversionRuntime() ir.Runtime
-	// BetaFast reports whether inbound Anthropic beta headers requested fast mode.
-	BetaFast() bool
 	// MessagesEffortValue reconciles explicit Messages max effort with catalog support.
 	MessagesEffortValue(clientEffort, model, convertedEffort string) string
 	// ToolNameReverse publishes copied reverse Codex tool aliases into request
 	// state for response restoration and clears stale session entries. Callers
 	// keep value immutable while copying completes.
 	ToolNameReverse(value map[string]string)
-	// ForcedTemplate returns the configured Messages-to-Codex instruction template text,
-	// or an empty string when template injection is disabled.
-	ForcedTemplate() string
 	// ForcedInstructions renders forced Codex instructions into a writable request
 	// map and reports whether text was installed. Template rendering errors abort
 	// request preparation before outgoing serialization.
 	ForcedInstructions(body map[string]any, text string, data TemplateData) (bool, error)
-	// ProviderIdentity injects Codex provider namespace and API key metadata into
-	// a writable request map before serialization. Subsequent session header
-	// builders read the same prepared attempt identity.
-	ProviderIdentity(body map[string]any, key int64)
 	// TurnState reads saved opaque x-codex-turn-state metadata for key from session state.
 	TurnState(ctx context.Context, key string) string
-	// ApplyFast applies provider fast-tier policy to outgoing Messages-bridge
-	// request bytes. Blocked tiers mark local policy denial, write an Anthropic
-	// 403 rejection, and return the policy error.
-	ApplyFast(ctx context.Context, model string, body []byte) ([]byte, error)
-	// ApplyChatFast applies provider fast-tier policy to outgoing Chat-bridge
-	// request bytes. Blocked tiers mark local policy denial, write a Chat 403
-	// rejection, and return the policy error.
-	ApplyChatFast(ctx context.Context, model string, body []byte) ([]byte, error)
-	// ResolvedServiceTier resolves the final completion service tier pointer from observations.
-	ResolvedServiceTier(tier *string) *string
 
-	// GrokCacheIdentity derives scoped Grok prompt-cache identity for Messages bridges.
-	GrokCacheIdentity(body []byte, key, model string) string
-	// PatchGrokBody applies the selected Grok model's Responses compatibility rules
-	// to outgoing request bytes. Validation or serialization errors return before
-	// credentials or upstream HTTP requests are constructed.
-	PatchGrokBody(body []byte, model string) ([]byte, error)
-	// GrokFreeToolRoute applies Free-tier Grok native search companion cache
-	// routing to body using retained tool intent. Ineligible providers or tool
-	// groups return body unchanged with a nil error.
-	GrokFreeToolRoute(body, intent []byte, key string) ([]byte, error)
-
-	// Credential resolves upstream authentication credentials for Messages attempts
-	// under the active request credential budget. Token refresh or lookup failures
-	// return before building the outbound HTTP request.
-	Credential(ctx context.Context) (string, error)
-	// AccessToken resolves upstream authentication credentials for Chat attempts
-	// against the selected provider record. Credential lookup or refresh failures
-	// return immediately before building the outbound HTTP request.
-	AccessToken(ctx context.Context) (string, error)
-	// BindMessagesBridge records an active Messages-to-Codex bridge marker on the
-	// request context when v is true. Passing false leaves existing true markers
-	// on the request context intact.
-	BindMessagesBridge(v bool)
-	// Build constructs the outgoing Responses HTTP request for Messages attempts
-	// using prepared bytes, credentials, and session identities. The leading
-	// context parameter is unused while ctx governs upstream cancellation.
-	Build(_ context.Context, ctx context.Context, body []byte, token string, stream bool, key, grokIdentity string) (*http.Request, error)
-	// BuildChat constructs a streaming Responses HTTP request for Chat attempts
-	// using detached upstream context, prepared bytes, and credentials. Header
-	// construction borrows request-local state synchronously during invocation.
-	BuildChat(ctx context.Context, body []byte, token, key string) (*http.Request, error)
-	// IsolatedSessionID formats a deterministic UUID session_id header for Messages.
-	IsolatedSessionID(key int64, cache string) string
-	// UpstreamSessionKey formats the isolated session seed hashed for Chat session_id.
-	UpstreamSessionKey(id int64, key string) string
-	// Header reads an inbound client HTTP header value by name from the request.
-	Header(key string) string
-
-	// PrepareTransport initializes proxy routing state for the selected provider attempt.
-	PrepareTransport()
-	// Send resets response-model observation and executes r through the provider
-	// transport with concurrency and TLS controls. Callers invoke PrepareTransport
-	// beforehand and close successful response bodies after reading finishes.
-	Send(r *http.Request) (*http.Response, error)
-	// TransportError records sanitized transport failure diagnostics in Ops and
-	// returns provider failover or client cancellation guidance. Client-canceled
-	// contexts preserve their cause without triggering provider penalties.
-	TransportError(ctx context.Context, err error) error
-	// ReadErrorBody reads bounded upstream error bytes while suppressing transport
-	// read errors. Callers close or replace r.Body after inspecting the captured
-	// error payload for retry eligibility.
-	ReadErrorBody(r *http.Response) []byte
-	// ReadUpstreamError captures bounded upstream error bytes, closes the consumed
-	// network body, and installs a replay reader on r. Returned message strings
-	// are query-sanitized for downstream failure classification.
-	ReadUpstreamError(r *http.Response) ([]byte, string)
-	// IsAgentIdentity reports whether the provider uses recoverable Agent Identity tasks.
-	IsAgentIdentity(ctx context.Context) bool
-	// RecoverAgentTask refreshes an invalid Agent Identity task credential on the
-	// selected provider before retry. Callers guard recursion with request-context
-	// state so task recovery runs at most once per request.
-	RecoverAgentTask(ctx context.Context) error
 	// RedactErrorBody scrubs sensitive provider identifiers from captured upstream error bytes.
 	RedactErrorBody(ctx context.Context, body []byte) []byte
 	// FailoverHTTP evaluates provider health policy on HTTP >= 400 upstream
@@ -167,8 +105,6 @@ type ConvertedResponsesPorts interface {
 	// key in process-local continuation storage and renews its expiration window.
 	// Blank state values are ignored by the caller before binding.
 	BindTurnState(ctx context.Context, key, state string)
-	// Sink returns the synchronous downstream OutputSink for response writing.
-	Sink() upstream.OutputSink
 	// ConvertedResponseOptions builds client-protocol-aware callbacks for
 	// ReadConvertedStreaming and ReadConvertedBuffered on the live HTTP response.
 	// Callers retain request state and close r.Body after reading returns.
@@ -177,6 +113,4 @@ type ConvertedResponsesPorts interface {
 	CyberPolicy() bool
 	// BindDigestKey binds an Anthropic digest prefix chain to promptCacheKey in cache storage.
 	BindDigestKey(id int64, chain, key, matched string)
-	// UpdateCodexUsage records Codex OAuth rate-limit headers after successful completion.
-	UpdateCodexUsage(ctx context.Context, h http.Header)
 }

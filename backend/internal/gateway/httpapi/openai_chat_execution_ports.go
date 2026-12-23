@@ -2,19 +2,14 @@ package httpapi
 
 import (
 	"context"
-	"errors"
 	"net/http"
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/compat"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/tierpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
-	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
-	"github.com/TokenFlux/TokenRouter/internal/upstream"
-	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
 
 // openai_chat_execution_ports.go binds selected Chat and converted Gemini
@@ -25,19 +20,9 @@ import (
 // keeps that attempt's provider, source protocol, and request state together
 // while the shared runner chooses a route and owns the network-response lifetime.
 
-// openAIChatExecutionAdapter binds Chat and converted Gemini routing to the
-// shared Messages attempt state.
-type openAIChatExecutionAdapter struct {
-	// openAIMessagesExecutionAdapter shares the current attempt provider, context
-	// and services with RunConvertedResponses; mutations during preparation remain visible here.
-	*openAIMessagesExecutionAdapter
-	// source identifies the inbound client protocol; empty defaults to Chat Completions.
-	source protocol.ProtocolID
-}
-
 // effectiveSource returns p.source when non-empty, defaulting to
 // protocol.ProtocolOpenAIChatCompletions for Chat execution adapters.
-func (p *openAIChatExecutionAdapter) effectiveSource() protocol.ProtocolID {
+func (p *openAIConvertedResponsesAdapter) effectiveSource() protocol.ProtocolID {
 	if p != nil && p.source != "" {
 		return p.source
 	}
@@ -48,7 +33,7 @@ func (p *openAIChatExecutionAdapter) effectiveSource() protocol.ProtocolID {
 // tool observations before preparing Codex identity. The resolved provider
 // replaces adapter state even if later identity preparation fails; callers use
 // the returned profile for dispatch.
-func (p *openAIChatExecutionAdapter) PrepareChat(ctx context.Context) (compat.ChatProfile, error) {
+func (p *openAIConvertedResponsesAdapter) PrepareChat(ctx context.Context) (compat.ChatProfile, error) {
 	provider, err := gatewayprovider.TextDispatchTarget(ctx, p.provider)
 	if err != nil {
 		return compat.ChatProfile{}, err
@@ -67,7 +52,7 @@ func (p *openAIChatExecutionAdapter) PrepareChat(ctx context.Context) (compat.Ch
 // DispatchChat delegates the selected route and converts its forward result
 // for RunConvertedResponses. An unhandled Grok conversion with no error falls back to
 // RawChat using the same body, model, key and TLS selection.
-func (p *openAIChatExecutionAdapter) DispatchChat(ctx context.Context, route protocol.ProtocolID, body []byte, key, model string) (*gatewayexecution.Observation, error) {
+func (p *openAIConvertedResponsesAdapter) DispatchChat(ctx context.Context, route protocol.ProtocolID, body []byte, key, model string) (*gatewayexecution.Observation, error) {
 	var r *gatewayexecution.Observation
 	var err error
 	source := p.effectiveSource()
@@ -107,7 +92,7 @@ func (p *openAIChatExecutionAdapter) DispatchChat(ctx context.Context, route pro
 // TLS match or a newly matched route. A disabled restriction admits the
 // request; callers handle rejection when an enabled restriction does not
 // match.
-func (p *openAIChatExecutionAdapter) ClientAllowed(ctx context.Context, body []byte) bool {
+func (p *openAIConvertedResponsesAdapter) ClientAllowed(ctx context.Context, body []byte) bool {
 	var match egress.TLSFingerprintRouterMatchResult
 	if len(p.tls) > 0 {
 		match = p.tls[0]
@@ -120,13 +105,13 @@ func (p *openAIChatExecutionAdapter) ClientAllowed(ctx context.Context, body []b
 }
 
 // PolicyDenied marks this request as locally limited for Ops reporting.
-func (p *openAIChatExecutionAdapter) PolicyDenied() {
+func (p *openAIConvertedResponsesAdapter) PolicyDenied() {
 	MarkOpsClientBusinessLimited(p.c, OpsClientBusinessLimitedReasonLocalPolicyDenied)
 }
 
 // Reject writes a protocol rejection using this attempt's HTTP context and
 // configured client source envelope.
-func (p *openAIChatExecutionAdapter) Reject(status int, kind, message string) {
+func (p *openAIConvertedResponsesAdapter) Reject(status int, kind, message string) {
 	if p.effectiveSource() == protocol.ProtocolGeminiGenerateContent {
 		WriteGoogleError(p.c, status, message)
 		return
@@ -137,7 +122,7 @@ func (p *openAIChatExecutionAdapter) Reject(status int, kind, message string) {
 // ChatError commits response state before writing a rejection in the inbound
 // client protocol envelope. Callers terminate the failed preparation path
 // afterward so the outer attempt handler does not replace this dedicated error.
-func (p *openAIChatExecutionAdapter) ChatError(status int, kind, message string) {
+func (p *openAIConvertedResponsesAdapter) ChatError(status int, kind, message string) {
 	if p.effectiveSource() == protocol.ProtocolGeminiGenerateContent {
 		WriteGoogleError(p.c, status, message)
 		return
@@ -148,52 +133,14 @@ func (p *openAIChatExecutionAdapter) ChatError(status int, kind, message string)
 
 // DefaultChat reports whether attempt protocol policy resolves to Chat
 // Completions.
-func (p *openAIChatExecutionAdapter) DefaultChat() bool {
+func (p *openAIConvertedResponsesAdapter) DefaultChat() bool {
 	return resolveOpenAITextProtocolForAttempt(p.c, p.provider, protocolopenai.TextProtocolChatCompletions) == protocolopenai.TextProtocolChatCompletions
-}
-
-// IsolateCacheKey namespaces the compatibility seed with the authenticated
-// API-key identifier.
-func (p *openAIChatExecutionAdapter) IsolateCacheKey(key string) string {
-	return upstream.IsolateSessionID(APIKeyIDFromContext(p.c), key)
-}
-
-// ApplyChatFast applies the provider's current fast-tier policy to the
-// outgoing body. A BlockedError marks local business limitation and writes a
-// committed permission error; callers stop forwarding on the returned error.
-func (p *openAIChatExecutionAdapter) ApplyChatFast(ctx context.Context, model string, body []byte) ([]byte, error) {
-	updated, err := tierpolicy.ApplyBody(body, p.s.FastPolicy.Input(ctx, p.provider, model))
-	if blocked, ok := errors.AsType[*tierpolicy.BlockedError](err); ok {
-		p.PolicyDenied()
-		p.ChatError(403, "permission_error", blocked.Message)
-	}
-	return updated, err
-}
-
-// AccessToken resolves execution credentials for the adapter's current
-// provider record.
-func (p *openAIChatExecutionAdapter) AccessToken(ctx context.Context) (string, error) {
-	token, _, err := p.s.Requests.Credentials.Resolve(ctx, gatewayprovider.ExecutionRecord(p.provider))
-	return token, err
-}
-
-// BuildChat constructs a streaming upstream request from the prepared body and
-// credentials. It borrows the active Gin context for header construction and
-// passes this attempt's TLS matches to OpenAIRequests.Build.
-func (p *openAIChatExecutionAdapter) BuildChat(ctx context.Context, body []byte, token, key string) (*http.Request, error) {
-	return p.s.Requests.Build(ctx, p.c, p.provider, body, token, true, key, false, p.tls...)
-}
-
-// UpstreamSessionKey isolates the prompt seed by API key and Codex identity
-// namespace.
-func (p *openAIChatExecutionAdapter) UpstreamSessionKey(id int64, key string) string {
-	return openai.IsolateOpenAIUpstreamSessionID(id, provideradapter.CodexIdentityNamespace(CodexIdentityRecord(p.c, p.provider.View())), key)
 }
 
 // ChatErrorResponse applies Chat HTTP-error handling to the supplied response
 // and model. It returns the handler error with no result; RunConvertedResponses has already
 // installed the captured error body for this handler to read.
-func (p *openAIChatExecutionAdapter) ChatErrorResponse(r *http.Response, model string) (*gatewayexecution.Observation, error) {
+func (p *openAIConvertedResponsesAdapter) ChatErrorResponse(r *http.Response, model string) (*gatewayexecution.Observation, error) {
 	_, err := p.s.chatError(r, p.c, p.provider, model)
 	return nil, err
 }
