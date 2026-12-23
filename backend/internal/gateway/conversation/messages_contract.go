@@ -73,6 +73,7 @@ type NormalizeOptions struct {
 
 // Notice describes a source failure submitted to the request observation adapter.
 type Notice struct {
+	RuleBody    []byte // borrowed upstream failure evidence for synchronous matching
 	UpstreamURL string // diagnostic upstream URL
 	Passthrough bool   // API-key passthrough mode
 	// upstream platform identifier; provider display name; source request identifier;

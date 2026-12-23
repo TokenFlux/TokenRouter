@@ -627,3 +627,11 @@ func (s *GrokQuotaService) LoadGrokOAuthProvider(ctx context.Context, providerID
 	}
 	return provider, nil
 }
+
+// GrokQuotaStatus projects an xAI billing rejection for the admin quota API.
+func GrokQuotaStatus(status int) int {
+	if status >= 500 {
+		return 502
+	}
+	return status
+}

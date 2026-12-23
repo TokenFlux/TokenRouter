@@ -396,6 +396,7 @@ func (s *Gemini) handleConvertedHTTPFailure(
 		if source == protocol.ProtocolAnthropicMessages {
 			upstreamMsg := logredact.SanitizeUpstreamQueries(strings.TrimSpace(upstream.ExtractErrorMessage(respBody)))
 			c.Observe(ops.OpsUpstreamErrorEvent{
+				RuleBody:           respBody,
 				Platform:           targetProvider.Record.Platform,
 				ProviderID:         targetProvider.Record.ID,
 				ProviderName:       targetProvider.Record.Name,
@@ -421,6 +422,7 @@ func (s *Gemini) handleConvertedHTTPFailure(
 		}
 		upstreamMsg := logredact.SanitizeUpstreamQueries(strings.TrimSpace(upstream.ExtractErrorMessage(outcome.failover.ResponseBody)))
 		c.Observe(ops.OpsUpstreamErrorEvent{
+			RuleBody:           evBody,
 			Platform:           targetProvider.Record.Platform,
 			ProviderID:         targetProvider.Record.ID,
 			ProviderName:       targetProvider.Record.Name,
@@ -512,6 +514,7 @@ func (s *Gemini) classifyConvertedStreamFailure(
 		// Allow configured failover while only waiting heartbeats or staged
 		// non-semantic preamble frames have occurred on this attempt.
 		c.Observe(ops.OpsUpstreamErrorEvent{
+			RuleBody:           body,
 			Platform:           targetProvider.Record.Platform,
 			ProviderID:         targetProvider.Record.ID,
 			ProviderName:       targetProvider.Record.Name,

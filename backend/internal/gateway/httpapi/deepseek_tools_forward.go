@@ -136,6 +136,7 @@ func (s *DeepSeekToolsExecutor) Forward(ctx context.Context, c *gin.Context, tar
 	}
 	if failure, ok := errors.AsType[*deepseek.HTTPError](err); ok {
 		AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
+			RuleBody:           failure.Body,
 			Platform:           selected.Record.Platform,
 			ProviderID:         selected.Record.ID,
 			ProviderName:       selected.Record.Name,

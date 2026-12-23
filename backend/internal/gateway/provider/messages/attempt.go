@@ -549,7 +549,7 @@ func (a *attempt) Execute(ctx context.Context, in conversation.MessageExecution)
 // Preserve the cause so previously observed usage survives a late rejection.
 func messageFailure(err error) error {
 	if event, ok := errors.AsType[*claude.StreamErrorEventError](err); ok {
-		return &upstream.InBandError{Status: errorpolicy.MessagesEventStatus(gjson.Get(event.RawData, "error.type").String()), Body: []byte(event.RawData), Cause: err}
+		return &upstream.InBandError{Status: errorpolicy.MessagesFailure([]byte(event.RawData), gjson.Get(event.RawData, "error.type").String()).Status, Body: []byte(event.RawData), Cause: err}
 	}
 	return err
 }

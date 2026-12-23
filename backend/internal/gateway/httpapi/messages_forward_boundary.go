@@ -211,6 +211,7 @@ func (b *MessageForwardBoundary) SetError(status int, message, detail string) {
 // history.
 func (b *MessageForwardBoundary) Observe(notice conversation.Notice) {
 	AppendOpsUpstreamError(b.context, ops.OpsUpstreamErrorEvent{
+		RuleBody:    notice.RuleBody,
 		UpstreamURL: notice.UpstreamURL, Passthrough: notice.Passthrough,
 		Platform: notice.Platform, ProviderID: notice.ProviderID, ProviderName: notice.ProviderName,
 		UpstreamStatusCode: notice.UpstreamStatusCode, UpstreamRequestID: notice.UpstreamRequestID,
@@ -225,6 +226,9 @@ func (b *MessageForwardBoundary) MatchRule(platform string, status int, body []b
 	rules := BoundErrorPassthroughService(b.context)
 	if rules == nil {
 		return nil
+	}
+	if policy := activePolicy(b.context, platform, status); policy != nil {
+		return policy.match(rules, platform, status, body)
 	}
 	return rules.MatchRule(platform, status, body)
 }

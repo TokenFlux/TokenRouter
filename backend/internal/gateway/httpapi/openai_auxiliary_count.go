@@ -177,9 +177,7 @@ func (s *OpenAIAuxiliary) ForwardCountTokensAsAnthropic(
 				writeAnthropicCountTokensError(c, http.StatusInternalServerError, "upstream_error", "Upstream gateway error")
 				return fmt.Errorf("input_tokens upstream error: %d (not in custom error codes)", resp.StatusCode)
 			}
-			if failure := (gatewayprovider.OpenAIFailoverPolicy{Health: s.Output.Health}).ResponseFailure(provider, resp, respBody, upstreamMsg, decision); failure != nil {
-				return failure
-			}
+			failure := (gatewayprovider.OpenAIFailoverPolicy{Health: s.Output.Health}).ResponseFailure(provider, resp, respBody, upstreamMsg, decision)
 			upstreamDetail := ""
 			if s.Output.Options.LogUpstreamErrorBody {
 				maxBytes := s.Output.Options.LogUpstreamErrorBodyMaxBytes
@@ -194,6 +192,7 @@ func (s *OpenAIAuxiliary) ForwardCountTokensAsAnthropic(
 			}
 			SetOpsUpstreamError(c, resp.StatusCode, upstreamMsg, upstreamDetail)
 			AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
+				RuleBody:           respBody,
 				Platform:           provider.Record.Platform,
 				ProviderID:         provider.Record.ID,
 				ProviderName:       provider.Record.Name,
@@ -204,6 +203,9 @@ func (s *OpenAIAuxiliary) ForwardCountTokensAsAnthropic(
 				Detail:             upstreamDetail,
 			})
 
+			if failure != nil {
+				return failure
+			}
 			errMsg := "Upstream request failed"
 			switch resp.StatusCode {
 			case http.StatusTooManyRequests:

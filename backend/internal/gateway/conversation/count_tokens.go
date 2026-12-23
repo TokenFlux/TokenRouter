@@ -407,6 +407,7 @@ func CountPassthrough(ctx context.Context, p CountPorts, in MessageInput, body [
 		}
 		p.SetError(resp.StatusCode, upstreamMsg, upstreamDetail)
 		p.Observe(Notice{
+			RuleBody:           respBody,
 			Platform:           in.Platform,
 			ProviderID:         in.ProviderID,
 			ProviderName:       in.ProviderName,

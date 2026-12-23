@@ -17,6 +17,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
+const unknownWriteMessage = "The upstream write outcome is unknown. Check the resource before submitting again."
+
 // upstream_transport_failure.go records sanitized transport failures and
 // translates retryable failures into provider failover errors.
 // Network failures can arrive before an upstream HTTP response supplies a
@@ -102,8 +104,7 @@ func (p *UpstreamTransportFailure) handleResourceExchange(ctx context.Context, c
 func unknownWriteOutcome(target *gatewayadapter.ExecutionProvider) *failover.UpstreamFailoverError {
 	return &failover.UpstreamFailoverError{
 		Platform: target.Record.Platform, StatusCode: http.StatusBadGateway, NextProviderAction: failover.NextProviderStop,
-		Reason: failover.WriteOutcomeUnknown, ClientStatusCode: http.StatusBadGateway,
-		ClientMessage: "The upstream write outcome is unknown. Check the resource before submitting again.",
+		Reason: failover.WriteOutcomeUnknown,
 	}
 }
 
@@ -115,7 +116,8 @@ func ambiguousWriteResponse(c *gin.Context, target *gatewayadapter.ExecutionProv
 	}
 	failure := unknownWriteOutcome(target)
 	failure.StatusCode = status
-	SetOpsUpstreamError(c, status, failure.ClientMessage, "")
+	SetOpsUpstreamError(c, status, unknownWriteMessage, "")
+	AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{ProviderID: target.Record.ID, Platform: target.Record.Platform, UpstreamStatusCode: status, Kind: "write_outcome_unknown", Reason: string(failover.WriteOutcomeUnknown)})
 	return failure
 }
 
@@ -127,6 +129,7 @@ func (s *GrokExecutor) readGrokResponse(ctx context.Context, c *gin.Context, tar
 	}
 	data, err := ReadUpstreamResponseBody(reader, s.Output.Options.ReadLimit, c, nil)
 	if ctx.Err() == nil && (err != nil || validReceipt != nil && !validReceipt(data)) {
+		AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{ProviderID: target.Record.ID, Platform: target.Record.Platform, Kind: "write_outcome_unknown", Reason: string(failover.WriteOutcomeUnknown)})
 		return nil, unknownWriteOutcome(target)
 	}
 	return data, err

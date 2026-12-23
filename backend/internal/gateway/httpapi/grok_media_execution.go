@@ -558,6 +558,7 @@ func (s *GrokExecutor) handleGrokMediaErrorResponse(
 		},
 		Observe: func(kind, message string) {
 			AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
+				RuleBody:           body,
 				Platform:           provider.Record.Platform,
 				ProviderID:         provider.Record.ID,
 				ProviderName:       provider.Record.Name,

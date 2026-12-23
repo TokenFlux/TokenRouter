@@ -93,6 +93,7 @@ func (s *AntigravityOutput) resolveMappedClaudeError(
 	upstreamDetail := s.Options.ErrorDetail(body)
 	SetOpsUpstreamError(c, upstreamStatus, upstreamMsg, upstreamDetail)
 	AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
+		RuleBody:           body,
 		Platform:           provider.Record.Platform,
 		ProviderID:         provider.Record.ID,
 		ProviderName:       provider.Record.Name,
@@ -116,23 +117,12 @@ func (s *AntigravityOutput) resolveMappedClaudeError(
 		retErr = fmt.Errorf("upstream error: %d message=%s", upstreamStatus, upstreamMsg)
 	}
 
-	out := errorpolicy.Rejection(upstreamStatus)
-	switch upstreamStatus {
-	case http.StatusUnauthorized:
-		out.Type, out.Message = "authentication_error", "Upstream authentication failed"
-	case http.StatusForbidden:
-		out.Type, out.Message = "permission_error", "Upstream access forbidden"
-	case http.StatusTooManyRequests:
-		out.Message = "Upstream rate limit exceeded"
-	case 529:
-		out = errorpolicy.Response{Status: http.StatusServiceUnavailable, Type: "overloaded_error", Message: "Upstream service overloaded"}
-	default:
-		if errorpolicy.RequestRejection(upstreamStatus) || upstreamStatus == http.StatusNotFound {
-			out.Message = antigravity.GetPassthroughOrDefault(upstreamMsg, out.Message)
+	out := errorpolicy.GoogleRejection(upstreamStatus, upstreamMsg, true, false)
+	if upstreamStatus != http.StatusRequestEntityTooLarge && (errorpolicy.RequestRejection(upstreamStatus) || upstreamStatus == 404) {
+		out.Message = errorpolicy.SafeMessage(antigravity.GetPassthroughOrDefault(upstreamMsg, out.Message))
+		if out.Message == "" {
+			out.Message = errorpolicy.Rejection(upstreamStatus).Message
 		}
-	}
-	if upstreamStatus == http.StatusRequestEntityTooLarge {
-		out.Message = errorpolicy.PayloadLimitMessage(upstreamMsg)
 	}
 	out = resolveUpstreamResponse(c, provider.Record.Platform, upstreamStatus, body, out)
 	return out.Status, errorpolicy.MessagesType(out.Status, out.Type), out.Message, retErr
@@ -242,6 +232,7 @@ func (s *AntigravityOutput) resolveMappedCompatError(
 	message := logredact.SanitizeUpstreamQueries(strings.TrimSpace(google.ExtractPlatformMessage(body)))
 	SetOpsUpstreamError(c, upstreamStatus, message, s.Options.ErrorDetail(body))
 	AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
+		RuleBody:           body,
 		Platform:           provider.Record.Platform,
 		ProviderID:         provider.Record.ID,
 		ProviderName:       provider.Record.Name,
@@ -250,7 +241,7 @@ func (s *AntigravityOutput) resolveMappedCompatError(
 		Kind:               "http_error",
 		Message:            message,
 	})
-	mappedStatus := failover.MapStatus(upstreamStatus)
+	mappedStatus := errorpolicy.GatewayStatus(upstreamStatus)
 	clientMessage := antigravity.GetPassthroughOrDefault(message, "Upstream request failed")
 	if upstreamStatus == http.StatusRequestEntityTooLarge {
 		clientMessage = errorpolicy.PayloadLimitMessage(message)

@@ -27,44 +27,16 @@ import (
 // the corresponding final branch, and the stream-aware writer controls whether
 // that presentation becomes JSON or a terminal event.
 
-// OpenAIFailoverError carries final failure evidence and branch-specific
-// client presentation. Its original Status and Body feed administrator rules;
-// display fields serve classified errors before ordinary status mapping.
+// OpenAIFailoverError carries one safe default and the original matching
+// evidence. Protected responses never enter the administrator rule service.
 type OpenAIFailoverError struct {
-	Platform       string // upstream identity from the failed exchange
-	OutcomeUnknown bool   // unconfirmed resource write, unsafe to replay
-	// Status, ClientStatus and CredentialStatus keep source status separate from
-	// classified presentation. Status supplies rule and Ops evidence; the other
-	// values are read only in their selected capacity or credential branch.
-	// Status: original upstream failure status.
-	// ClientStatus supplies the capacity branch's display status. A nonpositive
-	// value selects 503 when CapacityShed has a nonblank ClientMessage.
-	// ClientStatus: capacity rejection client status.
-	// CredentialStatus: credential rejection client status.
-	Status, ClientStatus, CredentialStatus int
-	// ClientMessage, CredentialMessage, TooLargeMessage, SilentMessage,
-	// CyberMessage and UpstreamMessage belong to the ordered presentation
-	// branches. Protected messages precede rules; UpstreamMessage supplies
-	// ordinary matching-rule output and the final upstream observation.
-	// ClientMessage: capacity or continuation message; blank continuation uses
-	// its fixed requirement message, and blank capacity skips that branch.
-	// CredentialMessage: classified credential rejection message.
-	// TooLargeMessage: classified request-size rejection message.
-	// SilentMessage: classified silent-refusal rejection message.
-	// CyberMessage: classified cyber-warning rejection message.
-	// UpstreamMessage: ordinary upstream diagnostic message.
-	ClientMessage, CredentialMessage, TooLargeMessage, SilentMessage, CyberMessage, UpstreamMessage string
-	// upstream response retry headers
-	Headers http.Header
-	Body    []byte // original rule-matching response bytes
-	// These flags identify protected failures and the fallback presentation.
-	// TooLarge: request exceeds upstream limit.
-	// ContinuationUnsupported: HTTP continuation capability missing.
-	// Credential: provider credential failure classified.
-	// CapacityShed: request-scoped capacity failure classified.
-	// SilentRefusal: empty usable output classified.
-	// CyberWarning: upstream cyber warning classified.
-	TooLarge, ContinuationUnsupported, Credential, CapacityShed, SilentRefusal, CyberWarning bool
+	Platform        string
+	Status          int
+	Body            []byte
+	Headers         http.Header
+	UpstreamMessage string
+	Default         errorpolicy.Response
+	Protected       bool
 }
 
 // ErrorRuleMatcher supplies final presentation rules for upstream failure
@@ -98,60 +70,21 @@ func WriteOpenAIFailoverExhausted(c *gin.Context, failure *OpenAIFailoverError, 
 		write(c, status, kind, message, started)
 		return
 	}
-	if failure.OutcomeUnknown {
-		write(c, http.StatusBadGateway, "write_outcome_unknown", failure.ClientMessage, started)
-		return
+	out := failure.Default
+	if out.Status == 0 {
+		out.Status, out.Type, out.Message = MapOpenAIUpstreamError(failure.Status)
 	}
-	if failure.ContinuationUnsupported {
-		message := strings.TrimSpace(failure.ClientMessage)
-		if message == "" {
-			message = "previous_response_id requires a native Responses API-key provider with HTTP continuation enabled"
+	if hooks.Upstream != nil && failure.UpstreamMessage != "" {
+		hooks.Upstream(c, failure.Status, failure.UpstreamMessage)
+	}
+	if !failure.Protected {
+		if out.Status != http.StatusRequestEntityTooLarge {
+			CopyFailoverRetryAfter(c, failure.Headers)
 		}
-		write(c, http.StatusBadRequest, "invalid_request_error", message, started)
-		return
-	}
-	if !failure.TooLarge {
-		CopyFailoverRetryAfter(c, failure.Headers)
-	}
-	if failure.Credential {
-		write(c, failure.CredentialStatus, "upstream_error", failure.CredentialMessage, started)
-		return
-	}
-	if failure.SilentRefusal {
-		hooks.Upstream(c, failure.Status, failure.SilentMessage)
-		write(c, http.StatusBadGateway, "upstream_error", failure.SilentMessage, started)
-		return
-	}
-	if failure.CyberWarning {
-		hooks.Upstream(c, failure.Status, failure.CyberMessage)
-		status := failure.Status
-		if status < 400 || status > 599 {
-			status = http.StatusBadGateway
-		}
-		write(c, status, "invalid_request_error", failure.CyberMessage, started)
-		return
-	}
-	status, kind, message := MapOpenAIUpstreamError(failure.Status)
-	if failure.TooLarge {
-		status, kind, message = http.StatusRequestEntityTooLarge, "invalid_request_error", failure.TooLargeMessage
-	} else if failure.CapacityShed && strings.TrimSpace(failure.ClientMessage) != "" {
-		status, kind, message = failure.ClientStatus, "server_error", failure.ClientMessage
-		if !errorpolicy.ValidStatus(status) {
-			status = http.StatusServiceUnavailable
-		}
-	}
-	observed := failure.UpstreamMessage
-	if observed == "" && failure.TooLarge {
-		observed = message
-	}
-	hooks.Upstream(c, failure.Status, observed)
-	out := errorpolicy.Response{Status: status, Type: kind, Message: message}
-	if rules != nil {
-		if rule := rules.MatchRule(failure.Platform, failure.Status, failure.Body); rule != nil {
-			out = rule.Resolve(failure.Status, failure.UpstreamMessage, out)
-			if hooks.ApplyRuleObservation != nil {
-				hooks.ApplyRuleObservation(c, rule)
-			}
+		var rule *errorpolicy.ErrorPassthroughRule
+		out, rule = selectFailure(c, rules, failure.Platform, failure.Status, failure.Body, out)
+		if rule != nil && hooks.ApplyRuleObservation != nil {
+			hooks.ApplyRuleObservation(c, rule)
 		}
 	}
 	if out.Status != failure.Status && errorpolicy.RequestRejection(out.Status) && c != nil && c.Writer != nil && !c.Writer.Written() {
@@ -207,22 +140,9 @@ func IsSafeRetryAfter(value string) bool {
 // retains rate-limit status, 529 becomes unavailable, and unspecified statuses
 // use generic 502 presentation.
 func MapOpenAIUpstreamError(statusCode int) (int, string, string) {
-	if errorpolicy.RequestRejection(statusCode) && statusCode != http.StatusBadRequest {
-		out := errorpolicy.Rejection(statusCode)
-		return out.Status, out.Type, out.Message
+	if statusCode == 400 || statusCode == 404 {
+		return 502, "upstream_error", "Upstream request failed"
 	}
-	switch statusCode {
-	case 401:
-		return http.StatusBadGateway, "upstream_error", "Upstream authentication failed, please contact administrator"
-	case 403:
-		return http.StatusBadGateway, "upstream_error", "Upstream access forbidden, please contact administrator"
-	case 429:
-		return http.StatusTooManyRequests, "rate_limit_error", "Upstream rate limit exceeded, please retry later"
-	case 529:
-		return http.StatusServiceUnavailable, "upstream_error", "Upstream service overloaded, please retry later"
-	case 500, 502, 503, 504:
-		return http.StatusBadGateway, "upstream_error", "Upstream service temporarily unavailable"
-	default:
-		return http.StatusBadGateway, "upstream_error", "Upstream request failed"
-	}
+	out := errorpolicy.UpstreamResponse(statusCode, false)
+	return out.Status, out.Type, out.Message
 }

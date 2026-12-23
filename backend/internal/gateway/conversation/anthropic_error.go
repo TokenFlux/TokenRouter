@@ -68,6 +68,7 @@ func AnthropicError(ctx context.Context, p ErrorPorts, in ErrorInput) (*gatewaye
 	}
 	p.SetError(in.Status, upstreamMsg, upstreamDetail)
 	p.Observe(Notice{
+		RuleBody:           body,
 		Platform:           in.Platform,
 		ProviderID:         in.ProviderID,
 		UpstreamStatusCode: in.Status,
@@ -108,7 +109,7 @@ func AnthropicError(ctx context.Context, p ErrorPorts, in ErrorInput) (*gatewaye
 
 	// Match display rules against the source status and body, even though the
 	// committed client envelope can use another status or message after matching.
-	fallback := errorpolicy.Rejection(in.Status)
+	fallback := errorpolicy.UpstreamResponse(in.Status, true)
 	if status, errType, errMsg, matched := applyAnthropicDisplayRule(
 		p,
 		in.Platform,
@@ -133,8 +134,7 @@ func AnthropicError(ctx context.Context, p ErrorPorts, in ErrorInput) (*gatewaye
 	// server failure into gateway errors for the client's protocol.
 	statusCode, errType, errMsg := fallback.Status, errorpolicy.MessagesType(fallback.Status, fallback.Type), fallback.Message
 
-	switch in.Status {
-	case 400:
+	if in.Status == 400 {
 		p.Raw(400, body)
 		summary := upstreamMsg
 		if summary == "" {
@@ -147,22 +147,6 @@ func AnthropicError(ctx context.Context, p ErrorPorts, in ErrorInput) (*gatewaye
 			return nil, fmt.Errorf("upstream error: %d", in.Status)
 		}
 		return nil, fmt.Errorf("upstream error: %d message=%s", in.Status, summary)
-	case 401:
-		statusCode = 502
-		errType = "upstream_error"
-		errMsg = "Upstream authentication failed, please contact administrator"
-	case 403:
-		statusCode = 502
-		errType = "upstream_error"
-		errMsg = "Upstream access forbidden, please contact administrator"
-	case 529:
-		statusCode = 503
-		errType = "overloaded_error"
-		errMsg = "Upstream service overloaded, please retry later"
-	case 500, 502, 503, 504:
-		statusCode = 502
-		errType = "upstream_error"
-		errMsg = "Upstream service temporarily unavailable"
 	}
 
 	p.Message(statusCode, errType, errMsg)

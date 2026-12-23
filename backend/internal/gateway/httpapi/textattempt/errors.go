@@ -12,6 +12,7 @@ import (
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -92,6 +93,7 @@ func (b *textSession) OtherFailure(err error) {
 	}
 	if event, ok := errors.AsType[*upstream.InBandError](err); ok && !gatewayhttp.IsResponseCommitted(b.c) && !gatewayhttp.TerminalSSEDelivered(b.c) {
 		fallback := errorpolicy.Rejection(event.Status)
+		gatewayhttp.AppendOpsUpstreamError(b.c, ops.OpsUpstreamErrorEvent{Platform: b.provider.Record.Platform, ProviderID: b.provider.Record.ID, ProviderName: b.provider.Record.Name, Kind: "protocol_error", UpstreamStatusCode: event.Status, EventStatus: protocol.ExplicitFailureStatus(event.Body), RuleBody: event.Body, Message: fallback.Message})
 		gatewayhttp.SetOpsUpstreamError(b.c, event.Status, fallback.Message, "")
 		status, kind, message, _ := gatewayhttp.ApplyErrorPassthroughRule(b.c, b.provider.Record.Platform, event.Status, event.Body, fallback.Status, fallback.Type, fallback.Message)
 		gatewayhttp.MarkResponseCommitted(b.c)

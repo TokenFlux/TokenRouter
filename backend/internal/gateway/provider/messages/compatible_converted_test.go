@@ -16,6 +16,7 @@ import (
 
 	billingcore "github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/conversation"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
@@ -205,7 +206,7 @@ func (*fakeConvertedAnthropicPorts) FailoverHTTP(context.Context, *http.Response
 
 // WriteRejection captures final converted output.
 func (f *fakeConvertedAnthropicPorts) WriteRejection(source protocol.ProtocolID, status int, _ []byte, message string) {
-	f.SourceError(source, failover.MapStatus(status), "", message)
+	f.SourceError(source, errorpolicy.GatewayStatus(status), "", message)
 }
 
 // ResponsesEffort extracts normalized OpenAI Responses effort from raw client bytes.

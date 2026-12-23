@@ -118,11 +118,9 @@ type UpstreamFailoverError struct {
 	Scope                    GatewayFailureScope  // affected failure resource scope
 	Reason                   GatewayFailureReason // stable failure diagnostic label
 	NextProviderAction       NextProviderAction   // provider-switch permission or stop
-	// ClientStatusCode and ClientMessage supply optional final-output overrides.
-	// They remain outside RetryFailure, because HTTP error writers decide when
-	// an exhausted request uses these display values.
-	ClientStatusCode int    // optional client HTTP status
-	ClientMessage    string // optional client error message
+	// PlatformStatus carries a provider-specific semantic classification when
+	// it differs from the HTTP response (e.g. Qoder agent quota).
+	PlatformStatus int
 }
 
 // ErrorDecision holds provider policy choices consumed before client error display.
@@ -209,7 +207,7 @@ func (e *UpstreamFailoverError) ShouldReportProviderScheduleFailure() bool {
 
 // RetryFailure creates the retry-budget view consumed by request failover state.
 // A nil receiver returns nil. The new value copies scalar retry instructions
-// and leaves captured response data and client-output overrides on the error.
+// and leaves captured response data and platform-specific evidence on the error.
 func (e *UpstreamFailoverError) RetryFailure() *FailureInfo {
 	if e == nil {
 		return nil
@@ -246,18 +244,6 @@ func (e *UpstreamFailoverError) ProviderPlatform(defaultPlatform string) string 
 // administrator passthrough rule must not expose token or URL diagnostics.
 func ProviderPreparationFailure(platform string) *UpstreamFailoverError {
 	return &UpstreamFailoverError{Platform: platform, StatusCode: 502, Stage: GatewayFailureStageProviderAuth, Scope: GatewayFailureScopeProvider, Reason: ProviderPreparationFailed, ProviderBlocked: true}
-}
-
-// MapStatus returns 502 for source statuses at least 500 and otherwise retains
-// the supplied status. Conversion uses this for final client error output after
-// provider health and recovery have used the original upstream status.
-func MapStatus(status int) int {
-	// Present server failures as gateway errors after health policy has used
-	// the source status, keeping client display separate from that recovery decision.
-	if status >= 500 {
-		return 502
-	}
-	return status
 }
 
 // IsProviderFault reports whether a failed attempt should count against the

@@ -148,11 +148,7 @@ func (e *errorExchange) SetError(status int, message, detail string) {
 // Observe appends the failure fields used by this error adapter to HTTP
 // diagnostics.
 func (e *errorExchange) Observe(notice conversation.Notice) {
-	e.output.Observe(conversation.Notice{
-		Platform: notice.Platform, ProviderID: notice.ProviderID,
-		UpstreamStatusCode: notice.UpstreamStatusCode, UpstreamRequestID: notice.UpstreamRequestID,
-		Kind: notice.Kind, Message: notice.Message, Detail: notice.Detail,
-	})
+	e.output.Observe(notice)
 }
 
 // Log writes the supplied error diagnostic under the gateway logging component.

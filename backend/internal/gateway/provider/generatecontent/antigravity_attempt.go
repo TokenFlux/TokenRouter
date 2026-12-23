@@ -289,7 +289,7 @@ func (a *geminiExecutionAdapter) GoogleConfigError(message string) bool {
 // fields.
 func (a *geminiExecutionAdapter) Observe(n conversation.Notice) {
 	a.c.Observe(ops.OpsUpstreamErrorEvent{
-		Platform:           n.Platform,
+		RuleBody: n.RuleBody, Platform: n.Platform,
 		ProviderID:         n.ProviderID,
 		ProviderName:       n.ProviderName,
 		UpstreamStatusCode: n.UpstreamStatusCode,

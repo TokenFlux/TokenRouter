@@ -380,8 +380,7 @@ func (e *UnifiedTextExecutor) forwardQoderConverted(
 func buildQoderFailoverError(err error) *failover.UpstreamFailoverError {
 	view := gatewayadapter.DescribeQoderError(err)
 	statusCode := http.StatusBadGateway
-	clientStatus := 0
-	clientMessage := ""
+
 	var respBody []byte
 	if apiErr, ok := errors.AsType[*qoder.APIError](err); ok {
 		if apiErr.StatusCode > 0 {
@@ -395,17 +394,14 @@ func buildQoderFailoverError(err error) *failover.UpstreamFailoverError {
 		if view.SourceStatus > 0 {
 			statusCode = view.SourceStatus
 		}
-		clientStatus = view.Status
-		clientMessage = view.Message
 	}
 	return &failover.UpstreamFailoverError{
-		Platform:         capability.PlatformQoder,
-		StatusCode:       statusCode,
-		ResponseBody:     respBody,
-		Stage:            failover.GatewayFailureStageInference,
-		Scope:            failover.GatewayFailureScopeProvider,
-		ClientStatusCode: clientStatus,
-		ClientMessage:    clientMessage,
+		Platform:       capability.PlatformQoder,
+		StatusCode:     statusCode,
+		ResponseBody:   respBody,
+		Stage:          failover.GatewayFailureStageInference,
+		Scope:          failover.GatewayFailureScopeProvider,
+		PlatformStatus: view.Status,
 	}
 }
 

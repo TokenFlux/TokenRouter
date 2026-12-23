@@ -2,12 +2,13 @@ package httpapi
 
 import (
 	"net/http"
-	"strings"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
 
 // failover_projection.go converts upstream failover evidence into the fields
@@ -17,20 +18,13 @@ import (
 // protocol-specific flags from that evidence, while response headers and bytes
 // remain shared with the source failure.
 
-// CredentialFailoverClientResponse chooses a safe client response for a
-// classified credential failure. OpenAI access-state messages retain their
-// supplied text and positive status, defaulting to 503; Antigravity rejection
-// uses 502, and remaining cases use the shared Grok-unavailable response.
+// CredentialFailoverClientResponse maps stable reasons to public messages.
 func CredentialFailoverClientResponse(failoverErr *failover.UpstreamFailoverError) (int, string) {
 	if failoverErr != nil && failoverErr.Reason == failover.ProviderPreparationFailed {
 		return http.StatusBadGateway, "Upstream provider is unavailable"
 	}
-	if failoverErr != nil && failoverErr.Reason == failover.OpenAIUpstreamAccessStateReason && strings.TrimSpace(failoverErr.ClientMessage) != "" {
-		status := failoverErr.ClientStatusCode
-		if status <= 0 {
-			status = http.StatusServiceUnavailable
-		}
-		return status, failoverErr.ClientMessage
+	if failoverErr != nil && failoverErr.Reason == failover.OpenAIUpstreamAccessStateReason {
+		return http.StatusBadGateway, "Upstream access is temporarily unavailable, please retry later"
 	}
 	if failoverErr != nil && failoverErr.Reason == failover.AntigravityCredentialRejectedReason {
 		return http.StatusBadGateway, failover.AntigravityCredentialRejectedClientMessage
@@ -41,34 +35,62 @@ func CredentialFailoverClientResponse(failoverErr *failover.UpstreamFailoverErro
 	return http.StatusServiceUnavailable, failover.GrokCredentialUnavailableClientMessage
 }
 
-// ProjectOpenAIFailoverError extracts failure classifications for final HTTP
-// error presentation. Nil input returns nil. Headers and body retain the source
-// error storage, so consumers read them as attempt evidence; credential, size,
-// continuation and warning flags come from their owning classifiers.
+// FailurePresentation derives safe terminal defaults without changing a retry
+// instruction. Ordinary upstream statuses are handled by the protocol default.
+func FailurePresentation(err *failover.UpstreamFailoverError) errorpolicy.Response {
+	switch {
+	case err.IsCredentialFailure():
+		status, msg := CredentialFailoverClientResponse(err)
+		return errorpolicy.Response{Status: status, Type: "upstream_error", Message: msg}
+	case err.Reason == failover.WriteOutcomeUnknown:
+		return errorpolicy.Response{Status: 502, Type: "write_outcome_unknown", Message: unknownWriteMessage}
+	case gatewayprovider.IsOpenAIRequestBodyTooLarge(err):
+		return errorpolicy.Rejection(413)
+	case err.RequestScopedTransient:
+		return errorpolicy.Response{Status: 503, Type: "server_error", Message: gatewayprovider.OpenAICapacityShedClientMessage("", err.ResponseBody)}
+	case err.PlatformStatus != 0:
+		return errorpolicy.Response{Status: err.PlatformStatus, Type: errorpolicy.ClientType(err.PlatformStatus), Message: errorpolicy.SafeMessage(upstream.ExtractErrorMessage(err.ResponseBody))}
+	default:
+		return errorpolicy.Response{}
+	}
+}
+
+// ProjectOpenAIFailoverError prepares one terminal response. Sensitive
+// causes never carry the original bytes into rule matching or presentation.
 func ProjectOpenAIFailoverError(err *failover.UpstreamFailoverError) *OpenAIFailoverError {
 	if err == nil {
 		return nil
 	}
-	credentialStatus, credentialMessage := CredentialFailoverClientResponse(err)
-	return &OpenAIFailoverError{
-		Platform:                err.ProviderPlatform("openai"),
-		OutcomeUnknown:          err.Reason == failover.WriteOutcomeUnknown,
-		Status:                  err.StatusCode,
-		ClientStatus:            err.ClientStatusCode,
-		ClientMessage:           err.ClientMessage,
-		CredentialStatus:        credentialStatus,
-		CredentialMessage:       credentialMessage,
-		Headers:                 err.ResponseHeaders,
-		Body:                    err.ResponseBody,
-		TooLarge:                gatewayprovider.IsOpenAIRequestBodyTooLarge(err),
-		TooLargeMessage:         failover.OpenAIRequestBodyTooLargeClientMessage,
-		ContinuationUnsupported: err.Reason == failover.OpenAIHTTPContinuationUnsupportedReason,
-		Credential:              err.IsCredentialFailure(),
-		CapacityShed:            gatewayprovider.IsOpenAICapacityShed(err),
-		SilentRefusal:           failover.IsOpenAISilentRefusalErrorBody(err.ResponseBody),
-		SilentMessage:           failover.OpenAISilentRefusalClientMessage(),
-		CyberWarning:            gatewayprovider.IsOpenAICyberWarningPayload(err.ResponseBody, ""),
-		CyberMessage:            gatewayprovider.ExtractOpenAICyberWarningMessage(err.ResponseBody, ""),
-		UpstreamMessage:         logredact.RedactText(logredact.SanitizeUpstreamQueries(upstream.ExtractErrorMessage(err.ResponseBody))),
+	f := &OpenAIFailoverError{Platform: err.ProviderPlatform("openai"), Status: err.StatusCode, Default: FailurePresentation(err), Protected: true}
+	switch {
+	case err.IsCredentialFailure(), err.Reason == failover.WriteOutcomeUnknown:
+	case err.Reason == failover.OpenAIHTTPContinuationUnsupportedReason:
+		f.Default = errorpolicy.Response{Status: 400, Type: "invalid_request_error", Message: "previous_response_id requires a native Responses API-key provider with HTTP continuation enabled"}
+	case failover.IsOpenAISilentRefusalErrorBody(err.ResponseBody):
+		f.UpstreamMessage = failover.OpenAISilentRefusalClientMessage()
+		f.Default = errorpolicy.Response{Status: 502, Type: "upstream_error", Message: f.UpstreamMessage}
+	case gatewayprovider.IsOpenAICyberWarningPayload(err.ResponseBody, ""):
+		f.UpstreamMessage = gatewayprovider.ExtractOpenAICyberWarningMessage(err.ResponseBody, "")
+		f.Default = errorpolicy.Response{Status: errorpolicy.Classify(f.Status, 0, 502).Status, Type: "invalid_request_error", Message: f.UpstreamMessage}
+	default:
+		f.Protected = false
+		f.Headers = err.ResponseHeaders
+		f.Body = err.ResponseBody
+		f.UpstreamMessage = logredact.RedactText(logredact.SanitizeUpstreamQueries(upstream.ExtractErrorMessage(f.Body)))
+		// Qoder transport failures follow the gateway server-error policy.
+		if err.PlatformStatus >= 500 {
+			f.Default = errorpolicy.UpstreamResponse(err.StatusCode, false)
+		}
+		if f.Default.Status == 0 {
+			if f.Status == 400 || f.Status == 404 {
+				f.Default = openAIResponseRejection(f.Status, !openai.StreamRequestRejection(f.Status, f.Body, f.UpstreamMessage), f.UpstreamMessage, f.Body)
+			} else {
+				f.Default = errorpolicy.UpstreamResponse(f.Status, false)
+			}
+		}
+		if f.Default.Message == "" {
+			f.Default.Message = errorpolicy.Rejection(f.Default.Status).Message
+		}
 	}
+	return f
 }

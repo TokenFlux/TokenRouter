@@ -270,6 +270,7 @@ func Messages(ctx context.Context, p MessagePorts, in MessageInput, parsed *requ
 				return early(p.HandleError(ctx, reqModel))
 			}
 			p.Observe(Notice{
+				RuleBody:           respBody,
 				Platform:           in.Platform,
 				ProviderID:         in.ProviderID,
 				UpstreamStatusCode: resp.StatusCode,
@@ -312,6 +313,7 @@ func Messages(ctx context.Context, p MessagePorts, in MessageInput, parsed *requ
 						upstreamDetail = p.Truncate(string(respBody), maxBytes)
 					}
 					p.Observe(Notice{
+						RuleBody:           respBody,
 						Platform:           in.Platform,
 						ProviderID:         in.ProviderID,
 						ProviderName:       in.ProviderName,
@@ -398,6 +400,7 @@ func Messages(ctx context.Context, p MessagePorts, in MessageInput, parsed *requ
 			}
 
 			p.Observe(Notice{
+				RuleBody:           body,
 				Platform:           in.Platform,
 				ProviderID:         in.ProviderID,
 				ProviderName:       in.ProviderName,

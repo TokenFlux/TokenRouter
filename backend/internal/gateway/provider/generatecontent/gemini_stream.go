@@ -60,6 +60,7 @@ func (s *Gemini) streamFailure(ctx context.Context, c *attempt, provider *gatewa
 		// Reuse configured retry policy only before real protocol output. A queued
 		// or waiting heartbeat may already have selected downstream HTTP 200 SSE.
 		c.Observe(ops.OpsUpstreamErrorEvent{
+			RuleBody: body,
 			Platform: provider.Record.Platform, ProviderID: provider.Record.ID, ProviderName: provider.Record.Name,
 			UpstreamStatusCode: streamError.Status, UpstreamRequestID: result.RequestID,
 			Kind: "failover", Message: logredact.SanitizeUpstreamQueries(streamError.Message),

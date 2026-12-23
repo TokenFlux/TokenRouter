@@ -143,6 +143,7 @@ func (s *OpenAIImagesExecutor) resolveOpenAIImagesHTTPFailure(
 				detail = ""
 			}
 			AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
+				RuleBody:           body,
 				Platform:           provider.Record.Platform,
 				ProviderID:         provider.Record.ID,
 				ProviderName:       provider.Record.Name,
@@ -503,6 +504,7 @@ func (s *OpenAIImagesExecutor) handleOpenAIImagesOAuthResponseError(
 		}
 	}
 	AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
+		RuleBody: responseBody,
 		Platform: provider.Record.Platform,
 
 		ProviderID: provider.Record.ID,

@@ -363,7 +363,7 @@ func (p platformMessages) Reject(ctx context.Context, status int, mappedModel st
 	}
 
 	if decision.Failover {
-		p.FailoverNotice(status, upstreamMsg)
+		p.FailoverNotice(status, upstreamMsg, respBody)
 		return p.FailoverError(status, respBody, decision.RetrySameProvider)
 	}
 

@@ -2695,7 +2695,7 @@ func TestUnifiedTextExecutor_QoderIRConversionRoutingAndFailover(t *testing.T) {
 				var failoverErr *failover.UpstreamFailoverError
 				require.ErrorAs(t, err, &failoverErr)
 				require.Equal(t, capability.PlatformQoder, failoverErr.Platform)
-				require.Equal(t, tc.wantClientCode, failoverErr.ClientStatusCode)
+				require.Equal(t, tc.wantClientCode, FailurePresentation(failoverErr).Status)
 				require.Empty(t, rec.Body.String())
 				require.False(t, c.Writer.Written())
 			})

@@ -204,8 +204,8 @@ func TestOpenAIUpstreamAccessStateClassification(t *testing.T) {
 			require.Equal(t, failover.NextProviderRetry, err.NextProviderAction)
 			require.False(t, err.RetryableOnSameProvider)
 			require.False(t, err.RequestScopedTransient)
-			require.Equal(t, http.StatusBadGateway, err.ClientStatusCode)
-			require.Equal(t, "Upstream access is temporarily unavailable, please retry later", err.ClientMessage)
+			require.Equal(t, http.StatusBadGateway, FailurePresentation(err).Status)
+			require.Equal(t, "Upstream access is temporarily unavailable, please retry later", FailurePresentation(err).Message)
 		})
 	}
 }

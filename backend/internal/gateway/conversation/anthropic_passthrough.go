@@ -106,6 +106,7 @@ func APIKeyPassthrough(ctx context.Context, p PassthroughPorts, in MessageInput,
 				return early(p.HandleError(ctx, input.RequestModel))
 			}
 			p.Observe(Notice{
+				RuleBody:           respBody,
 				Platform:           in.Platform,
 				ProviderID:         in.ProviderID,
 				ProviderName:       in.ProviderName,

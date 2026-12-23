@@ -3,7 +3,6 @@ package credentials
 import (
 	"context"
 	"errors"
-	"net/http"
 	"strings"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
@@ -204,8 +203,7 @@ func credentialFailover(output Observer, provider *gatewayprovider.ExecutionProv
 	return &failover.UpstreamFailoverError{
 		Stage:  failover.GatewayFailureStageProviderAuth,
 		Scope:  class.Scope,
-		Reason: class.Reason, NextProviderAction: class.Action, ClientStatusCode: http.StatusServiceUnavailable,
-		ClientMessage: failover.GrokCredentialUnavailableClientMessage,
+		Reason: class.Reason, NextProviderAction: class.Action,
 	}
 }
 

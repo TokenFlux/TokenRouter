@@ -16,7 +16,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	gatewayws "github.com/TokenFlux/TokenRouter/internal/gateway/ws"
 	"github.com/TokenFlux/TokenRouter/internal/moderation"
-	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
 // ws_errors.go presents Responses WebSocket failures as error events or close
@@ -106,15 +105,9 @@ func CloseResponsesWSFailure(c *gin.Context, conn *coderws.Conn, failoverErr *Re
 			if rules == nil {
 				rules = BoundErrorPassthroughService(c)
 			}
-			if resolvedStatus, resolvedType, resolvedMsg, rule, matched := rules.ResolveResponse(
-				failoverErr.Platform,
-				failoverErr.StatusCode,
-				failoverErr.ResponseBody,
-				intendedStatus,
-				errorType,
-				message,
-				upstream.ExtractErrorMessage,
-			); matched {
+			out, rule := selectFailure(c, rules, failoverErr.Platform, failoverErr.StatusCode, failoverErr.ResponseBody, errorpolicy.Response{Status: intendedStatus, Type: errorType, Message: message})
+			if rule != nil {
+				resolvedStatus, resolvedType, resolvedMsg := out.Status, out.Type, out.Message
 				if resolvedStatus != intendedStatus {
 					errorCode = resolvedType
 				}

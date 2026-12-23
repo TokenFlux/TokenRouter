@@ -91,12 +91,10 @@ func (b *textSession) Select(excluded map[int64]struct{}, pin int64) (failover.S
 			b.sessionAttempts.Abandon(b.provider.Record.ID)
 		}
 		skipped := &failover.UpstreamFailoverError{
-			StatusCode:       http.StatusBadRequest,
-			Stage:            failover.GatewayFailureStageInference,
-			Scope:            failover.GatewayFailureScopeRequest,
-			Reason:           failover.OpenAIHTTPContinuationUnsupportedReason,
-			ClientStatusCode: http.StatusBadRequest,
-			ClientMessage:    "previous_response_id requires a native Responses API-key provider with HTTP continuation enabled",
+			StatusCode: http.StatusBadRequest,
+			Stage:      failover.GatewayFailureStageInference,
+			Scope:      failover.GatewayFailureScopeRequest,
+			Reason:     failover.OpenAIHTTPContinuationUnsupportedReason,
 		}
 		b.reqLog.Debug("openai.provider_skipped_http_continuation_unsupported",
 			zap.Int64("provider_id", b.provider.Record.ID),

@@ -565,6 +565,7 @@ func (s *GrokExecutor) handleConvertedHTTPError(
 	if !grok.IsGrokDecoderCompatibilityError(resp.StatusCode, respBody) &&
 		openai.IsOpenAIClientInvalidRequestError(resp.StatusCode, upstreamMsg, respBody) {
 		AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
+			RuleBody:           respBody,
 			Platform:           platform,
 			ProviderID:         providerID,
 			ProviderName:       providerName,
@@ -584,6 +585,7 @@ func (s *GrokExecutor) handleConvertedHTTPError(
 	// Oversized request rejections originate from the client payload and return
 	// immediately without marking the selected Grok provider unhealthy.
 	if gatewayprovider.IsOpenAIRequestBodyTooLargeError(resp.StatusCode, upstreamMsg, respBody) {
+		AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{RuleBody: respBody, Platform: platform, ProviderID: provider.Record.ID, UpstreamStatusCode: resp.StatusCode, Kind: "http_error", Message: upstreamMsg})
 		out := resolveUpstreamResponse(c, platform, resp.StatusCode, respBody, errorpolicy.Rejection(resp.StatusCode))
 		writeErr(c, out.Status, out.Type, out.Message)
 		return fmt.Errorf("upstream request body too large: %d message=%s", resp.StatusCode, upstreamMsg)
@@ -600,6 +602,7 @@ func (s *GrokExecutor) handleConvertedHTTPError(
 		kind = "failover"
 	}
 	AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
+		RuleBody:           respBody,
 		Platform:           platform,
 		ProviderID:         providerID,
 		ProviderName:       providerName,

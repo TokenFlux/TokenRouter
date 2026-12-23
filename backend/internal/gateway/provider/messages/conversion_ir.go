@@ -493,6 +493,7 @@ func (a *convertedAttempt) ObserveSignatureRetry(status int, body []byte, messag
 		detail = logredact.TruncateUTF8(string(body), maxBytes)
 	}
 	a.c.Observe(conversation.Notice{
+		RuleBody:           body,
 		Platform:           a.provider.Record.Platform,
 		ProviderID:         a.provider.Record.ID,
 		ProviderName:       a.provider.Record.Name,
@@ -532,7 +533,7 @@ func (a *convertedAttempt) Health(ctx context.Context, status int, body []byte, 
 // FailoverNotice records provider failover telemetry on the active HTTP
 // boundary before outer provider switching runs. Nil boundaries or providers
 // return immediately without recording diagnostic events.
-func (a *convertedAttempt) FailoverNotice(status int, message string) {
+func (a *convertedAttempt) FailoverNotice(status int, message string, body []byte) {
 	if a.c == nil || a.provider == nil {
 		return
 	}
@@ -541,6 +542,7 @@ func (a *convertedAttempt) FailoverNotice(status int, message string) {
 		reqID = a.response.Header.Get("x-request-id")
 	}
 	a.c.Observe(conversation.Notice{
+		RuleBody:           body,
 		Platform:           a.provider.Record.Platform,
 		ProviderID:         a.provider.Record.ID,
 		ProviderName:       a.provider.Record.Name,
@@ -566,11 +568,11 @@ func (a *convertedAttempt) FailoverError(status int, body []byte, retry bool) er
 
 // WriteRejection records the source status before applying final presentation.
 func (a *convertedAttempt) WriteRejection(status int, body []byte, message string) {
-	out := errorpolicy.Response{Status: failover.MapStatus(status), Type: errorpolicy.ClientType(status), Message: message}
+	out := errorpolicy.Response{Status: errorpolicy.GatewayStatus(status), Type: errorpolicy.ClientType(status), Message: message}
 	if a.c != nil && a.provider != nil {
 		platform := a.provider.Record.Platform
 		a.c.SetError(status, message, "")
-		a.c.Observe(conversation.Notice{Platform: platform, ProviderID: a.provider.Record.ID, ProviderName: a.provider.Record.Name, UpstreamStatusCode: status, Kind: "http_error", Message: message})
+		a.c.Observe(conversation.Notice{RuleBody: body, Platform: platform, ProviderID: a.provider.Record.ID, ProviderName: a.provider.Record.Name, UpstreamStatusCode: status, Kind: "http_error", Message: message})
 		if rule := a.c.MatchRule(platform, status, body); rule != nil {
 			out = rule.Resolve(status, message, out)
 			a.c.ApplyRuleObservation(rule)
@@ -719,7 +721,7 @@ func (a *convertedAttempt) classifyStreamFailure(
 	clientOutputStarted bool,
 ) anthropic.ConvertedFailure {
 	rawErrType := extractAnthropicErrorTypeBytes(payload)
-	semanticStatus := errorpolicy.MessagesEventStatus(rawErrType)
+	semanticStatus := errorpolicy.MessagesFailure(payload, rawErrType).Status
 	cleanMsg := logredact.SanitizeUpstreamQueries(strings.TrimSpace(message))
 	if cleanMsg == "" {
 		cleanMsg = "Upstream stream error"
@@ -741,7 +743,7 @@ func (a *convertedAttempt) classifyStreamFailure(
 
 	if !clientOutputStarted && !decision.ShouldReturnGenericError() &&
 		decision.ShouldFailover(gatewayprovider.ExecutionErrorPolicy(a.provider), semanticStatus, failover.ShouldFailover(semanticStatus)) {
-		a.FailoverNotice(semanticStatus, cleanMsg)
+		a.FailoverNotice(semanticStatus, cleanMsg, payload)
 		return anthropic.ConvertedFailure{
 			Failover: a.FailoverError(
 				semanticStatus,
@@ -758,6 +760,7 @@ func (a *convertedAttempt) classifyStreamFailure(
 		}
 		a.c.SetError(semanticStatus, cleanMsg, "")
 		a.c.Observe(conversation.Notice{
+			RuleBody:           payload,
 			Platform:           a.provider.Record.Platform,
 			ProviderID:         a.provider.Record.ID,
 			ProviderName:       a.provider.Record.Name,
@@ -777,7 +780,7 @@ func (a *convertedAttempt) classifyStreamFailure(
 		}
 	}
 
-	out := errorpolicy.Response{Status: failover.MapStatus(semanticStatus), Type: rawErrType, Message: cleanMsg}
+	out := errorpolicy.Response{Status: errorpolicy.GatewayStatus(semanticStatus), Type: rawErrType, Message: cleanMsg}
 	if out.Type == "" || errorpolicy.RequestRejection(semanticStatus) {
 		out.Type = errorpolicy.ClientType(semanticStatus)
 	}

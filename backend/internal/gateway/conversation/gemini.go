@@ -206,6 +206,7 @@ func Gemini(ctx context.Context, p GeminiPorts, in GeminiInput) (*gatewayexecuti
 		if resp.StatusCode == 400 && p.GoogleConfigError(strings.ToLower(upstreamMsg)) {
 			p.StdLog(fmt.Sprintf("%s status=400 google_config_error failover=true upstream_message=%q provider=%d", prefix, upstreamMsg, in.ProviderID))
 			p.Observe(Notice{
+				RuleBody:           unwrappedForOps,
 				Platform:           in.Platform,
 				ProviderID:         in.ProviderID,
 				ProviderName:       in.ProviderName,
@@ -220,6 +221,7 @@ func Gemini(ctx context.Context, p GeminiPorts, in GeminiInput) (*gatewayexecuti
 
 		if p.ShouldFailover(resp.StatusCode) {
 			p.Observe(Notice{
+				RuleBody:           unwrappedForOps,
 				Platform:           in.Platform,
 				ProviderID:         in.ProviderID,
 				ProviderName:       in.ProviderName,
@@ -235,6 +237,7 @@ func Gemini(ctx context.Context, p GeminiPorts, in GeminiInput) (*gatewayexecuti
 			contentType = "application/json"
 		}
 		p.Observe(Notice{
+			RuleBody:           unwrappedForOps,
 			Platform:           in.Platform,
 			ProviderID:         in.ProviderID,
 			ProviderName:       in.ProviderName,

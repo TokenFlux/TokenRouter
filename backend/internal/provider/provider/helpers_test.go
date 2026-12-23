@@ -22,7 +22,6 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	egressadapter "github.com/TokenFlux/TokenRouter/internal/egress/provider"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -757,7 +756,7 @@ func newGrokQuotaFixture(store GrokQuotaStore, proxy *grokQuotaProxyRepo, token 
 	Do(*http.Request, string, int64, int) (*http.Response, error)
 }, validator xai.BaseURLValidator, readers ...providercore.LocalUsageStats,
 ) *providercore.GrokQuotaService {
-	requests := &GrokQuotaTransport{OperatorValidator: validator, MapStatus: failover.MapStatus}
+	requests := &GrokQuotaTransport{OperatorValidator: validator, MapStatus: providercore.GrokQuotaStatus}
 	if proxy != nil {
 		requests.Proxy = proxy.GetByID
 	}

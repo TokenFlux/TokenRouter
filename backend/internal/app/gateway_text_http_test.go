@@ -400,8 +400,6 @@ func bodyLimitFailoverTestError() *failover.UpstreamFailoverError {
 		Scope:              failover.GatewayFailureScopeProvider,
 		Reason:             failover.GatewayFailureReason("openai_request_body_too_large"),
 		NextProviderAction: failover.NextProviderRetry,
-		ClientStatusCode:   http.StatusRequestEntityTooLarge,
-		ClientMessage:      "Request payload is too large",
 	}
 }
 
@@ -811,8 +809,8 @@ func TestGatewayChatCredentialStopDoesNotSelectAnotherProviderAndReturnsSafe503(
 		Scope:              failover.GatewayFailureScopeShared,
 		Reason:             failover.GrokCredentialReasonProviderConfig,
 		NextProviderAction: failover.NextProviderStop,
-		ClientStatusCode:   http.StatusTeapot,
-		ClientMessage:      "invalid_client client_secret=must-not-leak",
+
+		ResponseBody: []byte("invalid_client client_secret=must-not-leak"),
 	}
 	state := failover.NewFailoverState[*failover.UpstreamFailoverError](3, gatewaytelemetry.Failover)
 	action := state.Recover(context.Background(), &mockTempUnscheduler{}, failover.Recovery{ProviderID: 71}, stopErr)
@@ -845,9 +843,8 @@ func TestGatewayChatAntigravityCredentialFailureReturnsActionableMessage(t *test
 		Scope:              failover.GatewayFailureScopeProvider,
 		Reason:             failover.AntigravityCredentialRejectedReason,
 		NextProviderAction: failover.NextProviderRetry,
-		ClientStatusCode:   http.StatusBadGateway,
-		ClientMessage:      failover.AntigravityCredentialRejectedClientMessage,
-		ResponseBody:       []byte(`{"error":{"message":"Invalid bearer token","refresh_token":"must-not-leak"}}`),
+
+		ResponseBody: []byte(`{"error":{"message":"Invalid bearer token","refresh_token":"must-not-leak"}}`),
 	}, false)
 
 	require.Equal(t, http.StatusBadGateway, recorder.Code)
@@ -869,9 +866,8 @@ func TestOpenAIAccessStateCredentialFailureUsesTypedSafeResponse(t *testing.T) {
 		Scope:              failover.GatewayFailureScopeProvider,
 		Reason:             failover.OpenAIUpstreamAccessStateReason,
 		NextProviderAction: failover.NextProviderRetry,
-		ClientStatusCode:   http.StatusBadGateway,
-		ClientMessage:      "Upstream access is temporarily unavailable, please retry later",
-		ResponseBody:       []byte(`{"error":{"message":"Your workspace is deactivated","token":"must-not-leak"}}`),
+
+		ResponseBody: []byte(`{"error":{"message":"Your workspace is deactivated","token":"must-not-leak"}}`),
 	}, false)
 
 	require.Equal(t, http.StatusBadGateway, recorder.Code)
@@ -891,8 +887,6 @@ func TestOpenAICapacityFailoverExhaustionPreservesMessageAsServerError(t *testin
 		ResponseBody:            []byte(`{"error":{"code":"server_is_overloaded","message":"` + message + `"}}`),
 		RetryableOnSameProvider: true,
 		RequestScopedTransient:  true,
-		ClientStatusCode:        http.StatusServiceUnavailable,
-		ClientMessage:           message,
 	}
 
 	t.Run("native_openai", func(t *testing.T) {
@@ -1001,8 +995,8 @@ func TestCredentialFailoverExhaustionReturnsFixedSafe503(t *testing.T) {
 		Scope:              failover.GatewayFailureScopeProvider,
 		Reason:             failover.GrokCredentialReasonRevoked,
 		NextProviderAction: failover.NextProviderRetry,
-		ClientStatusCode:   http.StatusTeapot,
-		ClientMessage:      "invalid_grant refresh_token=must-not-leak",
+
+		ResponseBody: []byte("invalid_grant refresh_token=must-not-leak"),
 	}, false)
 
 	require.Equal(t, http.StatusServiceUnavailable, recorder.Code)

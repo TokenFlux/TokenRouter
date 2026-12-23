@@ -262,6 +262,7 @@ func (p *OpenAIResponseOutput) ResponseError(
 	if gatewayprovider.IsOpenAICyberWarningPayload(body, upstreamMsg) {
 		errMsg := gatewayprovider.ExtractOpenAICyberWarningMessage(body, upstreamMsg)
 		AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
+			RuleBody:           body,
 			Platform:           provider.Record.Platform,
 			ProviderID:         provider.Record.ID,
 			ProviderName:       provider.Record.Name,
@@ -277,6 +278,7 @@ func (p *OpenAIResponseOutput) ResponseError(
 
 	if gatewayprovider.IsOpenAIRequestBodyTooLargeError(resp.StatusCode, upstreamMsg, body) {
 		AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
+			RuleBody:           body,
 			Platform:           provider.Record.Platform,
 			ProviderID:         provider.Record.ID,
 			ProviderName:       provider.Record.Name,
@@ -299,6 +301,7 @@ func (p *OpenAIResponseOutput) ResponseError(
 		// Parameter rejection is tied to this input. Record its Ops evidence and
 		// retain the captured structure before any provider-health branch can run.
 		AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
+			RuleBody:           body,
 			Platform:           provider.Record.Platform,
 			ProviderID:         provider.Record.ID,
 			ProviderName:       provider.Record.Name,
@@ -333,6 +336,7 @@ func (p *OpenAIResponseOutput) ResponseError(
 	decision := p.ApplyHTTPFailure(ctx, resp, provider, body, reqModel)
 	if decision.ShouldReturnGenericError() {
 		AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
+			RuleBody:           body,
 			Platform:           provider.Record.Platform,
 			ProviderID:         provider.Record.ID,
 			ProviderName:       provider.Record.Name,
@@ -359,6 +363,7 @@ func (p *OpenAIResponseOutput) ResponseError(
 		kind = "failover"
 	}
 	AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
+		RuleBody:           body,
 		Platform:           provider.Record.Platform,
 		ProviderID:         provider.Record.ID,
 		ProviderName:       provider.Record.Name,
@@ -486,6 +491,7 @@ func (p *OpenAIResponseOutput) CompatError(
 		// Retain code, param and other captured error fields in the supplied
 		// protocol body writer, before provider health can classify this request rejection.
 		AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
+			RuleBody:           body,
 			Platform:           provider.Record.Platform,
 			ProviderID:         provider.Record.ID,
 			ProviderName:       provider.Record.Name,
@@ -517,6 +523,7 @@ func (p *OpenAIResponseOutput) CompatError(
 	decision := p.ApplyHTTPFailure(c.Request.Context(), resp, provider, body, modelForCooldown)
 	if decision.ShouldReturnGenericError() {
 		AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
+			RuleBody:           body,
 			Platform:           provider.Record.Platform,
 			ProviderID:         provider.Record.ID,
 			ProviderName:       provider.Record.Name,
@@ -543,6 +550,7 @@ func (p *OpenAIResponseOutput) CompatError(
 		kind = "failover"
 	}
 	AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
+		RuleBody:           body,
 		Platform:           provider.Record.Platform,
 		ProviderID:         provider.Record.ID,
 		ProviderName:       provider.Record.Name,

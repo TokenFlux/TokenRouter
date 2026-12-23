@@ -75,6 +75,7 @@ func (p *compactRetryEffects) observe(payload []byte, message string, passthroug
 		return
 	}
 	AppendOpsUpstreamError(p.c, ops.OpsUpstreamErrorEvent{
+		RuleBody: payload,
 		Platform: notice.Platform, ProviderID: notice.ProviderID, ProviderName: notice.ProviderName,
 		UpstreamStatusCode: notice.Status, UpstreamRequestID: notice.RequestID, Passthrough: notice.Passthrough,
 		Kind: notice.Kind, Reason: notice.Reason, Message: notice.Message, Detail: notice.Detail, UpstreamResponseBody: notice.Detail,

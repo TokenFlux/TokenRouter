@@ -274,6 +274,7 @@ func (s *Gemini) ForwardNative(ctx context.Context, output Output, provider *gat
 					evBody := outcome.failover.ResponseBody
 					upstreamMsg := logredact.SanitizeUpstreamQueries(strings.TrimSpace(upstream.ExtractErrorMessage(evBody)))
 					c.Observe(ops.OpsUpstreamErrorEvent{
+						RuleBody:           evBody,
 						Platform:           provider.Record.Platform,
 						ProviderID:         provider.Record.ID,
 						ProviderName:       provider.Record.Name,

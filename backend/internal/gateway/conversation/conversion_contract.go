@@ -114,7 +114,7 @@ type ConvertedMessagesPorts interface {
 	Health(context.Context, int, []byte, string) failover.ErrorDecision
 	// FailoverNotice records provider failover telemetry before returning a
 	// recovery error to the outer provider selection loop.
-	FailoverNotice(int, string)
+	FailoverNotice(int, string, []byte)
 	// FailoverError constructs a gateway failover.UpstreamFailoverError carrying source
 	// status, captured error bytes, and same-provider retry eligibility. Outer
 	// attempt loops inspect this signal to select a replacement provider.

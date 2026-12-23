@@ -958,8 +958,6 @@ func antigravityCredentialRejectedError(resp *http.Response, body []byte) *failo
 		Scope:              failover.GatewayFailureScopeProvider,
 		Reason:             failover.AntigravityCredentialRejectedReason,
 		NextProviderAction: failover.NextProviderRetry,
-		ClientStatusCode:   http.StatusBadGateway,
-		ClientMessage:      failover.AntigravityCredentialRejectedClientMessage,
 	}
 }
 

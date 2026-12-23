@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
@@ -459,7 +460,7 @@ func (p *asConvertedTestPorts) Health(context.Context, int, []byte, string) fail
 }
 
 // FailoverNotice appends failover_notice to p.events for provider switch telemetry checks.
-func (p *asConvertedTestPorts) FailoverNotice(int, string) {
+func (p *asConvertedTestPorts) FailoverNotice(int, string, []byte) {
 	p.events = append(p.events, "failover_notice")
 }
 
@@ -572,5 +573,5 @@ func TestSignatureRepairBudgetAcrossAttempts(t *testing.T) {
 
 // WriteRejection records the converted provider rejection.
 func (p *asConvertedTestPorts) WriteRejection(status int, _ []byte, message string) {
-	p.WriteClientError(failover.MapStatus(status), "", message)
+	p.WriteClientError(errorpolicy.GatewayStatus(status), "", message)
 }

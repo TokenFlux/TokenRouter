@@ -1305,7 +1305,7 @@ func TestGetRequestCredentialMapsPermanentGrokOAuthFailureAndRedactsSecrets(t *t
 	require.Equal(t, failover.GrokCredentialReasonRevoked, failoverErr.Reason)
 	require.True(t, failoverErr.ShouldRetryNextProvider())
 	require.Equal(t, 0, failoverErr.StatusCode)
-	require.Equal(t, http.StatusServiceUnavailable, failoverErr.ClientStatusCode)
+	require.True(t, failoverErr.IsCredentialFailure())
 	require.NotContains(t, err.Error(), "leaked-access")
 	require.NotContains(t, err.Error(), "leaked-refresh")
 

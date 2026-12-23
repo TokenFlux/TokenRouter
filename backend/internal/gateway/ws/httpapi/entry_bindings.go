@@ -896,10 +896,16 @@ func (t *openAIWSEntryTarget) Run(ctx context.Context, client gatewayws.ClientSo
 		ResolveFastModePolicy:  hooks.ResolveFastModePolicy,
 		ResolveRoutingModel:    hooks.ResolveRoutingModel,
 		TurnStarted: func(turn int, at time.Time) {
-			gatewayhttp.BeginOpsStreamTurn(t.root.c, turn)
 			if hooks.TurnStarted != nil {
 				hooks.TurnStarted(turn, at)
 			}
+			var requestID string
+			if hooks.ContextForTurn != nil {
+				if turnCtx := hooks.ContextForTurn(turn); turnCtx != nil {
+					requestID = telemetry.RequestIDValue(turnCtx)
+				}
+			}
+			gatewayhttp.BeginOpsTurnRequest(t.root.c, turn, requestID)
 		},
 		BeforeTurn:      hooks.BeforeTurn,
 		BeforeRequest:   hooks.BeforeRequest,
@@ -975,11 +981,12 @@ func FailoverPresentation(err *failover.UpstreamFailoverError) *gatewayhttp.Resp
 	if err == nil {
 		return nil
 	}
+	display := gatewayhttp.FailurePresentation(err)
 	return &gatewayhttp.ResponsesWSFailure{
 		Reason:     string(err.Reason),
-		StatusCode: err.StatusCode, ClientStatus: err.ClientStatusCode, ClientMessage: err.ClientMessage,
+		StatusCode: err.StatusCode, ClientStatus: display.Status, ClientMessage: display.Message,
 		ProviderAuth:      err.Stage == failover.GatewayFailureStageProviderAuth,
-		CredentialMessage: failover.GrokCredentialUnavailableClientMessage,
+		CredentialMessage: display.Message,
 		Platform:          err.Platform,
 		ResponseBody:      err.ResponseBody,
 	}

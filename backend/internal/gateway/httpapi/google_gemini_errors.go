@@ -57,6 +57,7 @@ func (s *GeminiOutput) GeminiCustomCodeSkippedError(provider *gatewayprovider.Ex
 	upstreamDetail := s.Options.ErrorDetail(body)
 	SetOpsUpstreamError(c, upstreamStatus, upstreamMsg, upstreamDetail)
 	AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
+		RuleBody: body,
 		Platform: provider.Record.Platform,
 
 		ProviderID: provider.Record.ID,
@@ -92,6 +93,7 @@ func (s *GeminiOutput) GeminiNativeUpstreamError(provider *gatewayprovider.Execu
 	upstreamDetail := s.Options.ErrorDetail(respBody)
 	SetOpsUpstreamError(c, resp.StatusCode, upstreamMsg, upstreamDetail)
 	AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
+		RuleBody: respBody,
 		Platform: provider.Record.Platform,
 
 		ProviderID: provider.Record.ID,
@@ -178,6 +180,7 @@ func (s *GeminiOutput) resolveMessagesMappedError(
 	SetOpsUpstreamError(c, upstreamStatus, upstreamMsg, upstreamDetail)
 	if provider != nil {
 		AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
+			RuleBody:           body,
 			Platform:           provider.Record.Platform,
 			ProviderID:         provider.Record.ID,
 			ProviderName:       provider.Record.Name,
@@ -207,41 +210,7 @@ func (s *GeminiOutput) resolveMessagesMappedError(
 // resolveGeminiRejection uses the actual HTTP status or the parsed in-band
 // status. RESOURCE_EXHAUSTED is shared by size and quota failures.
 func (s *GeminiOutput) resolveGeminiRejection(platform string, status int, body []byte, upstreamMsg string, messages, pool bool) errorpolicy.Response {
-	out := errorpolicy.Rejection(status)
-	if messages {
-		switch status {
-		case http.StatusBadRequest:
-			if safe := errorpolicy.SafeMessage(upstreamMsg); safe != "" {
-				out.Message = safe
-			}
-		case http.StatusUnauthorized:
-			out.Type = "authentication_error"
-			out.Message = "Upstream authentication failed, please contact administrator"
-		case http.StatusForbidden:
-			out.Type = "permission_error"
-			out.Message = "Upstream access forbidden, please contact administrator"
-		case 500, 502, 503, 504:
-			switch status {
-			case http.StatusServiceUnavailable:
-				out.Type = "overloaded_error"
-			case http.StatusGatewayTimeout:
-				out.Type = "timeout_error"
-			default:
-				out.Type = "api_error"
-			}
-			out.Message = "Upstream service temporarily unavailable"
-		}
-	}
-	if status == 529 {
-		out = errorpolicy.Response{Status: http.StatusServiceUnavailable, Type: "overloaded_error", Message: "Upstream service overloaded, please retry later"}
-	}
-	if status == http.StatusRequestEntityTooLarge {
-		out.Message = errorpolicy.PayloadLimitMessage(upstreamMsg)
-	} else if !messages && pool && errorpolicy.RequestRejection(status) {
-		if safe := errorpolicy.SafeMessage(upstreamMsg); safe != "" {
-			out.Message = safe
-		}
-	}
+	out := errorpolicy.GoogleRejection(status, upstreamMsg, messages, pool)
 	out = resolveUpstreamResponse(s.Context, platform, status, body, out)
 	if messages {
 		out.Type = errorpolicy.MessagesType(out.Status, out.Type)
@@ -305,6 +274,7 @@ func (s *GeminiOutput) resolveOpenAICompatMappedError(
 	if provider != nil {
 		platform = provider.Record.Platform
 		AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
+			RuleBody:           body,
 			Platform:           provider.Record.Platform,
 			ProviderID:         provider.Record.ID,
 			ProviderName:       provider.Record.Name,
@@ -461,6 +431,7 @@ func (s *GeminiOutput) MapGeminiStreamFailure(
 		SetOpsUpstreamError(c, upstreamStatus, upstreamMsg, upstreamDetail)
 		if provider != nil {
 			AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
+				RuleBody:           body,
 				Platform:           provider.Record.Platform,
 				ProviderID:         provider.Record.ID,
 				ProviderName:       provider.Record.Name,

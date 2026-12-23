@@ -204,7 +204,7 @@ func (p *OpenAIResponseOutput) convertedAnthropicStreamFailure(
 		}
 	}
 	rawErrType := extractAnthropicStreamErrorTypeBytes(payload)
-	semanticStatus := errorpolicy.MessagesEventStatus(rawErrType)
+	semanticStatus := errorpolicy.MessagesFailure(payload, rawErrType).Status
 	cleanMsg := logredact.SanitizeUpstreamQueries(strings.TrimSpace(message))
 	if cleanMsg == "" {
 		cleanMsg = "Upstream stream error"
@@ -257,6 +257,7 @@ func (p *OpenAIResponseOutput) convertedAnthropicStreamFailure(
 		decision.ShouldFailover(gatewayprovider.ExecutionErrorPolicy(provider), semanticStatus, failover.ShouldFailover(semanticStatus)) {
 		if c != nil {
 			AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
+				RuleBody:           payload,
 				Platform:           platform,
 				ProviderID:         providerID,
 				ProviderName:       providerName,
@@ -281,6 +282,7 @@ func (p *OpenAIResponseOutput) convertedAnthropicStreamFailure(
 	if c != nil {
 		SetOpsUpstreamError(c, semanticStatus, cleanMsg, detail)
 		AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
+			RuleBody:           payload,
 			Platform:           platform,
 			ProviderID:         providerID,
 			ProviderName:       providerName,
@@ -301,7 +303,7 @@ func (p *OpenAIResponseOutput) convertedAnthropicStreamFailure(
 		}
 	}
 
-	outStatus := failover.MapStatus(semanticStatus)
+	outStatus := errorpolicy.GatewayStatus(semanticStatus)
 	outType := rawErrType
 	if outType == "" {
 		outType = defaultErrType
