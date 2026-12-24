@@ -55,8 +55,8 @@ function pointerFocusTokens(tokens: string[]): string[] {
   return tokens.filter((token) => /(^|:)focus:/.test(token) || /(^|:)active:scale/.test(token))
 }
 
-// haloTokens returns ring utilities under any variant prefix. Shared controls draw
-// focus and open states with borders or outlines, so any ring token is a halo.
+// haloTokens returns ring utilities under any variant prefix. Shared controls
+// use borders or outlines for focus and a fill for open panels.
 function haloTokens(tokens: string[]): string[] {
   return tokens.filter((token) => /(^|:)ring(-|$)/.test(token))
 }
@@ -77,11 +77,15 @@ describe('focus indication', () => {
   // Editable fields and composite editors can stay hovered after a click.
   // Only an idle field changes its fill. Focus retains the stronger border.
   it.each([
-    ['.input', '.input:read-write:hover:not(:focus)', '.input:where(:focus-visible)'],
+    [
+      '.input',
+      '.input:read-write:hover:not(:focus)',
+      ".input:where(:focus-visible:not(.input-trigger, .input-search, [type='search']))",
+    ],
     [
       '.input-frame',
       '.input-frame:hover:not(:disabled, [readonly], :focus-within)',
-      '.input-frame:focus-within',
+      '.input-frame:focus-within:not(.input-search)',
     ],
   ])('separates hover fill from focus borders for %s', (base, hover, focus) => {
     const style = postcss.parse(readSource('style.css'))
@@ -119,7 +123,7 @@ describe('focus indication', () => {
   })
 
   // A dropdown can stay open after the pointer leaves its trigger. Each
-  // trigger must expose the open state to the shared border rule and assistive technology.
+  // trigger must expose its state to the shared fill rule and assistive technology.
   it.each([
     'components/common/Select.vue',
     'components/common/DateRangePicker.vue',
@@ -152,8 +156,19 @@ describe('focus indication', () => {
     expect(haloTokens(tokens)).toEqual([])
   })
 
-  // The group search and results form a single control. Removing the search
-  // field should leave the plain list without a text input focus border.
+  // Search fields must opt out of the stronger editor border even while hovered.
+  it.each(['SearchInput', 'FilterTextInput', 'RequestIdSearch'])(
+    '%s only shows the caret when focused',
+    (name) => {
+      const input = parseVue(`components/common/${name}.vue`).elements.find(
+        (el) => el.tag === 'input',
+      )
+      expect(input && classes(input)).toContain('input-search')
+    },
+  )
+
+  // The group search and results form a single control. The search frame
+  // should not gain a stronger border while typing.
   it('frames the search field and results only when group search is available', async () => {
     const wrapper = mount(GroupSelector, {
       props: { groups: [], modelValue: [], searchable: true },
@@ -162,6 +177,7 @@ describe('focus indication', () => {
       },
     })
     const frame = wrapper.get('.input-frame')
+    expect(frame.classes()).toContain('input-search')
     expect(frame.find('input[type="text"]').exists()).toBe(true)
     expect(frame.find('.overflow-y-auto').exists()).toBe(true)
     await wrapper.setProps({ searchable: false })

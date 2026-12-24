@@ -132,6 +132,25 @@ describe('FilterOptions', () => {
     expect(wrapper.text()).toContain('common.noOptionsFound')
   })
 
+  // Group headings describe matching rows without becoming keyboard targets.
+  it('filters grouped options without leaving empty or selectable headings', async () => {
+    const wrapper = mountList({
+      searchable: true,
+      options: [
+        { kind: 'group', label: 'Public', value: -1, disabled: true },
+        { label: 'Alpha', value: 1 },
+        { kind: 'group', label: 'Inactive', value: -2, disabled: true },
+        { label: 'Beta', value: 2 },
+      ],
+    })
+    expect(rowLabels(wrapper)).toEqual(['Alpha', 'Beta'])
+    expect(wrapper.get('[tabindex="0"]').text()).toBe('Alpha')
+    await wrapper.get('input').setValue('beta')
+    expect(wrapper.text()).not.toContain('Public')
+    expect(wrapper.text()).toContain('Inactive')
+    expect(wrapper.get('[tabindex="0"]').text()).toBe('Beta')
+  })
+
   // A creatable list receives text that matches no option. A created row offers that
   // text as the value, and a created value stays checked at the top after selection.
   it('creatable 把输入作为可选行，选中后固定在顶部', async () => {

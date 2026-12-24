@@ -193,9 +193,8 @@ function share(percent: number, precision = 1) {
           :aria-expanded="selected === index"
           class="flex min-w-0 items-center gap-1.5 rounded-compact px-1.5 py-1.5 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500"
           :class="[
-            active === index && (compact ? 'bg-white/10' : 'bg-surface-hover'),
-            selected === index && 'ring-1 ring-inset',
-            compact ? 'ring-white/20' : 'ring-black/10 dark:ring-white/20',
+            (hovered === index || selected === index) &&
+              (compact ? 'bg-white/10' : 'bg-surface-hover'),
             segment === view.longest && 'font-semibold',
           ]"
           @mouseenter="hovered = index"

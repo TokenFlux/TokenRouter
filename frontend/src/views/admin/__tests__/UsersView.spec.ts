@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia } from 'pinia'
 
 import type { AdminUser } from '@/api/admin/users.types'
 import UsersView from '../UsersView.vue'
@@ -33,7 +34,7 @@ vi.mock('@/api/admin', () => ({
       delete: vi.fn(),
     },
     groups: {
-      getAll: getAllGroups,
+      getAllIncludingInactive: getAllGroups,
     },
     dashboard: {
       getBatchUsersUsage,
@@ -92,6 +93,7 @@ const createAdminUser = (overrides: Partial<AdminUser> = {}): AdminUser => ({
 const mountUsersView = () =>
   mount(UsersView, {
     global: {
+      plugins: [createPinia()],
       stubs: {
         AppLayout: { template: '<div><slot /></div>' },
         TablePageLayout: {
@@ -103,7 +105,6 @@ const mountUsersView = () =>
         ConfirmDialog: true,
         EmptyState: true,
         GroupBadge: true,
-        Select: true,
         UserAttributesConfigModal: true,
         UserConcurrencyCell: true,
         PlatformUsageBreakdown: {
@@ -256,6 +257,108 @@ describe('admin UsersView', () => {
 
   afterEach(() => {
     vi.useRealTimers()
+  })
+
+  // Legacy visibility preferences must not put fields back on the toolbar.
+  // Only the key-binding filter includes inactive groups.
+  it('keeps choices inside the dialog and resets them without clearing the keyword', async () => {
+    localStorage.setItem('user-visible-filters', JSON.stringify(['role', 'apiKeyGroup']))
+    getAllGroups.mockResolvedValue([
+      { id: 1, name: 'Exclusive', status: 'active', is_exclusive: true },
+      { id: 2, name: 'Public', status: 'active', is_exclusive: false },
+      { id: 3, name: 'Retired', status: 'inactive', is_exclusive: true },
+    ])
+    const wrapper = mountUsersView()
+    await flushPromises()
+    const trigger = wrapper.get('button[aria-label="common.filter"]')
+    const keyword = wrapper.get('input[aria-label="admin.users.searchUsers"]')
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+    expect(getAllGroups).not.toHaveBeenCalled()
+    await trigger.trigger('click')
+    await flushPromises()
+    const dialog = wrapper.get('[role="dialog"]')
+    const fields = dialog.findAll('section')
+    expect(fields).toHaveLength(4)
+    expect(getAllGroups).toHaveBeenCalledTimes(1)
+    for (const field of fields) await field.get('button').trigger('click')
+    expect(listUsers).toHaveBeenCalledTimes(1)
+    expect(fields[2].findAll('[role="option"]').map((el) => el.text())).toEqual(['Exclusive'])
+    expect(fields[3].findAll('[role="option"]').map((el) => el.text())).toEqual([
+      'Exclusive',
+      'Public',
+      'Retired',
+    ])
+    await keyword.setValue('alice')
+    await fields[0].get('[data-value="admin"]').trigger('click')
+    await fields[1].get('[data-value="disabled"]').trigger('click')
+    await fields[2].get('input').setValue('Excl')
+    await fields[2].get('[data-value="Excl"]').trigger('click')
+    await fields[3].get('[data-value="3"]').trigger('click')
+    expect(trigger.text()).toBe('4')
+    expect(listUsers.mock.calls.at(-1)?.[2]).toMatchObject({
+      search: 'alice',
+      role: 'admin',
+      status: 'disabled',
+      group_name: 'Excl',
+      api_key_group_id: 3,
+    })
+    await dialog.get('[data-testid="filter-reset"]').trigger('click')
+    expect(trigger.text()).toBe('')
+    expect(listUsers.mock.calls.at(-1)?.[2]).toMatchObject({
+      search: 'alice',
+      role: undefined,
+      status: undefined,
+      group_name: undefined,
+      api_key_group_id: undefined,
+    })
+    const outsidePanel = wrapper
+      .findAll('input.input-search')
+      .filter((input) => !dialog.element.contains(input.element))
+    expect(outsidePanel.map((input) => input.element)).toEqual([keyword.element])
+    await trigger.trigger('click')
+    expect(trigger.attributes('aria-expanded')).toBe('false')
+    wrapper.unmount()
+  })
+
+  // Restored filters open their fields automatically. Retired definitions
+  // cannot leave an invisible condition in the request or the badge.
+  it('restores and clears custom choices and numeric filters inside the panel', async () => {
+    localStorage.setItem(
+      'user-filter-values',
+      JSON.stringify({
+        role: 'user',
+        attributes: { 7: '0', 8: 'gold', 9: 'retired' },
+      }),
+    )
+    listEnabledDefinitions.mockResolvedValue([
+      { id: 7, name: 'Score', enabled: true, type: 'number' },
+      {
+        id: 8,
+        name: 'Tier',
+        enabled: true,
+        type: 'multi_select',
+        options: [{ label: 'Gold', value: 'gold' }],
+      },
+    ])
+    const wrapper = mountUsersView()
+    await flushPromises()
+    const trigger = wrapper.get('button[aria-label="common.filter"]')
+    expect(trigger.text()).toBe('3')
+    expect(listUsers.mock.calls[0][2].attributes).toEqual({ 7: '0', 8: 'gold' })
+    await trigger.trigger('click')
+    await flushPromises()
+    const dialog = wrapper.get('[role="dialog"]')
+    expect(dialog.findAll('section > button[aria-expanded="true"]')).toHaveLength(3)
+    await dialog.get('[data-value="gold"]').trigger('click')
+    const score = dialog.get('input[type="number"]')
+    await score.setValue('42')
+    await score.trigger('keydown.enter')
+    expect(listUsers.mock.calls.at(-1)?.[2].attributes).toEqual({ 7: '42' })
+    expect(trigger.text()).toBe('2')
+    await dialog.get('[data-testid="filter-reset"]').trigger('click')
+    expect(listUsers.mock.calls.at(-1)?.[2].attributes).toBeUndefined()
+    expect(JSON.parse(localStorage.getItem('user-filter-values')!).attributes).toEqual({})
+    wrapper.unmount()
   })
 
   // The personal-rate column stays visible by default and leaves inherited cells empty.
@@ -539,7 +642,6 @@ describe('admin UsersView', () => {
           ConfirmDialog: true,
           EmptyState: true,
           GroupBadge: true,
-          Select: true,
           UserAttributesConfigModal: true,
           UserConcurrencyCell: true,
           UserCreateModal: true,

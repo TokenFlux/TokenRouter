@@ -662,10 +662,10 @@
     @apply border text-ink-ui shadow-none;
   }
 
-  :is(.btn-secondary, .control-surface, .input-trigger):hover:not(
+  /* Keep the hover fill while the pointer moves into an open panel. */
+  :is(.btn-secondary, .control-surface, .input-trigger):is(:hover, [aria-expanded='true']):not(
       :disabled,
       [aria-disabled='true'],
-      [aria-expanded='true'],
       [aria-selected='true']
     ),
   .input:read-write:hover:not(:focus),
@@ -750,6 +750,11 @@
     @apply inline-flex h-9 w-9 items-center justify-center rounded-control p-0;
   }
 
+  /* Filter triggers stand apart from adjacent square toolbar actions. */
+  .btn-filter {
+    @apply w-12 rounded-full px-0;
+  }
+
   /*
    * Icon buttons use thirty-six-pixel regular and thirty-two-pixel compact sizes,
    * allowing toolbars and dense controls to select the corresponding shared
@@ -784,15 +789,11 @@
   }
 
   /*
-   * Focus and open panels keep a distinct border after the pointer leaves.
-   * Low specificity lets validation and active-filter colors take precedence.
-   * Composite editors retain the border while focus moves between children.
+   * Search fields return to their resting surface on focus, showing only
+   * the caret. Editors retain their focus border and pickers use an outline.
    */
-  .input:where(:focus-visible),
-  .input-trigger:where([aria-expanded='true']),
-  .btn-secondary:where([aria-expanded='true']),
-  .control-surface:where([aria-expanded='true']),
-  .input-frame:focus-within {
+  .input:where(:focus-visible:not(.input-trigger, .input-search, [type='search'])),
+  .input-frame:focus-within:not(.input-search) {
     @apply border-black/[0.22] dark:border-dark-400/80;
   }
 

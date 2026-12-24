@@ -85,10 +85,11 @@
 - 操作配色与原生表单控件：主操作用 `.btn-primary`，普通编辑、查询和筛选用 `primary-*`；状态提示、业务分类和第三方品牌用各自配色。radio 与 range 全局 `accent-color` 用 `primary-600`。
 - 焦点指示：全站控件不画外圈光晕（`ring`），规则由 `focusIndication.spec.ts` 锁定。
   1. `.btn`、`Toggle` 与下拉触发器（`.input-trigger`）只在 `:focus-visible` 时显示 2px 实线 outline（offset 2px，浅色 `primary-600`、深色 `primary-500`，不参与过渡）。鼠标点击不出外环，按钮按下不缩放。悬停规则见[表面与配色](#dark_colors)。
-  2. 文本框（`.input`）用 `:focus-visible`，筛选框、验证码格和组合输入外壳（`.input-frame`）用 `:focus-within`。可编辑时悬停改变底色，聚焦后恢复原底色并加强边框，校验色优先。
+  2. 普通文本框（`.input`）用 `:focus-visible`，验证码格和组合输入外壳（`.input-frame`）用 `:focus-within`。可编辑时悬停改变底色，聚焦后恢复原底色并加强边框，校验色优先。
+     - 搜索与文本筛选框使用 `.input-search` 标记输入框或组合外壳，原生 `.input[type="search"]` 自动适用。仅未聚焦时悬停改变底色；聚焦后即使指针仍在框内也恢复静止底色和边框，只显示输入光标。
      - 组合输入只在外壳显示一圈边框。标签、可搜索的分组列表、协议地址前缀和支付回调路径与输入区共用该边框。
      - 聚焦描边用浅色 `black/[0.22]`、深色 `dark-400/80`。模型标签和协议地址外壳保留默认的 `primary-900/10` 描边。
-  3. 下拉触发器、次级按钮和自定义中性控件用 `aria-expanded` 标识展开状态。展开时沿用输入焦点描边，鼠标移开后仍能识别。已生效的筛选保留高对比边框和数量角标。
+  3. 下拉触发器、次级按钮和自定义中性控件用 `aria-expanded` 标识展开状态。展开时保持悬停底色 `bg-surface-hover`，鼠标移入面板后仍保留，不额外加深边框或增加阴影。已生效的筛选保留高对比边框和数量角标，与面板开合无关。
   4. 校验态用 `.input-error`（自带深色和聚焦变体），调用处不加 `focus:ring*` 或 offset 底色类。
 - 复选框：保持原生 `<input type="checkbox">`，由 `style.css` 统一样式（浅色填充 `primary-700`，深色填充 `primary-600`，白色勾选路径描边 1.75，`--motion-fast` 缩放透明过渡，半选显横线）；系统强制配色时回退浏览器原生外观。
 - 文本链接：跳转文字用 `.text-link`（常态浅下划线，悬停/聚焦或外层 `.text-link-area` 激活时过渡为品牌色下划线 `primary-600` / 深色 `primary-500`）；Markdown 容器用 `.text-link-content`。
@@ -153,11 +154,13 @@
 <a id="filter_panel"></a>
 ## 筛选面板
 
-列表工具栏的漏斗筛选统一使用 `FilterDropdown`，面板呈可折叠字段列表，单次点击即可切换条件。
+列表工具栏的筛选面板统一使用 `FilterDropdown`，面板呈可折叠字段列表，单次点击即可切换条件。
 
+- 筛选触发器：统一用 `btn btn-secondary btn-filter`（48×36px 胶囊）配 `listFilter` 图标（`md`、描边 2），与旁边的方形刷新等操作区分。筛选字段在面板内展开，工具栏保留关键词搜索。可监听 `open` 按需加载候选项。
 - 面板外壳：宽 `18rem`、`rounded-surface` 配 `p-1.5`，由 `getFloatingPanelPosition` 左对齐防溢出。激活态触发器显高对比中性描边与品牌色角标（`.filter-trigger-count`），底部含「重置筛选」，支持 `keep-mounted` 与 `trigger-class`。
 - 字段行（`FilterField`）：传 `label` 与 `icon`，标题行高 36px（悬停中性灰）。收起且有值时箭头左侧显示品牌色摘要，展开后隐藏。打开面板时有值字段自动展开，总数不超过 3 个时全展开，支持多字段同时展开。
 - 选项行（`FilterOptions`）：props/事件同 `Select`，行高 32px，`.check-mark` 与标题图标同列；选中项无浅蓝底块，用品牌文字（`font-medium text-primary-700 dark:text-primary-500`）配勾选标记，悬停中性灰（`hover:bg-surface-hover`）。
+- 分段标题（`kind: 'group'`）：只在该段有匹配行时显示，不计入选项数量、不参与键盘导航。
 - 选项图标：每行在勾选标记后保留 16px 图标或状态点。纯文字列表沿用字段图标。提供图标插槽或部分选项带图标、状态点时，缺图项统一显示 `questionCircle`，包括置顶值、临时搜索项和未匹配到品牌的选项。
 - 品牌图标：`icon` 插槽中平台用 `PlatformIcon` + `platformIconClass`，品牌/厂商/分组用 `ProviderIcon` 取 `display_brand`/`brand`，模型用 `ModelIcon`。后两者传 `hide-fallback`，缺图时由 `FilterOptions` 显示统一图标。
 - 单选语义：后端筛选均为单选，点另项替换、再点已选项取消。首项值为空或 `'all'` 作“全部”不渲染；具体默认值（如运维看板 `1h`）传 `empty-value`，取消选择回到默认值。

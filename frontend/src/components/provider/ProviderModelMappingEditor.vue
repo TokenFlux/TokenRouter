@@ -37,10 +37,6 @@
         <button
           type="button"
           class="btn btn-secondary shrink-0"
-          :class="
-            batchPanelOpen &&
-            'border-black/30 bg-surface text-gray-900 dark:border-dark-400 dark:bg-surface-subtle dark:text-white'
-          "
           :aria-expanded="batchPanelOpen"
           :data-testid="testId ? `${testId}-batch-toggle` : 'effort-mapping-batch-toggle'"
           @click="batchPanelOpen = !batchPanelOpen"

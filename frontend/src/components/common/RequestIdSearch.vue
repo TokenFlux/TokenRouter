@@ -92,7 +92,7 @@ defineExpose({ apply })
     <input
       v-model="draft"
       type="text"
-      class="input input-has-icon font-mono placeholder:font-sans"
+      class="input input-search input-has-icon font-mono placeholder:font-sans"
       :class="{ 'input-has-icon-right': draft }"
       :aria-label="t('requests.id')"
       :placeholder="placeholder ?? t('requests.searchPlaceholder')"

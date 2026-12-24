@@ -5,16 +5,13 @@
         <div class="flex flex-col gap-2 xl:flex-row xl:items-start xl:justify-between">
           <!-- Left: Search + Filters -->
           <div class="flex min-w-0 flex-1 flex-nowrap items-center gap-2">
-            <div class="input-icon-wrap min-w-0 flex-1 sm:flex-none sm:w-64">
-              <Icon name="search" size="md" class="input-icon text-gray-400 dark:text-gray-500" />
-              <input
-                v-model="searchQuery"
-                type="text"
-                :placeholder="t('admin.proxies.searchProxies')"
-                class="input input-has-icon"
-                @input="handleSearch"
-              />
-            </div>
+            <SearchInput
+              v-model="searchQuery"
+              class="min-w-0 flex-1 sm:flex-none sm:w-64"
+              :placeholder="t('admin.proxies.searchProxies')"
+              :aria-label="t('admin.proxies.searchProxies')"
+              @search="handleSearch"
+            />
             <FilterDropdown :active-count="activeFilterCount" @reset="resetProxyFilters">
               <FilterField :label="t('admin.proxies.columns.protocol')" icon="link">
                 <FilterOptions
@@ -888,6 +885,7 @@ import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import ImportDataModal from '@/components/admin/proxy/ImportDataModal.vue'
 import Select from '@/components/common/Select.vue'
+import SearchInput from '@/components/common/SearchInput.vue'
 import FilterDropdown from '@/components/common/FilterDropdown.vue'
 import FilterField from '@/components/common/FilterField.vue'
 import FilterOptions from '@/components/common/FilterOptions.vue'
@@ -1273,20 +1271,10 @@ const loadProxies = async () => {
   }
 }
 
-// searchTimeout owns the pending search debounce timer, which a subsequent input clears before
-// scheduling another query.
-let searchTimeout: ReturnType<typeof setTimeout>
-// handleSearch debounces proxy text search and reloads from the first page. Each input clears
-// the previous timer, while loadProxies cancels older list requests when the latest timer
-// starts its query.
+// Start a new result set when SearchInput publishes the debounced query.
 const handleSearch = () => {
-  // Replace the pending delay on each input so only the latest search text
-  // schedules a first-page reload after typing pauses.
-  clearTimeout(searchTimeout)
-  searchTimeout = setTimeout(() => {
-    pagination.page = 1
-    loadProxies()
-  }, 300)
+  pagination.page = 1
+  loadProxies()
 }
 
 // handlePageChange selects the requested proxy page and reloads its records.
@@ -2247,10 +2235,9 @@ onMounted(() => {
   document.addEventListener('click', handleProxyClickOutside)
 })
 
-// Clear delayed searches, abort the current table request, and remove the document listener
+// Abort the current table request, and remove the document listener
 // so the page releases its list and menu work.
 onUnmounted(() => {
-  clearTimeout(searchTimeout)
   abortController?.abort()
   document.removeEventListener('click', handleProxyClickOutside)
 })

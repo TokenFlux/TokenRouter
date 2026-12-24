@@ -44,10 +44,10 @@ const openAt = async (left: number) => {
   })
   vi.spyOn(wrapper.element, 'getBoundingClientRect').mockReturnValue({
     left,
-    right: left + 36,
+    right: left + 48,
     top: 0,
     bottom: 36,
-    width: 36,
+    width: 48,
   } as DOMRect)
   await wrapper.get('button').trigger('click')
   return wrapper.get('.filter-panel')
@@ -108,8 +108,8 @@ describe('FilterDropdown', () => {
   // than drifting to the left viewport edge.
   it('移动端右侧触发按钮展开时面板贴齐按钮右缘而不是飘移到左侧', async () => {
     window.innerWidth = MOBILE_VIEWPORT_WIDTH
-    const panel = await openAt(428)
-    expect(panel.attributes('style')).toContain('left: -252px')
+    const panel = await openAt(416)
+    expect(panel.attributes('style')).toContain('left: -240px')
     expect(panel.attributes('style')).toContain('width: 288px')
   })
 
@@ -128,7 +128,10 @@ describe('FilterDropdown', () => {
   // reset publishes one request.
   it('没有生效条件时不显示重置，有条件时显示并触发 reset', async () => {
     const wrapper = mount(FilterDropdown, { props: { activeCount: 0 }, global: { stubs } })
-    await wrapper.get('button').trigger('click')
+    const trigger = wrapper.get('button')
+    expect(trigger.classes()).toContain('btn-filter')
+    expect(trigger.get('icon-stub').attributes('name')).toBe('listFilter')
+    await trigger.trigger('click')
     expect(wrapper.find('[data-testid="filter-reset"]').exists()).toBe(false)
 
     await wrapper.setProps({ activeCount: 2 })

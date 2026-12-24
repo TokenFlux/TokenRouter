@@ -348,7 +348,6 @@ export default {
     allStatus: 'All Status',
     allGroups: 'All Groups',
     searchGroups: 'Search groups...',
-    fuzzySearch: 'Fuzzy search',
     apiKeyGroupFilter: 'API Key Group',
     apiKeyGroupExclusive: 'Exclusive Groups',
     apiKeyGroupPublic: 'Public Groups',
@@ -572,7 +571,6 @@ export default {
       user: 'User',
     },
     // Settings Dropdowns
-    filterSettings: 'Filter Settings',
     columnSettings: 'Column Settings',
     filterValue: 'Enter value',
     // User Attributes

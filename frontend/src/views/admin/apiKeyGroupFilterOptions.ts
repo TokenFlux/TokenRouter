@@ -1,4 +1,5 @@
 import type { AdminGroup } from '@/api/groups.types'
+import type { SelectOption } from '@/types/ui'
 
 // apiKeyGroupFilterOptions.ts constructs grouped options for filtering users by their
 // API keys' group identifiers. Active groups are separated into exclusive and public
@@ -12,7 +13,7 @@ import type { AdminGroup } from '@/api/groups.types'
 // each section.
 
 // ApiKeyGroupFilterOption represents a selectable group or disabled section heading.
-export interface ApiKeyGroupFilterOption {
+export interface ApiKeyGroupFilterOption extends SelectOption {
   // value is null for clearing, a distinct negative sentinel for a heading, or the
   // server identifier for a group row.
   value: number | null // selected option value
@@ -55,7 +56,11 @@ export function buildApiKeyGroupFilterOptions(
   const disabledGroups: ApiKeyGroupFilterOption[] = []
 
   for (const grp of groups) {
-    const item: ApiKeyGroupFilterOption = { value: grp.id, label: grp.name }
+    const item: ApiKeyGroupFilterOption = {
+      value: grp.id,
+      label: grp.name,
+      brand: grp.display_brand,
+    }
     // Classify nonactive groups before exclusivity so keys referencing disabled
     // groups remain findable in their dedicated final section regardless of group
     // access type.

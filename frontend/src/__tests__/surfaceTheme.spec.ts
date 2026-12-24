@@ -150,25 +150,30 @@ describe('surface theme', () => {
     expect(cssRules(parsedStyle, selector).flatMap(applyTokens)).toContain('bg-surface')
   })
 
-  // Buttons, the global search trigger and closed pickers share the field
-  // hover fill. A second border or shadow change would amplify the contrast.
-  it('keeps neutral control borders stable on hover and distinct when expanded', () => {
+  // Moving the pointer from a trigger into its panel should retain the
+  // hover fill without introducing a stronger border or shadow.
+  it('shares one fill for hovered and expanded neutral controls', () => {
     const [hover] = cssRules(parsedStyle, '.input:read-write:hover:not(:focus)')
     expect(applyTokens(hover)).toEqual(['bg-surface-hover'])
     const selector = hover.selectors.find((item) => item.startsWith(':is('))
-    for (const control of ['.btn-secondary', '.control-surface', '.input-trigger']) {
+    expect(selector).toContain(":is(:hover, [aria-expanded='true'])")
+    expect(selector).toContain(':disabled')
+    expect(selector).toContain("[aria-disabled='true']")
+    expect(selector).toContain("[aria-selected='true']")
+    const controls = ['.btn-secondary', '.control-surface', '.input-trigger']
+    for (const control of controls) {
       expect(selector).toContain(control)
       expect(
         cssRules(parsedStyle, control)
           .flatMap(applyTokens)
           .filter((token) => token.includes('hover:')),
       ).toEqual([])
-      expect(
-        cssRules(parsedStyle, `${control}:where([aria-expanded='true'])`).flatMap(applyTokens),
-      ).toEqual(['border-black/[0.22]', 'dark:border-dark-400/80'])
     }
-    expect(selector).toContain(':disabled')
-    expect(selector).toContain("[aria-expanded='true']")
+    parsedStyle.walkRules(/aria-expanded/, (rule) => {
+      if (controls.some((control) => rule.selector.includes(control))) {
+        expect(applyTokens(rule)).toEqual(['bg-surface-hover'])
+      }
+    })
     const trigger = parseVue('components/layout/search/GlobalSearchTrigger.vue').elements.find(
       (element) => attribute(element, 'data-testid') === 'global-search-trigger',
     )

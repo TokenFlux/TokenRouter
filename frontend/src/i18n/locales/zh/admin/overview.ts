@@ -336,7 +336,6 @@ export default {
     allStatus: '全部状态',
     allGroups: '全部分组',
     searchGroups: '搜索分组...',
-    fuzzySearch: '模糊搜索',
     apiKeyGroupFilter: 'API Key 分组',
     apiKeyGroupExclusive: '专用分组',
     apiKeyGroupPublic: '公开分组',
@@ -554,7 +553,6 @@ export default {
     createdAt: '创建时间',
     totalRecharged: '总充值',
     // Settings Dropdowns
-    filterSettings: '筛选设置',
     columnSettings: '列设置',
     filterValue: '输入值',
     // User Attributes

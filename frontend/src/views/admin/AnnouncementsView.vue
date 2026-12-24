@@ -9,7 +9,7 @@
                 v-model="searchQuery"
                 type="text"
                 :placeholder="t('admin.announcements.searchAnnouncements')"
-                class="input"
+                class="input input-search"
                 @input="handleSearch"
               />
             </div>

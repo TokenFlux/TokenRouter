@@ -33,7 +33,7 @@
                 <input
                   v-model="search"
                   type="text"
-                  class="input input-has-icon"
+                  class="input input-search input-has-icon"
                   :placeholder="searchPlaceholder"
                   :aria-label="searchPlaceholder"
                 />

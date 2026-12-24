@@ -26,35 +26,41 @@
       :class="showSearch && 'filter-options-scroll'"
       @keydown="moveFocus"
     >
-      <button
-        v-for="(row, index) in visibleRows"
-        :key="row.key"
-        type="button"
-        role="option"
-        class="filter-option"
-        :class="row.selected && 'filter-option-selected'"
-        :aria-selected="row.selected"
-        :data-value="String(row.value)"
-        :tabindex="index === tabStopIndex ? 0 : -1"
-        :disabled="row.disabled"
-        @click="toggleRow(row)"
-        @focus="focusedIndex = index"
-      >
-        <span class="check-mark" :data-checked="row.selected" aria-hidden="true"></span>
-        <span class="filter-option-icon" aria-hidden="true">
-          <slot name="icon" :value="row.value" :option="row.option">
-            <Icon v-if="row.icon" :name="row.icon" size="sm" :animate-on-hover="false" />
-            <span v-else-if="row.dot" class="filter-option-dot" :class="DOT_CLASSES[row.dot]" />
+      <template v-for="(row, index) in visibleRows" :key="row.key">
+        <div
+          v-if="row.section && row.section !== visibleRows[index - 1]?.section"
+          class="px-2.5 py-1.5 text-xs font-medium text-ink-secondary"
+          role="presentation"
+          >{{ row.section }}</div
+        >
+        <button
+          type="button"
+          role="option"
+          class="filter-option"
+          :class="row.selected && 'filter-option-selected'"
+          :aria-selected="row.selected"
+          :data-value="String(row.value)"
+          :tabindex="index === tabStopIndex ? 0 : -1"
+          :disabled="row.disabled"
+          @click="toggleRow(row)"
+          @focus="focusedIndex = index"
+        >
+          <span class="check-mark" :data-checked="row.selected" aria-hidden="true"></span>
+          <span class="filter-option-icon" aria-hidden="true">
+            <slot name="icon" :value="row.value" :option="row.option">
+              <Icon v-if="row.icon" :name="row.icon" size="sm" :animate-on-hover="false" />
+              <span v-else-if="row.dot" class="filter-option-dot" :class="DOT_CLASSES[row.dot]" />
+            </slot>
+            <!-- A slotted brand component can render only a comment when artwork is missing. -->
+            <svg class="hidden size-4 text-ink-secondary only:block" focusable="false">
+              <use :href="`#${fallbackIconId}`" />
+            </svg>
+          </span>
+          <slot name="option" :option="row.option" :label="row.label" :selected="row.selected">
+            <span class="min-w-0 flex-1 truncate" :title="row.label">{{ row.label }}</span>
           </slot>
-          <!-- A slotted brand component can render only a comment when artwork is missing. -->
-          <svg class="hidden size-4 text-ink-secondary only:block" focusable="false">
-            <use :href="`#${fallbackIconId}`" />
-          </svg>
-        </span>
-        <slot name="option" :option="row.option" :label="row.label" :selected="row.selected">
-          <span class="min-w-0 flex-1 truncate" :title="row.label">{{ row.label }}</span>
-        </slot>
-      </button>
+        </button>
+      </template>
     </div>
     <p v-else-if="showNoMatches" class="filter-options-empty">
       {{ t('common.noOptionsFound') }}
@@ -124,6 +130,7 @@ type OptionValue = SelectOption['value']
 // FilterOptionRow describes one rendered row and the option it selects.
 interface FilterOptionRow {
   key: string // Stable row render key.
+  section?: string // Noninteractive heading above the first matching row in a group.
   value: OptionValue // Value emitted when the row is chosen.
   label: string // Visible row text.
   // Supplied option record; null for the pinned selection and the created search row,
@@ -252,18 +259,22 @@ function toRow(option: FilterOption): FilterOptionRow {
   }
 }
 
-// catalogRows lists the supplied options without the unfiltered entry. An explicit
-// non-blank reset value, such as a default time range, keeps every option visible
-// because that value is itself a real choice.
-const catalogRows = computed(() =>
-  props.options
-    .filter((option) => {
-      const unfiltered =
-        isUnfilteredValue(option.value) && isSameFilterValue(option.value, emptyValue.value)
-      return !unfiltered
-    })
-    .map(toRow),
-)
+// Keep Select group headings out of the option count and keyboard order.
+// Attaching the heading to its rows also hides empty groups during search.
+const catalogRows = computed(() => {
+  const rows: FilterOptionRow[] = []
+  let section: string | undefined
+  for (const option of props.options) {
+    if (option.kind === 'group') {
+      section = option.label
+      continue
+    }
+    if (isUnfilteredValue(option.value) && isSameFilterValue(option.value, emptyValue.value))
+      continue
+    rows.push({ ...toRow(option), section })
+  }
+  return rows
+})
 
 // rows combines the pinned selection, the created search row, and the catalog rows that
 // match the local search. Remote lists skip local matching because the parent already

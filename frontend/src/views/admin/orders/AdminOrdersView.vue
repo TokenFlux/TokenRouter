@@ -9,7 +9,7 @@
                 v-model="orderSearch"
                 type="text"
                 :placeholder="t('payment.admin.searchOrders')"
-                class="input"
+                class="input input-search"
                 @input="debounceLoadOrders"
               />
             </div>

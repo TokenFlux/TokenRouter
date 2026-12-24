@@ -11,7 +11,7 @@
           <input
             v-model="search"
             type="text"
-            class="input"
+            class="input input-search"
             :placeholder="t('admin.announcements.searchUsers')"
             @input="handleSearch"
           />

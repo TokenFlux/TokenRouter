@@ -11,7 +11,7 @@
       aria-haspopup="dialog"
       @click="toggle"
     >
-      <Icon name="filter" size="sm" />
+      <Icon name="listFilter" size="md" :stroke-width="2" />
       <span v-if="activeCount" class="filter-trigger-count">{{ activeCount }}</span>
     </button>
 
@@ -78,12 +78,14 @@ withDefaults(
   }>(),
   {
     keepMounted: false,
-    triggerClass: 'btn btn-secondary btn-icon',
+    triggerClass: 'btn btn-secondary btn-filter',
   },
 )
 // emit publishes the declared component notifications so the parent can update its
 // owned state.
 const emit = defineEmits<{
+  // Allows the owner to load option catalogs only when needed.
+  (event: 'open'): void
   // Requests parent filter reset.
   (event: 'reset'): void
 }>()
@@ -132,6 +134,7 @@ function toggle() {
   open.value = !open.value
   if (!open.value) return
   openCount.value += 1
+  emit('open')
 }
 
 // resetFilters asks the parent to clear its conditions. The reset row disappears once

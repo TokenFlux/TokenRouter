@@ -35,7 +35,7 @@
           <input
             v-model="query"
             type="text"
-            class="input input-has-icon"
+            class="input input-search input-has-icon"
             :placeholder="t('admin.providers.testDialog.batch.search')"
             :aria-label="t('admin.providers.testDialog.batch.search')"
             data-testid="provider-batch-search"

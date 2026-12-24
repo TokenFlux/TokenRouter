@@ -67,6 +67,7 @@ import LayoutDashboardIcon from './artwork/layout-dashboard'
 import LightbulbIcon from './artwork/lightbulb'
 import LinkIcon from './artwork/link'
 import ListIcon from './artwork/list'
+import ListFilterIcon from './artwork/list-filter'
 import ListOrderedIcon from './artwork/list-ordered'
 import LoaderCircleIcon from './artwork/loader-circle'
 import LockKeyholeIcon from './artwork/lock-keyhole'
@@ -185,6 +186,7 @@ export const icons = {
   download: DownloadIcon,
   upload: UploadIcon,
   filter: FunnelIcon,
+  listFilter: ListFilterIcon,
   globe: GlobeIcon,
   languages: LanguagesIcon,
   sort: ChevronsUpDownIcon,

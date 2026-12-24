@@ -3,190 +3,97 @@
     <TablePageLayout>
       <template #filters>
         <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
-          <div class="flex min-w-0 w-full flex-1 flex-wrap items-center gap-2 sm:w-auto">
-            <div class="input-icon-wrap min-w-0 flex-1 sm:flex-none sm:w-64">
-              <Icon name="search" size="md" class="input-icon text-gray-400" />
-              <input
-                v-model="searchQuery"
-                type="text"
-                :placeholder="t('admin.users.searchUsers')"
-                class="input input-has-icon"
-                @input="handleSearch"
-              />
-            </div>
-
-            <div class="relative shrink-0" ref="filterDropdownRef">
-              <button
-                type="button"
-                :aria-expanded="showFilterDropdown"
-                @click="showFilterDropdown = !showFilterDropdown"
-                class="btn btn-secondary shrink-0 btn-icon"
-                :title="t('admin.users.filterSettings')"
-                :aria-label="t('admin.users.filterSettings')"
+          <div class="flex min-w-0 flex-1 items-center gap-2">
+            <SearchInput
+              v-model="searchQuery"
+              class="min-w-0 flex-1 sm:max-w-64"
+              :placeholder="t('admin.users.searchUsers')"
+              :aria-label="t('admin.users.searchUsers')"
+              @search="searchUsers"
+            />
+            <FilterDropdown
+              :active-count="activeFilterCount"
+              @open="loadAllGroups"
+              @reset="resetFilters"
+            >
+              <FilterField :label="t('admin.users.columns.role')" icon="user">
+                <FilterOptions
+                  v-model="filters.role"
+                  :options="roleOptions"
+                  @change="applyFilter"
+                />
+              </FilterField>
+              <FilterField :label="t('admin.users.columns.status')" icon="checkCircle">
+                <FilterOptions
+                  v-model="filters.status"
+                  :options="statusOptions"
+                  @change="applyFilter"
+                />
+              </FilterField>
+              <FilterField :label="t('admin.users.authorizedGroupFilter')" icon="folder">
+                <FilterOptions
+                  v-model="filters.group"
+                  :options="groupFilterOptions"
+                  searchable
+                  creatable
+                  :search-placeholder="t('admin.users.searchAuthorizedGroups')"
+                  @change="applyFilter"
+                >
+                  <template #icon="{ option }">
+                    <ProviderIcon
+                      v-if="option?.brand"
+                      :brand="String(option.brand)"
+                      size="16px"
+                      hide-fallback
+                    />
+                  </template>
+                </FilterOptions>
+              </FilterField>
+              <FilterField :label="t('admin.users.apiKeyGroupFilter')" icon="key">
+                <FilterOptions
+                  v-model="filters.apiKeyGroup"
+                  :options="apiKeyGroupFilterOptions"
+                  searchable
+                  :search-placeholder="t('admin.users.searchApiKeyGroups')"
+                  @change="applyFilter"
+                >
+                  <template #icon="{ option }">
+                    <ProviderIcon
+                      v-if="option?.brand"
+                      :brand="String(option.brand)"
+                      size="16px"
+                      hide-fallback
+                    />
+                  </template>
+                </FilterOptions>
+              </FilterField>
+              <FilterField
+                v-for="attr in attributeDefinitions"
+                :key="attr.id"
+                :label="attr.name"
+                icon="tag"
+                empty-value=""
+                :value-text="
+                  isChoiceAttribute(attr) ? undefined : filters.attributes[attr.id] || ''
+                "
               >
-                <Icon name="filter" size="sm" />
-              </button>
-              <MotionTransition name="dropdown-fade">
-                <div
-                  v-if="showFilterDropdown"
-                  :inert="!showFilterDropdown || undefined"
-                  class="dropdown left-auto right-0 top-full z-50 mt-1 w-48 sm:left-0 sm:right-auto"
-                  @click.stop
-                >
-                  <button
-                    v-for="filter in builtInFilters"
-                    :key="filter.key"
-                    @click="toggleBuiltInFilter(filter.key)"
-                    class="dropdown-item justify-between"
-                  >
-                    <span>{{ filter.name }}</span>
-                    <Icon
-                      v-if="visibleFilters.has(filter.key)"
-                      name="check"
-                      size="sm"
-                      class="text-primary-700 dark:text-primary-500"
-                      :stroke-width="2"
-                      :animate-on-hover="false"
-                    />
-                  </button>
-                  <div
-                    v-if="filterableAttributes.length > 0"
-                    class="my-1 border-t border-gray-100 dark:border-dark-700"
-                  ></div>
-                  <button
-                    v-for="attr in filterableAttributes"
-                    :key="attr.id"
-                    @click="toggleAttributeFilter(attr)"
-                    class="dropdown-item justify-between"
-                  >
-                    <span>{{ attr.name }}</span>
-                    <Icon
-                      v-if="visibleFilters.has(`attr_${attr.id}`)"
-                      name="check"
-                      size="sm"
-                      class="text-primary-700 dark:text-primary-500"
-                      :stroke-width="2"
-                      :animate-on-hover="false"
-                    />
-                  </button>
-                </div>
-              </MotionTransition>
-            </div>
-
-            <div v-if="visibleFilters.has('role')" class="w-full sm:w-32">
-              <Select
-                v-model="filters.role"
-                :options="[
-                  { value: '', label: t('admin.users.allRoles') },
-                  { value: 'admin', label: t('admin.users.admin') },
-                  { value: 'user', label: t('admin.users.user') },
-                ]"
-                @change="applyFilter"
-              />
-            </div>
-
-            <div v-if="visibleFilters.has('status')" class="w-full sm:w-32">
-              <Select
-                v-model="filters.status"
-                :options="[
-                  { value: '', label: t('admin.users.allStatus') },
-                  { value: 'active', label: t('common.active') },
-                  { value: 'disabled', label: t('admin.users.disabled') },
-                ]"
-                @change="applyFilter"
-              />
-            </div>
-
-            <div v-if="visibleFilters.has('group')" class="w-full sm:w-44">
-              <Select
-                v-model="filters.group"
-                :options="groupFilterOptions"
-                searchable
-                creatable
-                :creatable-prefix="t('admin.users.fuzzySearch')"
-                :search-placeholder="t('admin.users.searchAuthorizedGroups')"
-                @change="applyFilter"
-              />
-            </div>
-
-            <div v-if="visibleFilters.has('apiKeyGroup')" class="w-full sm:w-44">
-              <Select
-                v-model="filters.apiKeyGroup"
-                :options="apiKeyGroupFilterOptions"
-                searchable
-                :search-placeholder="t('admin.users.searchApiKeyGroups')"
-                @change="applyFilter"
-              />
-            </div>
-
-            <template v-for="(value, attrId) in activeAttributeFilters" :key="attrId">
-              <div v-if="visibleFilters.has(`attr_${attrId}`)" class="relative w-full sm:w-36">
-                <input
-                  v-if="
-                    ['text', 'textarea', 'email', 'url', 'date'].includes(
-                      getAttributeDefinition(Number(attrId))?.type || 'text',
-                    )
-                  "
-                  :value="value"
-                  @input="
-                    (e) =>
-                      updateAttributeFilter(Number(attrId), (e.target as HTMLInputElement).value)
-                  "
-                  @keyup.enter="applyFilter"
-                  :placeholder="getAttributeDefinitionName(Number(attrId))"
-                  class="input w-full"
+                <FilterOptions
+                  v-if="isChoiceAttribute(attr)"
+                  v-model="filters.attributes[attr.id]"
+                  :options="attr.options"
+                  @change="applyFilter"
                 />
-
-                <input
-                  v-else-if="getAttributeDefinition(Number(attrId))?.type === 'number'"
-                  :value="value"
-                  type="number"
-                  @input="
-                    (e) =>
-                      updateAttributeFilter(Number(attrId), (e.target as HTMLInputElement).value)
-                  "
-                  @keyup.enter="applyFilter"
-                  :placeholder="getAttributeDefinitionName(Number(attrId))"
-                  class="input w-full"
-                />
-
-                <template
-                  v-else-if="
-                    ['select', 'multi_select'].includes(
-                      getAttributeDefinition(Number(attrId))?.type || '',
-                    )
-                  "
-                >
-                  <div class="w-full">
-                    <Select
-                      :model-value="value"
-                      :options="[
-                        { value: '', label: getAttributeDefinitionName(Number(attrId)) },
-                        ...(getAttributeDefinition(Number(attrId))?.options || []),
-                      ]"
-                      @update:model-value="
-                        (val) => {
-                          updateAttributeFilter(Number(attrId), String(val ?? ''))
-                          applyFilter()
-                        }
-                      "
-                    />
-                  </div>
-                </template>
-
-                <input
+                <FilterTextInput
                   v-else
-                  :value="value"
-                  @input="
-                    (e) =>
-                      updateAttributeFilter(Number(attrId), (e.target as HTMLInputElement).value)
-                  "
-                  @keyup.enter="applyFilter"
-                  :placeholder="getAttributeDefinitionName(Number(attrId))"
-                  class="input w-full"
+                  :model-value="filters.attributes[attr.id] || ''"
+                  :type="attr.type === 'number' ? 'number' : 'text'"
+                  :placeholder="attr.name"
+                  @update:model-value="updateAttributeFilter(attr.id, $event)"
+                  @submit="applyFilter"
+                  @clear="applyFilter"
                 />
-              </div>
-            </template>
+              </FilterField>
+            </FilterDropdown>
           </div>
 
           <div class="flex w-full flex-wrap items-center justify-end gap-2 sm:w-auto">
@@ -342,7 +249,7 @@
           </template>
 
           <template
-            v-for="def in attributeDefinitions.filter((d) => d.enabled)"
+            v-for="def in attributeDefinitions"
             :key="def.id"
             #[`cell-attr_${def.id}`]="{ row }"
           >
@@ -887,7 +794,10 @@ import type { AdminGroup } from '@/api/groups.types'
 import type { UserAttributeDefinition } from '@/api/admin/userAttributes.types'
 import type { BatchUserUsageStats } from '@/api/admin/dashboard'
 import type { Column } from '@/components/common/table/types'
-import type { SelectOption } from '@/types/ui'
+import type { UserRole } from '@/api/identity.types'
+import type { FilterOption } from '@/components/common/filterPanel'
+import { SEARCH_DEBOUNCE_MS } from '@/constants/ui'
+import { useTimeoutFn } from '@vueuse/core'
 import LoadErrorState from '@/components/common/LoadErrorState.vue'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import TablePageLayout from '@/components/layout/TablePageLayout.vue'
@@ -898,7 +808,12 @@ import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import UserAvatar from '@/components/common/UserAvatar.vue'
 import GroupBadge from '@/components/common/GroupBadge.vue'
-import Select from '@/components/common/Select.vue'
+import SearchInput from '@/components/common/SearchInput.vue'
+import FilterDropdown from '@/components/common/FilterDropdown.vue'
+import FilterField from '@/components/common/FilterField.vue'
+import FilterOptions from '@/components/common/FilterOptions.vue'
+import FilterTextInput from '@/components/common/FilterTextInput.vue'
+import ProviderIcon from '@/components/common/ProviderIcon.vue'
 import { buildApiKeyGroupFilterOptions } from './apiKeyGroupFilterOptions'
 import UserAttributesConfigModal from '@/components/user/UserAttributesConfigModal.vue'
 import UserConcurrencyCell from '@/components/user/UserConcurrencyCell.vue'
@@ -921,8 +836,8 @@ import GroupReplaceModal from '@/components/admin/user/GroupReplaceModal.vue'
 // Column preferences use versioned additions so newly hidden usage columns can be
 // applied to existing saved settings. The primary list request owns cancellation, and
 // deferred usage/attribute loads use a separate generation to reject outdated results.
-// Showing optional columns requests their supporting data, while stored filters and
-// column visibility determine which optional lookups run when the page mounts.
+// Showing optional columns requests their supporting data, and opening the filter panel
+// shares the same group catalog as the optional groups column.
 
 // The translation function supplies user-table labels and operation messages throughout
 // this administrator page and its dialogs.
@@ -936,13 +851,11 @@ const { formatBalanceAmount } = useBalanceDisplay()
 // attributeColumns exposes each enabled custom definition as a nonsortable column using
 // its stable attribute identifier in the key.
 const attributeColumns = computed<Column[]>(() =>
-  attributeDefinitions.value
-    .filter((def) => def.enabled)
-    .map((def) => ({
-      key: `attr_${def.id}`,
-      label: def.name,
-      sortable: false,
-    })),
+  attributeDefinitions.value.map((def) => ({
+    key: `attr_${def.id}`,
+    label: def.name,
+    sortable: false,
+  })),
 )
 
 // getAttributeValue formats a stored custom attribute using its enabled definition.
@@ -1109,7 +1022,7 @@ const hasVisibleUsageColumn = computed(
 // for the currently displayed user columns.
 const hasVisibleGroupsColumn = computed(() => !hiddenColumns.has('groups'))
 const hasVisibleAttributeColumns = computed(() =>
-  attributeDefinitions.value.some((def) => def.enabled && !hiddenColumns.has(`attr_${def.id}`)),
+  attributeDefinitions.value.some((def) => !hiddenColumns.has(`attr_${def.id}`)),
 )
 
 // columns excludes hidden keys while retaining email and actions for every row of the
@@ -1173,39 +1086,24 @@ const loadInitialSortState = (): {
 // independently of current-page usage sorting.
 const sortState = reactive(loadInitialSortState())
 
-// allGroups supplies active choices for the group column and authorized-group filter,
-// with lazy loading when those controls need them.
-const allGroups = ref<AdminGroup[]>([])
-// loadAllGroups fetches active groups when the current collection is empty. Failures
-// are logged and keep the existing collection, so the group column and authorization
-// filter can retry on a later call.
-const loadAllGroups = async () => {
-  if (allGroups.value.length > 0) return
+// Load one catalog on demand. Only the key-binding filter may offer inactive
+// groups; the authorization filter and group column use the active subset.
+const groupCatalog = ref<AdminGroup[] | null>(null)
+const allGroups = computed(() => (groupCatalog.value ?? []).filter((g) => g.status === 'active'))
+let loadingGroups = false
+async function loadAllGroups() {
+  if (groupCatalog.value || loadingGroups) return
+  loadingGroups = true
   try {
-    allGroups.value = await adminAPI.groups.getAll()
-  } catch (e) {
-    // Keep the current group collection when lookup fails, allowing the existing user
-    // table to remain visible and a later call to retry.
-    console.error('Failed to load groups:', e)
+    groupCatalog.value = await adminAPI.groups.getAllIncludingInactive()
+  } catch (error) {
+    // Keep the user list available and retry the lookup on the next opening.
+    console.error('Failed to load groups:', error)
+  } finally {
+    loadingGroups = false
   }
 }
 
-// allGroupsForApiKeyFilter includes inactive groups so key bindings can be filtered
-// even when their referenced group is disabled.
-const allGroupsForApiKeyFilter = ref<AdminGroup[]>([])
-// loadAllGroupsForApiKeyFilter loads groups including inactive entries when its
-// collection is empty. This lets administrators find users whose keys still reference
-// disabled groups; failures are logged and leave current choices available.
-const loadAllGroupsForApiKeyFilter = async () => {
-  if (allGroupsForApiKeyFilter.value.length > 0) return
-  try {
-    allGroupsForApiKeyFilter.value = await adminAPI.groups.getAllIncludingInactive()
-  } catch (e) {
-    // Keep the current key-group choices after lookup failure so existing filters
-    // remain usable and a later opening can retry an empty collection.
-    console.error('Failed to load groups for API key filter:', e)
-  }
-}
 // getUserGroups separates the user's accessible active groups into exclusive and
 // public collections. Inactive groups are skipped before either access rule is
 // evaluated. Exclusive groups require their identifiers in allowed_groups, while
@@ -1218,7 +1116,6 @@ const getUserGroups = (user: AdminUser) => {
   const publicGroups: AdminGroup[] = []
   const disabledPublicGroups = new Set(user.disabled_public_groups || [])
   for (const g of allGroups.value) {
-    if (g.status !== 'active') continue
     if (g.is_exclusive) {
       if (user.allowed_groups?.includes(g.id)) {
         exclusive.push(g)
@@ -1230,135 +1127,95 @@ const getUserGroups = (user: AdminUser) => {
   return { exclusive, publicGroups }
 }
 
-// Authorized-group choices include active exclusive groups and send their names for
-// fuzzy matching in the user-list endpoint.
-const groupFilterOptions = computed(() => {
-  const options: {
-    value: string // selected option value
-    label: string // displayed option label
-  }[] = [{ value: '', label: t('admin.users.allAuthorizedGroups') }]
-  for (const g of allGroups.value) {
-    if (g.status !== 'active' || !g.is_exclusive) continue
-    options.push({ value: g.name, label: g.name })
-  }
-  return options
-})
-
-// API-key group choices use numeric identifiers and include exclusive, public, and
-// disabled sections from the complete group collection.
-const apiKeyGroupFilterOptions = computed(
-  () =>
-    buildApiKeyGroupFilterOptions(allGroupsForApiKeyFilter.value, {
-      all: t('admin.users.allApiKeyGroups'),
-      exclusive: t('admin.users.apiKeyGroupExclusive'),
-      public: t('admin.users.apiKeyGroupPublic'),
-      disabled: t('admin.users.apiKeyGroupDisabled'),
-    }) as SelectOption[],
-)
-
-// Built-in conditions and attribute values store server query filters; empty text and
-// null API-key group mean unselected conditions.
-const filters = reactive({
-  role: '', // account role condition
-  status: '', // configured lifecycle status
-  // group sends a name for fuzzy authorized-group matching; empty text omits this
-  // condition from the user-list query.
-  group: '', // authorized group name
-  // apiKeyGroup filters bindings by numeric group identifier, including inactive
-  // choices; null omits this independent condition from the user-list query.
-  apiKeyGroup: null as number | null, // bound key-group identifier
-})
-const activeAttributeFilters = reactive<Record<number, string>>({})
-
-// visibleFilters records which built-in or attr_<id> controls are shown independently
-// of their current matching values.
-const visibleFilters = reactive<Set<string>>(new Set())
-
-// Filter and column dropdown flags pair with DOM references used by the document click
-// handler to close them.
-const showFilterDropdown = ref(false)
+// The column picker remains independent of the shared filter panel.
 const showColumnDropdown = ref(false)
-
-const filterDropdownRef = ref<HTMLElement | null>(null)
 const columnDropdownRef = ref<HTMLElement | null>(null)
-// columnPanelStyle clamps the twelve-rem column menu within viewport padding on narrow screens.
 const { panelStyle: columnPanelStyle } = useAnchoredPanel(columnDropdownRef, showColumnDropdown, {
   widthRem: 12,
 })
 
-// Browser storage keeps condition values and visible-control keys separately so both
-// can be restored when this page mounts.
-const FILTER_VALUES_KEY = 'user-filter-values'
-const VISIBLE_FILTERS_KEY = 'user-visible-filters'
-
-// filterableAttributes and builtInFilters describe the available filter controls using
-// enabled definitions and the current translated labels.
-const filterableAttributes = computed(() => attributeDefinitions.value.filter((def) => def.enabled))
-
-const builtInFilters = computed(() => [
-  { key: 'role', name: t('admin.users.columns.role'), type: 'select' as const },
-  { key: 'status', name: t('admin.users.columns.status'), type: 'select' as const },
-  { key: 'group', name: t('admin.users.authorizedGroupFilter'), type: 'select' as const },
-  { key: 'apiKeyGroup', name: t('admin.users.apiKeyGroupFilter'), type: 'select' as const },
+// Role and status use the empty string when the checked row is selected again.
+const roleOptions = computed<FilterOption[]>(() => [
+  { value: '', label: t('admin.users.allRoles') },
+  { value: 'admin', label: t('admin.users.admin'), icon: 'shield' },
+  { value: 'user', label: t('admin.users.user'), icon: 'user' },
+])
+const statusOptions = computed<FilterOption[]>(() => [
+  { value: '', label: t('admin.users.allStatus') },
+  { value: 'active', label: t('common.active'), dot: 'green' },
+  { value: 'disabled', label: t('admin.users.disabled'), dot: 'red' },
 ])
 
-// loadSavedFilters restores visible controls and saved filter values from browser
-// storage. Numeric API-key group identifiers and custom-attribute values are restored
-// separately; parse or storage failures are logged while already applied values remain
-// in memory.
-const loadSavedFilters = () => {
+// Authorized groups match names or typed fragments. API key bindings instead
+// match numeric IDs, including those of disabled groups.
+const groupFilterOptions = computed(() => [
+  { value: '', label: t('admin.users.allAuthorizedGroups') },
+  ...allGroups.value
+    .filter((g) => g.is_exclusive)
+    .map((g) => ({
+      value: g.name,
+      label: g.name,
+      brand: g.display_brand,
+    })),
+])
+const apiKeyGroupFilterOptions = computed(() =>
+  buildApiKeyGroupFilterOptions(groupCatalog.value ?? [], {
+    all: t('admin.users.allApiKeyGroups'),
+    exclusive: t('admin.users.apiKeyGroupExclusive'),
+    public: t('admin.users.apiKeyGroupPublic'),
+    disabled: t('admin.users.apiKeyGroupDisabled'),
+  }),
+)
+
+// The keyword is separate from the saved panel conditions and survives reset.
+const FILTER_VALUES_KEY = 'user-filter-values'
+function emptyFilters() {
+  return {
+    role: '' as UserRole | '',
+    status: '' as 'active' | 'disabled' | '',
+    group: '',
+    apiKeyGroup: null as number | null,
+    attributes: {} as Record<number, string>,
+  }
+}
+const filters = reactive(emptyFilters())
+const activeFilterCount = computed(
+  () =>
+    [
+      filters.role,
+      filters.status,
+      filters.group,
+      filters.apiKeyGroup,
+      ...Object.values(filters.attributes),
+    ].filter(Boolean).length,
+)
+
+// Both attribute choice types accept a single search condition in the user API.
+function isChoiceAttribute(attr: UserAttributeDefinition) {
+  return attr.type === 'select' || attr.type === 'multi_select'
+}
+
+// Restore the existing value format without relying on the old toolbar visibility
+// preferences. Ignore retired fields so no hidden predicate can restrict results.
+function loadSavedFilters() {
   try {
-    const savedVisible = localStorage.getItem(VISIBLE_FILTERS_KEY)
-    if (savedVisible) {
-      const parsed = JSON.parse(savedVisible) as string[]
-      parsed.forEach((key) => visibleFilters.add(key))
+    const saved = JSON.parse(localStorage.getItem(FILTER_VALUES_KEY) || 'null')
+    if (!saved) return
+    if (saved.role === 'admin' || saved.role === 'user') filters.role = saved.role
+    if (saved.status === 'active' || saved.status === 'disabled') filters.status = saved.status
+    if (typeof saved.group === 'string') filters.group = saved.group
+    if (Number.isSafeInteger(saved.apiKeyGroup) && saved.apiKeyGroup > 0)
+      filters.apiKeyGroup = saved.apiKeyGroup
+    for (const { id } of attributeDefinitions.value) {
+      const value = saved.attributes?.[id]
+      if (typeof value === 'string' && value) filters.attributes[id] = value
     }
-    const savedValues = localStorage.getItem(FILTER_VALUES_KEY)
-    if (savedValues) {
-      const parsed = JSON.parse(savedValues)
-      if (parsed.role) filters.role = parsed.role
-      if (parsed.status) filters.status = parsed.status
-      if (parsed.group) filters.group = parsed.group
-      if (typeof parsed.apiKeyGroup === 'number') filters.apiKeyGroup = parsed.apiKeyGroup
-      if (parsed.attributes) {
-        Object.assign(activeAttributeFilters, parsed.attributes)
-      }
-    }
-  } catch (e) {
-    // Storage parsing may fail after some entries have been applied; retain those
-    // in-memory conditions and allow the user page to continue initializing.
-    console.error('Failed to load saved filters:', e)
+  } catch (error) {
+    // Unavailable storage must not block the initial user query.
+    console.error('Failed to load saved filters:', error)
   }
 }
 
-// saveFiltersToStorage writes visible controls followed by the current filter values.
-// Storage errors are logged while active in-memory conditions remain usable; the two
-// browser entries are written separately and may persist independently.
-const saveFiltersToStorage = () => {
-  try {
-    // Persist visible-control keys before condition values so the saved UI and query
-    // drafts follow the same application order used while restoring preferences.
-    localStorage.setItem(VISIBLE_FILTERS_KEY, JSON.stringify([...visibleFilters]))
-    const values = {
-      role: filters.role,
-      status: filters.status,
-      group: filters.group,
-      apiKeyGroup: filters.apiKeyGroup,
-      attributes: activeAttributeFilters,
-    }
-    localStorage.setItem(FILTER_VALUES_KEY, JSON.stringify(values))
-  } catch (e) {
-    // Storage errors leave active in-memory filters usable, while separate entries
-    // may retain whichever write completed before the failure occurred.
-    console.error('Failed to save filters:', e)
-  }
-}
-
-// getAttributeDefinition returns the currently loaded definition matching an attribute
-// identifier.
-const getAttributeDefinition = (attrId: number): UserAttributeDefinition | undefined => {
-  return attributeDefinitions.value.find((d) => d.id === attrId)
-}
 // usageStats holds batch usage keyed by user identity for aggregate/platform cells and
 // optional current-page cost sorting.
 const usageStats = ref<Record<string, BatchUserUsageStats>>({})
@@ -1719,16 +1576,13 @@ const closeActionMenu = () => {
   menuPosition.value = null
 }
 
-// handleClickOutside closes action, filter, column, usage-sort, and expanded-group
+// handleClickOutside closes action, column, usage-sort, and expanded-group
 // menus as applicable. Element containment protects the corresponding menu controls,
 // while the expanded group selection closes whenever this document handler runs.
 const handleClickOutside = (event: MouseEvent) => {
   const target = event.target as HTMLElement
   if (!target.closest('.action-menu-trigger') && !target.closest('.action-menu-content')) {
     closeActionMenu()
-  }
-  if (filterDropdownRef.value && !filterDropdownRef.value.contains(target)) {
-    showFilterDropdown.value = false
   }
   if (columnDropdownRef.value && !columnDropdownRef.value.contains(target)) {
     showColumnDropdown.value = false
@@ -1800,7 +1654,8 @@ const getDaysRemaining = (expiresAt: string): number => {
 // table to continue loading its primary rows independently.
 const loadAttributeDefinitions = async () => {
   try {
-    attributeDefinitions.value = await adminAPI.userAttributes.listEnabledDefinitions()
+    const definitions = await adminAPI.userAttributes.listEnabledDefinitions()
+    attributeDefinitions.value = definitions.filter((def) => def.enabled)
   } catch (e) {
     // Retain existing definitions when the lookup fails so table initialization can
     // continue and current custom fields remain available for rendering.
@@ -1814,7 +1669,10 @@ const loadAttributeDefinitions = async () => {
 const handleAttributesModalClose = async () => {
   showAttributesModal.value = false
   await loadAttributeDefinitions()
-  loadUsers()
+  for (const id of Object.keys(filters.attributes).map(Number)) {
+    if (!attributeDefinitions.value.some((def) => def.id === id)) delete filters.attributes[id]
+  }
+  applyFilter()
 }
 
 // loadUsers aborts the previous list request and fetches filtered, sorted user rows.
@@ -1833,23 +1691,19 @@ const loadUsers = async () => {
   loading.value = true
   usersLoadError.value = ''
   try {
-    const attrFilters: Record<number, string> = {}
-    for (const [attrId, value] of Object.entries(activeAttributeFilters)) {
-      if (value) {
-        attrFilters[Number(attrId)] = value
-      }
-    }
-
+    const attributes = Object.fromEntries(
+      Object.entries(filters.attributes).filter(([, value]) => value),
+    )
     const response = await adminAPI.users.list(
       pagination.page,
       pagination.page_size,
       {
-        role: filters.role as any,
-        status: filters.status as any,
+        role: filters.role || undefined,
+        status: filters.status || undefined,
         search: searchQuery.value || undefined,
         group_name: filters.group || undefined,
         api_key_group_id: filters.apiKeyGroup ?? undefined,
-        attributes: Object.keys(attrFilters).length > 0 ? attrFilters : undefined,
+        attributes: Object.keys(attributes).length ? attributes : undefined,
         include_subscriptions: true,
         sort_by: sortState.sort_by,
         sort_order: sortState.sort_order,
@@ -1917,18 +1771,10 @@ const handleBulkLimitsSuccess = async () => {
   await loadUsers()
 }
 
-// searchTimeout owns the delayed first-page query and is cancelled by later typing or
-// component teardown.
-let searchTimeout: ReturnType<typeof setTimeout>
-// handleSearch replaces the pending timer with a delayed first-page user search.
-// Unmount clears this timer and aborts the primary request, preventing queued search
-// work from starting after page teardown.
-const handleSearch = () => {
-  clearTimeout(searchTimeout)
-  searchTimeout = setTimeout(() => {
-    pagination.page = 1
-    loadUsers()
-  }, 300)
+// SearchInput handles the keyword debounce. Panel changes also start on page one.
+function searchUsers() {
+  pagination.page = 1
+  loadUsers()
 }
 
 // handlePageChange clamps the requested page to the known range before loading it. A
@@ -1962,61 +1808,36 @@ const handleSort = (key: string, order: 'asc' | 'desc') => {
   loadUsers()
 }
 
-// getAttributeDefinitionName returns a field label or its identifier as display text.
-// Missing definitions use the identifier so saved attribute filters can still be
-// labeled when their definition is unavailable.
-const getAttributeDefinitionName = (attrId: number): string => {
-  const def = attributeDefinitions.value.find((d) => d.id === attrId)
-  return def?.name || String(attrId)
+// Text attributes follow the keyword debounce. Enter, clearing, and option
+// clicks publish the latest conditions immediately and cancel delayed work.
+const { start: scheduleFilter, stop: cancelFilter } = useTimeoutFn(
+  applyFilter,
+  SEARCH_DEBOUNCE_MS,
+  {
+    immediate: false,
+  },
+)
+function updateAttributeFilter(id: number, value: string) {
+  filters.attributes[id] = value
+  scheduleFilter()
 }
 
-// toggleBuiltInFilter shows or hides a built-in condition and saves the resulting
-// filter state. Hiding clears its value; showing group controls requests their choices
-// before the first-page list reload is started.
-const toggleBuiltInFilter = (key: string) => {
-  if (visibleFilters.has(key)) {
-    visibleFilters.delete(key)
-    if (key === 'role') filters.role = ''
-    if (key === 'status') filters.status = ''
-    if (key === 'group') filters.group = ''
-    if (key === 'apiKeyGroup') filters.apiKeyGroup = null
-  } else {
-    visibleFilters.add(key)
-    if (key === 'group') loadAllGroups()
-    if (key === 'apiKeyGroup') loadAllGroupsForApiKeyFilter()
+// Persist only the query values, not which sections happen to be expanded.
+function applyFilter() {
+  cancelFilter()
+  try {
+    localStorage.setItem(FILTER_VALUES_KEY, JSON.stringify(filters))
+  } catch (error) {
+    // An unavailable preference store must not block the current search.
+    console.error('Failed to save filters:', error)
   }
-  saveFiltersToStorage()
-  pagination.page = 1
-  loadUsers()
+  searchUsers()
 }
 
-// toggleAttributeFilter shows or removes a custom-field filter and persists its state.
-// New controls start with an empty value, while removing a control deletes its matching
-// condition before page one reloads.
-const toggleAttributeFilter = (attr: UserAttributeDefinition) => {
-  const key = `attr_${attr.id}`
-  if (visibleFilters.has(key)) {
-    visibleFilters.delete(key)
-    delete activeAttributeFilters[attr.id]
-  } else {
-    visibleFilters.add(key)
-    activeAttributeFilters[attr.id] = ''
-  }
-  saveFiltersToStorage()
-  pagination.page = 1
-  loadUsers()
-}
-
-// updateAttributeFilter changes the draft condition for one custom attribute
-// identifier.
-const updateAttributeFilter = (attrId: number, value: string) => {
-  activeAttributeFilters[attrId] = value
-}
-
-// applyFilter persists current conditions and reloads the presently selected user page.
-const applyFilter = () => {
-  saveFiltersToStorage()
-  loadUsers()
+// Reset all built-in and custom predicates in one request.
+function resetFilters() {
+  Object.assign(filters, emptyFilters())
+  applyFilter()
 }
 
 // handleEdit selects a user and opens the account editing modal.
@@ -2192,12 +2013,7 @@ onMounted(async () => {
   loadSavedFilters()
   loadSavedColumns()
   loadUsers()
-  if (hasVisibleGroupsColumn.value || visibleFilters.has('group')) {
-    loadAllGroups()
-  }
-  if (visibleFilters.has('apiKeyGroup')) {
-    loadAllGroupsForApiKeyFilter()
-  }
+  if (hasVisibleGroupsColumn.value) loadAllGroups()
   // Install the matching click and capture-scroll handlers after setup; unmount
   // removes these same function references and scroll capture mode.
   document.addEventListener('click', handleClickOutside)
@@ -2209,7 +2025,6 @@ onMounted(async () => {
 onUnmounted(() => {
   document.removeEventListener('click', handleClickOutside)
   window.removeEventListener('scroll', handleScroll, true)
-  clearTimeout(searchTimeout)
   abortController?.abort()
 })
 </script>

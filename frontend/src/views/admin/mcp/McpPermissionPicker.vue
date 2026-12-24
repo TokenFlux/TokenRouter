@@ -38,7 +38,7 @@
       <div class="grid gap-2 sm:grid-cols-2">
         <input
           v-model="permissionSearch"
-          class="input"
+          class="input input-search"
           :placeholder="t('admin.mcp.permissionSearch')"
           :aria-label="t('admin.mcp.permissionSearch')"
         />
