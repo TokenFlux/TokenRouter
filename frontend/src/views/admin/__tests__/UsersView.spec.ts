@@ -74,6 +74,7 @@ const createAdminUser = (overrides: Partial<AdminUser> = {}): AdminUser => ({
   role: 'user',
   balance: 0,
   concurrency: 1,
+  api_key_limit: 100,
   status: 'active',
   allowed_groups: [],
   balance_notify_enabled: false,
