@@ -484,5 +484,6 @@ make security
 - Discord 公告：`release` 与 `sync-version-file` 成功后（含 simple），`notify-discord` 经 `DISCORD_RELEASE_WEBHOOK_URL` 与 `tools/notify_discord_release.py` 发公告与链接（拒草稿、截断、禁提及）。
 - 公告异常处理：缺少 Secret 警告跳过，发送失败仅警告不令发布失败；超时须人工核查，重跑会再发一条。仓库提交动态另由 push Webhook 推送。
 - 发布核对：发布前确认提交已推送、CI 全绿、迁移符合单实例整体升级流程且备份已验证；发布后核对 Release、镜像、二进制、`VERSION` 回写及部署冒烟测试。
+- 标准发布的在线更新冒烟：在临时目录放置替身程序，通过当前发布代码的 `NewReleaseClient` 与 `BinaryInstaller` 从 GitHub 获取本版归档和校验文件，验证替换和本地回退。不得指向运行中的程序。`gh release download` 不能代替[更新器的重定向校验](deployment_and_migrations.md#maintenance_execution)。
 
 相关文档：[总览](../project_overview.md)、[架构](../architecture/system_architecture.md)、[配置](../interfaces/configuration.md)、[迁移](deployment_and_migrations.md)与[升级](upgrade_notes.md)、[目录](index.md)。

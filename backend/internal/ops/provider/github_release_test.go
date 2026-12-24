@@ -16,7 +16,11 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
+
+	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 )
+
+// github_release_test.go verifies GitHub metadata and release asset transport policies.
 
 // The loopback probe caches its first result for server fixtures: canListenOnce
 // serializes publication, canListen records availability, and canListenErr
@@ -175,6 +179,79 @@ func TestGitHubReleaseClientRedirectAuthorization(t *testing.T) {
 	})
 }
 
+// Exercise the production redirect callbacks without relying on GitHub or DNS.
+// A trusted first redirect must not authorize a subsequent untrusted hop.
+func TestGitHubReleaseAssetRedirects(t *testing.T) {
+	const source = "https://github.com/TokenFlux/TokenRouter/releases/download/v1.0.0/"
+	for _, tc := range []struct {
+		name string
+		host string
+		next string
+	}{
+		{name: "release CDN", host: "release-assets.githubusercontent.com"},
+		{name: "legacy storage", host: "objects.githubusercontent.com"},
+		{name: "untrusted second hop", host: "release-assets.githubusercontent.com", next: "https://example.com/asset"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client, ok := NewReleaseClient(ReleaseOptions{GitHubToken: "api-only"}).(*githubReleaseClient)
+			require.True(t, ok)
+			transport := githubReleaseRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+				require.Empty(t, req.Header.Get("Authorization"))
+				resp := &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("payload")), Request: req}
+				switch req.URL.Host {
+				case "github.com":
+					resp.StatusCode = http.StatusFound
+					resp.Header.Set("Location", "https://"+tc.host+"/github-production-release-asset/123/456?sig=private")
+				case tc.host:
+					require.Equal(t, "private", req.URL.Query().Get("sig"))
+					if tc.next != "" {
+						resp.StatusCode = http.StatusFound
+						resp.Header.Set("Location", tc.next)
+					}
+				default:
+					t.Fatalf("contacted untrusted destination %s", req.URL.Host)
+				}
+				return resp, nil
+			})
+			client.downloadHTTPClient.Transport = transport
+			client.httpClient.Transport = transport
+			dest := filepath.Join(t.TempDir(), "archive")
+			downloadErr := client.DownloadFile(t.Context(), source+"tokenrouter.tar.gz", dest, 100)
+			sum, checksumErr := client.FetchChecksumFile(t.Context(), source+"checksums.txt")
+			if tc.next != "" {
+				for _, err := range []error{downloadErr, checksumErr} {
+					require.Equal(t, "RELEASE_ASSET_URL_REJECTED", apperror.Reason(err))
+					require.NotContains(t, err.Error(), "private")
+				}
+				require.NoFileExists(t, dest)
+				return
+			}
+			require.NoError(t, downloadErr)
+			require.NoError(t, checksumErr)
+			got, err := os.ReadFile(dest)
+			require.NoError(t, err)
+			require.Equal(t, "payload", string(got))
+			require.Equal(t, "payload", string(sum))
+		})
+	}
+}
+
+func TestGitHubReleaseAssetAuthority(t *testing.T) {
+	for _, raw := range []string{
+		"http://release-assets.githubusercontent.com/asset",
+		"https://user@release-assets.githubusercontent.com/asset",
+		"https://release-assets.githubusercontent.com:443/asset",
+		"https://sub.release-assets.githubusercontent.com/asset",
+		"https://release-assets.githubusercontent.com.example.org/asset",
+		"https://other.githubusercontent.com/asset",
+	} {
+		require.Error(t, validateDownloadURL(raw), raw)
+		req, err := http.NewRequest(http.MethodGet, raw, nil)
+		require.NoError(t, err)
+		require.Error(t, githubDownloadCheckRedirect(nil)(req, nil), raw)
+	}
+}
+
 // TestNewReleaseClientFailsClosedAndValidatesDownloadRedirects verifies invalid
 // proxies fail closed, download redirects reject untrusted hosts and strip
 // Authorization, and checksum reads reject payloads exceeding
@@ -201,7 +278,7 @@ func TestNewReleaseClientFailsClosedAndValidatesDownloadRedirects(t *testing.T) 
 	require.Empty(t, goodReq.Header.Get("Authorization"))
 
 	client := newTestGitHubReleaseClient()
-	client.httpClient.Transport = githubReleaseRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+	client.downloadHTTPClient.Transport = githubReleaseRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 		return &http.Response{
 			StatusCode: http.StatusOK,
 			Header:     make(http.Header),

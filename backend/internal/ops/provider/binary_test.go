@@ -19,7 +19,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/ops"
+	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 )
+
+// binary_test.go verifies release staging, integrity checks and executable replacement.
 
 // binaryFixtureClient redirects trusted asset metadata to an HTTP fixture
 // server.
@@ -141,7 +144,10 @@ func TestBinaryInstallAndRollback(t *testing.T) {
 	require.Equal(t, "old", string(data))
 	installer.rename = os.Rename
 	sum = "bad  " + name + "\n"
-	require.ErrorContains(t, installer.Apply(context.Background(), assets), "checksum mismatch")
+	err = installer.Apply(t.Context(), assets)
+	require.ErrorContains(t, err, "checksum mismatch")
+	require.Equal(t, "RELEASE_ASSET_CHECKSUM_FAILED", apperror.Reason(err))
+	require.NotContains(t, apperror.Message(err), "bad")
 	data, err = os.ReadFile(exe)
 	require.NoError(t, err)
 	require.Equal(t, "old", string(data))
@@ -152,6 +158,32 @@ func TestBinaryInstallAndRollback(t *testing.T) {
 	require.NoError(t, installer.Apply(context.Background(), assets[1:]))
 	require.Equal(t, "https://github.com/fixture/"+legacyName, downloads[len(downloads)-1])
 	require.NoError(t, installer.Rollback())
+}
+
+// Installation must communicate which step failed without returning filesystem
+// paths, signed URLs or underlying transport errors to the administrator.
+func TestBinaryInstallerFailureMessages(t *testing.T) {
+	exe := filepath.Join(t.TempDir(), "server")
+	require.NoError(t, os.WriteFile(exe, []byte("old"), 0o755))
+	client, ok := NewReleaseClient(ReleaseOptions{}).(*githubReleaseClient)
+	require.True(t, ok)
+	client.downloadHTTPClient.Transport = githubReleaseRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		return nil, errors.New("private transport diagnostic")
+	})
+	installer := NewBinaryInstaller(client, func() (string, error) { return exe, nil })
+	name := "tokenrouter_" + installer.getArchiveName() + ".tar.gz"
+	assets := []ops.Asset{{Name: name, DownloadURL: "https://github.com/fixture/" + name}}
+	err := installer.Apply(t.Context(), assets)
+	require.Equal(t, "RELEASE_ASSET_DOWNLOAD_FAILED", apperror.Reason(err))
+	require.NotContains(t, apperror.Message(err), "private")
+
+	assets[0].DownloadURL = "https://other.githubusercontent.com/asset?sig=private"
+	err = installer.Apply(t.Context(), assets)
+	require.Equal(t, "RELEASE_ASSET_URL_REJECTED", apperror.Reason(err))
+	require.NotContains(t, apperror.Message(err), "private")
+	data, err := os.ReadFile(exe)
+	require.NoError(t, err)
+	require.Equal(t, "old", string(data))
 }
 
 // TestBinaryArchiveNameCompatibility writes tar entries with either product

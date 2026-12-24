@@ -1,0 +1,21 @@
+import { expect, it, vi } from 'vitest'
+import { responseErrorMessage } from '../errors'
+
+// errors.spec.ts verifies that release diagnostics use the administrator's
+// interface language without overriding unrelated server messages.
+
+vi.mock('../index', () => ({ getLocale: () => 'zh-Hans' }))
+
+it.each(['/admin/system/update', '/admin/system/rollback'])(
+  'localizes release failures for %s',
+  (path) => {
+    const message = (reason: string, status = 502) =>
+      responseErrorMessage(path, reason, status, 'Server message')
+
+    expect(message('RELEASE_ASSET_URL_REJECTED')).toContain('不受信任')
+    expect(message('RELEASE_ASSET_DOWNLOAD_FAILED')).toContain('网络连接')
+    expect(message('RELEASE_ASSET_CHECKSUM_FAILED')).toContain('校验失败')
+    expect(message('RELEASE_ASSET_STAGING_FAILED', 500)).toContain('写入权限')
+    expect(message('UNRELATED')).toBe('Server message')
+  },
+)

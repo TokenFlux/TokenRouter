@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net/url"
@@ -16,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/TokenFlux/TokenRouter/internal/ops"
+	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 )
 
 // binary.go downloads release archives, selects executable entries, and
@@ -33,12 +35,15 @@ import (
 // longer consulted during its filesystem moves. A successful update retains the
 // preceding executable, and local rollback consumes that backup.
 
-// Release downloads accept the listed HTTPS host spellings and pass one archive
-// byte cap to the bound downloader.
-const (
-	allowedDownloadHost = "github.com"                    // primary release download host
-	allowedAssetHost    = "objects.githubusercontent.com" // release asset storage host
-	maxDownloadSize     = 500 * 1024 * 1024               // archive download byte cap
+// Large archives are bounded both before and after decompression.
+const maxDownloadSize = 500 * 1024 * 1024
+
+var (
+	// The public messages must not contain signed URLs or local filesystem paths.
+	errAssetURL      = apperror.New(apperror.CategoryBadGateway, "RELEASE_ASSET_URL_REJECTED", "The release download URL or redirect is not trusted.")
+	errAssetDownload = apperror.New(apperror.CategoryBadGateway, "RELEASE_ASSET_DOWNLOAD_FAILED", "Could not download the release files. Check connectivity to GitHub.")
+	errAssetChecksum = apperror.New(apperror.CategoryBadGateway, "RELEASE_ASSET_CHECKSUM_FAILED", "Release checksum verification failed. The installed binary was not changed.")
+	errAssetStaging  = apperror.InternalServer("RELEASE_ASSET_STAGING_FAILED", "Could not create the update directory. Check write permissions and free space. For Docker, update the image instead.")
 )
 
 // BinaryDownload supplies context-aware asset and checksum reads for a selected
@@ -157,7 +162,7 @@ func (s *BinaryInstaller) Apply(ctx context.Context, releaseAssets []ops.Asset) 
 	// change the install result.
 	tempDir, err := os.MkdirTemp(exeDir, ".tokenrouter-update-*")
 	if err != nil {
-		return fmt.Errorf("failed to create temp dir: %w", err)
+		return errAssetStaging.WithCause(err)
 	}
 	defer func() { _ = os.RemoveAll(tempDir) }()
 
@@ -165,8 +170,8 @@ func (s *BinaryInstaller) Apply(ctx context.Context, releaseAssets []ops.Asset) 
 	// basename drives checksum matching, so query or fragment suffixes can affect
 	// verification and format detection.
 	archivePath := filepath.Join(tempDir, filepath.Base(downloadURL))
-	if err := s.downloadFile(ctx, downloadURL, archivePath); err != nil {
-		return fmt.Errorf("download failed: %w", err)
+	if err := s.githubClient.DownloadFile(ctx, downloadURL, archivePath, maxDownloadSize); err != nil {
+		return assetDownloadError(err)
 	}
 
 	// A nonempty selected checksums.txt URL enables filename-specific hash
@@ -174,7 +179,7 @@ func (s *BinaryInstaller) Apply(ctx context.Context, releaseAssets []ops.Asset) 
 	// carry no verified archive hash from this path.
 	if checksumURL != "" {
 		if err := s.verifyChecksum(ctx, archivePath, checksumURL); err != nil {
-			return fmt.Errorf("checksum verification failed: %w", err)
+			return err
 		}
 	}
 
@@ -256,11 +261,12 @@ func (s *BinaryInstaller) Rollback() error {
 	return nil
 }
 
-// downloadFile delegates the asset URL and destination to the borrowed
-// downloader with the 500 MiB archive cap. The downloader owns response
-// validation and context handling; this wrapper returns its error directly.
-func (s *BinaryInstaller) downloadFile(ctx context.Context, downloadURL, dest string) error {
-	return s.githubClient.DownloadFile(ctx, downloadURL, dest, maxDownloadSize)
+// Keep the policy denial distinct from transport failures on either asset.
+func assetDownloadError(err error) error {
+	if errors.Is(err, errAssetURL) {
+		return err
+	}
+	return errAssetDownload.WithCause(err)
 }
 
 // getArchiveName returns the runtime operating-system and architecture fragment
@@ -271,33 +277,29 @@ func (s *BinaryInstaller) getArchiveName() string {
 	return fmt.Sprintf("%s_%s", osName, arch)
 }
 
-// validateDownloadURL accepts an initial HTTPS URL whose Host exactly matches a
-// listed GitHub host or its dotted subdomain suffix. Matching is case sensitive
-// against the full Host, so an explicit port does not match the listed host
-// spellings. Redirect validation belongs to the downloader, and this helper
-// does not reject user information.
+// validateDownloadURL checks release metadata before staging any files.
 func validateDownloadURL(rawURL string) error {
-	parsedURL, err := url.Parse(rawURL)
+	u, err := url.Parse(rawURL)
 	if err != nil {
-		return fmt.Errorf("invalid URL: %w", err)
+		return errAssetURL.WithCause(err)
 	}
+	return validateDownloadTarget(u)
+}
 
-	if parsedURL.Scheme != "https" {
-		return fmt.Errorf("only HTTPS URLs are allowed")
+// GitHub redirects public release downloads to a signed CDN URL. Trust that
+// exact host, not sibling content hosts or arbitrary subdomains of the CDN.
+// @project-doc docs/operations/deployment_and_migrations.md#maintenance_execution
+func validateDownloadTarget(u *url.URL) error {
+	if u == nil || u.Scheme != "https" || u.User != nil {
+		return errAssetURL
 	}
-
-	host := parsedURL.Host
-	// Compare the full Host spelling, including any explicit port, to these
-	// allowlist forms. This initial-URL check does not decide where the HTTP
-	// client may redirect.
-	if host != allowedDownloadHost &&
-		!strings.HasSuffix(host, "."+allowedDownloadHost) &&
-		host != allowedAssetHost &&
-		!strings.HasSuffix(host, "."+allowedAssetHost) {
-		return fmt.Errorf("download from untrusted host: %s", host)
+	host := strings.ToLower(u.Host)
+	if host == "release-assets.githubusercontent.com" ||
+		host == "github.com" || strings.HasSuffix(host, ".github.com") ||
+		host == "objects.githubusercontent.com" || strings.HasSuffix(host, ".objects.githubusercontent.com") {
+		return nil
 	}
-
-	return nil
+	return errAssetURL.WithCause(fmt.Errorf("download from untrusted host: %s", host))
 }
 
 // verifyChecksum compares the entire staged archive SHA-256 with the first
@@ -314,7 +316,7 @@ func validateDownloadURL(rawURL string) error {
 func (s *BinaryInstaller) verifyChecksum(ctx context.Context, filePath, checksumURL string) error {
 	checksumData, err := s.githubClient.FetchChecksumFile(ctx, checksumURL)
 	if err != nil {
-		return fmt.Errorf("failed to download checksums: %w", err)
+		return assetDownloadError(err)
 	}
 
 	f, err := os.Open(filePath)
@@ -343,14 +345,14 @@ func (s *BinaryInstaller) verifyChecksum(ctx context.Context, filePath, checksum
 			if parts[0] == actualHash {
 				return nil
 			}
-			return fmt.Errorf("checksum mismatch: expected %s, got %s", parts[0], actualHash)
+			return errAssetChecksum.WithCause(fmt.Errorf("checksum mismatch: expected %s, got %s", parts[0], actualHash))
 		}
 	}
 
 	// End-of-input and scanner failure both reach the missing-entry result because
 	// scanner.Err is not inspected. An earlier matching line can return before
 	// later checksum lines are read.
-	return fmt.Errorf("checksum not found for %s", fileName)
+	return errAssetChecksum.WithCause(fmt.Errorf("checksum not found for %s", fileName))
 }
 
 // extractBinary writes the selected executable bytes to destPath, choosing

@@ -4,8 +4,7 @@ import { normalizeLocale, defaultLocale } from './catalog'
 
 // errors.ts selects browser error messages from the shared server dictionary and
 // preserves response text according to the request path. Administrator content
-// editing errors are looked up in the active interface dictionary, while other
-// nonblank server messages remain available as supplied by the response.
+// editing and release asset errors use the active interface dictionary.
 
 // localizedErrorMessage chooses a reason message in the current supported
 // interface language. It then tries the supplied original text, the HTTP status
@@ -21,10 +20,8 @@ export function localizedErrorMessage(reason: unknown, status: number, original 
   return dictionary[code] || original || dictionary[`HTTP_${status}`] || dictionary.REQUEST_FAILED
 }
 
-// responseErrorMessage preserves nonblank response text except for recognized
-// administrator localization errors. Those errors use localizedErrorMessage so
-// content editors see the active interface language; empty response text follows
-// the same dictionary lookup.
+// responseErrorMessage preserves nonblank server text outside the administrator
+// error families with explicit translations.
 export function responseErrorMessage(
   path: string,
   reason: unknown,
@@ -36,6 +33,8 @@ export function responseErrorMessage(
     /^(LOCALIZATION_|SOURCE_LOCALE_|INVALID_LOCALE|INVALID_TRANSLATION_|DUPLICATE_LOCALE|UNKNOWN_LOCALIZED_|LOCALIZED_|SITE_NAME_REQUIRED|LEGAL_|NAVIGATION_LABEL_|INVALID_LINK_URL|DUPLICATE_CONTENT_ID|LOCALIZED_PAGE_|ENDPOINT_NAME_REQUIRED|PLAN_NAME_REQUIRED|PLAN_TEXT_TOO_LONG|GROUP_DISPLAY_|GROUP_DESCRIPTION_|MODEL_DISPLAY_|INVALID_BLOCK_MESSAGE|INVALID_CUSTOM_MESSAGE|PAYMENT_METHOD_NAME_REQUIRED)/.test(
       code,
     )
-  if (original.trim() && (!path.includes('/admin/') || !contentError)) return original
+  const localizeAdminError =
+    path.includes('/admin/') && (contentError || code.startsWith('RELEASE_ASSET_'))
+  if (original.trim() && !localizeAdminError) return original
   return localizedErrorMessage(reason, status, original)
 }
