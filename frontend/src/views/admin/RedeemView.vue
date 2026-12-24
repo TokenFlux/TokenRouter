@@ -8,7 +8,7 @@
               v-model="searchQuery"
               type="text"
               :placeholder="t('admin.redeem.searchCodes')"
-              class="input input-search min-w-0 flex-1 sm:flex-none sm:w-56 lg:w-40 xl:w-64"
+              class="input min-w-0 flex-1 sm:flex-none sm:w-56 lg:w-40 xl:w-64"
               @input="handleSearch"
             />
             <FilterDropdown :active-count="activeFilterCount" @reset="resetRedeemFilters">

@@ -13,7 +13,7 @@
                 v-model="filterUserKeyword"
                 type="text"
                 :placeholder="t('admin.users.searchUsers')"
-                class="input input-search input-has-icon pr-8"
+                class="input input-has-icon pr-8"
                 @input="debounceSearchFilterUsers"
                 @focus="showFilterUserDropdown = true"
               />
@@ -427,7 +427,7 @@
             <input
               v-model="userSearchKeyword"
               type="text"
-              class="input input-search pr-8"
+              class="input pr-8"
               :placeholder="t('admin.usage.searchUserPlaceholder')"
               @input="debounceSearchUsers"
               @focus="showUserDropdown = true"

@@ -8,7 +8,7 @@
             <input
               v-model="filters.search"
               type="text"
-              class="input input-search input-has-icon"
+              class="input input-has-icon"
               :placeholder="t('admin.affiliates.records.searchPlaceholder')"
               @input="debounceLoad"
             />

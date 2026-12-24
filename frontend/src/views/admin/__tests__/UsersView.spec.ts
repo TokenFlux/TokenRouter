@@ -312,7 +312,7 @@ describe('admin UsersView', () => {
       api_key_group_id: undefined,
     })
     const outsidePanel = wrapper
-      .findAll('input.input-search')
+      .findAll('input[type="text"]')
       .filter((input) => !dialog.element.contains(input.element))
     expect(outsidePanel.map((input) => input.element)).toEqual([keyword.element])
     await trigger.trigger('click')

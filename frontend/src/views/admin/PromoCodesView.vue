@@ -8,7 +8,7 @@
               v-model="searchQuery"
               type="text"
               :placeholder="t('admin.promo.searchCodes')"
-              class="input input-search"
+              class="input"
               @input="handleSearch"
             />
           </div>

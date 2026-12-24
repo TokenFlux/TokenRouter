@@ -662,7 +662,10 @@
     @apply border text-ink-ui shadow-none;
   }
 
-  /* Keep the hover fill while the pointer moves into an open panel. */
+  /*
+   * Open triggers retain their hover fill. Editable fields instead return
+   * to their resting appearance as soon as the caret enters the field.
+   */
   :is(.btn-secondary, .control-surface, .input-trigger):is(:hover, [aria-expanded='true']):not(
       :disabled,
       [aria-disabled='true'],
@@ -788,22 +791,9 @@
     @apply disabled:cursor-not-allowed disabled:bg-surface-subtle disabled:opacity-60;
   }
 
-  /*
-   * Search fields return to their resting surface on focus, showing only
-   * the caret. Editors retain their focus border and pickers use an outline.
-   */
-  .input:where(:focus-visible:not(.input-trigger, .input-search, [type='search'])),
-  .input-frame:focus-within:not(.input-search) {
-    @apply border-black/[0.22] dark:border-dark-400/80;
-  }
-
-  /*
-   * Error borders repeat each dark variant because dark selectors outrank this rule
-   * and would otherwise replace the red border, whether or not the field is focused.
-   */
+  /* Validation colors are independent of pointer and keyboard focus. */
   .input-error {
     @apply border-red-500 dark:border-red-500;
-    @apply focus-visible:border-red-500 dark:focus-visible:border-red-500;
   }
 
   .input-label {

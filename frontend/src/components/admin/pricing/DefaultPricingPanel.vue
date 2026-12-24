@@ -8,7 +8,7 @@
               <Icon name="search" size="md" class="input-icon text-gray-400 dark:text-gray-500" />
               <input
                 v-model="search"
-                class="input input-search input-has-icon"
+                class="input input-has-icon"
                 :placeholder="t('admin.pricing.defaults.search')"
                 :aria-label="t('admin.pricing.defaults.search')"
               />

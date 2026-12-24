@@ -10,9 +10,7 @@
          the individual checkbox focus indicators without an input frame. -->
     <div
       class="overflow-hidden rounded-control bg-surface-subtle"
-      :class="
-        isSearchable ? 'input-frame input-search' : 'border border-black/8 dark:border-dark-600'
-      "
+      :class="isSearchable ? 'input-frame' : 'border border-black/8 dark:border-dark-600'"
     >
       <div v-if="isSearchable" class="flex items-center gap-2 px-3 py-2">
         <Icon name="search" size="sm" class="shrink-0 text-gray-400" />

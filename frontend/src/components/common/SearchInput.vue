@@ -6,7 +6,7 @@
     <input
       :value="modelValue"
       type="text"
-      class="input input-search input-has-icon"
+      class="input input-has-icon"
       :aria-label="ariaLabel"
       :placeholder="placeholder"
       @input="handleInput"

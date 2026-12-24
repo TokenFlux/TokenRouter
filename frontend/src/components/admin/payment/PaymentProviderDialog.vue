@@ -1261,7 +1261,7 @@ defineExpose({ reset, loadProvider })
 
 <style scoped>
 /*
- * The origin and fixed path share one focus border. Stack the path on narrow
+ * The origin and fixed path share one border. Stack the path on narrow
  * screens so a long webhook suffix leaves the full width available for editing.
  */
 .callback-url {

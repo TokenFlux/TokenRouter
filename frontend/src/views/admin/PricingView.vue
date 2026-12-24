@@ -35,7 +35,7 @@
                 :placeholder="
                   t('admin.pricing.searchPricingConfigs', 'Search price configurations...')
                 "
-                class="input input-search input-has-icon"
+                class="input input-has-icon"
                 @input="handleSearch"
               />
             </div>
@@ -459,7 +459,7 @@
                       <input
                         v-model="ruleProviderSearchKeyword[`${'pricing'}-${ruleIndex}`]"
                         type="text"
-                        class="input input-search text-sm"
+                        class="input text-sm"
                         :placeholder="t('admin.pricing.form.searchProviderPlaceholder')"
                         @input="onRuleProviderSearchInput('pricing', ruleIndex)"
                         @focus="onRuleProviderSearchFocus('pricing', ruleIndex)"

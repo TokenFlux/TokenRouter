@@ -58,7 +58,7 @@
             <input
               v-model="searchQuery"
               type="text"
-              class="input input-search w-full text-sm"
+              class="input w-full text-sm"
               :placeholder="t('admin.providers.searchModels')"
               @click.stop
             />

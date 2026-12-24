@@ -9,7 +9,7 @@
               <input
                 v-model.trim="filters.q"
                 type="text"
-                class="input input-search input-has-icon"
+                class="input input-has-icon"
                 :aria-label="t('admin.audit.filters.q')"
                 :placeholder="t('admin.audit.filters.qPlaceholder')"
                 @keyup.enter="search"

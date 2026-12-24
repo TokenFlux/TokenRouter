@@ -7,7 +7,7 @@
             <Icon name="search" size="md" class="input-icon text-gray-400" />
             <input
               v-model="searchQuery"
-              class="input input-search input-has-icon"
+              class="input input-has-icon"
               type="text"
               :placeholder="t('team.searchPlaceholder')"
             />

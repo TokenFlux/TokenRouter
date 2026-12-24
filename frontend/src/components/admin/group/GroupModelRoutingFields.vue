@@ -69,7 +69,7 @@
                 :id="`${getKey(rule)}-providers`"
                 :value="search.keywords[getKey(rule)] || ''"
                 type="text"
-                class="input input-search"
+                class="input"
                 :placeholder="t('admin.groups.modelRouting.searchProviderPlaceholder')"
                 @input="emit('search', rule, ($event.target as HTMLInputElement).value)"
                 @focus="emit('focus', rule)"

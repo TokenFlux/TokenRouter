@@ -29,7 +29,7 @@
               v-model="searchQuery"
               type="text"
               autocomplete="off"
-              class="input input-search w-full"
+              class="input w-full"
               :placeholder="t('admin.groups.searchUserPlaceholder')"
               @input="handleSearchUsers"
               @focus="showDropdown = true"

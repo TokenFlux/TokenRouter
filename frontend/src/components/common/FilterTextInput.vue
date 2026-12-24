@@ -12,7 +12,7 @@
       v-bind="$attrs"
       :value="modelValue"
       :type="type"
-      class="input-frame input-search"
+      class="input-frame"
       :class="[
         field ? 'filter-text-input-control' : 'input',
         !field && modelValue && 'input-has-icon-right',
