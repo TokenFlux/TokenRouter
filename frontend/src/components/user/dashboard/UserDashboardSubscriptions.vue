@@ -91,8 +91,7 @@ import { formatDateTimeToMinute } from '@/utils/format'
 // grant and links to the full list. Each date belongs to the current
 // grant, so a queued renewal cannot extend the displayed quota period.
 
-// props carries the same ordered snapshots that the dashboard uses for
-// its heading, including plans outside the visible preview.
+// The count includes all active plans, even those outside the preview.
 const props = defineProps<{
   plans: SubscriptionUsage[] // active grants in usage order
 }>()

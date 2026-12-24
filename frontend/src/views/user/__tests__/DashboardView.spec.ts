@@ -3,7 +3,6 @@ import { enableAutoUnmount, flushPromises, mount, RouterLinkStub } from '@vue/te
 import { createPinia, getActivePinia, setActivePinia } from 'pinia'
 import { nextTick } from 'vue'
 import { createI18n } from 'vue-i18n'
-import { mockMotionEnvironment } from '@/__tests__/helpers/motion'
 import subscriptionsAPI from '@/api/subscriptions'
 import type { PublicSettings } from '@/api/settings.types'
 import type { UserSubscription } from '@/api/subscriptions.types'
@@ -69,9 +68,9 @@ function mountDashboard(locale = 'zh') {
       stubs: {
         AppLayout: {
           template:
-            '<main><slot name="page-heading-meta"/><slot name="page-heading-actions"/><slot/></main>',
+            '<main><header><slot name="page-heading-meta"/></header><slot name="page-heading-actions"/><slot/></main>',
         },
-        UserDashboardLiveStats: reloadable,
+        UserDashboardLiveStats: { ...reloadable, template: '<div>RPM 0</div>' },
         UserDashboardHeatmap: reloadable,
         UserDashboardUsageToolbar: {
           template: '<button data-refresh @click="$emit(\'refresh\')" />',
@@ -98,8 +97,8 @@ afterEach(() => {
 
 describe('Dashboard subscription usage', () => {
   // Plan usage ties across different windows while a queued plan has
-  // greater usage. The two visible rows must keep API order and the
-  // heading must summarize the highest active period with the site's unit.
+  // greater usage. Only the card should display subscription information,
+  // keeping the two tied rows in API order.
   it('ranks active grants and keeps shortcuts below the two-plan preview', () => {
     const store = useSubscriptionStore()
     store.activeSubscriptions = [
@@ -114,10 +113,8 @@ describe('Dashboard subscription usage', () => {
       grant(4, { status: 'pending', daily_limit_usd: 1, daily_usage_usd: 1 }),
     ]
     const wrapper = mountDashboard()
-    const summary = wrapper.get('[data-testid="subscription-summary"]')
-    expect(summary.text()).toContain('日额度已用 82%')
-    expect(summary.text()).toContain('剩余 £90.00')
-    expect(summary.find('.bg-orange-500').exists()).toBe(true)
+    expect(wrapper.get('header').text()).toBe('RPM 0')
+    expect(wrapper.get('li').text()).toContain('£410.00')
     expect(wrapper.findAll('h2').map((h) => h.text())).toEqual([
       expect.stringMatching(/^我的订阅\s*3$/),
       '快捷操作',
@@ -131,9 +128,8 @@ describe('Dashboard subscription usage', () => {
     expect(store.activeSubscriptions.map((item) => item.id)).toEqual([1, 2, 3, 4])
   })
 
-  // Only the monthly period has a positive limit. The heading and preview
-  // must agree on the warning color, whole percentage and eventual
-  // exhaustion without a negative balance.
+  // Only the monthly period has a positive limit. Its bar caps at 100%
+  // while the label switches to the exhausted state.
   it.each([
     [29, '29%', 'green'],
     [69, '69%', 'green'],
@@ -152,24 +148,15 @@ describe('Dashboard subscription usage', () => {
       }),
     ]
     const wrapper = mountDashboard('en')
-    const summary = wrapper.get('[data-testid="subscription-summary"]')
     const row = wrapper.get('li')
     expect(row.text()).toContain(label)
     expect(row.text()).not.toContain('Daily quota')
     expect(row.text()).not.toContain('Weekly quota')
-    expect(summary.find(`.bg-${color}-500`).exists()).toBe(true)
     expect(row.get(`.bg-${color}-500`).element.style.width).toBe(`${Math.min(100, used)}%`)
-    if (used >= 100) {
-      expect(summary.text()).toContain('Monthly quota exhausted')
-      expect(summary.text()).not.toContain('left')
-    } else {
-      expect(summary.text()).toContain(`Monthly quota ${label} used`)
-    }
   })
 
-  // Unlimited plans arrive out of expiry order. Only their nearest
-  // expiry belongs in the heading, while a later finite grant with no
-  // spending must still show its full remaining quota.
+  // Each unlimited plan keeps its own expiry warning, and a finite grant
+  // with no spending still shows a zero percent bar.
   it('distinguishes unlimited grants from unused finite allowances', async () => {
     const store = useSubscriptionStore()
     // Keep the warning inside three days regardless of the test date.
@@ -177,22 +164,24 @@ describe('Dashboard subscription usage', () => {
     const later = new Date(Date.now() + 7 * 86_400_000).toISOString()
     store.activeSubscriptions = [grant(1, { expires_at: later }), grant(2, { expires_at: soon })]
     const wrapper = mountDashboard()
-    const summary = wrapper.get('[data-testid="subscription-summary"]')
-    expect(summary.text()).toContain('Plan 2')
-    expect(summary.text()).toContain('无限制')
-    expect(summary.text()).toContain(formatDateTimeToMinute(soon))
+    const second = wrapper.findAll('li')[1]
+    expect(second.text()).toContain('Plan 2')
+    expect(second.text()).toContain('无限制')
+    expect(second.text()).toContain(formatDateTimeToMinute(soon))
     expect(wrapper.findAll('time')[1].classes()).toContain('text-red-600')
     expect(wrapper.get('li').text()).toContain('∞')
     store.activeSubscriptions = [grant(1), grant(2, { weekly_limit_usd: 100 })]
     await nextTick()
-    expect(summary.text()).toContain('周额度已用 0%')
-    expect(summary.text()).toContain('剩余 £100.00')
+    const finite = wrapper.findAll('li')[1]
+    expect(finite.text()).toContain('周额度')
+    expect(finite.text()).toContain('0%')
+    expect(finite.text()).toContain('£100.00')
   })
 
   // The shell's first request is unresolved at mount. Shortcuts must
   // follow the subscription card without flashing first, and manual
   // refresh must bypass the cache while retaining a previous successful response.
-  it('reserves the loading slot and refreshes both surfaces together', async () => {
+  it('reserves the loading slot and retains the preview on refresh failure', async () => {
     const store = useSubscriptionStore()
     const request = Promise.withResolvers<UserSubscription[]>()
     const fetch = vi
@@ -211,17 +200,16 @@ describe('Dashboard subscription usage', () => {
     await flushPromises()
     expect(fetch).toHaveBeenCalledTimes(2)
     expect(wrapper.get('#dashboard-subscriptions').text()).toContain('Plan 1')
-    expect(wrapper.get('[data-testid="subscription-summary"]').text()).toContain('Plan 1')
     fetch.mockResolvedValueOnce([])
     await wrapper.get('[data-refresh]').trigger('click')
     await flushPromises()
-    expect(wrapper.find('[data-testid="subscription-summary"]').exists()).toBe(false)
+    expect(wrapper.find('#dashboard-subscriptions').exists()).toBe(false)
     expect(wrapper.findAll('h2').map((h) => h.text())).toEqual(['快捷操作', '联系我们'])
   })
 
   // The first request fails and a subsequent response contains only
   // a queued grant. Both states must keep contact information and shortcuts
-  // available without a misleading quota summary or a disabled payment link.
+  // available without a misleading subscription card or a disabled payment link.
   it('retains the original layout after failure and for pending-only accounts', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     const fetch = vi
@@ -235,26 +223,8 @@ describe('Dashboard subscription usage', () => {
     fetch.mockResolvedValueOnce([grant(1, { status: 'pending' })])
     await wrapper.get('[data-refresh]').trigger('click')
     await flushPromises()
-    expect(wrapper.find('[data-testid="subscription-summary"]').exists()).toBe(false)
+    expect(wrapper.find('#dashboard-subscriptions').exists()).toBe(false)
     expect(wrapper.find('[data-testid="purchase-quick-action"]').exists()).toBe(false)
     expect(wrapper.findAll('h2').map((h) => h.text())).toEqual(['快捷操作', '联系我们'])
-  })
-
-  // Users can change their motion preference while the dashboard stays
-  // mounted. The shortcut must focus the preview and honor that preference
-  // on each subsequent activation.
-  it('moves focus and scrolls to the card with the current motion preference', async () => {
-    const motion = mockMotionEnvironment()
-    useSubscriptionStore().activeSubscriptions = [grant(1)]
-    const wrapper = mountDashboard()
-    const card = wrapper.get('#dashboard-subscriptions').element
-    card.scrollIntoView = vi.fn()
-    const summary = wrapper.get('[data-testid="subscription-summary"]')
-    await summary.trigger('click')
-    expect(document.activeElement).toBe(card)
-    expect(card.scrollIntoView).toHaveBeenCalledWith({ behavior: 'smooth', block: 'start' })
-    motion.reduce(true)
-    await summary.trigger('click')
-    expect(card.scrollIntoView).toHaveBeenLastCalledWith({ behavior: 'auto', block: 'start' })
   })
 })

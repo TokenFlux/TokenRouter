@@ -7,8 +7,6 @@ import { formatDateTimeToMinute } from '@/utils/format'
 // presentation. Only positive configured limits participate in quota comparisons, so
 // subscriptions without such windows display as unlimited. The highest usage percentage
 // controls ordering and status dots across daily, weekly, and monthly windows.
-// The dashboard summarizes one of those windows alongside the ranked plans.
-// When every plan is unlimited, the next expiry becomes the relevant deadline.
 //
 // Amount formatting delegates to the configured balance display, while expiration
 // formatting uses localized minute-resolution dates. Progress width is capped at one
@@ -31,12 +29,12 @@ export interface SubscriptionUsageWindow {
 }
 
 // SubscriptionUsage keeps a grant and its current quota periods together
-// when the dashboard selects a summary and limits the visible list.
+// for the ranked dashboard preview.
 export interface SubscriptionUsage {
   subscription: UserSubscription // source subscription record
   windows: SubscriptionUsageWindow[] // periods in display order
   // peak is absent for unlimited subscriptions, which tie with unused
-  // subscriptions in the list but have no fraction to summarize.
+  // subscriptions in the list.
   peak: SubscriptionUsageWindow | undefined
 }
 
@@ -57,7 +55,7 @@ export function useSubscriptionUsage() {
 
   // usageWindows returns only the periods that can constrain spending. Missing
   // usage starts at zero, and a period without a positive limit contributes
-  // neither a progress bar nor a candidate for the summary.
+  // neither a progress bar nor a value for ranking.
   function usageWindows(subscription: UserSubscription): SubscriptionUsageWindow[] {
     const windows: SubscriptionUsageWindow[] = []
     for (const key of PERIODS) {
@@ -108,32 +106,6 @@ export function useSubscriptionUsage() {
   // changing the order in the shared store.
   function sortByUsage(subscriptions: UserSubscription[]): UserSubscription[] {
     return rankByUsage(subscriptions).map((row) => row.subscription)
-  }
-
-  // activeUsageOverview selects the account summary and ranked active plans.
-  // A finite window with zero usage still has a remaining amount, even when
-  // an unlimited grant precedes it in a tie. Only an entirely unlimited
-  // account uses the earliest expiry as the summary.
-  //
-  // Select from the full list before the dashboard trims its preview. The
-  // summary is absent when no plan is active, allowing shortcuts to occupy
-  // the same space after loading.
-  function activeUsageOverview(subscriptions: UserSubscription[]) {
-    const plans = rankByUsage(subscriptions.filter((item) => item.status === 'active'))
-    let summary = plans.find((item) => item.peak)
-    if (!summary) {
-      // Compare absolute expiry instants without disturbing the server's
-      // ordering of equally ranked unlimited grants in the card.
-      for (const plan of plans) {
-        if (
-          !summary ||
-          Date.parse(plan.subscription.expires_at) < Date.parse(summary.subscription.expires_at)
-        ) {
-          summary = plan
-        }
-      }
-    }
-    return { plans, summary }
   }
 
   // formatUsagePercent truncates to whole percentage points for compact
@@ -203,7 +175,7 @@ export function useSubscriptionUsage() {
   }
 
   return {
-    activeUsageOverview,
+    rankByUsage,
     formatUsagePercent,
     usageWindows,
     isUnlimited,

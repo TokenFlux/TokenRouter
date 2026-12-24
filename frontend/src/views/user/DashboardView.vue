@@ -2,45 +2,6 @@
   <AppLayout>
     <template #page-heading-meta>
       <UserDashboardLiveStats ref="liveStatsRef" />
-      <button
-        v-if="summary"
-        type="button"
-        class="mt-2 flex max-w-full flex-wrap items-center gap-x-3 gap-y-1 rounded-compact text-left text-xs tabular-nums text-ink-secondary hover:text-ink sm:gap-x-2"
-        aria-controls="dashboard-subscriptions"
-        data-testid="subscription-summary"
-        @click="revealSubscriptions"
-      >
-        <span class="inline-flex min-w-0 items-center gap-2">
-          <span
-            class="h-2 w-2 shrink-0 rounded-full"
-            :class="getProgressDotClass(summary.subscription)"
-          />
-          <span
-            class="max-w-40 truncate font-semibold text-ink sm:max-w-56"
-            :title="summary.subscription.plan?.name"
-          >
-            {{ summary.subscription.plan?.name || `Plan #${summary.subscription.plan_id}` }}
-          </span>
-        </span>
-        <!-- Narrow headings separate items with spacing so dots cannot wrap onto their own line. -->
-        <span aria-hidden="true" class="hidden sm:inline">·</span>
-        <span>{{ summaryUsage }}</span>
-        <span v-if="summary.peak?.remaining" class="inline-flex items-center gap-2">
-          <span aria-hidden="true" class="hidden sm:inline">·</span>
-          <span class="font-semibold text-ink">
-            {{
-              t('dashboard.subscription.remaining', {
-                amount: formatBalanceAmount(summary.peak.remaining),
-              })
-            }}
-          </span>
-        </span>
-        <span v-else-if="!summary.peak">
-          {{ formatExpiration(summary.subscription.expires_at) }}
-        </span>
-        <Icon name="arrowDown" size="xs" :animate-on-hover="false" />
-        <span class="sr-only">{{ t('subscriptionProgress.viewDetails') }}</span>
-      </button>
     </template>
     <template #page-heading-actions>
       <UserDashboardUsageToolbar :refreshing="refreshing" @refresh="refreshAll" />
@@ -66,11 +27,9 @@
         <!-- The last account card stretches to align with the announcement column on desktop. -->
         <div class="flex min-w-0 flex-col gap-4 lg:order-2 lg:col-span-1">
           <section
-            v-if="subscriptionStore.initialLoading || summary"
+            v-if="subscriptionStore.initialLoading || hasPlans"
             id="dashboard-subscriptions"
-            ref="subscriptionsRef"
-            class="card dashboard-subscriptions"
-            tabindex="-1"
+            class="card"
             :aria-label="
               subscriptionStore.initialLoading
                 ? t('common.loading')
@@ -84,11 +43,11 @@
               <Skeleton :height="32" />
               <Skeleton :height="32" />
             </div>
-            <UserDashboardSubscriptions v-else :plans="overview.plans" />
+            <UserDashboardSubscriptions v-else :plans="plans" />
           </section>
           <template v-if="!subscriptionStore.initialLoading">
-            <UserDashboardQuickActions :class="{ 'lg:flex-1': summary }" />
-            <UserDashboardContact v-if="!summary" class="lg:flex-1" />
+            <UserDashboardQuickActions :class="{ 'lg:flex-1': hasPlans }" />
+            <UserDashboardContact v-if="!hasPlans" class="lg:flex-1" />
           </template>
         </div>
         <div class="lg:order-1 lg:col-span-2"><UserDashboardAnnouncements /></div>
@@ -101,13 +60,11 @@
 import { useLocaleRefresh } from '@/composables/useLocaleRefresh'
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useBalanceDisplay } from '@/composables/useBalanceDisplay'
 import { useSubscriptionUsage } from '@/composables/useSubscriptionUsage'
 import { useAuthStore } from '@/stores/auth'
 import { useAnnouncementStore } from '@/stores/announcements'
 import { useSubscriptionStore } from '@/stores/subscriptions'
 import Skeleton from '@/components/common/Skeleton.vue'
-import Icon from '@/components/icons/Icon.vue'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import UserDashboardUsageChart from '@/components/user/dashboard/UserDashboardUsageChart.vue'
 import UserDashboardUsageToolbar from '@/components/user/dashboard/UserDashboardUsageToolbar.vue'
@@ -129,7 +86,7 @@ import UserDashboardContact from '@/components/user/dashboard/UserDashboardConta
 // polls them independently of the chart's selected range and filters.
 //
 // The first subscription request reserves space until the account layout
-// is known. Active plans appear above shortcuts and link from the heading.
+// is known. Active plans appear above shortcuts.
 // Without active plans, including after an initial failure, shortcuts lead
 // and configured contact details follow. Both layouts precede announcements
 // in document order and occupy the right column on desktop.
@@ -140,25 +97,13 @@ const authStore = useAuthStore()
 const announcementStore = useAnnouncementStore()
 const subscriptionStore = useSubscriptionStore()
 
-// The summary and the preview derive from one account snapshot. The store
-// retains its last successful snapshot through polling and refresh failures.
+// Only active plans participate in the preview and account card layout.
 const { t } = useI18n()
-const { formatBalanceAmount } = useBalanceDisplay()
-const { activeUsageOverview, formatUsagePercent, formatExpiration, getProgressDotClass } =
-  useSubscriptionUsage()
-const overview = computed(() => activeUsageOverview(subscriptionStore.activeSubscriptions))
-const summary = computed(() => overview.value.summary)
-
-// summaryUsage identifies the constrained period even after it runs out.
-// Unlimited plans have no meaningful fraction to display beside their expiry.
-const summaryUsage = computed(() => {
-  const peak = summary.value?.peak
-  if (!peak) return t('subscriptionProgress.unlimited')
-  const period = t(`dashboard.subscription.${peak.key}`)
-  return peak.remaining === 0
-    ? t('dashboard.subscription.exhausted', { period })
-    : t('dashboard.subscription.usage', { period, percent: formatUsagePercent(peak) })
-})
+const { rankByUsage } = useSubscriptionUsage()
+const plans = computed(() =>
+  rankByUsage(subscriptionStore.activeSubscriptions.filter((plan) => plan.status === 'active')),
+)
+const hasPlans = computed(() => plans.value.length > 0)
 
 // usageState is provided once by this page so the heading toolbar and body chart share
 // filter and interval selections.
@@ -168,7 +113,6 @@ const usageState = provideUsageChartState()
 const heatmapRef = ref<InstanceType<typeof UserDashboardHeatmap> | null>(null)
 const liveStatsRef = ref<InstanceType<typeof UserDashboardLiveStats> | null>(null)
 const usageChartRef = ref<InstanceType<typeof UserDashboardUsageChart> | null>(null)
-const subscriptionsRef = ref<HTMLElement | null>(null)
 const refreshing = ref(false)
 // entering keeps the section entrance class active until the final section animation reports
 // completion after initial mount.
@@ -210,30 +154,14 @@ const refreshAll = async () => {
 
 useLocaleRefresh(() => Promise.all([usageState.loadFilterOptions(), usageState.load()]))
 
-// revealCard scrolls a dashboard target into view from a related control.
-// Respect reduced motion for both heatmap selection and the subscription
-// shortcut, even if the preference changed since mount.
-function revealCard(card: HTMLElement, block: 'start' | 'center') {
+// revealChart centers the trend card after a heatmap date selection.
+function revealChart() {
+  const card = usageChartRef.value?.chartCardRef
+  if (!card) return
   const reduced =
     typeof window.matchMedia === 'function' &&
     window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  card.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block })
-}
-
-// revealChart centers the mounted trend card after a heatmap date selection.
-function revealChart() {
-  const card = usageChartRef.value?.chartCardRef
-  if (card) revealCard(card, 'center')
-}
-
-// revealSubscriptions moves keyboard navigation to the subscription section.
-// Focus without browser scrolling first so the explicit scroll can align
-// the section below the fixed site header.
-function revealSubscriptions() {
-  const card = subscriptionsRef.value
-  if (!card) return
-  card.focus({ preventScroll: true })
-  revealCard(card, 'start')
+  card.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'center' })
 }
 
 // onRiseEnd removes the entrance class after an element marked as the final section
@@ -251,11 +179,6 @@ onMounted(() => {
 </script>
 
 <style scoped>
-/* Preserve the dashboard's one-rem card gap below the fixed header. */
-.dashboard-subscriptions {
-  scroll-margin-top: calc(var(--header-h) + 1rem);
-}
-
 /* Sections rise eight pixels with staggered starts. Backwards fill retains the
    initial state during delay, then releases transform so fixed descendants use
    their normal positioning after the entrance ends. */
