@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
 // configuration_ports.go binds payment configuration storage, billing plan
@@ -14,23 +15,6 @@ import (
 // binds these dependencies and supplies limited runtime defaults; legacy
 // encrypted configurations still require the caller's stable key bytes when
 // they are read.
-
-// ConfigurationSettings reads and persists the string values interpreted by
-// payment configuration.
-type ConfigurationSettings interface {
-	// GetValue reads one named payment setting for visible-source selection. The
-	// reader uses settings.ErrSettingNotFound as an absent value while
-	// propagating other errors to its payment caller.
-	GetValue(context.Context, string) (string, error)
-	// GetMultiple returns the requested setting values in a batch.
-	// GetPaymentConfig requires that batch to succeed before parsing defaults,
-	// localization, or fee settings for the response.
-	GetMultiple(context.Context, []string) (map[string]string, error)
-	// SetMultiple persists the prepared supplied setting keys as one update
-	// batch. Omitted keys remain outside that batch; standalone payment updates
-	// delegate commit and notification policy to the settings implementation.
-	SetMultiple(context.Context, map[string]string) error
-}
 
 // ConfigurationPlans supplies billing plan reads for subscription checkout
 // validation.
@@ -55,8 +39,8 @@ type ConfigurationRuntime struct {
 // ConfigService interprets payment settings, manages instances, and reads
 // checkout plans.
 type ConfigService struct {
-	store       ConfigurationStore    // provider instance persistence
-	settingRepo ConfigurationSettings // payment settings persistence
+	store       ConfigurationStore // provider instance persistence
+	settingRepo *settings.Store    // shared settings update admission and persistence
 	// encryptionKey retains the caller's byte slice for legacy configuration
 	// decryption. Keep its contents stable while the service reads ciphertext
 	// through parseProviderConfig.
@@ -69,7 +53,7 @@ type ConfigService struct {
 // key bytes, and runtime callbacks. Missing trade generation uses
 // GenerateOutTradeNo, and missing provider
 // construction returns an unavailable-factory error when invoked.
-func NewConfigService(store ConfigurationStore, settings ConfigurationSettings, key []byte, plans ConfigurationPlans, runtime ConfigurationRuntime) *ConfigService {
+func NewConfigService(store ConfigurationStore, settingsStore *settings.Store, key []byte, plans ConfigurationPlans, runtime ConfigurationRuntime) *ConfigService {
 	if runtime.NewTradeNo == nil {
 		runtime.NewTradeNo = GenerateOutTradeNo
 	}
@@ -78,7 +62,7 @@ func NewConfigService(store ConfigurationStore, settings ConfigurationSettings, 
 			return nil, fmt.Errorf("payment provider factory unavailable")
 		}
 	}
-	return &ConfigService{store: store, settingRepo: settings, encryptionKey: key, plans: plans, runtime: runtime}
+	return &ConfigService{store: store, settingRepo: settingsStore, encryptionKey: key, plans: plans, runtime: runtime}
 }
 
 // warn forwards configuration diagnostics when a warning callback was

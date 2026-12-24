@@ -421,6 +421,7 @@
   "POST /api/v1/admin/ops/alert-silences",
   "POST /api/v1/admin/ops/runtime/logging/reset",
   "POST /api/v1/admin/ops/system-logs/cleanup",
+  "POST /api/v1/admin/payment/exchange-rates/sync",
   "POST /api/v1/admin/payment/orders/:id/cancel",
   "POST /api/v1/admin/payment/orders/:id/force-expire",
   "POST /api/v1/admin/payment/orders/:id/refund",

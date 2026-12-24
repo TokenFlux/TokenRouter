@@ -747,6 +747,8 @@ export default {
       USER_INACTIVE: '账号已被禁用',
       BALANCE_PAYMENT_DISABLED: '余额充值功能已关闭',
       INVALID_AMOUNT: '金额无效',
+      PAYMENT_QUOTE_CHANGED: '汇率或支付金额已更新，请确认最新金额后重新提交。',
+      quoteRefreshFailed: '支付金额已变更，无法刷新报价。请刷新页面后重试。',
       PAYMENT_CURRENCY_RATE_MISSING:
         '当前支付方式尚未配置目标币种汇率，请更换支付方式或联系管理员配置汇率',
       INVALID_PAYMENT_BASE_CURRENCY:

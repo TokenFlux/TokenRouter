@@ -48,8 +48,16 @@ import {
  * panel with no cashier link until its signed callback resolves payment.
  */
 
+/** ConfirmedCharge is frozen across authorization and any mobile retry. */
+interface ConfirmedCharge {
+  expected_pay_amount: number // Total displayed before submission.
+  expected_currency: string // Settlement currency displayed before submission.
+}
+
 /** CheckoutInputs supplies reactive selection and billing data owned by the page. */
 interface CheckoutInputs {
+  confirmedCharge: () => ConfirmedCharge // Snapshot of the displayed amount, not its animation.
+  refreshQuote: () => Promise<void> // Reload settings and rebind the selected plan without resuming payment.
   checkout: Ref<CheckoutInfoResponse> // loaded checkout configuration
   selectedMethod: Ref<string> // selected visible method
   selectedPlan: Ref<SubscriptionPlan | null> // selected subscription plan
@@ -98,6 +106,7 @@ export function usePaymentCheckout(inputs: CheckoutInputs) {
     wechatResumeToken?: string // backend resume intent token
     paymentType?: string // requested visible method override
     isResume?: boolean // authorization resume caller marker
+    quote?: ConfirmedCharge // Original confirmation before authorization.
     mobileQrFallbackAttempted?: boolean // desktop retry already attempted
   }
 
@@ -282,6 +291,7 @@ export function usePaymentCheckout(inputs: CheckoutInputs) {
 
       planId?: number // selected subscription plan identifier
 
+      quote?: ConfirmedCharge // Persist the charge for QR fallback after OAuth.
       orderAmount: number // requested purchase amount
     },
   ): string {
@@ -299,6 +309,13 @@ export function usePaymentCheckout(inputs: CheckoutInputs) {
 
       redirectUrl.searchParams.set('payment_type', paymentType)
       redirectUrl.searchParams.set('order_type', context.orderType)
+      if (context.quote) {
+        redirectUrl.searchParams.set(
+          'expected_pay_amount',
+          String(context.quote.expected_pay_amount),
+        )
+        redirectUrl.searchParams.set('expected_currency', context.quote.expected_currency)
+      }
 
       if (context.planId) {
         redirectUrl.searchParams.set('plan_id', String(context.planId))
@@ -391,6 +408,15 @@ export function usePaymentCheckout(inputs: CheckoutInputs) {
       options.paymentType ||
       selectedMethod.value
     if (!requestType) return
+    const quote = options.isResume ? options.quote : inputs.confirmedCharge()
+    const fallback: MobileQrFallbackContext = {
+      orderAmount: orderAmount || validAmount.value,
+      orderType,
+      planId,
+      paymentType: requestType,
+      quote,
+      attempted: options.mobileQrFallbackAttempted === true,
+    }
     submitting.value = true
     errorMessage.value = ''
     errorHintMessage.value = ''
@@ -410,6 +436,7 @@ export function usePaymentCheckout(inputs: CheckoutInputs) {
         ),
         mobilePrecreateDeepLink: checkout.value.alipay_mobile_precreate_deep_link === true,
       })
+      Object.assign(payload, quote)
       if (options.openid) {
         payload.openid = options.openid
       }
@@ -482,6 +509,7 @@ export function usePaymentCheckout(inputs: CheckoutInputs) {
           orderType,
           planId,
           orderAmount,
+          quote,
         })
         return
       }
@@ -522,13 +550,7 @@ export function usePaymentCheckout(inputs: CheckoutInputs) {
             resetPayment()
             const fallbackApplied = await attemptMobileQrFallback(
               { reason: 'WECHAT_JSAPI_FAILED', message: errMsg },
-              {
-                orderAmount,
-                orderType,
-                planId,
-                paymentType: visibleMethod,
-                attempted: options.mobileQrFallbackAttempted === true,
-              },
+              fallback,
             )
             if (!fallbackApplied) {
               applyScenarioError({ reason: 'WECHAT_JSAPI_FAILED', message: errMsg }, visibleMethod)
@@ -540,13 +562,7 @@ export function usePaymentCheckout(inputs: CheckoutInputs) {
           }
         } catch (err: unknown) {
           resetPayment()
-          const fallbackApplied = await attemptMobileQrFallback(err, {
-            orderAmount,
-            orderType,
-            planId,
-            paymentType: visibleMethod,
-            attempted: options.mobileQrFallbackAttempted === true,
-          })
+          const fallbackApplied = await attemptMobileQrFallback(err, fallback)
           if (!fallbackApplied) {
             throw err
           }
@@ -571,6 +587,7 @@ export function usePaymentCheckout(inputs: CheckoutInputs) {
       ) {
         checkout.value.methods.stripe.billing_info_required = true
       }
+      if (await handleQuoteChange(err)) return
       if (apiErr.reason === 'TOO_MANY_PENDING') {
         const metadata = apiErr.metadata as Record<string, unknown> | undefined
         errorMessage.value = t('payment.errors.tooManyPending', { max: metadata?.max || '' })
@@ -603,15 +620,7 @@ export function usePaymentCheckout(inputs: CheckoutInputs) {
       } else if (apiErr.reason === 'CANCEL_RATE_LIMITED') {
         errorMessage.value = t('payment.errors.cancelRateLimited')
         errorHintMessage.value = ''
-      } else if (
-        await attemptMobileQrFallback(err, {
-          orderAmount,
-          orderType,
-          planId,
-          paymentType: requestType,
-          attempted: options.mobileQrFallbackAttempted === true,
-        })
-      ) {
+      } else if (await attemptMobileQrFallback(err, fallback)) {
         return
       } else {
         const handled = applyScenarioError(
@@ -638,10 +647,31 @@ export function usePaymentCheckout(inputs: CheckoutInputs) {
     }
   }
 
+  /** handleQuoteChange refreshes the summary without retrying a purchase or replaying OAuth. */
+  async function handleQuoteChange(error: unknown): Promise<boolean> {
+    if (
+      !error ||
+      typeof error !== 'object' ||
+      !('reason' in error) ||
+      error.reason !== 'PAYMENT_QUOTE_CHANGED'
+    )
+      return false
+    errorHintMessage.value = ''
+    try {
+      await inputs.refreshQuote()
+      errorMessage.value = t('payment.errors.PAYMENT_QUOTE_CHANGED')
+    } catch {
+      errorMessage.value = t('payment.errors.quoteRefreshFailed')
+    }
+    appStore.showWarning(errorMessage.value)
+    return true
+  }
+
   /**
    * MobileQrFallbackContext retains the purchase identity during a mobile QR retry.
    */
   interface MobileQrFallbackContext {
+    quote?: ConfirmedCharge // The same fee-inclusive total used on mobile.
     orderAmount: number // requested purchase amount
     orderType: OrderType // balance or subscription purchase
     planId?: number // selected subscription plan identifier
@@ -702,9 +732,8 @@ export function usePaymentCheckout(inputs: CheckoutInputs) {
    * accepted.
    *
    * The retry clears current error text, replaces the waiting state, and persists recovery
-   * before warning the user. Unsupported replies and retry errors return false, leaving the
-   * caller to report the initiating failure through its normal scenario or API message
-   * handling.
+   * before warning the user. A changed quote returns to confirmation; other errors
+   * leave the original failure for the caller.
    */
   async function attemptMobileQrFallback(
     err: unknown,
@@ -726,6 +755,7 @@ export function usePaymentCheckout(inputs: CheckoutInputs) {
         isWechatBrowser: false,
         billingInfo: buildStripeBillingInfo(),
       })
+      Object.assign(payload, context.quote)
       const result = (await paymentStore.createOrder(payload)) as CreateOrderResult & {
         resume_token?: string // public order recovery token
       }
@@ -765,10 +795,9 @@ export function usePaymentCheckout(inputs: CheckoutInputs) {
       persistRecoverySnapshot(decision.recovery)
       appStore.showWarning(t('payment.errors.mobilePaymentFallbackToQr'))
       return true
-    } catch {
-      // A failed QR retry reports false so its caller retains the initiating mobile error and
-      // the existing error-message precedence.
-      return false
+    } catch (error) {
+      // A changed total takes precedence over the initial mobile failure.
+      return handleQuoteChange(error)
     }
   }
 
@@ -806,12 +835,19 @@ export function usePaymentCheckout(inputs: CheckoutInputs) {
   async function resumeWechatPaymentFromQuery() {
     const resume = parseWechatResumeRoute(route.query, checkout.value.plans, validAmount.value)
     if (!resume) {
-      return
+      return false
     }
 
+    const expected = Number(route.query.expected_pay_amount)
+    const currency = route.query.expected_currency
+    const quote =
+      expected > 0 && Number.isFinite(expected) && typeof currency === 'string'
+        ? { expected_pay_amount: expected, expected_currency: currency }
+        : undefined
+    const principal = resume.orderAmount || Number(route.query.amount)
     selectedMethod.value = resume.paymentType
-    if (resume.orderType === 'balance' && resume.orderAmount > 0) {
-      amount.value = resume.orderAmount
+    if (resume.orderType === 'balance' && principal > 0 && Number.isFinite(principal)) {
+      amount.value = principal
     }
     if (resume.orderType === 'subscription' && resume.planId) {
       selectedPlan.value = checkout.value.plans.find((plan) => plan.id === resume.planId) ?? null
@@ -826,8 +862,9 @@ export function usePaymentCheckout(inputs: CheckoutInputs) {
         wechatResumeToken: resume.wechatResumeToken,
         paymentType: resume.paymentType,
         isResume: true,
+        quote,
       })
-      return
+      return true
     }
 
     if (resume.orderAmount > 0 && resume.openid) {
@@ -835,8 +872,10 @@ export function usePaymentCheckout(inputs: CheckoutInputs) {
         openid: resume.openid,
         paymentType: resume.paymentType,
         isResume: true,
+        quote,
       })
     }
+    return true
   }
 
   /**

@@ -598,3 +598,21 @@ func TestCheckoutRejectsPaymentAmountsAtOrAboveCeiling(t *testing.T) {
 	_, _, _, err = CalculateCreateOrderPayAmount(PaymentAmountCeiling-1, FeeConfig{FixedFee: 1}, "CNY")
 	require.Equal(t, "INVALID_AMOUNT", apperror.Reason(err))
 }
+
+// TestExpectedCharge compares totals at the gateway precision without accepting
+// a different settlement currency or breaking older callers.
+func TestExpectedCharge(t *testing.T) {
+	require.NoError(t, validateExpectedCharge(CreateOrderRequest{}, "USD", "20.00"))
+	for _, tc := range []struct {
+		code     string  // settlement code
+		expected float64 // confirmed total
+		actual   string  // charge at accepted precision
+	}{{"JPY", 12.1, "12"}, {"KWD", 12.1234, "12.123"}, {"USD", 12.125, "12.13"}} {
+		req := CreateOrderRequest{ExpectedPayAmount: &tc.expected, ExpectedCurrency: tc.code}
+		require.NoError(t, validateExpectedCharge(req, tc.code, tc.actual))
+		require.Equal(t, "PAYMENT_QUOTE_CHANGED", apperror.Reason(validateExpectedCharge(req, "EUR", tc.actual)))
+		require.Equal(t, "PAYMENT_QUOTE_CHANGED", apperror.Reason(validateExpectedCharge(req, tc.code, "13")))
+		req.ExpectedCurrency = ""
+		require.Equal(t, "INVALID_PAYMENT_QUOTE", apperror.Reason(validateExpectedCharge(req, tc.code, tc.actual)))
+	}
+}

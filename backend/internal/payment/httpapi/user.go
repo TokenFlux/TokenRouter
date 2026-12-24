@@ -148,6 +148,8 @@ type UserCheckoutPlan struct {
 // CreateOrderRequest carries buyer checkout input before optional signed
 // WeChat continuation is applied.
 type CreateOrderRequest struct {
+	ExpectedPayAmount *float64 `json:"expected_pay_amount,omitempty"` // confirmed fee-inclusive total
+	ExpectedCurrency  string   `json:"expected_currency,omitempty"`   // confirmed settlement currency
 	// Amount is the requested balance principal unless signed continuation
 	// supplies its nonblank amount. Subscription checkout derives purchase amount
 	// from the selected plan later.
@@ -366,8 +368,8 @@ func (h *PaymentHandler) GetPaymentConfig(c *gin.Context) {
 // The Alipay mobile preference requires its setting and a current
 // official-source resolution; source errors remain visible. Plan group
 // slices/rate maps are copied, while quota/original-price pointers remain
-// shared for serialization. Separate configuration and limit reads can observe
-// different updates, and a failed plan list can leave an empty or partial
+// shared for serialization. Fees and exchange rates come from one settings snapshot.
+// A failed plan list can leave an empty or partial
 // display list rather than failing this combined endpoint. Recharge terms report
 // the default and explicit personal rate alongside the effective credit rate.
 func (h *PaymentHandler) GetCheckoutInfo(c *gin.Context) {
@@ -377,13 +379,13 @@ func (h *PaymentHandler) GetCheckoutInfo(c *gin.Context) {
 	}
 	ctx := c.Request.Context()
 
-	limitsResp, err := h.configService.GetAvailableMethodLimits(ctx)
+	cfg, err := h.configService.GetPaymentConfig(ctx)
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return
 	}
 
-	cfg, err := h.configService.GetPaymentConfig(ctx)
+	limitsResp, err := h.configService.MethodLimitsForConfig(ctx, cfg)
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return
@@ -512,21 +514,23 @@ func (h *PaymentHandler) CreateOrder(c *gin.Context) {
 		mobile = *req.IsMobile
 	}
 	orderReq := payment.CreateOrderRequest{
-		UserID:          subject.UserID,
-		Amount:          req.Amount,
-		PaymentType:     req.PaymentType,
-		OpenID:          req.OpenID,
-		ClientIP:        c.ClientIP(),
-		IsMobile:        mobile,
-		IsWeChatBrowser: UserIsWeChatBrowser(c),
-		SrcHost:         c.Request.Host,
-		SrcURL:          c.Request.Referer(),
-		ReturnURL:       req.ReturnURL,
-		PaymentSource:   req.PaymentSource,
-		OrderType:       req.OrderType,
-		PlanID:          req.PlanID,
-		BillingInfo:     req.BillingInfo,
-		Locale:          c.GetHeader("Accept-Language"),
+		ExpectedPayAmount: req.ExpectedPayAmount,
+		ExpectedCurrency:  req.ExpectedCurrency,
+		UserID:            subject.UserID,
+		Amount:            req.Amount,
+		PaymentType:       req.PaymentType,
+		OpenID:            req.OpenID,
+		ClientIP:          c.ClientIP(),
+		IsMobile:          mobile,
+		IsWeChatBrowser:   UserIsWeChatBrowser(c),
+		SrcHost:           c.Request.Host,
+		SrcURL:            c.Request.Referer(),
+		ReturnURL:         req.ReturnURL,
+		PaymentSource:     req.PaymentSource,
+		OrderType:         req.OrderType,
+		PlanID:            req.PlanID,
+		BillingInfo:       req.BillingInfo,
+		Locale:            c.GetHeader("Accept-Language"),
 	}
 	h.ExecuteUserIdempotentJSON(c, "payment.orders.create", req, h.DefaultWriteIdempotencyTTL(), func(ctx context.Context) (any, error) {
 		return h.paymentService.CreateOrder(ctx, orderReq)
@@ -567,6 +571,10 @@ func UserApplyWeChatPaymentResumeClaims(req *CreateOrderRequest, claims *payment
 	// partially modified on that error.
 	req.PaymentType = paymentType
 	req.OpenID = openid
+	if claims.ExpectedPayAmount != nil || claims.ExpectedCurrency != "" {
+		req.ExpectedPayAmount = claims.ExpectedPayAmount
+		req.ExpectedCurrency = claims.ExpectedCurrency
+	}
 
 	if strings.TrimSpace(claims.Amount) != "" {
 		amount, err := strconv.ParseFloat(strings.TrimSpace(claims.Amount), 64)

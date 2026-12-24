@@ -12,7 +12,9 @@ import "time"
 
 // CreateOrderRequest supplies buyer, product, channel, and client context for checkout.
 type CreateOrderRequest struct {
-	UserID int64 // checkout buyer identity
+	UserID            int64    // checkout buyer identity
+	ExpectedPayAmount *float64 // optional buyer-confirmed charge including fees
+	ExpectedCurrency  string   // currency of the confirmed charge
 	// Amount supplies the balance payment base before fees and the
 	// recharge multiplier. Subscription checkout takes the selected plan
 	// price instead, so this request field is not its authoritative price.

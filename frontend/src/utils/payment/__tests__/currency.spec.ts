@@ -6,6 +6,7 @@ import {
   formatExchangeRateRelation,
   formatPaymentAmount,
   paymentCurrencyFractionDigits,
+  paymentFeeBreakdown,
   resolveEffectiveExchangeRates,
   resolvePlanPricingCurrency,
 } from '../currency'
@@ -31,6 +32,13 @@ describe('formatPaymentAmount', () => {
     expect(paymentCurrencyFractionDigits('JPY')).toBe(0)
     expect(paymentCurrencyFractionDigits('HKD')).toBe(2)
     expect(paymentCurrencyFractionDigits('KWD')).toBe(3)
+  })
+
+  // Fee-inclusive expectations must agree with decimal rounding on the server.
+  it('rounds fixed fees and rounds percentage charges up to the currency unit', () => {
+    expect(paymentFeeBreakdown(13.79, 0.3, 2.9, 'USD').payAmount).toBe(14.49)
+    expect(paymentFeeBreakdown(100, 0.5, 0.01, 'JPY').payAmount).toBe(102)
+    expect(paymentFeeBreakdown(1.005, 0.01, 2.5, 'KWD').payAmount).toBe(1.041)
   })
 
   // Currency labels can be absent or malformed at display time. Formatting must normalize those

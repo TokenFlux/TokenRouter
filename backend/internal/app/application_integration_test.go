@@ -415,9 +415,9 @@ func TestProcessModes(t *testing.T) {
 				require.Less(t, strings.Index(logs, "stopped "+name), strings.Index(logs, "stopped Ent"), name)
 			}
 
-			// Search, moderation, and queued identity mail log shutdown after
+			// Search, moderation, queued mail and payment FX log shutdown after
 			// HTTP draining and before both Redis and Ent; moderation precedes mail.
-			for _, name := range []string{"WebSearchRuntime", "ContentModerationService", "EmailQueueService"} {
+			for _, name := range []string{"WebSearchRuntime", "ContentModerationService", "EmailQueueService", "PaymentExchangeRateSync"} {
 				require.Equal(t, 1, strings.Count(logs, "[Lifecycle] started "+name), name)
 				require.Equal(t, 1, strings.Count(logs, "[Lifecycle] stopped "+name), name)
 				require.Less(t, strings.Index(logs, "stopped HTTPRequests"), strings.Index(logs, "stopped "+name), name)

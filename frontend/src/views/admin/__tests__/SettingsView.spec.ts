@@ -45,6 +45,8 @@ const {
   getGroups,
   listProxies,
   getProviders,
+  getPaymentConfig,
+  syncExchangeRates,
   updateProvider,
   createProvider,
   deleteProvider,
@@ -103,6 +105,8 @@ const {
   getGroups: vi.fn(),
   listProxies: vi.fn(),
   getProviders: vi.fn(),
+  getPaymentConfig: vi.fn(),
+  syncExchangeRates: vi.fn(),
   updateProvider: vi.fn(),
   createProvider: vi.fn(),
   deleteProvider: vi.fn(),
@@ -160,6 +164,8 @@ vi.mock('@/api/admin', () => ({
       list: listProxies,
     },
     payment: {
+      getConfig: getPaymentConfig,
+      syncExchangeRates,
       getProviders,
       updateProvider,
       createProvider,
@@ -904,6 +910,8 @@ describe('admin SettingsView payment visible method controls', () => {
     updateOllamaCloudUsageSettings.mockReset()
     getGroups.mockReset()
     listProxies.mockReset()
+    getPaymentConfig.mockReset()
+    syncExchangeRates.mockReset()
     getProviders.mockReset()
     updateProvider.mockReset()
     createProvider.mockReset()
@@ -1218,6 +1226,98 @@ describe('admin SettingsView payment visible method controls', () => {
     await enabled.setValue(true)
     expect((wrapper.get('#bstats-log-errors').element as HTMLInputElement).checked).toBe(true)
     expect(updateSettings).toHaveBeenCalledTimes(1)
+  })
+
+  // Manual inputs are not published as automatic data, and polling never edits the draft.
+  it('saves a pending automatic row and refreshes it without dirtying other settings', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const wrapper = mountView()
+      await flushPromises()
+      await openPaymentTab(wrapper)
+      await wrapper.get('[data-testid="payment-fx-add"]').trigger('click')
+      expect(wrapper.get('[data-testid="payment-fx-sync"]').attributes('disabled')).toBeDefined()
+      await wrapper.find('form').trigger('submit.prevent')
+      await flushPromises()
+      expect(updateSettings).toHaveBeenCalledWith(
+        expect.objectContaining({
+          payment_exchange_rates: {},
+          payment_exchange_rate_auto_currencies: ['USD'],
+        }),
+      )
+      expect(wrapper.find('[data-testid="payment-fx-input-USD"]').exists()).toBe(false)
+      const data = {
+        base_currency: 'CNY',
+        exchange_rates: { USD: 7.25 },
+        exchange_rate_auto_currencies: ['USD'],
+        exchange_rate_sync_state: {
+          USD: {
+            source: 'frankfurter',
+            quote_date: '2000-01-01',
+            last_attempt_at: '2000-01-02T00:00:00Z',
+            last_success_at: '2000-01-01T00:00:00Z',
+            error: 'unavailable',
+          },
+        },
+      }
+      getPaymentConfig.mockResolvedValueOnce({ data })
+      await vi.advanceTimersByTimeAsync(2000)
+      await flushPromises()
+      expect(wrapper.get('[data-testid="payment-fx-quote-USD"]').text()).toBe('7.25')
+      expect(wrapper.get('[data-testid="payment-fx-row-USD"]').text()).toContain('exchangeStale')
+      expect(wrapper.get('[data-testid="payment-fx-row-USD"]').text()).toContain('exchangeRetained')
+      expect(wrapper.getComponent({ name: 'SettingsSaveBar' }).props('visible')).toBe(false)
+      syncExchangeRates.mockResolvedValueOnce({
+        data: {
+          ...data,
+          exchange_rates: { USD: 7.35 },
+          exchange_rate_sync_state: { USD: { source: 'frankfurter', quote_date: '2026-12-24' } },
+        },
+      })
+      await wrapper.get('[data-testid="payment-fx-sync"]').trigger('click')
+      await flushPromises()
+      expect(wrapper.get('[data-testid="payment-fx-quote-USD"]').text()).toBe('7.35')
+      expect(wrapper.get('[data-testid="payment-fx-row-USD"]').text()).not.toContain(
+        'exchangeRetained',
+      )
+      expect(wrapper.getComponent({ name: 'SettingsSaveBar' }).props('visible')).toBe(false)
+      expect(updateSettings).toHaveBeenCalledTimes(1)
+      await wrapper.get('[data-testid="payment-fx-manual-USD"]').trigger('click')
+      expect(
+        (wrapper.get('[data-testid="payment-fx-input-USD"]').element as HTMLInputElement).value,
+      ).toBe('7.35')
+      await wrapper.get('[data-testid="payment-fx-input-USD"]').setValue('6.66')
+      await wrapper.find('form').trigger('submit.prevent')
+      await flushPromises()
+      expect(updateSettings).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          payment_exchange_rates: { USD: 6.66 },
+          payment_exchange_rate_auto_currencies: [],
+        }),
+      )
+      expect(wrapper.find('[data-testid="payment-fx-sync"]').exists()).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  // Existing rows stay manual until saved. Discard restores the original source and rate.
+  it('keeps legacy manual rates and discards an unsaved mode switch', async () => {
+    getSettings.mockResolvedValue({
+      ...baseSettingsResponse,
+      payment_exchange_rates: { USD: 6.66 },
+    })
+    const wrapper = mountView()
+    await flushPromises()
+    await openPaymentTab(wrapper)
+    expect(wrapper.find('[data-testid="payment-fx-input-USD"]').exists()).toBe(true)
+    await wrapper.get('[data-testid="payment-fx-auto-USD"]').trigger('click')
+    expect(wrapper.get('[data-testid="payment-fx-quote-USD"]').text()).toBe('6.66')
+    await wrapper.get('[data-testid="settings-save-bar-discard"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="payment-fx-input-USD"]').exists()).toBe(true)
+    expect(syncExchangeRates).not.toHaveBeenCalled()
+    expect(updateSettings).not.toHaveBeenCalled()
   })
 
   // Pressing Enter can submit a settings form whose snapshots are already clean.
@@ -3425,7 +3525,9 @@ describe('admin SettingsView security tab controls', () => {
     await wrapper.get('[data-testid="quick-add-fx-USD"]').trigger('click')
     await flushPromises()
 
-    // Saving before entering a positive rate rejects submission without calling updateSettings.
+    expect(wrapper.find('[data-testid="payment-fx-quote-USD"]').exists()).toBe(true)
+    await wrapper.get('[data-testid="payment-fx-manual-USD"]').trigger('click')
+    // Manual rows require a positive rate before saving.
     await wrapper.find('form').trigger('submit.prevent')
     await flushPromises()
     expect(updateSettings).not.toHaveBeenCalled()

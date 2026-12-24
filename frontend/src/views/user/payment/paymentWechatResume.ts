@@ -124,6 +124,8 @@ export function stripWechatResumeQuery(query: LocationQuery): LocationQueryRaw {
   delete nextQuery.openid
   delete nextQuery.state
   delete nextQuery.scope
+  delete nextQuery.expected_currency
+  delete nextQuery.expected_pay_amount
   delete nextQuery.payment_type
   delete nextQuery.amount
   delete nextQuery.order_type

@@ -49,6 +49,7 @@ func TestPaymentRoutesDoNotExposeAIChannels(t *testing.T) {
 	require.True(t, registered[http.MethodGet+" /api/v1/payment/checkout-info"])
 	require.True(t, registered[http.MethodPost+" /api/v1/admin/payment/orders/:id/force-expire"])
 	require.True(t, registered[http.MethodPost+" /api/v1/admin/payment/providers/test"])
+	require.True(t, registered[http.MethodPost+" /api/v1/admin/payment/exchange-rates/sync"])
 }
 
 // TestPaymentRoutesApplyBuyerAuditAndPublicIPLimiter verifies that buyer routes

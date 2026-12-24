@@ -1,4 +1,6 @@
-import { ref, computed } from 'vue'
+import { ref, computed, type Ref } from 'vue'
+import type { SettingsTab } from './useNavigationSettings'
+import { useExchangeRateSync } from './useExchangeRateSync'
 import { useI18n } from 'vue-i18n'
 import { adminAPI } from '@/api/admin'
 import type { PaymentMethodFeeConfig } from '@/api/admin/settings.types'
@@ -53,6 +55,7 @@ export type PaymentSettingsForm = Pick<
   | 'payment_daily_limit'
   | 'payment_enabled'
   | 'payment_enabled_types'
+  | 'payment_exchange_rate_auto_currencies'
   | 'payment_exchange_rates'
   | 'payment_load_balance_strategy'
   | 'payment_max_amount'
@@ -82,6 +85,7 @@ export type ProviderEnablementCandidate = Pick<
 export function usePaymentSettings(
   form: PaymentSettingsForm,
   saveSettings: () => Promise<boolean>,
+  activeTab: Ref<SettingsTab>,
 ) {
   const { t } = useI18n()
   const appStore = useAppStore()
@@ -211,6 +215,7 @@ export function usePaymentSettings(
     const normalized = normalizePaymentCurrency(nextCurrency)
     form.payment_base_currency = normalized
     if (normalized !== previous) {
+      form.payment_exchange_rate_auto_currencies = []
       form.payment_exchange_rates = {}
       return
     }
@@ -247,21 +252,16 @@ export function usePaymentSettings(
     return currencySymbol(methodSettlementCurrency(method))
   }
 
-  const exchangeRateEntries = computed(() =>
-    Object.entries(form.payment_exchange_rates || {}).map(([currency, rate]) => ({
-      currency,
-      rate,
-    })),
-  )
+  const fx = useExchangeRateSync(form, activeTab)
 
   const missingProviderForeignCurrencies = computed(() => {
     const base = paymentBaseCurrency.value
-    const rates = form.payment_exchange_rates || {}
+    const rates = form.payment_exchange_rates
     const missing = new Set<string>()
     for (const provider of providers.value) {
       if (!provider.enabled) continue
       const ccy = providerSettlementCurrency(provider)
-      if (ccy !== base && !(Number(rates[ccy]) > 0)) {
+      if (ccy !== base && !(ccy in rates)) {
         missing.add(ccy)
       }
     }
@@ -293,7 +293,7 @@ export function usePaymentSettings(
   const canAddExchangeRate = computed(() => foreignCurrencyOptionsForRow('').length > 0)
 
   /**
-   * addExchangeRate appends an editable foreign-currency rate row to the draft,
+   * addExchangeRate appends an automatic foreign-currency row to the draft,
    * preferring a supplied currency or unconfigured enabled provider currency.
    * Duplicate or self-currency requests leave the existing draft map unchanged.
    */
@@ -303,10 +303,14 @@ export function usePaymentSettings(
     const candidate =
       preferredCurrency && isExplicitPaymentCurrency(preferredCurrency)
         ? normalizePaymentCurrency(preferredCurrency)
-        : missingProviderForeignCurrencies.value.find((code) => !(code in currentRates)) ||
+        : missingProviderForeignCurrencies.value[0] ||
           foreignCurrencyOptionsForRow('')[0]?.value ||
           ''
     if (!candidate || candidate === base || candidate in currentRates) return
+    form.payment_exchange_rate_auto_currencies = [
+      ...form.payment_exchange_rate_auto_currencies,
+      candidate,
+    ].sort()
     form.payment_exchange_rates = {
       ...currentRates,
       [candidate]: 0,
@@ -315,7 +319,7 @@ export function usePaymentSettings(
 
   /**
    * changeExchangeRateCurrency renames an existing exchange-rate row's currency
-   * key while preserving row order and the entered rate value. Collisions with
+   * key without transferring a quote to an unrelated pair. Collisions with
    * the base currency or another claimed row are ignored without mutation.
    */
   function changeExchangeRateCurrency(oldCurrency: string, nextCurrency: string) {
@@ -331,8 +335,11 @@ export function usePaymentSettings(
     }
     const nextRates: Record<string, number> = {}
     for (const [code, rate] of Object.entries(currentRates)) {
-      nextRates[code === oldCurrency ? normalized : code] = rate
+      nextRates[code === oldCurrency ? normalized : code] = code === oldCurrency ? 0 : rate
     }
+    form.payment_exchange_rate_auto_currencies = form.payment_exchange_rate_auto_currencies
+      .map((code) => (code === oldCurrency ? normalized : code))
+      .sort()
     form.payment_exchange_rates = nextRates
   }
 
@@ -357,6 +364,9 @@ export function usePaymentSettings(
   function removeExchangeRate(currency: string) {
     const nextRates = { ...(form.payment_exchange_rates || {}) }
     delete nextRates[currency]
+    form.payment_exchange_rate_auto_currencies = form.payment_exchange_rate_auto_currencies.filter(
+      (code) => code !== currency,
+    )
     form.payment_exchange_rates = nextRates
   }
 
@@ -987,7 +997,7 @@ export function usePaymentSettings(
     setBaseCurrency,
     methodSettlementCurrency,
     methodCurrencySymbol,
-    exchangeRateEntries,
+    ...fx,
     missingProviderForeignCurrencies,
     foreignCurrencyOptionsForRow,
     canAddExchangeRate,

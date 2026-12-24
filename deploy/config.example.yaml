@@ -334,12 +334,12 @@ model_catalog:
   # URL for the models.dev catalog shared by prices and display attributes.
   catalog_url: "https://models.dev/experimental/v2.0/api.json"
 outbound_proxy:
-  # Allow auxiliary services (update check, pricing data) to fallback to direct
+  # Allow auxiliary services (updates, pricing, payment exchange rates) to fall back to direct
   # connection when proxy initialization fails. Does NOT affect AI gateway connections.
   # Defaults to false so proxy initialization errors stop auxiliary requests
   # before a direct connection can expose the server IP.
   allow_direct_on_error: false
-  # Proxy URL for accessing GitHub (used for online updates and pricing data)
+  # Proxy URL for online updates, pricing data, and payment exchange rates
   # Supports: http, https, socks5, socks5h
   # Examples:
   #   - HTTP proxy: "http://127.0.0.1:7890"

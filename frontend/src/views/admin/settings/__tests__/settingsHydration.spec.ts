@@ -29,6 +29,7 @@ describe('createSettingsHydration', () => {
     const smtpPasswordManuallyEdited = ref(true)
 
     const { applyUpdatedSettings } = createSettingsHydration(form, {
+      acceptExchangeRates: vi.fn(),
       general: {
         tablePageSizeOptionsInput,
         formatTablePageSizeOptions: (items: number[]) => items.join(','),

@@ -119,7 +119,7 @@ var (
 		"payment/httpapi":               {Production: "billing billing/httpapi idempotency/httpapi identity identity/httpapi"},
 		"payment/postgres":              {Tests: "billing billing/postgres settings testutil/sqlite"},
 		"payment/provider":              {Tests: "billing"},
-		"payment/testkit":               {Production: "billing billing/postgres promotion"},
+		"payment/testkit":               {Production: "billing billing/postgres promotion settings"},
 		"plugin":                        {Tests: "infra/crypto"},
 		"plugin/httpapi":                {Tests: "identity"},
 		"promotion/httpapi":             {Production: "idempotency/httpapi identity identity/httpapi/dto"},

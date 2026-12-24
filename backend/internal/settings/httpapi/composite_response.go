@@ -284,6 +284,8 @@ func buildSystemSettingsResponse(
 		PaymentBalanceRechargeMultiplier:                 paymentCfg.BalanceRechargeMultiplier,
 		PaymentBaseCurrency:                              paymentCfg.EffectiveBaseCurrency(),
 		PaymentExchangeRates:                             paymentCfg.EffectiveExchangeRates(),
+		PaymentExchangeRateAutoCurrencies:                paymentCfg.ExchangeRateAutoCurrencies,
+		PaymentExchangeRateSyncState:                     paymentCfg.ExchangeRateSyncState,
 		PaymentSubscriptionUSDToCNYRate:                  paymentCfg.SubscriptionUSDToCNYRate,
 		PaymentRechargeFeeRate:                           paymentCfg.RechargeFeeRate,
 		PaymentMethodFees:                                paymentCfg.MethodFees,

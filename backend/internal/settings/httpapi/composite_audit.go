@@ -622,6 +622,14 @@ func DiffSettings(before *composite.Snapshot, after *composite.Snapshot, beforeA
 	if !equalUserPromptReplacementConfig(before.UserPromptReplacementConfig, after.UserPromptReplacementConfig) {
 		changed = append(changed, "user_prompt_replacement_config")
 	}
+	// Payment rates are reconciled by their participant, not the composite snapshot.
+	// Audit submitted policy names without logging quotes or provider responses.
+	if req.PaymentExchangeRateAutoCurrencies != nil {
+		changed = append(changed, "payment_exchange_rate_auto_currencies")
+	}
+	if req.PaymentExchangeRates != nil {
+		changed = append(changed, "payment_exchange_rates")
+	}
 	if before.PaymentVisibleMethodAlipaySource != after.PaymentVisibleMethodAlipaySource {
 		changed = append(changed, "payment_visible_method_alipay_source")
 	}

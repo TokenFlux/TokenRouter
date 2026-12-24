@@ -9,6 +9,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/payment"
 	paymentpostgres "github.com/TokenFlux/TokenRouter/internal/payment/postgres"
 	paymentadapter "github.com/TokenFlux/TokenRouter/internal/payment/provider"
+	"github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
 // configuration.go assembles payment configuration readers and provider
@@ -22,11 +23,15 @@ import (
 // key bytes to a payment configuration service. It uses process environment
 // lookup and the production provider factory; nil client supports pure parsing
 // paths, while persisted reads still require a usable client.
-func Configuration(client *dbent.Client, settings payment.ConfigurationSettings, key []byte) *payment.ConfigService {
+func Configuration(client *dbent.Client, repo settings.Repository, key []byte) *payment.ConfigService {
 	var store payment.ConfigurationStore
 	if client != nil {
 		store = paymentpostgres.NewInstanceStore(client)
 	}
 	plans := billing.NewPlans(billingpostgres.NewPlanStore(client), paymentpostgres.NewInstanceStore(client), nil)
-	return payment.NewConfigService(store, settings, key, plans, payment.ConfigurationRuntime{CreateProvider: paymentadapter.CreateProvider, Warn: slog.Warn})
+	var settingsStore *settings.Store
+	if repo != nil {
+		settingsStore = settings.New(repo)
+	}
+	return payment.NewConfigService(store, settingsStore, key, plans, payment.ConfigurationRuntime{CreateProvider: paymentadapter.CreateProvider, Warn: slog.Warn})
 }

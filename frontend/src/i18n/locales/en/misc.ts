@@ -777,6 +777,10 @@ export default {
       USER_INACTIVE: 'Your account is disabled.',
       BALANCE_PAYMENT_DISABLED: 'Balance recharge has been disabled.',
       INVALID_AMOUNT: 'Invalid amount.',
+      PAYMENT_QUOTE_CHANGED:
+        'The exchange rate or payment amount changed. Review the new total and submit again.',
+      quoteRefreshFailed:
+        'The payment total changed and the new quote could not be loaded. Refresh the page to try again.',
       PAYMENT_CURRENCY_RATE_MISSING:
         'Exchange rate for the selected payment currency is not configured. Choose another payment method or contact an administrator.',
       INVALID_PAYMENT_BASE_CURRENCY:

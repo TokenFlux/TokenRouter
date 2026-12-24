@@ -7,6 +7,7 @@
 - [权益模型](#权益模型)：余额、订阅、兑换码和订单的职责划分。
 - [订单与快照](#订单与快照)：下单校验、订单号格式、快照字段与实例刷新。
 - [多币种计价与渠道结算](#multi_currency_pricing)：基准币种、套餐计价、枢纽汇率折算与跨币种限额归一。
+- [自动结算汇率](#automatic_exchange_rates)：按币种选择来源、更新协调与故障保价。
 - [用户专属充值倍率](#personal_recharge_multiplier)：专属倍率覆盖、舍入边界与展示规则。
 - [支付统计与展示单位](#payment_statistics_units)：仪表盘分币种统计、双币种显示与平均单价。
 - [支付状态机](#支付状态机)：状态迁移、幂等租约与防并发覆盖。
@@ -87,6 +88,17 @@
 - 币种快照：`plan_snapshot.currency` 记解析后计价币种，`provider_snapshot` 保存 `pricing_currency`、`pricing_amount`、`settlement_base_amount`、`exchange_rate`、`base_currency` 与 `base_amount`。
 - 默认标题：余额订单未自定义前后缀时，默认商品标题使用折算后的结算本金与结算币种，与上游收银台账单一致。
 - 跨币种每日限额：`DAILY_RECHARGE_LIMIT` 按 `PAYMENT_BASE_CURRENCY` 核算；当日已付订单优先累加同基准快照 `base_amount`，缺少同基准快照的历史订单按订单币种与当前汇率折算回基准币种，缺汇率时返回 `400 PAYMENT_CURRENCY_RATE_MISSING`。
+
+<a id="automatic_exchange_rates"></a>
+### 自动结算汇率
+
+`PAYMENT_EXCHANGE_RATE_AUTO_CURRENCIES` 保存自动币种列表，缺省为空，已有汇率默认手动。`PAYMENT_EXCHANGE_RATE_SYNC_STATE` 按币种保存来源、报价日期、最近尝试与成功时间、失败分类。模型广场的 `usd_exchange_rate` 独立于支付设置。
+
+- 来源切换：切到自动时仅沿用同一基准下已保存的该币种值，首次成功前标记为手动或等待；新币种没有有效值时按缺汇率处理。切回手动可编辑当前价格。移除自动币种时清除其同步记录，变更基准时旧报价及记录全部失效。
+- 生命周期：仅支付开启且有自动币种时联网。启动时检查是否到期，新增自动币种后异步抓取，之后每 6 小时检查。手动触发与定时任务共享同一次在途请求，停机取消并等待任务结束。
+- 数据源：一次请求 Frankfurter v2 的基准币种全表，取当次需要的外币，用十进制倒数换成 `1 外币 = X 基准币种` 并四舍五入保留 8 位。逐币种拒绝无效、非正、未来或早于已保存日期的报价。
+- 发布：联网不占用设置更新槽。返回后与综合和独立支付设置共用更新协调器，重读并核对开关、基准和自动列表。只替换有效的自动报价，将生效表、同步状态和兼容 USD 值原子写入。保存设置不采用客户端回传的自动报价。
+- 失败：按币种保留最后有效值，不限保留时间。失败或报价超过 7 天在管理端和日志告警，成功后清除失败状态。买家只读取本地生效表，实付变化见[报价确认](../interfaces/http_api.md#payment_quote_confirmation)，已建订单不重算。
 
 <a id="personal_recharge_multiplier"></a>
 ## 用户专属充值倍率

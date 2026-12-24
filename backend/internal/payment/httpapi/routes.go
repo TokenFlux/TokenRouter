@@ -133,6 +133,7 @@ func RegisterRoutes(
 
 		adminapi.Register(adminGroup, ManagementOperations["payment.config.list"], adminPaymentHandler.GetConfig)
 		adminapi.Register(adminGroup, ManagementOperations["payment.config.update"], adminPaymentHandler.UpdateConfig)
+		adminapi.Register(adminGroup, ManagementOperations["payment.exchange_rates.sync"], adminPaymentHandler.SyncExchangeRates)
 
 		adminOrders := adminGroup.Group("/orders")
 		{

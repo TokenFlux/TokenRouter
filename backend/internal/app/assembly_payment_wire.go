@@ -22,6 +22,7 @@ var (
 	// public, administrator, and webhook HTTP constructors for application routes.
 	paymentAssemblyProviders = wire.NewSet(
 		providePaymentExpiry,
+		providePaymentExchangeRateSync,
 		providePaymentHTTP,
 		providePaymentAdminHTTP,
 		providePaymentWebhookHTTP,

@@ -651,6 +651,7 @@ import { useBalanceDisplay } from '@/composables/useBalanceDisplay'
 import { useCountUp } from '@/composables/useCountUp'
 import {
   DEFAULT_PAYMENT_CURRENCY,
+  paymentFeeBreakdown,
   canConvertPaymentCurrency,
   convertPaymentCurrency,
   formatExchangeRateRelation,
@@ -765,6 +766,11 @@ const {
   restorePayment,
   resumeWechatPaymentFromQuery,
 } = usePaymentCheckout({
+  confirmedCharge: () => ({
+    expected_pay_amount: checkoutTotalAmount.value,
+    expected_currency: selectedCurrency.value,
+  }),
+  refreshQuote,
   checkout,
   selectedMethod,
   selectedPlan,
@@ -1204,27 +1210,7 @@ function roundMoneyForCurrency(value: number, currency: string): number {
   return Math.round((value + Number.EPSILON) * scale) / scale
 }
 
-/**
- * ceilMoneyForCurrency rounds a fee upward to the smallest currency unit. Its small
- * tolerance removes floating-point residue at an existing unit boundary before applying
- * the upward rounding rule.
- */
-function ceilMoneyForCurrency(value: number, currency: string): number {
-  const scale = currencyScale(currency)
-  // Round proportional fees upward to the smallest currency unit so the preview uses the
-  // precision of the charged amount.
-  return Math.ceil(value * scale - 1e-9) / scale
-}
-
-/**
- * calculateFeeBreakdown combines a settlement base amount with the selected method's fixed
- * and percentage fees. It normalizes the currency, converts fee values to numbers, and
- * clamps negative or NaN results to zero; positive Infinity remains unchanged. The base and
- * fixed fee are rounded before computing the percentage charge. Positive percentage fees
- * round upward to the smallest currency unit. The total fee and final payable amount are
- * rounded again so checkout labels and method eligibility use the same displayed charge
- * precision.
- */
+/** calculateFeeBreakdown uses the exact settlement total for display and confirmation. */
 function calculateFeeBreakdown(baseAmount: number, methodType: string): FeeBreakdown {
   const methodLimit = visibleMethods.value[methodType]
   const currency = methodLimit
@@ -1232,20 +1218,7 @@ function calculateFeeBreakdown(baseAmount: number, methodType: string): FeeBreak
     : selectedCurrency.value
   const fixedFee = Math.max(0, Number(methodLimit?.fee_fixed) || 0)
   const feeRate = Math.max(0, Number(methodLimit?.fee_rate) || 0)
-  const normalizedAmount = roundMoneyForCurrency(baseAmount, currency)
-  const normalizedFixedFee = roundMoneyForCurrency(fixedFee, currency)
-  const rateFee =
-    normalizedAmount > 0 && feeRate > 0
-      ? ceilMoneyForCurrency((normalizedAmount * feeRate) / 100, currency)
-      : 0
-  const totalFee = roundMoneyForCurrency(normalizedFixedFee + rateFee, currency)
-  return {
-    fixedFee: normalizedFixedFee,
-    feeRate,
-    rateFee,
-    totalFee,
-    payAmount: roundMoneyForCurrency(normalizedAmount + totalFee, currency),
-  }
+  return paymentFeeBreakdown(baseAmount, fixedFee, feeRate, currency)
 }
 
 /**
@@ -1643,11 +1616,11 @@ async function loadCheckout() {
       selectedMethod.value = sortedOptions.find((option) => option.available)?.type || ''
     }
     restorePayment()
-    await resumeWechatPaymentFromQuery()
-    if (checkout.value.balance_disabled) {
+    const resumed = await resumeWechatPaymentFromQuery()
+    if (checkout.value.balance_disabled || (resumed && selectedPlan.value)) {
       activeTab.value = 'subscription'
     }
-    if (route.query.tab === 'subscription') {
+    if (!resumed && route.query.tab === 'subscription') {
       activeTab.value = 'subscription'
       const planId = Number(route.query.plan)
       if (planId > 0) {
@@ -1687,11 +1660,16 @@ useLocaleRefresh(async () => {
     await loadCheckout()
     return
   }
+  await refreshQuote()
+})
+
+/** refreshQuote rebinds the plan and keeps the selected method when it remains eligible. */
+async function refreshQuote() {
   const { data } = await paymentAPI.getCheckoutInfo()
   checkout.value = data
   if (selectedPlan.value)
     selectedPlan.value = data.plans.find((plan) => plan.id === selectedPlan.value?.id) || null
-})
+}
 </script>
 
 <style scoped>

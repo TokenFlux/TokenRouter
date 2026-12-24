@@ -60,13 +60,18 @@ type ConfigEasyPayCustomMethodDisplayConfig struct {
 // key. The returned maps are newly built, and their unions describe configured
 // availability without reserving an amount against daily usage.
 func (s *ConfigService) GetAvailableMethodLimits(ctx context.Context) (*MethodLimitsResponse, error) {
-	instances, err := s.store.ListInstances(ctx, InstanceFilter{EnabledOnly: true})
-	if err != nil {
-		return nil, fmt.Errorf("query provider instances: %w", err)
-	}
 	cfg, err := s.GetPaymentConfig(ctx)
 	if err != nil {
 		return nil, err
+	}
+	return s.MethodLimitsForConfig(ctx, cfg)
+}
+
+// MethodLimitsForConfig applies fees from the same configuration as the checkout quote.
+func (s *ConfigService) MethodLimitsForConfig(ctx context.Context, cfg *PaymentConfig) (*MethodLimitsResponse, error) {
+	instances, err := s.store.ListInstances(ctx, InstanceFilter{EnabledOnly: true})
+	if err != nil {
+		return nil, fmt.Errorf("query provider instances: %w", err)
 	}
 	typeInstances := ConfigPcGroupByPaymentType(instances)
 	typeInstances = s.ConfigPcApplyEnabledVisibleMethodInstances(ctx, typeInstances, instances)

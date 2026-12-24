@@ -12,7 +12,7 @@
 - [关键业务接口约定](#关键业务接口约定)：
   - [身份登录与 One Tap](#身份登录与-one-tap)、[API Key 结算策略](#api-key-结算策略)、[API Key 凭据轮换](#api_key_rotation)。
   - [Codex 模型发现](#codex_model_discovery)、[分组协议、价格与路由策略](#分组协议价格与路由策略)、[提供商管理、测试与调度诊断](#提供商管理测试与调度诊断)、[创作台接口与管理设置](#创作台接口与管理设置)。
-  - [支付管理恢复](#payment_admin_recovery)、[用户专属充值倍率与下单校验](#personal_recharge_multiplier_api)、[订阅自助撤销](#subscription_self_revoke_api)、[使用记录后台导出与统计筛选](#usage_export_tasks_api)。
+  - [支付管理恢复](#payment_admin_recovery)、[用户专属充值倍率与下单校验](#personal_recharge_multiplier_api)、[自动汇率与报价确认](#payment_quote_confirmation)、[订阅自助撤销](#subscription_self_revoke_api)、[使用记录后台导出与统计筛选](#usage_export_tasks_api)。
   - [公告接口](#announcement_api)、[站点图标](#site_favicon)、[社交分享封面](#social_share_image)、[站点页面](#site_pages)、[备份与系统维护](#备份与系统维护)、[SystemOne 与 MCP OAuth 入口](#systemone-与-mcp-oauth-入口)。
 - [面板命令幂等](#write_idempotency)：幂等键构成、重放、冲突和存储故障策略。
 - [响应、错误与性能计时](#response_errors)：面板 envelope、协议错误格式与 `usage_logs.timings` 指标口径。
@@ -261,6 +261,14 @@ RequestLogger
 | `order_type` | 省略或空串表 `balance`，其余仅接受 `subscription`，未知值返回 `INVALID_CHECKOUT_ORDER_TYPE` |
 | 跨币种汇率 | 缺少正数汇率返回 `PAYMENT_CURRENCY_RATE_MISSING`（`metadata` 含 `from_currency`、`to_currency`、`base_currency`） |
 | 折算与到账金额 | 正数本金折算为零返回 `INVALID_AMOUNT`；余额到账舍入为零、非有限或 `>= 1e12` 返回 `INVALID_CREDITED_AMOUNT` |
+
+<a id="payment_quote_confirmation"></a>
+### 自动汇率与报价确认
+
+- `GET/PUT /api/v1/admin/payment/config` 的 `exchange_rate_auto_currencies` 省略保留、`[]` 清空，基准切换时须重设。`exchange_rates` 替换手动行；保留自动列表中的报价由服务器维护。GET 另返回只读 `exchange_rate_sync_state`。综合设置使用同名字段加 `payment_` 前缀。
+- `POST /api/v1/admin/payment/exchange-rates/sync` 无请求体，使用已保存配置。MCP 操作 `payment.exchange_rates.sync` 需要浏览器确认。成功响应含 `base_currency`、`exchange_rates`、自动列表与状态。逐币种失败读状态中的 `error`；开关关闭或没有自动币种返回 400，抓取期间配置变化返回 409。
+- `POST /api/v1/payment/orders` 可同时提交 `expected_pay_amount`（含手续费的实付金额）与 `expected_currency`。仅用于比较，未提交两项的旧客户端沿用原行为。微信 OAuth 续接保留原确认值，移动端二维码重试使用同一报价。
+- 按渠道精度比较后实付金额或币种不同，创建订单前返回 `409 PAYMENT_QUOTE_CHANGED`。购买页刷新 `checkout-info` 并重新展示，等待买家再次确认，不自动提交。同步规则见[自动结算汇率](../domains/payments_and_entitlements.md#automatic_exchange_rates)。
 
 <a id="subscription_self_revoke_api"></a>
 ### 订阅自助撤销

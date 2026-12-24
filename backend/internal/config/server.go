@@ -220,12 +220,12 @@ type OutboundProxyConfig struct {
 	// initialization fails.
 	// It applies to these auxiliary services:
 	//   - GitHub Release update checks
-	//   - Pricing data downloads
+	//   - Pricing data and payment exchange rate downloads
 	// AI gateway connections, including Claude, OpenAI, Gemini, and Antigravity,
 	// return proxy errors rather than connecting directly.
 	// The default is false to prevent proxy misconfiguration from exposing the server IP.
 	AllowDirectOnError bool `yaml:"allow_direct_on_error"`
-	// URL is the proxy address for GitHub access.
+	// URL is the proxy address for auxiliary downloads.
 	// Supported schemes are http, https, socks5, and socks5h.
 	// Examples: "http://127.0.0.1:7890", "socks5://127.0.0.1:1080".
 	URL string `yaml:"url"`

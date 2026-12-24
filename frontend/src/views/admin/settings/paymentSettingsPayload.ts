@@ -22,7 +22,13 @@ import type { UpdateSettingsRequest } from '@/api/admin/settings.types'
  * base currency and foreign settlement exchange rates before bulk submission.
  */
 export function createPaymentSettingsValidation(
-  form: Pick<SettingsForm, 'payment_enabled' | 'payment_base_currency' | 'payment_exchange_rates'>,
+  form: Pick<
+    SettingsForm,
+    | 'payment_enabled'
+    | 'payment_base_currency'
+    | 'payment_exchange_rate_auto_currencies'
+    | 'payment_exchange_rates'
+  >,
 ) {
   const { t } = useI18n()
   const appStore = useAppStore()
@@ -54,6 +60,7 @@ export function createPaymentSettingsValidation(
         )
         return false
       }
+      if (form.payment_exchange_rate_auto_currencies.includes(code)) continue
       const rate = Number(rawRate)
       if (!Number.isFinite(rate) || rate <= 0) {
         appStore.showError(
@@ -80,6 +87,7 @@ export function buildPaymentSettingsPayload(
     SettingsForm,
     | 'payment_enabled'
     | 'payment_base_currency'
+    | 'payment_exchange_rate_auto_currencies'
     | 'payment_exchange_rates'
     | 'payment_min_amount'
     | 'payment_max_amount'
@@ -101,10 +109,12 @@ export function buildPaymentSettingsPayload(
     | 'payment_alipay_force_qrcode'
     | 'payment_alipay_mobile_precreate_deep_link'
   >,
+  includeRates: boolean,
 ): Pick<
   UpdateSettingsRequest,
   | 'payment_enabled'
   | 'payment_base_currency'
+  | 'payment_exchange_rate_auto_currencies'
   | 'payment_exchange_rates'
   | 'payment_min_amount'
   | 'payment_max_amount'
@@ -128,7 +138,7 @@ export function buildPaymentSettingsPayload(
 > {
   const baseCurrency = normalizePaymentCurrency(form.payment_base_currency)
   const exchangeRates = normalizeExchangeRateSettings(form.payment_exchange_rates, baseCurrency)
-  // Synchronize legacy USD-to-CNY storage when CNY is the base currency so binary rollbacks retain matching rates.
+  // Automatic USD is resolved by the server from the effective table, never the draft.
   const syncedLegacyUsdToCnyRate =
     baseCurrency === DEFAULT_PAYMENT_CURRENCY ? Number(exchangeRates.USD) || 0 : 0
 
@@ -137,9 +147,14 @@ export function buildPaymentSettingsPayload(
     // request default for that field when conversion is falsy.
     payment_enabled: form.payment_enabled,
 
-    payment_base_currency: baseCurrency,
-
-    payment_exchange_rates: exchangeRates,
+    ...(includeRates
+      ? {
+          payment_base_currency: baseCurrency,
+          payment_exchange_rates: exchangeRates,
+          payment_exchange_rate_auto_currencies: [...form.payment_exchange_rate_auto_currencies],
+          payment_subscription_usd_to_cny_rate: syncedLegacyUsdToCnyRate,
+        }
+      : {}),
 
     payment_min_amount: Number(form.payment_min_amount) || 0,
 
@@ -154,8 +169,6 @@ export function buildPaymentSettingsPayload(
     payment_balance_disabled: form.payment_balance_disabled,
 
     payment_balance_recharge_multiplier: Number(form.payment_balance_recharge_multiplier) || 1,
-
-    payment_subscription_usd_to_cny_rate: syncedLegacyUsdToCnyRate,
 
     payment_recharge_fee_rate: Number(form.payment_recharge_fee_rate) || 0,
 

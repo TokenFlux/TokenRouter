@@ -630,6 +630,38 @@ describe('PaymentView recharge rate preview', () => {
 })
 
 describe('PaymentView subscription confirmation amounts', () => {
+  // A changed amount refreshes the original selection without silently placing a new order.
+  it('requires a second confirmation after the fee-inclusive quote changes', async () => {
+    const options = {
+      checkout: { base_currency: 'CNY', exchange_rates: { USD: 7 } },
+      method: { currency: 'CNY', fee_fixed: 1, fee_rate: 2 },
+      plan: { currency: 'USD', price: 10 },
+    }
+    const wrapper = await mountSubscriptionConfirm(options)
+    createOrder.mockRejectedValueOnce({ reason: 'PAYMENT_QUOTE_CHANGED' })
+    getCheckoutInfo.mockResolvedValueOnce(
+      checkoutInfoWithPlansFixture({
+        ...options,
+        checkout: { ...options.checkout, exchange_rates: { USD: 7.5 } },
+      }),
+    )
+    const submit = wrapper.get('[data-testid="checkout-summary"] button')
+    await submit.trigger('click')
+    await flushPromises()
+    expect(createOrder).toHaveBeenCalledTimes(1)
+    expect(createOrder).toHaveBeenCalledWith(
+      expect.objectContaining({ plan_id: 7, expected_pay_amount: 72.4, expected_currency: 'CNY' }),
+    )
+    expect(showWarning).toHaveBeenCalledWith('payment.errors.PAYMENT_QUOTE_CHANGED')
+    expect(submit.text()).toContain(formatPaymentAmount(77.5, 'CNY'))
+    createOrder.mockRejectedValueOnce({ reason: 'TOO_MANY_PENDING' })
+    await submit.trigger('click')
+    await flushPromises()
+    expect(createOrder).toHaveBeenLastCalledWith(
+      expect.objectContaining({ plan_id: 7, expected_pay_amount: 77.5, expected_currency: 'CNY' }),
+    )
+  })
+
   // Subscription checkout has distinct balance and subscription conversion multipliers. The
   // payment preview must use the configured subscription USD-to-CNY rate for the plan charge.
   it('shows converted CNY pay amount using the subscription rate, not the balance multiplier', async () => {
@@ -1064,6 +1096,9 @@ describe('PaymentView WeChat JSAPI flow', () => {
     routeState.query = {
       wechat_resume: '1',
       wechat_resume_token: 'resume-token-h5',
+      amount: '88',
+      expected_pay_amount: '88',
+      expected_currency: 'CNY',
       payment_type: 'wxpay_direct',
     }
     createOrder
@@ -1104,6 +1139,9 @@ describe('PaymentView WeChat JSAPI flow', () => {
       expect.objectContaining({
         payment_type: 'wxpay',
         is_mobile: false,
+        amount: 88,
+        expected_pay_amount: 88,
+        expected_currency: 'CNY',
         payment_source: 'hosted_redirect',
       }),
     )

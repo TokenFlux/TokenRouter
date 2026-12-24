@@ -33,6 +33,8 @@ import type { SystemSettings } from '@/api/admin/settings.types'
 
 /** SettingsHydrationControllers selects the domain actions needed by the bulk settings response conversion. */
 export interface SettingsHydrationControllers {
+  /** Snapshot publication is independent of dirty tracking. */
+  acceptExchangeRates: (settings: SystemSettings) => void
   /** general formats page-size text after loaded or saved values replace the shared draft. */
   general: Pick<
     ReturnType<typeof useGeneralSettings>,
@@ -117,6 +119,13 @@ export function createSettingsHydration(
       exchangeRates: response.payment_exchange_rates,
       subscriptionUsdToCnyRate: response.payment_subscription_usd_to_cny_rate,
     })
+    form.payment_exchange_rate_auto_currencies = [
+      ...(response.payment_exchange_rate_auto_currencies ?? []),
+    ]
+    // Keep only row identity in the draft; live values never enter a saved fingerprint.
+    for (const code of form.payment_exchange_rate_auto_currencies)
+      form.payment_exchange_rates[code] = 0
+    controllers.acceptExchangeRates(response)
     if (Array.isArray(response.default_subscriptions)) {
       form.default_subscriptions = normalizeDefaultSubscriptionSettings(
         response.default_subscriptions,
@@ -175,7 +184,7 @@ export function createSettingsHydration(
     // Null and omitted server values keep the draft defaults, allowing older
     // responses to populate known fields while leaving unconfigured controls usable.
     for (const [key, value] of Object.entries(settings)) {
-      if (value !== null && value !== undefined) {
+      if (key !== 'payment_exchange_rate_sync_state' && value !== null && value !== undefined) {
         ;(form as Record<string, unknown>)[key] = value
       }
     }
@@ -236,7 +245,7 @@ export function createSettingsHydration(
    */
   function applyUpdatedSettings(updated: SystemSettings) {
     for (const [key, value] of Object.entries(updated)) {
-      if (value !== null && value !== undefined) {
+      if (key !== 'payment_exchange_rate_sync_state' && value !== null && value !== undefined) {
         ;(form as Record<string, unknown>)[key] = value
       }
     }

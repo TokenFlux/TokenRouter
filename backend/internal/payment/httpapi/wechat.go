@@ -97,6 +97,8 @@ type WeChatPaymentToken struct {
 // WechatPaymentOAuthContext carries encoded purchase inputs across the browser
 // OAuth redirect.
 type WechatPaymentOAuthContext struct {
+	ExpectedPayAmount *float64 `json:"expected_pay_amount,omitempty"` // confirmed fee-inclusive total
+	ExpectedCurrency  string   `json:"expected_currency,omitempty"`   // confirmed settlement currency
 	// PaymentType is selected from supported WeChat labels at start. An empty
 	// decoded context defaults it at callback; resume-token creation applies its
 	// own visible method normalization.
@@ -158,11 +160,22 @@ func (h *WeChatPaymentHandler) WeChatPaymentOAuthStart(c *gin.Context) {
 	if redirectTo == "" {
 		redirectTo = WechatPaymentOAuthDefaultTo
 	}
+	var expected *float64
+	if raw, ok := c.GetQuery("expected_pay_amount"); ok {
+		value, parseErr := strconv.ParseFloat(raw, 64)
+		if parseErr != nil || !payment.IsValidPaymentAmount(value) {
+			response.BadRequest(c, "Invalid expected payment amount")
+			return
+		}
+		expected = &value
+	}
 	rawContext, err := EncodeWeChatPaymentOAuthContext(WechatPaymentOAuthContext{
-		PaymentType: paymentType,
-		Amount:      strings.TrimSpace(c.Query("amount")),
-		OrderType:   strings.TrimSpace(c.Query("order_type")),
-		PlanID:      ParseWeChatPaymentPlanID(c.Query("plan_id")),
+		ExpectedPayAmount: expected,
+		ExpectedCurrency:  c.Query("expected_currency"),
+		PaymentType:       paymentType,
+		Amount:            strings.TrimSpace(c.Query("amount")),
+		OrderType:         strings.TrimSpace(c.Query("order_type")),
+		PlanID:            ParseWeChatPaymentPlanID(c.Query("plan_id")),
 	})
 	if err != nil {
 		response.ErrorFrom(c, infraerrors.InternalServer("OAUTH_CONTEXT_ENCODE_FAILED", "failed to encode oauth context").WithCause(err))
@@ -279,13 +292,15 @@ func (h *WeChatPaymentHandler) WeChatPaymentOAuthCallback(c *gin.Context) {
 	}
 
 	resumeToken, err := h.options.Resume().CreateWeChatPaymentResumeToken(payment.WeChatPaymentResumeClaims{
-		OpenID:      openid,
-		PaymentType: paymentContext.PaymentType,
-		Amount:      paymentContext.Amount,
-		OrderType:   paymentContext.OrderType,
-		PlanID:      paymentContext.PlanID,
-		RedirectTo:  redirectTo,
-		Scope:       scope,
+		OpenID:            openid,
+		ExpectedPayAmount: paymentContext.ExpectedPayAmount,
+		ExpectedCurrency:  paymentContext.ExpectedCurrency,
+		PaymentType:       paymentContext.PaymentType,
+		Amount:            paymentContext.Amount,
+		OrderType:         paymentContext.OrderType,
+		PlanID:            paymentContext.PlanID,
+		RedirectTo:        redirectTo,
+		Scope:             scope,
 	})
 	if err != nil {
 		identityhttp.RedirectOAuthError(c, frontendCallback, "invalid_context", "failed to encode payment resume context", "")

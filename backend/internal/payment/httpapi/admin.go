@@ -37,9 +37,17 @@ import (
 // and dashboard calendar requests.
 type AdminHandler struct {
 	idempotencyhttp.Executor
-	paymentService *payment.Runtime       // administrative payment runtime
-	configService  *payment.ConfigService // payment configuration service
-	calendar       timezone.Calendar      // dashboard timezone date parser
+	paymentService *payment.Runtime          // administrative payment runtime
+	configService  *payment.ConfigService    // payment configuration service
+	calendar       timezone.Calendar         // dashboard timezone date parser
+	exchangeSync   *payment.ExchangeRateSync // shared scheduled and on-demand worker
+}
+
+// AdminPaymentConfig includes synchronization details excluded from buyer JSON.
+type AdminPaymentConfig struct {
+	*payment.PaymentConfig
+	ExchangeRateAutoCurrencies []string                              `json:"exchange_rate_auto_currencies"` // server-managed codes
+	ExchangeRateSyncState      map[string]payment.ExchangeRateStatus `json:"exchange_rate_sync_state"`      // refresh diagnostics
 }
 
 // ForceExpireOrderRequest contains the reason required for
@@ -215,11 +223,12 @@ type AdminQueryRefundRequest struct {
 // NewAdminHandler retains runtime, configuration, and calendar dependencies
 // for administrator payment routes. Callers supply their access middleware and
 // usable services; custom date-range handling uses the given calendar parser.
-func NewAdminHandler(paymentService *payment.Runtime, configService *payment.ConfigService, calendar timezone.Calendar) *AdminHandler {
+func NewAdminHandler(paymentService *payment.Runtime, configService *payment.ConfigService, calendar timezone.Calendar, exchangeSync *payment.ExchangeRateSync) *AdminHandler {
 	return &AdminHandler{
 		paymentService: paymentService,
 		configService:  configService,
 		calendar:       calendar,
+		exchangeSync:   exchangeSync,
 	}
 }
 
@@ -676,7 +685,17 @@ func (h *AdminHandler) GetConfig(c *gin.Context) {
 		response.ErrorFrom(c, err)
 		return
 	}
-	response.Success(c, cfg)
+	response.Success(c, AdminPaymentConfig{PaymentConfig: cfg, ExchangeRateAutoCurrencies: cfg.ExchangeRateAutoCurrencies, ExchangeRateSyncState: cfg.ExchangeRateSyncState})
+}
+
+// SyncExchangeRates checks saved automatic currencies without committing an editor draft.
+func (h *AdminHandler) SyncExchangeRates(c *gin.Context) {
+	result, err := h.exchangeSync.Sync(c.Request.Context())
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, result)
 }
 
 // UpdateConfig binds the partial administrator settings request and delegates

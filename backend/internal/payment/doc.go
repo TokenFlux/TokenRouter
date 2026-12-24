@@ -7,6 +7,7 @@
 //
 // File groups:
 //   - configuration*.go and settings_participant.go read settings and manage provider instances.
+//   - exchange_*.go reconcile automatic reference quotes with manual payment rates.
 //   - visible_*.go and method_localization.go select visible methods and localize their names.
 //   - checkout*.go and billing_info.go validate checkout, buyer details, and order snapshots.
 //   - order*.go, query_ports.go, query_types.go, document.go, and statistics.go handle order state and queries.

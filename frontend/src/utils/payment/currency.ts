@@ -249,6 +249,42 @@ export function roundPaymentAmount(amount: number, currency?: string | null): nu
 }
 
 /**
+ * paymentFeeBreakdown mirrors server rounding in integer currency units. A binary
+ * rounding artifact on a fee must not cause a perpetual quote-change conflict.
+ */
+export function paymentFeeBreakdown(
+  base: number,
+  fixed: number,
+  feeRate: number,
+  currency: string,
+) {
+  const precision = paymentCurrencyFractionDigits(currency)
+  const scale = 10 ** precision
+  /** units rounds a decimal to the selected currency's accepted precision. */
+  function units(value: number) {
+    const parsed = parseFiniteDecimal(value)
+    if (!parsed || parsed.digits <= 0n) return 0n
+    const denominator = 10n ** BigInt(parsed.scale)
+    return (parsed.digits * BigInt(scale) + denominator / 2n) / denominator
+  }
+  const amount = units(base)
+  const fixedUnits = units(fixed)
+  const percentage = parseFiniteDecimal(feeRate)
+  let rateUnits = 0n
+  if (percentage && percentage.digits > 0n) {
+    const denominator = 100n * 10n ** BigInt(percentage.scale)
+    rateUnits = (amount * percentage.digits + denominator - 1n) / denominator
+  }
+  return {
+    feeRate,
+    fixedFee: Number(fixedUnits) / scale,
+    rateFee: Number(rateUnits) / scale,
+    totalFee: Number(fixedUnits + rateUnits) / scale,
+    payAmount: Number(amount + fixedUnits + rateUnits) / scale,
+  }
+}
+
+/**
  * currencyUnitInBase resolves how many base-currency units equal one unit of a
  * normalized three-letter currency code. The base currency equals one, while
  * foreign currencies require a finite positive entry in rates.

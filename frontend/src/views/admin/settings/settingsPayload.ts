@@ -34,6 +34,7 @@ import type { useIdentitySettings } from './useIdentitySettings'
 import type { useUsersSettings } from './useUsersSettings'
 import type { useFeaturesSettings } from './useFeaturesSettings'
 import type { useGatewaySettings } from './useGatewaySettings'
+import type { usePaymentSettings } from './usePaymentSettings'
 import type { SettingsForm } from './settingsState'
 
 /**
@@ -53,6 +54,7 @@ import type { SettingsForm } from './settingsState'
 
 /** SettingsPayloadControllers selects the domain actions needed by the bulk settings request conversion. */
 export interface SettingsPayloadControllers {
+  payment: Pick<ReturnType<typeof usePaymentSettings>, 'ratesDirty'> // Unrelated saves must not replay stale rate settings.
   /** general supplies page-size text, ranking synchronization, and collection normalization consumed while validating and serializing display settings. */
   general: Pick<
     ReturnType<typeof useGeneralSettings>,
@@ -156,7 +158,7 @@ export function createSettingsPayload(form: SettingsForm, controllers: SettingsP
         normalizedCreativeModelSettings,
         normalizedCreativeWorkerCount,
       ),
-      ...buildPaymentSettingsPayload(form),
+      ...buildPaymentSettingsPayload(form, controllers.payment.ratesDirty.value),
       ...buildEmailSettingsPayload(form),
     }
 

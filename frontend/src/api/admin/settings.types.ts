@@ -18,6 +18,15 @@ import type { UsageRankingSortBy } from '@/api/usage.types'
  * templates, cooldowns, rectifiers, web-search emulation, and pre-aggregation.
  */
 
+/** ExchangeRateStatus records a provider day separately from local refresh times. */
+export interface ExchangeRateStatus {
+  source: 'pending' | 'manual' | 'frankfurter' // Origin of the effective value.
+  quote_date?: string // Provider calendar day.
+  last_attempt_at?: string // Most recent refresh attempt.
+  last_success_at?: string // Most recent accepted quote.
+  error?: 'unavailable' | 'missing' | 'invalid' | 'older' // Sanitized failure reason.
+}
+
 /**
  * PaymentMethodFeeConfig combines one payment method's enabled flag with fixed
  * and proportional fee amounts.
@@ -443,6 +452,8 @@ export interface SystemSettings extends AuthSourceDefaultFields {
   cyber_session_block_enabled: boolean // Cyber session block enabled.
   cyber_session_block_ttl_seconds: number // Cyber session block ttl seconds.
   payment_base_currency: string // Payment pricing base currency.
+  payment_exchange_rate_auto_currencies?: string[] // Server-managed codes.
+  payment_exchange_rate_sync_state?: Record<string, ExchangeRateStatus> // Read-only diagnostics.
   payment_exchange_rates: Record<string, number> // Foreign-to-base payment exchange rates.
   payment_min_amount: number // Payment min amount.
   payment_max_amount: number // Payment max amount.
@@ -736,6 +747,7 @@ export interface UpdateSettingsRequest extends AuthSourceDefaultFields {
   cyber_session_block_enabled?: boolean // Cyber session block enabled.
   cyber_session_block_ttl_seconds?: number // Cyber session block ttl seconds.
   payment_base_currency?: string // Payment pricing base currency.
+  payment_exchange_rate_auto_currencies?: string[] // Server-managed codes.
   payment_exchange_rates?: Record<string, number> // Foreign-to-base payment exchange rates.
   payment_min_amount?: number // Payment min amount.
   payment_max_amount?: number // Payment max amount.

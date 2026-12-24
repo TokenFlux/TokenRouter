@@ -230,6 +230,8 @@ export interface ProviderInstance {
 // CreateOrderRequest starts checkout with purchase details and optional provider resume
 // context.
 export interface CreateOrderRequest {
+  expected_pay_amount?: number // Buyer-confirmed total including fees, never used to set prices.
+  expected_currency?: string // Settlement currency of the expected total.
   amount: number // Monetary payment amount.
   payment_type: string // Selected payment method.
   order_type: string // Purchased resource kind.

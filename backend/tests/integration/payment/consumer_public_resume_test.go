@@ -42,7 +42,9 @@ func TestApplyWeChatPaymentResumeClaims(t *testing.T) {
 		OrderType:   payment.OrderTypeBalance,
 	}
 
+	expected := 88.50
 	err := paymenthttp.UserApplyWeChatPaymentResumeClaims(&req, &payment.WeChatPaymentResumeClaims{
+		ExpectedPayAmount: &expected, ExpectedCurrency: "CNY",
 		OpenID:      "openid-123",
 		PaymentType: payment.TypeWxpay,
 		Amount:      "12.50",
@@ -52,6 +54,8 @@ func TestApplyWeChatPaymentResumeClaims(t *testing.T) {
 	if err != nil {
 		t.Fatalf("applyWeChatPaymentResumeClaims returned error: %v", err)
 	}
+	require.Equal(t, &expected, req.ExpectedPayAmount)
+	require.Equal(t, "CNY", req.ExpectedCurrency)
 	if req.OpenID != "openid-123" {
 		t.Fatalf("openid = %q, want %q", req.OpenID, "openid-123")
 	}

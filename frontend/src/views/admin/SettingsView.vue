@@ -389,7 +389,9 @@ const { webSearchConfig, loadWebSearchConfig, saveWebSearchConfig } = webSearch
 /**
  * Bulk conversion and persistence use concrete domain actions, keeping validation separate from ordered endpoint writes.
  */
+const payment = usePaymentSettings(form, (): Promise<boolean> => saveSettings(), activeTab)
 const buildPayload = createSettingsPayload(form, {
+  payment,
   general,
   agreement,
   security,
@@ -398,7 +400,13 @@ const buildPayload = createSettingsPayload(form, {
   features,
   gateway,
 })
-const hydration = createSettingsHydration(form, { general, security, users, email })
+const hydration = createSettingsHydration(form, {
+  general,
+  security,
+  users,
+  email,
+  acceptExchangeRates: payment.acceptExchangeRates,
+})
 const { loading, loadFailed, settingsStepUp, loadSettings, saveSettings } = useSettingsPersistence({
   favicon: general.favicon,
   buildPayload,
@@ -412,11 +420,6 @@ const { loading, loadFailed, settingsStepUp, loadSettings, saveSettings } = useS
     scrollActiveGatewaySectionIntoView()
   },
 })
-/**
- * Payment provider operations can request the completed bulk save action after their immediate provider write succeeds.
- */
-const payment = usePaymentSettings(form, saveSettings)
-
 const {
   allPaymentTypes,
   providerSaving,

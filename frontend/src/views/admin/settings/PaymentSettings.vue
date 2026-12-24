@@ -234,6 +234,34 @@
           })
         "
       >
+        <template #actions>
+          <button
+            v-if="hasAutomaticRates"
+            type="button"
+            class="btn btn-secondary btn-sm"
+            data-testid="payment-fx-sync"
+            :disabled="ratesDirty || syncingRates"
+            :aria-busy="syncingRates"
+            @click="syncExchangeRates"
+          >
+            <Icon name="refresh" size="sm" :class="{ 'animate-spin': syncingRates }" />
+            {{
+              t(
+                syncingRates
+                  ? 'admin.settings.payment.exchangeSyncing'
+                  : 'admin.settings.payment.exchangeSync',
+              )
+            }}
+          </button>
+        </template>
+        <p v-if="hasAutomaticRates && ratesDirty" class="input-hint">{{
+          t('admin.settings.payment.exchangeSaveFirst')
+        }}</p>
+        <p v-else-if="lastRateSync" class="input-hint">{{
+          t('admin.settings.payment.exchangeLastSuccess', {
+            time: formatDateTimeToMinute(new Date(lastRateSync)),
+          })
+        }}</p>
         <div class="space-y-3">
           <div
             v-if="missingProviderForeignCurrencies.length > 0"
@@ -260,69 +288,116 @@
             </div>
           </div>
 
-          <div
-            v-if="exchangeRateEntries.length === 0"
-            class="rounded-control border border-dashed border-gray-200 px-4 py-3 text-xs text-gray-500 dark:border-dark-600 dark:text-dark-400"
+          <RuleListEditor
+            :items="exchangeRateEntries"
+            :item-key="(entry) => entry.currency"
+            :add-label="t('admin.settings.payment.addExchangeRate')"
+            :remove-label="t('admin.settings.payment.removeExchangeRate')"
+            :empty-text="t('admin.settings.payment.exchangeRatesEmpty')"
+            :add-disabled="!canAddExchangeRate"
+            add-placement="footer"
+            variant="card"
+            test-id="payment-fx"
+            @add="addExchangeRate()"
+            @remove="removeExchangeRate(exchangeRateEntries[$event].currency)"
           >
-            {{ t('admin.settings.payment.exchangeRatesEmpty') }}
-          </div>
-          <div v-else class="space-y-2">
-            <div
-              v-for="entry in exchangeRateEntries"
-              :key="entry.currency"
-              :data-testid="`payment-fx-row-${entry.currency}`"
-              class="flex flex-wrap items-center gap-2 rounded-control border border-gray-200 bg-surface-subtle px-3 py-2 dark:border-dark-600"
-            >
-              <span class="text-sm font-medium tabular-nums text-gray-700 dark:text-dark-200"
-                >1</span
+            <template #row="{ item: entry }">
+              <div
+                :data-testid="`payment-fx-row-${entry.currency}`"
+                class="flex flex-wrap items-center gap-2"
               >
-              <Select
-                class="w-32"
-                :model-value="entry.currency"
-                :options="foreignCurrencyOptionsForRow(entry.currency)"
-                :aria-label="entry.currency"
-                @update:model-value="changeExchangeRateCurrency(entry.currency, String($event))"
-              />
-              <span class="text-sm font-medium text-gray-500 dark:text-dark-400">=</span>
-              <input
-                :data-testid="`payment-fx-input-${entry.currency}`"
-                type="number"
-                step="0.00000001"
-                min="0.00000001"
-                class="input w-36 tabular-nums"
-                :value="entry.rate > 0 ? entry.rate : ''"
-                :placeholder="t('admin.settings.payment.exchangeRatePlaceholder')"
-                @input="
-                  setExchangeRateValue(entry.currency, ($event.target as HTMLInputElement).value)
-                "
-              />
-              <span class="text-sm font-medium text-gray-700 dark:text-dark-200">{{
-                paymentBaseCurrency
-              }}</span>
-              <button
-                type="button"
-                class="ml-auto inline-flex h-8 w-8 items-center justify-center rounded-compact text-gray-400 transition-colors hover:bg-surface-hover hover:text-red-600 dark:text-dark-400 dark:hover:text-red-400"
-                :title="t('admin.settings.payment.removeExchangeRate')"
-                :aria-label="`${t('admin.settings.payment.removeExchangeRate')} ${entry.currency}`"
-                @click="removeExchangeRate(entry.currency)"
-              >
-                <Icon name="trash" size="sm" :animate-on-hover="false" />
-              </button>
-            </div>
-          </div>
-
-          <div>
-            <button
-              type="button"
-              data-testid="payment-add-fx-rate"
-              class="btn btn-secondary btn-sm inline-flex items-center gap-1.5"
-              :disabled="!canAddExchangeRate"
-              @click="addExchangeRate()"
-            >
-              <Icon name="plus" size="xs" :animate-on-hover="false" />
-              {{ t('admin.settings.payment.addExchangeRate') }}
-            </button>
-          </div>
+                <span class="text-sm font-medium tabular-nums text-gray-700 dark:text-dark-200"
+                  >1</span
+                >
+                <Select
+                  class="w-32"
+                  :model-value="entry.currency"
+                  :options="foreignCurrencyOptionsForRow(entry.currency)"
+                  :aria-label="entry.currency"
+                  @update:model-value="changeExchangeRateCurrency(entry.currency, String($event))"
+                />
+                <span class="text-sm font-medium text-gray-500 dark:text-dark-400">=</span>
+                <span
+                  v-if="entry.automatic"
+                  :data-testid="`payment-fx-quote-${entry.currency}`"
+                  class="min-w-24 text-sm font-medium tabular-nums text-ink"
+                >
+                  {{ entry.rate > 0 ? entry.rate : t('admin.settings.payment.exchangePending') }}
+                </span>
+                <input
+                  v-else
+                  :aria-label="
+                    t('admin.settings.payment.exchangeManualLabel', { currency: entry.currency })
+                  "
+                  :data-testid="`payment-fx-input-${entry.currency}`"
+                  type="number"
+                  step="0.00000001"
+                  min="0.00000001"
+                  class="input w-36 tabular-nums"
+                  :value="entry.rate > 0 ? entry.rate : ''"
+                  :placeholder="t('admin.settings.payment.exchangeRatePlaceholder')"
+                  @input="
+                    setExchangeRateValue(entry.currency, ($event.target as HTMLInputElement).value)
+                  "
+                />
+                <span class="text-sm font-medium text-gray-700 dark:text-dark-200">{{
+                  paymentBaseCurrency
+                }}</span>
+                <SettingsSegmented
+                  :model-value="entry.automatic"
+                  :ariaLabel="
+                    t('admin.settings.payment.exchangeMode', { currency: entry.currency })
+                  "
+                  :options="[
+                    {
+                      label: t('admin.settings.payment.exchangeAuto'),
+                      value: true,
+                      testid: `payment-fx-auto-${entry.currency}`,
+                    },
+                    {
+                      label: t('admin.settings.payment.exchangeManual'),
+                      value: false,
+                      testid: `payment-fx-manual-${entry.currency}`,
+                    },
+                  ]"
+                  @update:model-value="setAutomaticRate(entry.currency, $event === true)"
+                />
+                <div
+                  v-if="entry.automatic"
+                  class="flex w-full flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-secondary"
+                  aria-live="polite"
+                >
+                  <span v-if="entry.status?.quote_date">{{
+                    t('admin.settings.payment.exchangeQuoteDate', { date: entry.status.quote_date })
+                  }}</span>
+                  <span v-if="entry.status?.error && entry.status.last_success_at">{{
+                    t('admin.settings.payment.exchangeLastSuccess', {
+                      time: formatDateTimeToMinute(entry.status.last_success_at),
+                    })
+                  }}</span>
+                  <span v-if="entry.rate > 0 && entry.status?.source !== 'frankfurter'">{{
+                    t('admin.settings.payment.exchangeFallback')
+                  }}</span>
+                  <span v-if="entry.status?.error" class="text-amber-700 dark:text-amber-300">
+                    {{ t(`admin.settings.payment.exchangeErrors.${entry.status.error}`) }}
+                    {{
+                      t(
+                        entry.rate > 0
+                          ? 'admin.settings.payment.exchangeRetained'
+                          : 'admin.settings.payment.exchangeUnavailable',
+                      )
+                    }}
+                  </span>
+                  <span v-else-if="!entry.rate" class="text-ink-secondary">{{
+                    t('admin.settings.payment.exchangeUnavailable')
+                  }}</span>
+                  <span v-if="entry.stale" class="text-amber-700 dark:text-amber-300">{{
+                    t('admin.settings.payment.exchangeStale')
+                  }}</span>
+                </div>
+              </div>
+            </template>
+          </RuleListEditor>
         </div>
       </SettingsSection>
 
@@ -644,6 +719,8 @@ import Collapse from '@/components/common/Collapse.vue'
 import SettingRow from '@/components/common/settings/SettingRow.vue'
 import SettingToggleRow from '@/components/common/settings/SettingToggleRow.vue'
 import SettingsCard from '@/components/common/settings/SettingsCard.vue'
+import SettingsSegmented from '@/components/common/settings/SettingsSegmented.vue'
+import { formatDateTimeToMinute } from '@/utils/format'
 import SettingsSection from '@/components/common/settings/SettingsSection.vue'
 import SettingsSubpanel from '@/components/common/settings/SettingsSubpanel.vue'
 import LocalizedEditor from '@/components/common/LocalizedEditor.vue'
@@ -652,6 +729,7 @@ import { getLocale } from '@/i18n'
 import { useI18n } from 'vue-i18n'
 import Icon from '@/components/icons/Icon.vue'
 import Select from '@/components/common/Select.vue'
+import RuleListEditor from '@/components/common/RuleListEditor.vue'
 import PaymentProviderList from '@/components/admin/payment/PaymentProviderList.vue'
 import ImageUpload from '@/components/common/ImageUpload.vue'
 import { formatPaymentAmount, paymentCurrencyFractionDigits } from '@/utils/payment/currency'
@@ -684,6 +762,12 @@ const {
   setBaseCurrency,
   methodCurrencySymbol,
   exchangeRateEntries,
+  setAutomaticRate,
+  hasAutomaticRates,
+  ratesDirty,
+  syncingRates,
+  lastRateSync,
+  syncExchangeRates,
   missingProviderForeignCurrencies,
   foreignCurrencyOptionsForRow,
   canAddExchangeRate,

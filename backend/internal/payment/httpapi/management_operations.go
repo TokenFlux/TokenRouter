@@ -14,18 +14,16 @@ import (
 // for this module. Registrars mount these descriptions together with existing HTTP handlers.
 var ManagementOperations = map[string]*adminapi.Operation{
 	"payment.config.list": adminapi.Define(adminapi.Operation{
-		ID:     "payment.config.list",
-		Module: "payment",
-		Title:  "Get Config",
-		Description: "GetConfig writes current payment configuration for the administrator route using " +
-			"ConfigService. Repository errors use shared HTTP responses; the same service supplies the " +
-			"checkout configuration representation used by buyer endpoints. This operation is available " +
-			"through read_operation.",
+		ID:          "payment.config.list",
+		Module:      "payment",
+		Title:       "Get Config",
+		Description: "Read current payment configuration, effective exchange rates, automatic currencies and per-currency sync status.",
 		Method:      "GET",
 		Path:        "/api/v1/admin/payment/config",
 		ReadOnly:    true,
 		Response:    "json",
 		BrowserPath: "/admin/settings",
+		Output:      adminapi.JSONResponse((*AdminPaymentConfig)(nil)),
 		Input:       adminapi.Arguments("/api/v1/admin/payment/config", []string{}, nil),
 	}),
 	"payment.config.update": adminapi.Define(adminapi.Operation{
@@ -43,6 +41,19 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Response:    "json",
 		BrowserPath: "/admin/settings",
 		Input:       adminapi.Arguments("/api/v1/admin/payment/config", []string{}, (*payment.UpdatePaymentConfigRequest)(nil)),
+	}),
+	"payment.exchange_rates.sync": adminapi.Define(adminapi.Operation{
+		ID:          "payment.exchange_rates.sync",
+		Module:      "payment",
+		Title:       "Sync Exchange Rates",
+		Description: "Fetch daily reference rates for saved automatic currencies. Successful quotes affect new payments. Browser confirmation is required.",
+		Method:      "POST",
+		Path:        "/api/v1/admin/payment/exchange-rates/sync",
+		Sensitive:   true,
+		Response:    "json",
+		BrowserPath: "/admin/settings",
+		Output:      adminapi.JSONResponse((*payment.ExchangeRateResult)(nil)),
+		Input:       adminapi.Arguments("/api/v1/admin/payment/exchange-rates/sync", []string{}, nil),
 	}),
 	"payment.dashboard.list": adminapi.Define(adminapi.Operation{
 		ID:     "payment.dashboard.list",

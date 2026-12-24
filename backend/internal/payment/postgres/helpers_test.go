@@ -2,6 +2,8 @@ package postgres_test
 
 import (
 	"context"
+
+	"github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
 // Payment configuration scenarios use a small in-memory settings repository to
@@ -12,6 +14,7 @@ import (
 // paymentConfigSettingRepoStub retains scenario settings and independently
 // captures the most recent update batch.
 type paymentConfigSettingRepoStub struct {
+	settings.Repository // unused setting operations
 	// values retains settings across write batches and supplies empty text for
 	// missing keys. This scenario fixture uses it synchronously without a lock.
 	values map[string]string

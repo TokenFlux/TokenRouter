@@ -3,6 +3,7 @@ package app
 import (
 	"log/slog"
 
+	"github.com/TokenFlux/TokenRouter/internal/app/lifecycle"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	"github.com/TokenFlux/TokenRouter/internal/payment"
@@ -27,8 +28,8 @@ func providePaymentHTTP(runtime *payment.Runtime, cfg *payment.ConfigService, pl
 
 // providePaymentAdminHTTP binds payment administration with the shared
 // application calendar.
-func providePaymentAdminHTTP(runtime *payment.Runtime, cfg *payment.ConfigService, calendar timezone.Calendar) *paymenthttp.AdminHandler {
-	return paymenthttp.NewAdminHandler(runtime, cfg, calendar)
+func providePaymentAdminHTTP(runtime *payment.Runtime, cfg *payment.ConfigService, calendar timezone.Calendar, syncRates *payment.ExchangeRateSync) *paymenthttp.AdminHandler {
+	return paymenthttp.NewAdminHandler(runtime, cfg, calendar, syncRates)
 }
 
 // providePaymentWebhookHTTP binds the shared runtime for callback verification
@@ -77,6 +78,18 @@ func paymentSelectionLog(level, message string, attrs ...any) {
 
 // providePaymentConfigCore combines stored instances, encryption, plan
 // validation, and environment-backed provider creation.
-func providePaymentConfigCore(store *paymentpostgres.InstanceStore, settings settingscore.Repository, key payment.EncryptionKey, plans *billing.Plans) *payment.ConfigService {
+func providePaymentConfigCore(store *paymentpostgres.InstanceStore, settings *settingscore.Store, key payment.EncryptionKey, plans *billing.Plans) *payment.ConfigService {
 	return payment.NewConfigService(store, settings, []byte(key), plans, payment.ConfigurationRuntime{CreateProvider: paymentadapter.CreateProvider, Warn: slog.Warn})
+}
+
+// providePaymentExchangeRateSync binds the admin action and scheduler to one worker.
+func providePaymentExchangeRateSync(store *settingscore.Store, manager *lifecycle.Manager, cfg *config.Config) *payment.ExchangeRateSync {
+	source := paymentadapter.FrankfurterOptions{
+		ProxyURL:           cfg.OutboundProxy.URL,
+		AllowDirectOnError: cfg.OutboundProxy.AllowDirectOnError,
+		ValidateResolvedIP: cfg.Security.URLAllowlist.Enabled && !cfg.Security.URLAllowlist.AllowPrivateHosts,
+	}
+	worker := payment.NewExchangeRateSync(store, source.Fetch)
+	manager.Register(lifecycle.Hook{Name: "PaymentExchangeRateSync", StartOrder: 980, StopOrder: shutdownStageProducers, Start: worker.Start, Stop: worker.Stop})
+	return worker
 }
