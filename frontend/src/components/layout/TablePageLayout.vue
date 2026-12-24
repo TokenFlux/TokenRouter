@@ -97,24 +97,13 @@ onUnmounted(() => {
  * Desktop height comes from the AppLayout flex chain, allowing the table to fill
  * remaining space; mobile rules restore natural content height.
  */
+/* @project-doc docs/architecture/frontend_ui_conventions.md#layout_spacing */
 .table-page-layout {
-  @apply flex flex-1 flex-col min-h-0;
+  @apply flex flex-1 flex-col min-h-0 gap-2;
 }
 
 .layout-section-fixed {
   @apply flex-shrink-0;
-}
-
-/*
- * Adjacent tool groups use eight pixels of spacing; the final tool group leaves
- * sixteen pixels before the table card.
- */
-.layout-section-fixed + .layout-section-fixed {
-  @apply mt-2;
-}
-
-.layout-section-fixed + .layout-section-scrollable {
-  @apply mt-4;
 }
 
 .layout-section-scrollable {

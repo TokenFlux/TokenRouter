@@ -21,6 +21,16 @@ const globalStyles = postcss.parse(readSource('style.css'))
 enableAutoUnmount(afterEach)
 
 describe('TablePageLayout responsive table scrolling', () => {
+  // Optional toolbars and the table share one gap regardless of which slots are present.
+  it('uses the toolbar control gap between all table page sections', () => {
+    expect(cssRules(styles, '.table-page-layout').flatMap(applyTokens)).toContain('gap-2')
+    styles.walkRules((rule) => {
+      if (rule.selector.includes('.layout-section-')) {
+        expect(applyTokens(rule).filter((token) => /^-?m[tyb]?-/.test(token))).toEqual([])
+      }
+    })
+  })
+
   // Pagination shares the same frame as table content so desktop scrolling
   // leaves its footer attached. Both slots must render inside that shared frame.
   it('renders pagination inside the shared table frame', () => {

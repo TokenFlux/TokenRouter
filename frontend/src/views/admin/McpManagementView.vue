@@ -65,7 +65,7 @@
             </template>
           </CredentialListToolbar>
           <EndpointPopover
-            class="-mb-2 [overflow-wrap:anywhere]"
+            class="[overflow-wrap:anywhere]"
             api-base-url=""
             :custom-endpoints="[{ name: t('admin.mcp.endpoint'), endpoint, description: '' }]"
             :show-speed-test="false"

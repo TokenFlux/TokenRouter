@@ -80,12 +80,10 @@
               <ScopeDropdown v-if="teamFeatureEnabled" v-model="scope" @change="onScopeChange" />
             </template>
           </CredentialListToolbar>
-          <!-- The endpoint strip belongs to the toolbar; its negative margin reduces the default table gap to match the strip's other spacing. -->
           <EndpointPopover
             v-if="
               publicSettings?.api_base_url || (publicSettings?.custom_endpoints?.length ?? 0) > 0
             "
-            class="-mb-2"
             :api-base-url="publicSettings?.api_base_url || ''"
             :custom-endpoints="publicSettings?.custom_endpoints || []"
           />

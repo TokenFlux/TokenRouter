@@ -101,7 +101,7 @@
                 class="btn btn-secondary shrink-0 btn-icon"
                 :title="t('admin.users.columnSettings')"
               >
-                <Icon name="columns" size="sm" class="h-4 w-4" />
+                <Icon name="grid" size="sm" />
                 <span class="hidden">{{ t('admin.users.columnSettings') }}</span>
               </button>
 
