@@ -125,7 +125,7 @@
 - 菜单项样式：常规项用 `.dropdown-item` / `.dropdown-item-sm`，多分组浮层用 `.dropdown p-0` + `.menu-section` + `.menu-item`（危险操作 `.menu-item-danger`）。菜单文字统一左对齐，尾部对勾显隐时保持文字起点不变。
 - 单选下拉态：`Select`、`FilterOptions`、`LocaleSwitcher` 等单选菜单常态无底色，选中项用 `font-medium text-primary-700 dark:text-primary-500` 配尾部对勾，悬停统一 `hover:bg-surface-hover`。
 - 下拉框键盘操作：`Select` 展开时按 Esc 只关闭当前菜单并将焦点还给触发按钮。菜单收起后再按 Esc 交由外层弹窗处理。
-- 顶栏导航按钮：`.header-nav-link` 在 `md` 起显文字（`font-medium` + `text-ink-ui` 浅 `#2D4F68`/深 `#DEE0E2`，激活变品牌色无底色），`md` 以下为 36px 图标；侧栏开关 `lg` 以下为 36px 方块，纯图标用 `.header-status-icon-button`。
+- 顶栏导航按钮：`.header-nav-link` 在 `md` 起显文字（`font-medium` + `text-ink-ui`，激活变品牌色无底色），`md` 以下为 36px 图标；侧栏开关 `lg` 以下为 36px 方块，纯图标用 `.header-status-icon-button`。
 - 信息提示浮层：深底提示（`HelpTooltip`、表格悬停明细等）统一用 `.tooltip-panel`（浅色 `gray-900` 白字；深色 `dark-900` 底、`dark-100` 字、`dark-600` 描边），内部分隔线用 `dark-600`。
 - 提示箭头：箭头用 `.tooltip-caret` 旋转方块，调用处补定位与朝外两边（向下 `border-b border-r`、向上 `border-l border-t`、向左 `border-b border-l`、向右 `border-r border-t`）。
 - 创作台画布浮层：工具条、设置、历史、输入与空画布胶囊用 `.canvas-island`（85% 白底或 `dark-900`、淡边、模糊与柔影）；32px 按钮用 `.canvas-tool-btn`/`-active`，分隔线 `.canvas-tool-divider`，展开菜单用实底 `.dropdown`。
@@ -259,14 +259,14 @@
 | 反色浮层 | `--surface-inverse` | `bg-surface-inverse` | `#18181B` | `#0F0F10` | 深色提示与浮条：`.tooltip-panel`、`.tooltip-caret`、`SettingsSaveBar`、`.code-block` |
 | 表格选中行 | `--surface-selected` | `bg-surface-selected` | `#F5FBFF` | `#0E1F23` | `DataTable` 选中行及其固定列不透明底色，避免横向滚动时固定列透底 |
 
-文字色阶（Dual-Ink 语义分层）以 RGB 通道形式定义在 `style.css` 的 `:root` 与 `html.dark` 中，并由 `tailwind.config.js` 的 `colors.ink` 暴露。浅色模式将正文/数据（近黑）与导航/控件/辅助说明（冷岩蓝）分流，深色模式统一落在中性白灰阶：
+文字色阶以 RGB 通道形式定义在 `style.css` 的 `:root` 与 `html.dark` 中，并由 `tailwind.config.js` 的 `colors.ink` 暴露。两种主题都用中性灰阶区分正文、控件、说明和占位文字，常态导航与表单标签不使用品牌蓝：
 
 | 层级 | CSS 变量（`-rgb` / 实色） | Tailwind 工具类 | 浅色值 | 深色值 | 适用场景 |
 | --- | --- | --- | --- | --- | --- |
 | 1. 正文与数据 | `--ink-primary` | `text-ink` | `#18181B` | `#FAFAFA` | 页面/卡片/弹窗/分区标题（`h1–h4`）、指标数值、表格主数据（`td`）、输入框内已填文字 |
-| 2. 导航与控件 | `--ink-ui` | `text-ink-ui` | `#2D4F68` | `#DEE0E2` | 侧栏与顶栏导航、下拉与菜单项（`.menu-item`/`.dropdown-item`）、次级/幽灵按钮、表单字段标签（`.input-label`/`SettingRow`）、激活态中性页签 |
-| 3. 次要与辅助 | `--ink-secondary` | `text-ink-secondary` | `#426177` | `#A1A1AA` | 页面与表单说明、表头（`th`）、侧栏分组标题、非激活页签、次级行内操作文字、空态文案；浅色 `text-gray-500` 经 `:where(html:not(.dark)) .text-gray-500` 映射至 `var(--ink-secondary)` |
-| 4. 弱化与占位 | `--ink-muted` | `text-ink-muted` / `placeholder:text-ink-muted` | `#7A93A6` | `#8B8B94` | 全部输入框/选择器/搜索栏占位文字、`.kbd` 快捷键、`.menu-heading`、弱化辅助图标 |
+| 2. 导航与控件 | `--ink-ui` | `text-ink-ui` | `#3F3F46` | `#DEE0E2` | 侧栏与顶栏导航、下拉与菜单项（`.menu-item`/`.dropdown-item`）、次级/幽灵按钮、表单字段标签（`.input-label`/`SettingRow`）、激活态中性页签 |
+| 3. 次要与辅助 | `--ink-secondary` | `text-ink-secondary` | `#5B5B64` | `#A1A1AA` | 页面与表单说明、表头（`th`）、侧栏分组标题、非激活页签、次级行内操作文字、空态文案；浅色 `text-gray-500` 经 `:where(html:not(.dark)) .text-gray-500` 映射至 `var(--ink-secondary)` |
+| 4. 弱化与占位 | `--ink-muted` | `text-ink-muted` / `placeholder:text-ink-muted` | `#6F6F78` | `#8B8B94` | 全部输入框/选择器/搜索栏占位文字、`.kbd` 快捷键、`.menu-heading`、弱化辅助图标 |
 
 深色文字与中性色阶定义在 `tailwind.config.js` 的 `colors.dark`，深色边框定义在同文件的 `darkEdges`：
 
@@ -316,7 +316,7 @@
 - 分布表悬停：模型、分组与端点分布表的名称与箭头固定用中性主色（`text-gray-900 dark:text-white`），可展开行通过整行悬停底色（`hover:bg-surface-hover`）提供交互反馈；关闭明细或分组 ID `<= 0` 的行无悬停底色。
 - 用户仪表盘趋势图（`UserDashboardUsageChart`）：纯折线无填充无辉光，单指标叠加 `colors.muted` 虚线上期对比线，本地插件绘制峰值环、均值虚线、标签胶囊和呼吸点，未结束时段画虚线。
 - 运维看板的切换、吞吐和错误趋势共用 `views/admin/ops/utils/opsTrend.ts`。各序列使用 1.5px 实线，不填充曲线下方区域，图例用同色短线。单点序列保留圆点。
-- 业务配色保留：`TeamMemberUsageCharts` 成员固定配色、`OpsSwitchRateTrendChart` 与 `DashboardView`（深色刻度 `#D4D4D8`、网格 `#27272A`）及 `DailyRevenueChart` 留在组件内。
+- 管理端用户趋势与运维切换率图的刻度和图例在浅色模式下使用 `useChartTheme` 的 `colors.text`，深色使用 `#D4D4D8`。`TeamMemberUsageCharts` 成员配色与 `DailyRevenueChart` 业务配色保留在组件内。
 - 数值格式：token 格式化用 `utils/format.ts` 的 `formatTokens`（两位小数千分位）和 `formatTokensK`（一位小数）；`ProviderTodayStatsCell` 保留 K1/M2 混合精度。
 
 <a id="loading_feedback"></a>

@@ -11,7 +11,7 @@ import {
   readSource,
 } from './helpers/sourceSyntax'
 
-// surfaceTheme.spec.ts verifies the unified light and dark surface, Dual-Ink,
+// surfaceTheme.spec.ts verifies the unified light and dark surface, neutral ink,
 // border-calibration, link-underline, and empty-state contracts across Tailwind
 // configuration, global and secondary stylesheets, and plugin variables. It enforces
 // single declarations for every semantic surface and ink tier, preserves fixed brand
@@ -47,9 +47,9 @@ const SURFACE_TIERS = [
 // and exact RGB triplets for light and dark themes.
 const INK_TIERS = [
   ['DEFAULT', '--ink-primary-rgb', '--ink-primary', '24 24 27', '250 250 250'],
-  ['ui', '--ink-ui-rgb', '--ink-ui', '45 79 104', '222 224 226'],
-  ['secondary', '--ink-secondary-rgb', '--ink-secondary', '66 97 119', '161 161 170'],
-  ['muted', '--ink-muted-rgb', '--ink-muted', '122 147 166', '139 139 148'],
+  ['ui', '--ink-ui-rgb', '--ink-ui', '63 63 70', '222 224 226'],
+  ['secondary', '--ink-secondary-rgb', '--ink-secondary', '91 91 100', '161 161 170'],
+  ['muted', '--ink-muted-rgb', '--ink-muted', '111 111 120', '139 139 148'],
 ] as const
 
 describe('surface theme', () => {

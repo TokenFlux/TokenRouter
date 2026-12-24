@@ -110,14 +110,12 @@
     --surface-badge: rgb(var(--surface-badge-rgb));
     --surface-inverse: rgb(var(--surface-inverse-rgb));
     --surface-selected: rgb(var(--surface-selected-rgb));
-    /*
-     * Semantic ink tokens separate primary content text from chrome/control labels,
-     * secondary helpers, and muted placeholders across light and dark themes.
-     */
+    /* @project-doc docs/architecture/frontend_ui_conventions.md#dark_colors */
+    /* Neutral ink keeps labels and helper text distinct from blue action states. */
     --ink-primary-rgb: 24 24 27;
-    --ink-ui-rgb: 45 79 104;
-    --ink-secondary-rgb: 66 97 119;
-    --ink-muted-rgb: 122 147 166;
+    --ink-ui-rgb: 63 63 70;
+    --ink-secondary-rgb: 91 91 100;
+    --ink-muted-rgb: 111 111 120;
     --ink-primary: rgb(var(--ink-primary-rgb));
     --ink-ui: rgb(var(--ink-ui-rgb));
     --ink-secondary: rgb(var(--ink-secondary-rgb));
@@ -1839,8 +1837,7 @@
   }
 
   /*
-   * Legacy gray-500 helpers share the secondary slate-blue ink in light mode so
-   * existing helper copy matches semantic text-ink-secondary without drift.
+   * Legacy gray-500 helpers follow text-ink-secondary in light mode.
    * Wrapping html:not(.dark) in :where() keeps specificity at (0,1,0) so
    * hover:text-* and focus:text-* utilities continue to override it cleanly.
    */

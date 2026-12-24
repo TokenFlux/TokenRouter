@@ -48,11 +48,11 @@ const { t } = useI18n()
 
 // The chart palette uses the current theme to select contrasting grid and label
 // colors.
-const { isDark } = useChartTheme()
+const { colors: themeColors, isDark } = useChartTheme()
 const colors = computed(() => ({
   primary: isDark.value ? '#00D2FF' : '#0284c7',
   grid: isDark.value ? '#27272A' : '#DDF4FC',
-  text: isDark.value ? '#D4D4D8' : '#2D4F68',
+  text: isDark.value ? '#D4D4D8' : themeColors.value.text,
 }))
 
 // totalRequests sums finite request counts to suppress charts whose history

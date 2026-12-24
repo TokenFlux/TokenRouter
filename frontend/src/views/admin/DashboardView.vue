@@ -517,13 +517,10 @@ const granularityOptions = computed(() => [
   { value: 'hour', label: t('admin.dashboard.hour') },
 ])
 
-// Theme state feeds computed chart colors so changing the application theme updates
-// tick and grid colors reactively.
-const { isDark } = useChartTheme()
-// chartColors supplies the dashboard palette used by chart legends, axis ticks, and
-// grid lines in either theme.
+// The dashboard keeps its softer dark labels and tinted light grid.
+const { colors: themeColors, isDark } = useChartTheme()
 const chartColors = computed(() => ({
-  text: isDark.value ? '#D4D4D8' : '#2D4F68',
+  text: isDark.value ? '#D4D4D8' : themeColors.value.text,
   grid: isDark.value ? '#27272A' : '#DDF4FC',
 }))
 
