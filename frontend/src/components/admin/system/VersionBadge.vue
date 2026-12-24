@@ -30,7 +30,7 @@
           v-if="dropdownOpen"
           ref="dropdownRef"
           class="dropdown left-0 z-50 mt-2 max-w-[calc(100vw-2rem)] overflow-hidden whitespace-normal p-0 transition duration-normal"
-          :class="rollbackPanelOpen && canInstallBinary ? 'w-80' : 'w-64'"
+          :class="rollbackPanelOpen && isReleaseBuild ? 'w-80' : 'w-64'"
         >
           <!-- Header with refresh button -->
           <div
@@ -104,7 +104,7 @@
               </div>
 
               <!-- Priority 1: Update error (must check before hasUpdate) -->
-              <div v-if="updateError && canInstallBinary" class="space-y-2">
+              <div v-if="updateError && isReleaseBuild" class="space-y-2">
                 <div
                   class="flex items-center gap-3 rounded-control border border-red-200 bg-red-50 p-3 dark:border-red-800/50 dark:bg-red-900/20"
                 >
@@ -187,17 +187,10 @@
                 </button>
               </div>
 
-              <!-- Image and source deployments can read the same notes without replacing files. -->
+              <!-- Release builds can install the binary; all builds can display the changelog. -->
               <div v-else-if="hasUpdate" class="space-y-2">
-                <div
-                  v-if="isContainer"
-                  class="space-y-2 rounded-control bg-surface-subtle p-2 text-xs text-ink-ui"
-                >
-                  <p>{{ t('version.containerUpdateHint') }}</p>
-                  <code v-if="targetImage" class="block break-all">{{ targetImage }}</code>
-                </div>
                 <p
-                  v-else-if="!canInstallBinary"
+                  v-if="!isReleaseBuild"
                   class="rounded-control bg-surface-subtle p-2 text-xs text-ink-ui"
                 >
                   {{ t('version.sourceModeHint') }}
@@ -271,9 +264,9 @@
 
                   <Collapse :open="rollbackPanelOpen" unmount-on-hide>
                     <div class="mt-2 space-y-2">
-                      <!-- Manual deployments must use their own rollback mechanism. -->
+                      <!-- Source builds use Git for rollback. -->
                       <div
-                        v-if="!canInstallBinary"
+                        v-if="!isReleaseBuild"
                         class="flex items-center gap-2 rounded-control border border-blue-200 bg-blue-50 p-2 dark:border-blue-800/50 dark:bg-blue-900/20"
                       >
                         <Icon
@@ -284,11 +277,7 @@
                         <p
                           class="min-w-0 flex-1 text-xs leading-4 text-blue-600 dark:text-blue-400"
                         >
-                          {{
-                            isContainer
-                              ? t('version.containerRollbackHint')
-                              : t('version.rollbackSourceHint')
-                          }}
+                          {{ t('version.rollbackSourceHint') }}
                         </p>
                       </div>
 
@@ -509,10 +498,10 @@
               {{ t('version.currentVersion') }}: v{{ currentVersion }}
             </span>
             <span
-              v-if="!canInstallBinary"
+              v-if="!isReleaseBuild"
               class="inline-flex items-center rounded-compact bg-blue-50 px-2 py-0.5 text-xs font-medium text-blue-700 dark:bg-blue-900/20 dark:text-blue-300"
             >
-              {{ isContainer ? t('version.containerMode') : t('version.sourceMode') }}
+              {{ t('version.sourceMode') }}
             </span>
             <span
               v-if="releaseTitle"
@@ -662,9 +651,8 @@ const currentVersion = computed(() => appStore.currentVersion || props.version |
 const latestVersion = computed(() => appStore.latestVersion)
 const hasUpdate = computed(() => appStore.hasUpdate)
 const releaseInfo = computed(() => appStore.releaseInfo)
-const isContainer = computed(() => appStore.containerDeployment)
 const checkFailed = computed(() => appStore.versionCheckFailed)
-const canInstallBinary = computed(() => appStore.buildType === 'release' && !isContainer.value)
+const isReleaseBuild = computed(() => appStore.buildType === 'release')
 
 // Update and restart state drive operation feedback, prevent duplicate requests,
 // and show the countdown before service health checks.
@@ -729,11 +717,6 @@ const targetVersionLabel = computed(() => {
   const raw = (latestVersion.value || '').trim()
   if (!raw) return ''
   return raw.startsWith('v') || raw.startsWith('V') ? `v${raw.slice(1)}` : `v${raw}`
-})
-
-const targetImage = computed(() => {
-  const tag = targetVersionLabel.value.slice(1)
-  return /^\d+\.\d+\.\d+$/.test(tag) ? `${DOCKER_IMAGE}:${tag}` : ''
 })
 
 const versionStatus = computed(() => {
@@ -877,7 +860,7 @@ async function refreshVersion(force = true) {
 // requests restart. Concurrent invocations return immediately; success clears
 // version metadata, while failures remain in the local update error state.
 async function handleUpdate() {
-  if (!isAdmin.value || !canInstallBinary.value || updating.value) return
+  if (!isAdmin.value || !isReleaseBuild.value || updating.value) return
 
   updating.value = true
   updateError.value = ''
@@ -924,10 +907,10 @@ function resetRollbackState() {
 async function toggleRollbackPanel() {
   if (!isAdmin.value) return
   rollbackPanelOpen.value = !rollbackPanelOpen.value
-  // Manual installations have no online rollback target to select.
+  // Source builds have no online rollback target to select.
   if (
     rollbackPanelOpen.value &&
-    canInstallBinary.value &&
+    isReleaseBuild.value &&
     rollbackVersions.value.length === 0 &&
     !rollbackVersionsLoading.value
   ) {
@@ -985,7 +968,7 @@ function formatPublishedAt(publishedAt: string): string {
 // immediately; successful rollback closes the panel and invalidates cached
 // version metadata.
 async function handleRollback() {
-  if (!isAdmin.value || !canInstallBinary.value) return
+  if (!isAdmin.value || !isReleaseBuild.value) return
   if (rollingBack.value || !selectedRollbackVersion.value) return
 
   rollingBack.value = true

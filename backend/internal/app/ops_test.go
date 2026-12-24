@@ -14,28 +14,16 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	opscore "github.com/TokenFlux/TokenRouter/internal/ops"
-	"github.com/TokenFlux/TokenRouter/internal/ops/maintenance"
 	opsprovider "github.com/TokenFlux/TokenRouter/internal/ops/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	middleware2 "github.com/TokenFlux/TokenRouter/internal/server/middleware"
 )
 
-// ops_test.go verifies Ops maintenance policy and request observation wiring.
 // Ops error observation uses the effective request Key or separately loaded
 // rejection data while leaving authentication state unchanged. These tests
 // inspect dedicated Cyber recording, middleware compatibility, Key precedence,
 // and typed ingress-rejection markers through the application's observation
 // binding.
-
-// Images use the same release build as standalone installations. Do not
-// reach the network or the running binary when an image owns the update.
-func TestImageManagedUpdates(t *testing.T) {
-	t.Setenv("TOKENROUTER_CONTAINER", "1")
-	svc := provideUpdateMaintenance(nil, nil)
-	require.ErrorIs(t, svc.PerformUpdate(t.Context()), maintenance.ErrContainerUpdate)
-	require.ErrorIs(t, svc.Rollback(), maintenance.ErrContainerUpdate)
-	require.ErrorIs(t, svc.RollbackToVersion(t.Context(), "1.0.0"), maintenance.ErrContainerUpdate)
-}
 
 // TestOpsErrorLoggerMiddleware_DedicatedCyberSessionBlockRecordsExactlyOnce
 // queues a dedicated Cyber denial and passes it through outer error middleware.

@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"os"
 	"runtime"
 	"runtime/debug"
 
@@ -125,13 +124,9 @@ func provideReleaseQuery(cache ops.UpdateCache, client opsadapter.ReleaseClient,
 	return ops.NewReleaseQuery(cache, client, info.Version, info.BuildType)
 }
 
-// Official images share their binary with downloadable releases. The image,
-// not the linker build type, determines who owns executable replacement.
-// @project-doc docs/operations/deployment_and_migrations.md#maintenance_execution
+// provideUpdateMaintenance combines release lookup and binary installation for
+// system maintenance.
 func provideUpdateMaintenance(query *ops.ReleaseQuery, client opsadapter.ReleaseClient) *maintenance.UpdateService {
-	if os.Getenv("TOKENROUTER_CONTAINER") == "1" {
-		return maintenance.NewContainerUpdateService(query)
-	}
 	return maintenance.NewUpdateService(query, opsadapter.NewBinaryInstaller(client, nil))
 }
 

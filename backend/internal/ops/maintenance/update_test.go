@@ -113,22 +113,6 @@ func TestUpdateRequiresFreshRelease(t *testing.T) {
 	}
 }
 
-func TestContainerMaintenanceIsReadOnly(t *testing.T) {
-	client := &updateServiceGitHubClientStub{release: &ops.GitHubRelease{TagName: "v1.2.0"}}
-	query := ops.NewReleaseQuery(&updateServiceCacheStub{}, client, "1.1.0", "release")
-	svc := NewContainerUpdateService(query)
-	info, err := svc.CheckUpdate(t.Context(), true)
-	require.NoError(t, err)
-	require.True(t, info.Container)
-	require.True(t, info.HasUpdate)
-	shared, err := query.GetFromCache(t.Context())
-	require.NoError(t, err)
-	require.False(t, shared.Container)
-	require.ErrorIs(t, svc.PerformUpdate(t.Context()), ErrContainerUpdate)
-	require.ErrorIs(t, svc.Rollback(), ErrContainerUpdate)
-	require.ErrorIs(t, svc.RollbackToVersion(t.Context(), "1.0.0"), ErrContainerUpdate)
-}
-
 func TestUpdateServicePerformUpdateNilReleaseInfoReturnsError(t *testing.T) {
 	svc := NewUpdateService(nilReleaseInfoQueryStub{}, nil)
 	require.ErrorIs(t, svc.PerformUpdate(context.Background()), ErrReleaseInfoUnavailable)

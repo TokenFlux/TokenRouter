@@ -226,11 +226,6 @@ export default {
     sourceMode: 'Source Build',
     checkFailed: 'Could not check for updates. Refresh to try again.',
     cachedCheckFailed: 'Refresh failed. Last known release: {version}.',
-    containerMode: 'Container',
-    containerUpdateHint:
-      'Review the upgrade notes and back up your data. Pull the new image and recreate the container with the same configuration and volumes.',
-    containerRollbackHint:
-      'Check database compatibility before recreating the container with a previous image. Switching images does not undo migrations.',
     sourceModeHint: 'Source build, use git pull to update',
     updateNow: 'Update Now',
     updating: 'Updating...',

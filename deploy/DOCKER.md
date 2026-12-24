@@ -51,9 +51,17 @@ Persist `/app/data`, bind published ports to the intended host interface, and ap
 ## Image tags
 
 - `latest`: the latest stable release.
-- `vX.Y.Z`: an immutable version tag.
+- `X.Y.Z`: a version tag without the Git tag's `v` prefix.
 
 Pin a version tag or image digest in production, and verify database backups before upgrading.
+
+## Online updates and rollbacks
+
+The admin version menu can update or roll back the executable in the container's writable layer. Check the release notes and drain pending work first. Restart the same container to activate the change. The supplied Compose restart policy handles a service restart; otherwise restart the existing container manually.
+
+Restarting preserves the installed executable. **Recreating a container starts from the selected image**, even if you reuse `/app/data`. The previous container's executable and local rollback backup are not part of that volume. Keep your image pin in sync with the intended version and check database compatibility before recreating. Changing binaries does not reverse migrations.
+
+For the official `0.10.0` and `0.10.1` images, upgrade once by recreating the service with a corrected image and the same configuration, keys and volumes. Do not grant root access or make `/app` writable to work around an update failure.
 
 ## Related links
 

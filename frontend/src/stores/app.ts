@@ -53,7 +53,6 @@ export const useAppStore = defineStore('app', () => {
   const latestVersion = ref<string>('')
   const hasUpdate = ref<boolean>(false)
   const buildType = ref<string>('source')
-  const containerDeployment = ref(false)
   const versionCheckFailed = ref(false)
   const releaseInfo = ref<ReleaseInfo | null>(null)
   let versionGeneration = 0
@@ -157,7 +156,6 @@ export const useAppStore = defineStore('app', () => {
         latest_version: latestVersion.value,
         has_update: hasUpdate.value,
         build_type: buildType.value,
-        container: containerDeployment.value,
         release_info: releaseInfo.value || undefined,
         cached: true,
       }
@@ -178,7 +176,6 @@ export const useAppStore = defineStore('app', () => {
       hasUpdate.value = data.has_update
       buildType.value = data.build_type || 'source'
       releaseInfo.value = data.release_info || null
-      containerDeployment.value = data.container === true
       versionCheckFailed.value = Boolean(data.warning)
       versionLoaded.value = !versionCheckFailed.value
       return data
@@ -218,7 +215,6 @@ export const useAppStore = defineStore('app', () => {
     latestVersion.value = ''
     hasUpdate.value = false
     buildType.value = 'source'
-    containerDeployment.value = false
     versionCheckFailed.value = false
     releaseInfo.value = null
   }
@@ -335,7 +331,6 @@ export const useAppStore = defineStore('app', () => {
     latestVersion,
     hasUpdate,
     buildType,
-    containerDeployment,
     versionCheckFailed,
     releaseInfo,
     backendModeEnabled,

@@ -19,7 +19,6 @@ it.each(['/admin/system/update', '/admin/system/rollback'])(
     expect(message('RELEASE_ASSET_STORAGE_FAILED', 500)).toContain('磁盘')
     expect(message('RELEASE_ASSET_ARCHIVE_INVALID')).toContain('更新包无效')
     expect(message('RELEASE_INFO_UNAVAILABLE')).toContain('无法确认最新版本')
-    expect(message('RELEASE_CONTAINER_MANAGED', 409)).toContain('更换镜像')
     expect(message('UNRELATED')).toBe('Server message')
   },
 )

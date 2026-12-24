@@ -96,7 +96,6 @@ Responses WebSocket 使用已接纳的逻辑轮次隔离错误。连接池、独
 - 版本检查：`GET /api/v1/admin/system/check-updates` 查 GitHub Release 缓存 20 分钟（Token 见[部署指南](../guides/deployment/index.md#升级)）；`release_info.body` 保留原始 Markdown（含 `<details>`），后端不转 HTML。
 - 强制刷新与更新日志：`force=true` 跳过缓存查远端，失败时回退有效缓存并返回 `cached=true` 与 `warning`（不续期）；无缓存时回落当前版本、`has_update=false` 并省略 `release_info`。管理端查阅更新日志直接复用该响应缓存净化展示，不额外请求 GitHub，也不触发升级或回退。
 - 查询失败时管理端提示失败或标注上次查到的版本，不显示已是最新版。`POST /api/v1/admin/system/update` 必须获取新的正式版元数据，不使用展示降级结果。查询失败或版本标签无效返回 `502 RELEASE_INFO_UNAVAILABLE`，不安装缓存版本。
-- `check-updates` 的 `container=true` 由当前进程的[容器部署标记](deployment_and_migrations.md#maintenance_execution)决定，独立于 `build_type` 和共享的远端版本缓存；缺省时沿用原有构建类型判断。
 - 维护命令与替换：下载校验、二进制替换与系统操作锁归 `ops/maintenance`，进程退出由 `app/lifecycle` 执行。`cleanup-ingress-reject-logs` 清理 `ingress-reject-v1` 事件，默认 dry-run，支持 `--before`、`--batch-size`、`--execute`。
 
 相关文档：[可观测性与数据生命周期](observability_and_data_lifecycle.md)、[使用记录与运维预聚合](pre_aggregation.md)、[提供商维护](provider_maintenance.md)。

@@ -19,8 +19,5 @@ COPY backend/ ./
 RUN VERSION_VALUE="$(./scripts/resolve-version.sh)" && \
     go build -ldflags="-s -w -X main.Version=${VERSION_VALUE}" -o main ./cmd/server/
 
-# The image, not the running process, owns binary updates and rollbacks.
-ENV TOKENROUTER_CONTAINER=1
-
 EXPOSE 8080
 CMD ["./main"]

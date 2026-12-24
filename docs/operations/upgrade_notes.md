@@ -20,7 +20,9 @@
 
 ### v0.10.0 和 v0.10.1 在线更新
 
-这两个版本的内置更新器会拒绝 GitHub 跳转到 `release-assets.githubusercontent.com` 的下载，能查到新版但更新报 `internal error`。须按[部署指南](../guides/deployment/index.md#升级)手动升级到含修复的版本，容器部署请更新镜像。跨越迁移 354–358 时仍须先排空任务并验证备份。
+这两个版本的更新器会拒绝 GitHub 跳转到 `release-assets.githubusercontent.com` 的下载，官方发布镜像还缺少在程序目录创建临时文件和替换程序的权限。两者都可能导致 `internal error`，即使版本查询成功。
+
+请按[部署指南](../guides/deployment/index.md#升级)手动升级一次。容器需使用含修复的新镜像重建一次，保留原配置、密钥和卷；只换二进制不能修复镜像目录权限。跨越迁移 354–358 时仍须先排空任务并验证备份。之后可继续使用后台在线更新和回退。
 
 ### 站点图标与 robots.txt
 

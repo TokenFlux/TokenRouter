@@ -485,5 +485,6 @@ make security
 - 公告异常处理：缺少 Secret 警告跳过，发送失败仅警告不令发布失败；超时须人工核查，重跑会再发一条。仓库提交动态另由 push Webhook 推送。
 - 发布核对：发布前确认提交已推送、CI 全绿、迁移符合单实例整体升级流程且备份已验证；发布后核对 Release、镜像、二进制、`VERSION` 回写及部署冒烟测试。
 - 标准发布的在线更新冒烟：在临时目录放置替身程序，通过当前发布代码的 `NewReleaseClient` 与 `BinaryInstaller` 从 GitHub 获取本版归档和校验文件，验证替换和本地回退。不得指向运行中的程序。`gh release download` 不能代替[更新器的重定向校验](deployment_and_migrations.md#maintenance_execution)。
+- 镜像验收：`sh deploy/tests/docker-runtime-resources-test.sh <本地镜像>` 验证非 root 权限、双入口与文件替换。修改镜像布局或更新链路时，另用隔离的 Docker、PostgreSQL 和 Redis 走管理 API，从真实 Release 更新及指定版本回退，重启后核对容器 ID、运行版本和程序摘要，并验证本地备份回退。
 
 相关文档：[总览](../project_overview.md)、[架构](../architecture/system_architecture.md)、[配置](../interfaces/configuration.md)、[迁移](deployment_and_migrations.md)与[升级](upgrade_notes.md)、[目录](index.md)。

@@ -135,18 +135,15 @@ RUN addgroup -g 1000 tokenrouter && \
 # Set working directory
 WORKDIR /app
 
-# 复制已内嵌默认价格补充的二进制，并设置运行用户。
-COPY --from=backend-builder --chown=tokenrouter:tokenrouter /app/tokenrouter /app/tokenrouter
+# The updater stages and renames files beside the resolved executable. Keep
+# /app, the public launch paths and the privileged entrypoint root-owned.
+RUN mkdir -p /app/bin /app/data && \
+    chown tokenrouter:tokenrouter /app/bin /app/data && \
+    ln -s /app/bin/tokenrouter /app/tokenrouter && \
+    ln -s /app/tokenrouter /app/sub2api
 
-# Create data directory
-RUN mkdir -p /app/data && chown tokenrouter:tokenrouter /app/data
-
-# Copy entrypoint script (fixes volume permissions then drops to tokenrouter)
-COPY deploy/docker-entrypoint.sh /app/docker-entrypoint.sh
-RUN chmod +x /app/docker-entrypoint.sh
-
-# The image, not the running process, owns binary updates and rollbacks.
-ENV TOKENROUTER_CONTAINER=1
+COPY --from=backend-builder --chmod=0755 /app/tokenrouter /app/bin/tokenrouter
+COPY --chmod=0755 deploy/docker-entrypoint.sh /app/docker-entrypoint.sh
 
 EXPOSE 8080
 
@@ -156,6 +153,4 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=120s --retries=3 \
 
 # Run the application (entrypoint fixes /app/data ownership then execs as tokenrouter)
 ENTRYPOINT ["/app/docker-entrypoint.sh"]
-# 旧 Compose 可继续调用原可执行路径。
-RUN ln -s /app/tokenrouter /app/sub2api
 CMD ["/app/tokenrouter"]

@@ -18,7 +18,6 @@ import (
 var (
 	ErrNoUpdateAvailable         = infraerrors.Conflict("ALREADY_UP_TO_DATE", "no update available; current version is latest")
 	ErrReleaseInfoUnavailable    = infraerrors.New(infraerrors.CategoryBadGateway, "RELEASE_INFO_UNAVAILABLE", "Could not verify the latest release. Check GitHub access and try again.")
-	ErrContainerUpdate           = infraerrors.Conflict("RELEASE_CONTAINER_MANAGED", "Update or roll back the container image instead of replacing the running binary.")
 	ErrRollbackVersionNotAllowed = infraerrors.BadRequest("ROLLBACK_VERSION_NOT_ALLOWED", "version is not in the allowed rollback list")
 )
 
@@ -63,8 +62,7 @@ type UpdateService struct {
 	// ReleaseQueries is the supplied shared query instance. Its embedded methods
 	// provide the same candidate and update reads used by installation decisions here.
 	ReleaseQueries
-	installer Installer // only set for binary installations
-	container bool      // deployment policy, independent of build provenance
+	installer Installer // selected binary installation executor
 }
 
 // NewUpdateService retains the supplied nonnil release-query and installer
@@ -74,36 +72,13 @@ func NewUpdateService(query ReleaseQueries, installer Installer) *UpdateService 
 	return &UpdateService{ReleaseQueries: query, installer: installer}
 }
 
-// NewContainerUpdateService keeps version discovery available without binding
-// a filesystem installer to an image-managed deployment.
-func NewContainerUpdateService(query ReleaseQueries) *UpdateService {
-	return &UpdateService{ReleaseQueries: query, container: true}
-}
-
-// CheckUpdate attaches local deployment policy after the shared cache read.
-func (s *UpdateService) CheckUpdate(ctx context.Context, force bool) (*ops.UpdateInfo, error) {
-	info, err := s.ReleaseQueries.CheckUpdate(ctx, force)
-	if err != nil || info == nil {
-		return info, err
-	}
-	view := *info
-	view.Container = s.container
-	return &view, nil
-}
-
-// Rollback restores the local backup only for binary installations.
+// Rollback restores the previous executable without contacting GitHub.
 func (s *UpdateService) Rollback() error {
-	if s.container {
-		return ErrContainerUpdate
-	}
 	return s.installer.Rollback()
 }
 
 // PerformUpdate must not install a stale release or report an outage as success.
 func (s *UpdateService) PerformUpdate(ctx context.Context) error {
-	if s.container {
-		return ErrContainerUpdate
-	}
 	info, err := s.FetchLatestRelease(ctx)
 	if err != nil {
 		return ErrReleaseInfoUnavailable.WithCause(err)
@@ -122,9 +97,6 @@ func (s *UpdateService) PerformUpdate(ctx context.Context) error {
 // unmatched targets return ErrRollbackVersionNotAllowed before installation; supported
 // prefixes and version validation come from ops.NormalizeRollbackVersion.
 func (s *UpdateService) RollbackToVersion(ctx context.Context, version string) error {
-	if s.container {
-		return ErrContainerUpdate
-	}
 	target, ok := ops.NormalizeRollbackVersion(version)
 	if !ok {
 		return ErrRollbackVersionNotAllowed

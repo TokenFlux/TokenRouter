@@ -30,7 +30,6 @@ const storeState = vi.hoisted(() => ({
   currentVersion: '1.2.3', // Installed gateway version.
   latestVersion: '1.3.0', // Target release version.
   hasUpdate: true, // Update availability flag.
-  containerDeployment: false,
   versionCheckFailed: false,
   buildType: 'release', // Active build type ("release" or "source").
   releaseInfo: null as ReleaseInfo | null, // Cached GitHub Release metadata.
@@ -72,9 +71,6 @@ vi.mock('@/stores/app', () => ({
     },
     get hasUpdate() {
       return storeState.hasUpdate
-    },
-    get containerDeployment() {
-      return storeState.containerDeployment
     },
     get versionCheckFailed() {
       return storeState.versionCheckFailed
@@ -142,7 +138,6 @@ beforeEach(() => {
   storeState.latestVersion = '1.3.0'
   storeState.hasUpdate = true
   storeState.buildType = 'release'
-  storeState.containerDeployment = false
   storeState.versionCheckFailed = false
   storeState.releaseInfo = {
     name: 'Release 1.3.0',
@@ -181,30 +176,39 @@ function mountVersionBadge() {
 }
 
 describe('VersionBadge in-app changelog modal', () => {
-  it('shows the exact image tag and release notes instead of an in-place update', async () => {
-    storeState.containerDeployment = true
-    const wrapper = mountVersionBadge()
-    await wrapper.get('[data-testid="version-badge-trigger"]').trigger('click')
-    expect(wrapper.text()).toContain('version.containerUpdateHint')
-    expect(wrapper.text()).toContain('ghcr.io/tokenflux/tokenrouter:1.3.0')
-    expect(wrapper.text()).not.toContain('version.updateNow')
-    expect(wrapper.text()).not.toContain('version.sourceModeHint')
-    expect(wrapper.find('[data-testid="version-view-changelog"]').exists()).toBe(true)
-    expect(systemSpies.performUpdate).not.toHaveBeenCalled()
-  })
-
-  it('shows image rollback guidance without requesting executable candidates', async () => {
-    storeState.containerDeployment = true
-    storeState.hasUpdate = false
+  it('offers the online update and restart flow for release builds', async () => {
+    systemSpies.performUpdate.mockResolvedValueOnce({ need_restart: true })
     const wrapper = mountVersionBadge()
     await wrapper.get('[data-testid="version-badge-trigger"]').trigger('click')
     await wrapper
       .findAll('button')
-      .find((button) => button.text() === 'version.rollback')!
+      .find((button) => button.text() === 'version.updateNow')!
       .trigger('click')
     await flushPromises()
-    expect(wrapper.text()).toContain('version.containerRollbackHint')
-    expect(systemSpies.getRollbackVersions).not.toHaveBeenCalled()
+    expect(systemSpies.performUpdate).toHaveBeenCalledTimes(1)
+    expect(wrapper.text()).toContain('version.updateComplete')
+    expect(wrapper.text()).toContain('version.restartRequired')
+    expect(systemSpies.restartService).not.toHaveBeenCalled()
+  })
+
+  it('keeps the online rollback action available for a selected release', async () => {
+    storeState.hasUpdate = false
+    systemSpies.getRollbackVersions.mockResolvedValueOnce({
+      versions: [{ version: '1.2.2', published_at: '2026-01-01T00:00:00Z' }],
+    })
+    systemSpies.rollback.mockResolvedValueOnce({ need_restart: true })
+    const wrapper = mountVersionBadge()
+    await wrapper.get('[data-testid="version-badge-trigger"]').trigger('click')
+    for (const label of ['version.rollback', 'v1.2.2', 'version.rollbackConfirm:v1.2.2']) {
+      await wrapper
+        .findAll('button')
+        .find((button) => button.text().includes(label))!
+        .trigger('click')
+      await flushPromises()
+    }
+    expect(systemSpies.rollback).toHaveBeenCalledWith('1.2.2')
+    expect(wrapper.text()).toContain('version.rollbackComplete')
+    expect(wrapper.text()).toContain('version.restartRequired')
   })
 
   it('does not claim the installed version is current after a failed lookup', async () => {

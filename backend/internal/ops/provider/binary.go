@@ -47,7 +47,7 @@ var (
 	errAssetChecksum = apperror.New(apperror.CategoryBadGateway, "RELEASE_ASSET_CHECKSUM_FAILED", "Release checksum verification failed. The installed binary was not changed.")
 	errAssetStorage  = apperror.InternalServer("RELEASE_ASSET_STORAGE_FAILED", "Could not save the update files. Check disk space and file permissions.")
 	errAssetArchive  = apperror.New(apperror.CategoryBadGateway, "RELEASE_ASSET_ARCHIVE_INVALID", "The release archive is invalid or does not contain a supported executable.")
-	errAssetStaging  = apperror.InternalServer("RELEASE_ASSET_STAGING_FAILED", "Could not create the update directory. Check write permissions and free space. For Docker, update the image instead.")
+	errAssetStaging  = apperror.InternalServer("RELEASE_ASSET_STAGING_FAILED", "Could not create the update directory. Check write permissions and free space.")
 )
 
 // BinaryDownload supplies context-aware asset and checksum reads for a selected

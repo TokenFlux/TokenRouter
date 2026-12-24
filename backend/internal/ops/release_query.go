@@ -148,8 +148,7 @@ type UpdateInfo struct {
 	// when cached data is returned. SaveToCache does not store this diagnostic,
 	// and a normal cache hit starts with it empty.
 	Warning   string `json:"warning,omitempty"`
-	BuildType string `json:"build_type"`          // supplied build provenance label
-	Container bool   `json:"container,omitempty"` // The deployment replaces images, not the running executable.
+	BuildType string `json:"build_type"` // supplied build provenance label
 }
 
 // UpdateCache stores serialized latest-release data for update reads across
