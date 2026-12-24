@@ -347,14 +347,9 @@ func (c *githubReleaseClient) DownloadFile(ctx context.Context, url, dest string
 	limited := io.LimitReader(resp.Body, maxSize+1)
 	written, err := io.Copy(out, limited)
 
-	// Release the output handle before either failure path attempts removal,
-	// allowing cleanup after writing. Its close error is ignored even when the
-	// copy otherwise succeeded.
-	_ = out.Close()
-
-	if err != nil {
-		// Copy failure can leave bytes at dest. Attempt removal, keeping the original
-		// copy error when that cleanup also fails.
+	// A delayed filesystem write failure can surface only on close.
+	if err = errors.Join(err, out.Close()); err != nil {
+		// Best-effort cleanup must not obscure the original failure.
 		_ = os.Remove(dest)
 		return err
 	}

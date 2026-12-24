@@ -34,7 +34,7 @@ export function responseErrorMessage(
       code,
     )
   const localizeAdminError =
-    path.includes('/admin/') && (contentError || code.startsWith('RELEASE_ASSET_'))
+    path.includes('/admin/') && (contentError || code.startsWith('RELEASE_'))
   if (original.trim() && !localizeAdminError) return original
   return localizedErrorMessage(reason, status, original)
 }

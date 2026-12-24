@@ -9,6 +9,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// release_query_test.go covers published gateway metadata, display fallback and rollback selection.
+
 const (
 	// bilingualReleaseBody exercises the complete Markdown structure retained for
 	// administrator changelog rendering, including leading and trailing newlines.
@@ -114,6 +116,23 @@ func newRollbackTestService(current string, releases []*GitHubRelease) *ReleaseQ
 		current,
 		"release",
 	)
+}
+
+// Invalid release metadata must neither replace cached data nor authorize installation.
+func TestReleaseQueryRejectsInvalidLatest(t *testing.T) {
+	for _, release := range []*GitHubRelease{
+		nil,
+		{TagName: "plugin-sdk/go/v1.2.0"},
+		{TagName: "v1.2.0", Draft: true},
+		{TagName: "v1.2.0", Prerelease: true},
+	} {
+		cache := &updateServiceCacheStub{}
+		client := &updateServiceGitHubClientStub{release: release}
+		query := NewReleaseQuery(cache, client, "1.1.0", "release")
+		_, err := query.FetchLatestRelease(t.Context())
+		require.Error(t, err)
+		require.Zero(t, cache.setCalls)
+	}
 }
 
 // TestReleaseQueryFetchLatestReleasePreservesChangelog supplies complete and

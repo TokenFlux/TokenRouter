@@ -56,7 +56,9 @@ sudo systemctl enable tokenrouter
 
 ### 升级
 
-在管理后台左上角点击"检测更新"，可以在线升级：自动检测新版本，下载并应用更新，也支持回滚。
+脚本安装的二进制可在管理后台左上角检查更新、升级和回退。执行升级前请阅读目标版本的升级说明并验证备份。若 GitHub 查询失败，页面可能展示缓存的版本信息，但不会直接安装缓存版本。
+
+`v0.10.0` 和 `v0.10.1` 的内置更新器不识别 GitHub 的附件下载重定向域名。需要使用安装脚本的 `upgrade` 命令升级到含修复的版本。跨越数据库迁移 354–358 时请先按[升级说明](../../operations/upgrade_notes.md#未发布与近期升级)排空在途请求和创作台任务。
 
 匿名访问 GitHub Release API 被限流时，安装脚本仍可读取其进程环境里的 `UPDATE_GITHUB_TOKEN`。已安装应用需在 `config.yaml` 设置 `update.github_token`；使用 `update.github_token: ${UPDATE_GITHUB_TOKEN}` 时，Docker `.env` 提供被引用的值。这个令牌只会发给 `https://api.github.com` 的版本检查请求，跨目标的重定向会移除认证头；Release 资源和校验和的下载始终是匿名的。系统不会改用 `GITHUB_TOKEN` 或 `GH_TOKEN`。
 
@@ -80,7 +82,7 @@ curl -sSL https://raw.githubusercontent.com/TokenFlux/TokenRouter/main/deploy/in
 
 Compose 部署包含应用、PostgreSQL 和 Redis 三个容器。
 
-官方的多架构镜像是 `ghcr.io/tokenflux/tokenrouter`。生产环境建议固定 `vX.Y.Z` 标签或镜像摘要；支持的架构和独立容器需要的变量，见 [Docker 镜像说明](../../../deploy/DOCKER.md)。
+官方的多架构镜像是 `ghcr.io/tokenflux/tokenrouter`。生产环境建议固定 `X.Y.Z` 标签（不带 `v`）或镜像摘要；支持的架构和独立容器需要的变量，见 [Docker 镜像说明](../../../deploy/DOCKER.md)。
 
 前置条件：Docker 20.10 或更高，Docker Compose v2 或更高。
 
@@ -196,10 +198,12 @@ docker compose -f docker-compose.local.yml logs tokenrouter | grep "admin passwo
 
 ### 升级
 
+容器部署请更换镜像，不要在容器内替换程序。先核对升级说明并备份，若固定了版本，请修改原 Compose 配置中的镜像标签或摘要。沿用原项目、配置和数据卷，以下以本地目录版为例：
+
 ```bash
-# 拉取最新镜像并重建容器
-docker compose -f docker-compose.local.yml pull
-docker compose -f docker-compose.local.yml up -d
+# 只更新应用服务
+docker compose -f docker-compose.local.yml pull tokenrouter
+docker compose -f docker-compose.local.yml up -d --no-deps tokenrouter
 ```
 
 ### 迁移到新服务器（本地目录版）

@@ -2,6 +2,7 @@ package provider
 
 import (
 	"archive/tar"
+	"archive/zip"
 	"bufio"
 	"compress/gzip"
 	"context"
@@ -15,6 +16,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
@@ -43,6 +45,8 @@ var (
 	errAssetURL      = apperror.New(apperror.CategoryBadGateway, "RELEASE_ASSET_URL_REJECTED", "The release download URL or redirect is not trusted.")
 	errAssetDownload = apperror.New(apperror.CategoryBadGateway, "RELEASE_ASSET_DOWNLOAD_FAILED", "Could not download the release files. Check connectivity to GitHub.")
 	errAssetChecksum = apperror.New(apperror.CategoryBadGateway, "RELEASE_ASSET_CHECKSUM_FAILED", "Release checksum verification failed. The installed binary was not changed.")
+	errAssetStorage  = apperror.InternalServer("RELEASE_ASSET_STORAGE_FAILED", "Could not save the update files. Check disk space and file permissions.")
+	errAssetArchive  = apperror.New(apperror.CategoryBadGateway, "RELEASE_ASSET_ARCHIVE_INVALID", "The release archive is invalid or does not contain a supported executable.")
 	errAssetStaging  = apperror.InternalServer("RELEASE_ASSET_STAGING_FAILED", "Could not create the update directory. Check write permissions and free space. For Docker, update the image instead.")
 )
 
@@ -107,7 +111,7 @@ func NewBinaryInstaller(client BinaryDownload, executable func() (string, error)
 // before creating another.
 func (s *BinaryInstaller) Apply(ctx context.Context, releaseAssets []ops.Asset) error {
 	archiveName := s.getArchiveName()
-	var downloadURL string
+	var archive ops.Asset
 	var checksumURL string
 
 	// Current product archive names take precedence regardless of asset order.
@@ -116,11 +120,11 @@ func (s *BinaryInstaller) Apply(ctx context.Context, releaseAssets []ops.Asset) 
 	for _, prefix := range []string{"tokenrouter_", "sub2api_"} {
 		for _, asset := range releaseAssets {
 			if strings.HasPrefix(asset.Name, prefix) && strings.Contains(asset.Name, archiveName) && !strings.HasSuffix(asset.Name, ".txt") {
-				downloadURL = asset.DownloadURL
+				archive = asset
 				break
 			}
 		}
-		if downloadURL != "" {
+		if archive.DownloadURL != "" {
 			break
 		}
 	}
@@ -130,14 +134,14 @@ func (s *BinaryInstaller) Apply(ctx context.Context, releaseAssets []ops.Asset) 
 		}
 	}
 
-	if downloadURL == "" {
+	if archive.DownloadURL == "" {
 		return fmt.Errorf("no compatible release found for %s/%s", runtime.GOOS, runtime.GOARCH)
 	}
 
 	// Validate both selected initial URLs before downloading or staging. The bound
 	// downloader remains responsible for redirected destinations and
 	// request-header policy.
-	if err := validateDownloadURL(downloadURL); err != nil {
+	if err := validateDownloadURL(archive.DownloadURL); err != nil {
 		return fmt.Errorf("invalid download URL: %w", err)
 	}
 	if checksumURL != "" {
@@ -166,12 +170,13 @@ func (s *BinaryInstaller) Apply(ctx context.Context, releaseAssets []ops.Asset) 
 	}
 	defer func() { _ = os.RemoveAll(tempDir) }()
 
-	// The local archive basename comes from the raw download URL text. That same
-	// basename drives checksum matching, so query or fragment suffixes can affect
-	// verification and format detection.
-	archivePath := filepath.Join(tempDir, filepath.Base(downloadURL))
-	if err := s.githubClient.DownloadFile(ctx, downloadURL, archivePath, maxDownloadSize); err != nil {
-		return assetDownloadError(err)
+	// Use the asset name for format and checksum selection, never a signed URL.
+	if !filepath.IsLocal(archive.Name) || filepath.Base(archive.Name) != archive.Name {
+		return errAssetArchive
+	}
+	archivePath := filepath.Join(tempDir, archive.Name)
+	if err := s.githubClient.DownloadFile(ctx, archive.DownloadURL, archivePath, maxDownloadSize); err != nil {
+		return assetFailure(err, errAssetDownload)
 	}
 
 	// A nonempty selected checksums.txt URL enables filename-specific hash
@@ -185,11 +190,11 @@ func (s *BinaryInstaller) Apply(ctx context.Context, releaseAssets []ops.Asset) 
 
 	newBinaryPath := filepath.Join(tempDir, "tokenrouter")
 	if err := s.extractBinary(archivePath, newBinaryPath); err != nil {
-		return fmt.Errorf("extraction failed: %w", err)
+		return assetFailure(err, errAssetArchive)
 	}
 
 	if err := os.Chmod(newBinaryPath, 0o755); err != nil {
-		return fmt.Errorf("chmod failed: %w", err)
+		return errAssetStorage.WithCause(err)
 	}
 
 	// Move the installed file to .backup before moving the staged binary into
@@ -209,7 +214,7 @@ func (s *BinaryInstaller) Apply(ctx context.Context, releaseAssets []ops.Asset) 
 	_ = os.Remove(backupPath)
 
 	if err := s.rename(exePath, backupPath); err != nil {
-		return fmt.Errorf("backup failed: %w", err)
+		return errAssetStorage.WithCause(fmt.Errorf("backup failed: %w", err))
 	}
 
 	if err := s.rename(newBinaryPath, exePath); err != nil {
@@ -219,7 +224,7 @@ func (s *BinaryInstaller) Apply(ctx context.Context, releaseAssets []ops.Asset) 
 		if restoreErr := s.rename(backupPath, exePath); restoreErr != nil {
 			return fmt.Errorf("replace failed and restore failed: %w (restore error: %v)", err, restoreErr)
 		}
-		return fmt.Errorf("replace failed (restored backup): %w", err)
+		return errAssetStorage.WithCause(fmt.Errorf("replace failed (restored backup): %w", err))
 	}
 
 	// The completed update leaves its immediately preceding executable in the
@@ -261,12 +266,16 @@ func (s *BinaryInstaller) Rollback() error {
 	return nil
 }
 
-// Keep the policy denial distinct from transport failures on either asset.
-func assetDownloadError(err error) error {
+// Local writes can fail during transfer or extraction. Preserve their cause
+// without blaming the remote server or exposing a local path to the client.
+func assetFailure(err error, fallback *apperror.ApplicationError) error {
 	if errors.Is(err, errAssetURL) {
 		return err
 	}
-	return errAssetDownload.WithCause(err)
+	if _, ok := errors.AsType[*os.PathError](err); ok || errors.Is(err, syscall.ENOSPC) || errors.Is(err, os.ErrPermission) {
+		return errAssetStorage.WithCause(err)
+	}
+	return fallback.WithCause(err)
 }
 
 // getArchiveName returns the runtime operating-system and architecture fragment
@@ -316,12 +325,12 @@ func validateDownloadTarget(u *url.URL) error {
 func (s *BinaryInstaller) verifyChecksum(ctx context.Context, filePath, checksumURL string) error {
 	checksumData, err := s.githubClient.FetchChecksumFile(ctx, checksumURL)
 	if err != nil {
-		return assetDownloadError(err)
+		return assetFailure(err, errAssetDownload)
 	}
 
 	f, err := os.Open(filePath)
 	if err != nil {
-		return err
+		return errAssetStorage.WithCause(err)
 	}
 	// The digest is determined by io.Copy before the read handle closes. Ignore
 	// the close error when returning the hash comparison result.
@@ -329,7 +338,7 @@ func (s *BinaryInstaller) verifyChecksum(ctx context.Context, filePath, checksum
 
 	h := sha256.New()
 	if _, err := io.Copy(h, f); err != nil {
-		return err
+		return errAssetStorage.WithCause(err)
 	}
 	actualHash := hex.EncodeToString(h.Sum(nil))
 
@@ -355,138 +364,121 @@ func (s *BinaryInstaller) verifyChecksum(ctx context.Context, filePath, checksum
 	return errAssetChecksum.WithCause(fmt.Errorf("checksum not found for %s", fileName))
 }
 
-// extractBinary writes the selected executable bytes to destPath, choosing
-// decompression from archivePath spelling. Gzip suffixes select a gzip reader,
-// while a .tar substring anywhere in the path selects tar traversal. A .tgz
-// path alone therefore decodes gzip and copies its result directly.
-//
-// Tar traversal uses regular-file basenames and writes to the fixed
-// destination, accepting tokenrouter or sub2api with optional .exe. Every entry
-// name containing two adjacent dots is rejected before type selection. A legacy
-// entry is retained while scanning for a current-name entry; current-name
-// success returns immediately, while a later tar error can fail after a legacy
-// file was written.
-//
-// Matching tar entries with declared size above 500 MiB are rejected and copies
-// are bounded. The direct-copy path reads at most that limit and can succeed
-// with truncated oversized data because it does not inspect an extra byte. Copy
-// or close failures can leave a partial destination; Apply attempts
-// staging-directory cleanup afterward, while direct callers own cleanup.
+// extractBinary never treats an unrecognized archive as a runnable program.
+// Both formats write only a selected regular file to the fixed staging path.
 func (s *BinaryInstaller) extractBinary(archivePath, destPath string) error {
+	if strings.HasSuffix(archivePath, ".zip") {
+		return extractZipBinary(archivePath, destPath)
+	}
 	f, err := os.Open(archivePath)
 	if err != nil {
 		return err
 	}
-	// Close the archive after gzip or tar processing has returned. File-close
-	// failure is suppressed and does not remove a destination already written by
-	// extraction.
 	defer func() { _ = f.Close() }()
-
 	var reader io.Reader = f
-
-	// Suffix spelling enables gzip decoding before format selection. The later
-	// .tar substring check still decides whether decoded bytes are traversed as
-	// entries or copied directly.
-	if strings.HasSuffix(archivePath, ".gz") || strings.HasSuffix(archivePath, ".tar.gz") || strings.HasSuffix(archivePath, ".tgz") {
-		gzr, err := gzip.NewReader(f)
+	switch {
+	case strings.HasSuffix(archivePath, ".tar.gz"), strings.HasSuffix(archivePath, ".tgz"):
+		gz, err := gzip.NewReader(f)
 		if err != nil {
 			return err
 		}
-		// Close the gzip wrapper before the underlying file through defer order.
-		// Wrapper close errors are suppressed; actual decompression reads determine
-		// extraction failures.
-		defer func() { _ = gzr.Close() }()
-		reader = gzr
+		defer func() { _ = gz.Close() }()
+		reader = gz
+	case strings.HasSuffix(archivePath, ".tar"):
+	default:
+		return errors.New("unsupported release archive format")
 	}
+	return extractTarBinary(tar.NewReader(reader), destPath)
+}
 
-	if strings.Contains(archivePath, ".tar") {
-		tr := tar.NewReader(reader)
-		legacyExtracted := false
-		for {
-			hdr, err := tr.Next()
-			if err == io.EOF {
-				break
+// Prefer the current product name regardless of entry order. ZIP supports
+// random access, so an unused legacy executable need not be decompressed.
+func extractZipBinary(archivePath, destPath string) error {
+	z, err := zip.OpenReader(archivePath)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = z.Close() }()
+	var selected *zip.File
+	for _, entry := range z.File {
+		if strings.Contains(entry.Name, "..") {
+			return errors.New("invalid release entry path")
+		}
+		if !entry.Mode().IsRegular() {
+			continue
+		}
+		switch filepath.Base(entry.Name) {
+		case "tokenrouter.exe":
+			selected = entry
+		case "sub2api.exe":
+			if selected == nil {
+				selected = entry
 			}
-			if err != nil {
+		}
+	}
+	if selected == nil {
+		return errors.New("executable not found in ZIP")
+	}
+	if selected.UncompressedSize64 > maxDownloadSize {
+		return errors.New("executable exceeds size limit")
+	}
+	r, err := selected.Open()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = r.Close() }()
+	return writeExecutable(r, destPath)
+}
+
+// Tar is sequential: retain a legacy candidate until a current one is found.
+func extractTarBinary(tr *tar.Reader, destPath string) error {
+	legacy := false
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			if legacy {
+				return nil
+			}
+			return errors.New("executable not found in tar archive")
+		}
+		if err != nil {
+			return err
+		}
+		if strings.Contains(hdr.Name, "..") {
+			return errors.New("invalid release entry path")
+		}
+		if hdr.Typeflag != tar.TypeReg {
+			continue
+		}
+		base := filepath.Base(hdr.Name)
+		switch base {
+		case "tokenrouter", "tokenrouter.exe", "sub2api", "sub2api.exe":
+			if hdr.Size > maxDownloadSize {
+				return errors.New("executable exceeds size limit")
+			}
+			if err := writeExecutable(tr, destPath); err != nil {
 				return err
 			}
-
-			baseName := filepath.Base(hdr.Name)
-
-			// Entry paths never become output paths, but names containing adjacent dots
-			// are rejected even for skipped entries. This spelling check also rejects
-			// benign names containing that substring.
-			if strings.Contains(hdr.Name, "..") {
-				return fmt.Errorf("path traversal attempt detected: %s", hdr.Name)
+			if base == "tokenrouter" || base == "tokenrouter.exe" {
+				return nil
 			}
-
-			// Only regular tar payloads can supply the fixed destination binary.
-			// Directories and special entries are skipped after the entry-name check has
-			// accepted their spelling.
-			if hdr.Typeflag != tar.TypeReg {
-				continue
-			}
-
-			if baseName == "tokenrouter" || baseName == "tokenrouter.exe" || baseName == "sub2api" || baseName == "sub2api.exe" {
-				// Bound one matching executable by its uncompressed byte size.
-				const maxBinarySize = 500 * 1024 * 1024
-				if hdr.Size > maxBinarySize {
-					return fmt.Errorf("binary too large: %d bytes (max %d)", hdr.Size, maxBinarySize)
-				}
-
-				out, err := os.Create(destPath)
-				if err != nil {
-					return err
-				}
-
-				// The declared tar size was checked before opening the destination. Bound
-				// copied bytes as well, keeping one selected executable within the
-				// extraction cap.
-				limited := io.LimitReader(tr, maxBinarySize)
-				if _, err := io.Copy(out, limited); err != nil {
-					// Release the failed output handle before returning its copy error. Close
-					// failure is discarded, and the partly written destination remains until
-					// its caller cleans staging.
-					_ = out.Close()
-					return err
-				}
-				if err := out.Close(); err != nil {
-					return err
-				}
-				if baseName == "tokenrouter" || baseName == "tokenrouter.exe" {
-					return nil
-				}
-				// Keep this legacy payload at the fixed destination while traversal
-				// continues. A later tokenrouter entry overwrites it; tar errors still fail
-				// the operation after this write.
-				legacyExtracted = true
-			}
+			legacy = true
 		}
-		// Clean end-of-archive keeps the already written legacy executable when no
-		// current-name entry returned. An intervening tar-read failure instead exits
-		// through its earlier error path.
-		if legacyExtracted {
-			return nil
-		}
-		return fmt.Errorf("binary not found in archive")
 	}
+}
 
-	// The direct path caps bytes without reading beyond the limit. Oversized input
-	// can therefore produce a successful truncated destination when its copy and
-	// close complete.
-	const maxBinarySize = 500 * 1024 * 1024
+// Reading through EOF verifies ZIP CRCs, including entries exactly at the cap.
+func writeExecutable(r io.Reader, destPath string) error {
 	out, err := os.Create(destPath)
 	if err != nil {
 		return err
 	}
-
-	limited := io.LimitReader(reader, maxBinarySize)
-	if _, err := io.Copy(out, limited); err != nil {
-		// Release the partially written direct-copy output before returning its copy
-		// error. Its close result is suppressed and destination cleanup remains with
-		// the caller.
-		_ = out.Close()
+	n, copyErr := io.Copy(out, io.LimitReader(r, maxDownloadSize+1))
+	if err := errors.Join(copyErr, out.Close()); err != nil {
 		return err
 	}
-	return out.Close()
+	if n == 0 || n > maxDownloadSize {
+		return fmt.Errorf("invalid executable size: %d", n)
+	}
+	return nil
 }

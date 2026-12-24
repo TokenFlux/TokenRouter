@@ -13,7 +13,7 @@
             ? 'bg-amber-100 text-amber-700 hover:bg-amber-200 dark:bg-amber-900/30 dark:text-amber-400 dark:hover:bg-amber-900/50'
             : 'bg-surface-subtle text-gray-600 hover:bg-surface-hover dark:text-dark-400',
         ]"
-        :title="hasUpdate ? t('version.updateAvailable') : t('version.upToDate')"
+        :title="versionStatus"
       >
         <span v-if="currentVersion" class="font-medium">v{{ currentVersion }}</span>
         <span
@@ -30,7 +30,7 @@
           v-if="dropdownOpen"
           ref="dropdownRef"
           class="dropdown left-0 z-50 mt-2 max-w-[calc(100vw-2rem)] overflow-hidden whitespace-normal p-0 transition duration-normal"
-          :class="rollbackPanelOpen && isReleaseBuild ? 'w-80' : 'w-64'"
+          :class="rollbackPanelOpen && canInstallBinary ? 'w-80' : 'w-64'"
         >
           <!-- Header with refresh button -->
           <div
@@ -87,7 +87,7 @@
                   <span v-else class="text-2xl font-bold text-gray-400 dark:text-dark-500">--</span>
                   <!-- Show check mark when up to date -->
                   <span
-                    v-if="!hasUpdate"
+                    v-if="!hasUpdate && !checkFailed && !needRestart"
                     class="flex h-5 w-5 items-center justify-center rounded-full bg-green-100 dark:bg-green-900/30"
                   >
                     <Icon
@@ -98,17 +98,13 @@
                     />
                   </span>
                 </div>
-                <p class="mt-1 text-xs text-gray-500 dark:text-dark-400">
-                  {{
-                    hasUpdate
-                      ? t('version.latestVersion') + ': v' + latestVersion
-                      : t('version.upToDate')
-                  }}
+                <p v-if="!needRestart" class="mt-1 text-xs text-ink-secondary">
+                  {{ versionStatus }}
                 </p>
               </div>
 
               <!-- Priority 1: Update error (must check before hasUpdate) -->
-              <div v-if="updateError" class="space-y-2">
+              <div v-if="updateError && canInstallBinary" class="space-y-2">
                 <div
                   class="flex items-center gap-3 rounded-control border border-red-200 bg-red-50 p-3 dark:border-red-800/50 dark:bg-red-900/20"
                 >
@@ -126,7 +122,7 @@
                     <p class="text-sm font-medium text-red-700 dark:text-red-300">
                       {{ t('version.updateFailed') }}
                     </p>
-                    <p class="truncate text-xs text-red-600/70 dark:text-red-400/70">
+                    <p class="text-xs text-red-600 dark:text-red-400">
                       {{ updateError }}
                     </p>
                   </div>
@@ -191,44 +187,38 @@
                 </button>
               </div>
 
-              <!-- Priority 3: Update available for source build - show git pull hint and changelog modal entry -->
-              <div v-else-if="hasUpdate && !isReleaseBuild" class="space-y-2">
+              <!-- Image and source deployments can read the same notes without replacing files. -->
+              <div v-else-if="hasUpdate" class="space-y-2">
                 <div
-                  class="flex items-center gap-3 rounded-control border border-amber-200 bg-amber-50 p-3 dark:border-amber-800/50 dark:bg-amber-900/20"
+                  v-if="isContainer"
+                  class="space-y-2 rounded-control bg-surface-subtle p-2 text-xs text-ink-ui"
                 >
-                  <div
-                    class="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-amber-100 dark:bg-amber-900/50"
-                  >
-                    <Icon
-                      name="download"
-                      size="sm"
-                      :stroke-width="2"
-                      class="text-amber-600 dark:text-amber-400"
-                    />
-                  </div>
-                  <div class="min-w-0 flex-1">
-                    <p class="text-sm font-medium text-amber-700 dark:text-amber-300">
-                      {{ t('version.updateAvailable') }}
-                    </p>
-                    <p class="text-xs text-amber-600/70 dark:text-amber-400/70">
-                      {{ targetVersionLabel }}
-                    </p>
-                  </div>
+                  <p>{{ t('version.containerUpdateHint') }}</p>
+                  <code v-if="targetImage" class="block break-all">{{ targetImage }}</code>
                 </div>
-                <!-- Source build hint -->
-                <div
-                  class="flex items-center gap-2 rounded-control border border-blue-200 bg-blue-50 p-2 dark:border-blue-800/50 dark:bg-blue-900/20"
+                <p
+                  v-else-if="!canInstallBinary"
+                  class="rounded-control bg-surface-subtle p-2 text-xs text-ink-ui"
+                >
+                  {{ t('version.sourceModeHint') }}
+                </p>
+                <button
+                  v-else
+                  type="button"
+                  @click="handleUpdate"
+                  :disabled="updating"
+                  class="btn btn-primary w-full"
                 >
                   <Icon
-                    name="infoCircle"
-                    size="xs"
-                    class="h-3.5 w-3.5 flex-shrink-0 text-blue-500 dark:text-blue-400"
+                    v-if="updating"
+                    name="loader"
+                    size="sm"
+                    :animate-on-hover="false"
+                    class="h-4 w-4 animate-spin"
                   />
-                  <p class="text-xs text-blue-600 dark:text-blue-400">
-                    {{ t('version.sourceModeHint') }}
-                  </p>
-                </div>
-                <!-- Open in-app changelog modal -->
+                  <Icon v-else name="download" size="sm" :stroke-width="2" />
+                  {{ updating ? t('version.updating') : t('version.updateNow') }}
+                </button>
                 <button
                   type="button"
                   data-testid="version-view-changelog"
@@ -236,57 +226,6 @@
                   class="btn btn-secondary w-full"
                 >
                   <Icon name="document" size="sm" :stroke-width="2" />
-                  {{ t('version.viewChangelog') }}
-                </button>
-              </div>
-
-              <!-- Priority 4: Update available for release build - show update button and changelog modal entry -->
-              <div v-else-if="hasUpdate && isReleaseBuild" class="space-y-2">
-                <!-- Update info card -->
-                <div
-                  class="flex items-center gap-3 rounded-control border border-amber-200 bg-amber-50 p-3 dark:border-amber-800/50 dark:bg-amber-900/20"
-                >
-                  <div
-                    class="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-amber-100 dark:bg-amber-900/50"
-                  >
-                    <Icon
-                      name="download"
-                      size="sm"
-                      :stroke-width="2"
-                      class="text-amber-600 dark:text-amber-400"
-                    />
-                  </div>
-                  <div class="min-w-0 flex-1">
-                    <p class="text-sm font-medium text-amber-700 dark:text-amber-300">
-                      {{ t('version.updateAvailable') }}
-                    </p>
-                    <p class="text-xs text-amber-600/70 dark:text-amber-400/70">
-                      {{ targetVersionLabel }}
-                    </p>
-                  </div>
-                </div>
-
-                <!-- The update action uses the shared primary button recipe. -->
-                <button @click="handleUpdate" :disabled="updating" class="btn btn-primary w-full">
-                  <Icon
-                    name="loader"
-                    size="sm"
-                    :animate-on-hover="false"
-                    v-if="updating"
-                    class="h-4 w-4 animate-spin"
-                  />
-                  <Icon v-else name="download" size="sm" :stroke-width="2" />
-                  {{ updating ? t('version.updating') : t('version.updateNow') }}
-                </button>
-
-                <!-- Open in-app changelog modal -->
-                <button
-                  type="button"
-                  data-testid="version-view-changelog"
-                  @click="openChangelogModal"
-                  class="flex w-full items-center justify-center gap-1.5 rounded-control py-1.5 text-xs font-medium text-gray-600 transition-colors hover:bg-surface-hover hover:text-gray-900 dark:text-dark-300 dark:hover:text-dark-100"
-                >
-                  <Icon name="document" size="xs" :stroke-width="2" />
                   {{ t('version.viewChangelog') }}
                 </button>
               </div>
@@ -332,9 +271,9 @@
 
                   <Collapse :open="rollbackPanelOpen" unmount-on-hide>
                     <div class="mt-2 space-y-2">
-                      <!-- Source builds display Git rollback guidance. -->
+                      <!-- Manual deployments must use their own rollback mechanism. -->
                       <div
-                        v-if="!isReleaseBuild"
+                        v-if="!canInstallBinary"
                         class="flex items-center gap-2 rounded-control border border-blue-200 bg-blue-50 p-2 dark:border-blue-800/50 dark:bg-blue-900/20"
                       >
                         <Icon
@@ -345,7 +284,11 @@
                         <p
                           class="min-w-0 flex-1 text-xs leading-4 text-blue-600 dark:text-blue-400"
                         >
-                          {{ t('version.rollbackSourceHint') }}
+                          {{
+                            isContainer
+                              ? t('version.containerRollbackHint')
+                              : t('version.rollbackSourceHint')
+                          }}
                         </p>
                       </div>
 
@@ -566,10 +509,10 @@
               {{ t('version.currentVersion') }}: v{{ currentVersion }}
             </span>
             <span
-              v-if="!isReleaseBuild"
+              v-if="!canInstallBinary"
               class="inline-flex items-center rounded-compact bg-blue-50 px-2 py-0.5 text-xs font-medium text-blue-700 dark:bg-blue-900/20 dark:text-blue-300"
             >
-              {{ t('version.sourceMode') }}
+              {{ isContainer ? t('version.containerMode') : t('version.sourceMode') }}
             </span>
             <span
               v-if="releaseTitle"
@@ -719,7 +662,9 @@ const currentVersion = computed(() => appStore.currentVersion || props.version |
 const latestVersion = computed(() => appStore.latestVersion)
 const hasUpdate = computed(() => appStore.hasUpdate)
 const releaseInfo = computed(() => appStore.releaseInfo)
-const buildType = computed(() => appStore.buildType)
+const isContainer = computed(() => appStore.containerDeployment)
+const checkFailed = computed(() => appStore.versionCheckFailed)
+const canInstallBinary = computed(() => appStore.buildType === 'release' && !isContainer.value)
 
 // Update and restart state drive operation feedback, prevent duplicate requests,
 // and show the countdown before service health checks.
@@ -778,16 +723,28 @@ const activeManualCommand = computed(() =>
   manualTab.value === 'docker' ? dockerRollbackCommand.value : scriptRollbackCommand.value,
 )
 
-// isReleaseBuild gates the binary update and rollback controls for release
-// deployments; administrators can refresh version metadata from source builds too.
-const isReleaseBuild = computed(() => buildType.value === 'release')
-
 // Changelog computations derive the v-prefixed target tag, dialog headings,
 // validated metadata, and sanitized bilingual HTML from cached release state.
 const targetVersionLabel = computed(() => {
   const raw = (latestVersion.value || '').trim()
   if (!raw) return ''
   return raw.startsWith('v') || raw.startsWith('V') ? `v${raw.slice(1)}` : `v${raw}`
+})
+
+const targetImage = computed(() => {
+  const tag = targetVersionLabel.value.slice(1)
+  return /^\d+\.\d+\.\d+$/.test(tag) ? `${DOCKER_IMAGE}:${tag}` : ''
+})
+
+const versionStatus = computed(() => {
+  if (checkFailed.value) {
+    return releaseInfo.value && targetVersionLabel.value
+      ? t('version.cachedCheckFailed', { version: targetVersionLabel.value })
+      : t('version.checkFailed')
+  }
+  return hasUpdate.value
+    ? `${t('version.latestVersion')}: ${targetVersionLabel.value}`
+    : t('version.upToDate')
 })
 
 const changelogDialogTitle = computed(() =>
@@ -920,7 +877,7 @@ async function refreshVersion(force = true) {
 // requests restart. Concurrent invocations return immediately; success clears
 // version metadata, while failures remain in the local update error state.
 async function handleUpdate() {
-  if (updating.value) return
+  if (!isAdmin.value || !canInstallBinary.value || updating.value) return
 
   updating.value = true
   updateError.value = ''
@@ -967,11 +924,10 @@ function resetRollbackState() {
 async function toggleRollbackPanel() {
   if (!isAdmin.value) return
   rollbackPanelOpen.value = !rollbackPanelOpen.value
-  // Load version choices only for release builds because source installations
-  // use the Git guidance rendered in the panel.
+  // Manual installations have no online rollback target to select.
   if (
     rollbackPanelOpen.value &&
-    isReleaseBuild.value &&
+    canInstallBinary.value &&
     rollbackVersions.value.length === 0 &&
     !rollbackVersionsLoading.value
   ) {
@@ -1029,7 +985,7 @@ function formatPublishedAt(publishedAt: string): string {
 // immediately; successful rollback closes the panel and invalidates cached
 // version metadata.
 async function handleRollback() {
-  if (!isAdmin.value) return
+  if (!isAdmin.value || !canInstallBinary.value) return
   if (rollingBack.value || !selectedRollbackVersion.value) return
 
   rollingBack.value = true

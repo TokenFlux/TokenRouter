@@ -148,7 +148,8 @@ type UpdateInfo struct {
 	// when cached data is returned. SaveToCache does not store this diagnostic,
 	// and a normal cache hit starts with it empty.
 	Warning   string `json:"warning,omitempty"`
-	BuildType string `json:"build_type"` // supplied build provenance label
+	BuildType string `json:"build_type"`          // supplied build provenance label
+	Container bool   `json:"container,omitempty"` // The deployment replaces images, not the running executable.
 }
 
 // UpdateCache stores serialized latest-release data for update reads across
@@ -294,18 +295,21 @@ func (s *ReleaseQuery) GetFromCache(ctx context.Context) (*UpdateInfo, error) {
 	}, nil
 }
 
-// FetchLatestRelease reads the fixed GitHub repository under context and
-// returns a fresh local update view on success. The client supplies a nonnil
-// release. It removes one lowercase v prefix, copies all assets without
-// platform filtering, and compares the remaining tag permissively against this
-// running version.
+// FetchLatestRelease returns only a fresh, stable gateway release. Installation
+// uses this strict path; only CheckUpdate may fall back to stale display data.
 func (s *ReleaseQuery) FetchLatestRelease(ctx context.Context) (*UpdateInfo, error) {
 	release, err := s.githubClient.FetchLatestRelease(ctx, githubRepo)
 	if err != nil {
 		return nil, err
 	}
 
-	latestVersion := strings.TrimPrefix(release.TagName, "v")
+	if release == nil || release.Draft || release.Prerelease {
+		return nil, fmt.Errorf("no stable release metadata returned")
+	}
+	latestVersion, valid := normalizeReleaseVersion(release.TagName)
+	if !valid {
+		return nil, fmt.Errorf("invalid gateway release tag")
+	}
 
 	assets := make([]Asset, len(release.Assets))
 	for i, a := range release.Assets {
@@ -316,7 +320,7 @@ func (s *ReleaseQuery) FetchLatestRelease(ctx context.Context) (*UpdateInfo, err
 		}
 	}
 
-	return &UpdateInfo{
+	info := &UpdateInfo{
 		CurrentVersion: s.currentVersion,
 		LatestVersion:  latestVersion,
 		HasUpdate:      compareVersions(s.currentVersion, latestVersion) < 0,
@@ -329,15 +333,17 @@ func (s *ReleaseQuery) FetchLatestRelease(ctx context.Context) (*UpdateInfo, err
 		},
 		Cached:    false,
 		BuildType: s.buildType,
-	}, nil
+	}
+	s.SaveToCache(ctx, info)
+	return info, nil
 }
 
-// normalizeRollbackVersion returns canonical three-component numeric text and
+// normalizeReleaseVersion returns canonical three-component numeric text and
 // true after trimming surrounding space and one lowercase v prefix. Empty
 // parts, multi-digit leading zeros, nondigits, suffixes, metadata, or integer
 // overflow return empty text and false. The restricted spelling supports
 // candidate deduplication and copied download commands.
-func normalizeRollbackVersion(raw string) (string, bool) {
+func normalizeReleaseVersion(raw string) (string, bool) {
 	version := strings.TrimSpace(raw)
 	version = strings.TrimPrefix(version, "v")
 	parts := strings.Split(version, ".")
@@ -367,7 +373,7 @@ func normalizeRollbackVersion(raw string) (string, bool) {
 // query and maintenance callers. It accepts an optional lowercase v prefix
 // around three canonical numeric parts, returning empty text and false for
 // unusable targets.
-func NormalizeRollbackVersion(raw string) (string, bool) { return normalizeRollbackVersion(raw) }
+func NormalizeRollbackVersion(raw string) (string, bool) { return normalizeReleaseVersion(raw) }
 
 // FetchRollbackCandidates reads one recent fifteen-record page, then returns up
 // to three stable releases numerically older than the running version. Fetch
@@ -386,7 +392,7 @@ func (s *ReleaseQuery) FetchRollbackCandidates(ctx context.Context) ([]*GitHubRe
 		return nil, err
 	}
 
-	currentVersion, ok := normalizeRollbackVersion(s.currentVersion)
+	currentVersion, ok := normalizeReleaseVersion(s.currentVersion)
 	// Recent metadata has already been fetched. An invalid running version
 	// supplies no stable rollback ordering, so return an empty list after the
 	// successful read.
@@ -400,7 +406,7 @@ func (s *ReleaseQuery) FetchRollbackCandidates(ctx context.Context) ([]*GitHubRe
 		if r == nil || r.Draft || r.Prerelease {
 			continue
 		}
-		v, valid := normalizeRollbackVersion(r.TagName)
+		v, valid := normalizeReleaseVersion(r.TagName)
 		if !valid || seen[v] {
 			continue
 		}
@@ -417,8 +423,8 @@ func (s *ReleaseQuery) FetchRollbackCandidates(ctx context.Context) ([]*GitHubRe
 	// response order or publication date. Validation above makes the repeated
 	// normalization results usable for this comparator.
 	sort.SliceStable(candidates, func(i, j int) bool {
-		left, _ := normalizeRollbackVersion(candidates[i].TagName)
-		right, _ := normalizeRollbackVersion(candidates[j].TagName)
+		left, _ := normalizeReleaseVersion(candidates[i].TagName)
+		right, _ := normalizeReleaseVersion(candidates[j].TagName)
 		return compareVersions(
 			left,
 			right,
@@ -444,7 +450,7 @@ func (s *ReleaseQuery) ListRollbackVersions(ctx context.Context) ([]RollbackVers
 
 	versions := make([]RollbackVersion, 0, len(releases))
 	for _, r := range releases {
-		version, _ := normalizeRollbackVersion(r.TagName)
+		version, _ := normalizeReleaseVersion(r.TagName)
 		versions = append(versions, RollbackVersion{
 			Version:     version,
 			PublishedAt: r.PublishedAt,
@@ -496,9 +502,5 @@ func (s *ReleaseQuery) CheckUpdate(ctx context.Context, force bool) (*UpdateInfo
 		}, nil
 	}
 
-	// Keep the successful fresh view available even when cache storage fails. The
-	// saved subset allows other running builds to recompute their own update flags
-	// later.
-	s.SaveToCache(ctx, info)
 	return info, nil
 }

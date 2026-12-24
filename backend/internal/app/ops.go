@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"os"
 	"runtime"
 	"runtime/debug"
 
@@ -113,10 +114,7 @@ func provideOpsIngress(repo ops.OpsRepository, s *ops.OpsService) *ops.OpsIngres
 	return a
 }
 
-// provideReleaseClient captures release proxy policy and the configured GitHub token
-// from process configuration. cfg is required; the selected
-// direct-on-proxy-error flag is passed to the release adapter for its request
-// behavior.
+// provideReleaseClient configures the release proxy and GitHub API token.
 func provideReleaseClient(cfg *config.Config) opsadapter.ReleaseClient {
 	return opsadapter.NewReleaseClient(opsadapter.ReleaseOptions{ProxyURL: cfg.OutboundProxy.URL, GitHubToken: cfg.Update.GitHubToken})
 }
@@ -127,9 +125,13 @@ func provideReleaseQuery(cache ops.UpdateCache, client opsadapter.ReleaseClient,
 	return ops.NewReleaseQuery(cache, client, info.Version, info.BuildType)
 }
 
-// provideUpdateMaintenance combines release lookup and binary installation for
-// system maintenance.
+// Official images share their binary with downloadable releases. The image,
+// not the linker build type, determines who owns executable replacement.
+// @project-doc docs/operations/deployment_and_migrations.md#maintenance_execution
 func provideUpdateMaintenance(query *ops.ReleaseQuery, client opsadapter.ReleaseClient) *maintenance.UpdateService {
+	if os.Getenv("TOKENROUTER_CONTAINER") == "1" {
+		return maintenance.NewContainerUpdateService(query)
+	}
 	return maintenance.NewUpdateService(query, opsadapter.NewBinaryInstaller(client, nil))
 }
 

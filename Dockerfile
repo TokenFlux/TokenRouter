@@ -145,7 +145,9 @@ RUN mkdir -p /app/data && chown tokenrouter:tokenrouter /app/data
 COPY deploy/docker-entrypoint.sh /app/docker-entrypoint.sh
 RUN chmod +x /app/docker-entrypoint.sh
 
-# Expose port (can be overridden by SERVER_PORT env var)
+# The image, not the running process, owns binary updates and rollbacks.
+ENV TOKENROUTER_CONTAINER=1
+
 EXPOSE 8080
 
 # Health check

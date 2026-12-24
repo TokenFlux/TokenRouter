@@ -38,4 +38,8 @@ test -s backend/internal/modelcatalog/LICENSE.models.dev || \
 assert_line backend/internal/modelcatalog/catalog.go '//go:embed model_supplements.json'
 assert_line backend/internal/modelcatalog/catalog.go '//go:embed catalog.json.gz'
 
+for recipe in Dockerfile Dockerfile.goreleaser backend/Dockerfile; do
+  assert_line "$recipe" 'ENV TOKENROUTER_CONTAINER=1'
+done
+
 printf 'docker runtime resources test passed\n'

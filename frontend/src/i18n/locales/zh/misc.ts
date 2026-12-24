@@ -218,6 +218,12 @@ export default {
     viewChangelog: '查看更新日志',
     refresh: '刷新',
     sourceMode: '源码构建',
+    checkFailed: '无法查询最新版本，请刷新重试。',
+    cachedCheckFailed: '刷新失败，上次查询到的版本为 {version}。',
+    containerMode: '容器部署',
+    containerUpdateHint: '请先阅读升级说明并备份数据，再拉取新镜像，沿用原配置和数据卷重建容器。',
+    containerRollbackHint:
+      '使用旧镜像重建容器前，请先确认数据库兼容性。更换镜像不会撤销数据库迁移。',
     sourceModeHint: '源码构建请使用 git pull 更新',
     updateNow: '立即更新',
     updating: '正在更新...',

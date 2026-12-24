@@ -35,6 +35,7 @@ export interface VersionInfo {
   release_info?: ReleaseInfo // Recorded release info.
   cached: boolean // Cached version-check result.
   warning?: string // Server advisory message.
+  container?: boolean // Image-managed deployments cannot replace the running executable.
   build_type: string // "source" for manual builds, "release" for CI builds
 }
 
