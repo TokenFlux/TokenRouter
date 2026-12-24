@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 
+import type { getBatchUserAttributes as fetchBatchUserAttributes } from '@/api/admin/userAttributes'
 import type { AdminUser } from '@/api/admin/users.types'
 import UsersView from '../UsersView.vue'
 
@@ -23,7 +24,7 @@ const {
   getAllGroups: vi.fn(),
   getBatchUsersUsage: vi.fn(),
   listEnabledDefinitions: vi.fn(),
-  getBatchUserAttributes: vi.fn(),
+  getBatchUserAttributes: vi.fn<typeof fetchBatchUserAttributes>(),
 }))
 
 vi.mock('@/api/admin', () => ({
@@ -252,7 +253,7 @@ describe('admin UsersView', () => {
     getAllGroups.mockResolvedValue([])
     getBatchUsersUsage.mockResolvedValue({ stats: {} })
     listEnabledDefinitions.mockResolvedValue([])
-    getBatchUserAttributes.mockResolvedValue({ values: {} })
+    getBatchUserAttributes.mockResolvedValue({ attributes: {} })
   })
 
   afterEach(() => {
