@@ -780,14 +780,12 @@ const {
 
 const {
   duplicatePlanDialogPlan,
-  duplicatePlanAcknowledgedId,
   duplicatePlanDialogMessage,
   showRenewalModal,
   renewGroupId,
   renewalPlans,
   isPlanAvailableForGroup,
-  hasActivePlan,
-  openDuplicatePlanDialog,
+  confirmSubscriptionPurchase,
   closeDuplicatePlanDialog,
   confirmDuplicatePlanPurchase,
   selectPlan,
@@ -1577,27 +1575,16 @@ async function handleSubmitRecharge() {
 }
 
 /**
- * confirmSubscribe validates billing and rechecks duplicate-plan acknowledgement before
- * creating an order. A plan can become active after selection, so an unacknowledged
- * duplicate opens the confirmation dialog again. Its callback records the acknowledged
- * plan ID before requesting the subscription order. If no duplicate prompt is needed,
- * creation proceeds with the selected plan's price and ID; an absent selection or active
- * submission leaves checkout unchanged.
+ * confirmSubscribe starts checkout before the duplicate check so both submit buttons
+ * share one pending purchase and the charge shown at click time.
  */
 async function confirmSubscribe() {
-  if (!selectedPlan.value || submitting.value) return
-  if (!validateStripeBillingInfo()) return
   const plan = selectedPlan.value
-  // A plan can become active after selection, so check again before creating the order unless
-  // this plan was already acknowledged.
-  if (duplicatePlanAcknowledgedId.value !== plan.id && (await hasActivePlan(plan.id))) {
-    openDuplicatePlanDialog(plan, () => {
-      duplicatePlanAcknowledgedId.value = plan.id
-      void createOrder(plan.price, 'subscription', plan.id)
-    })
-    return
-  }
-  await createOrder(plan.price, 'subscription', plan.id)
+  if (!plan || submitting.value || !canSubmitSubscription.value) return
+  if (!validateStripeBillingInfo()) return
+  await createOrder(plan.price, 'subscription', plan.id, {
+    confirm: () => confirmSubscriptionPurchase(plan),
+  })
 }
 
 // loadCheckout reads checkout configuration, then restores any existing payment

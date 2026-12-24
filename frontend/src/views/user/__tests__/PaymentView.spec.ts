@@ -1,7 +1,7 @@
 import { createPinia } from 'pinia'
 import { createI18n } from 'vue-i18n'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, shallowMount } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { enableAutoUnmount, flushPromises, shallowMount } from '@vue/test-utils'
 import PaymentView from '../PaymentView.vue'
 import { PAYMENT_RECOVERY_STORAGE_KEY } from '@/utils/payment/paymentFlow'
 import { formatPaymentAmount } from '@/utils/payment/currency'
@@ -16,6 +16,9 @@ import type { CheckoutInfoResponse, MethodLimit, SubscriptionPlan } from '@/api/
  * launch through the mounted checkout page. API, store, bridge, and router doubles keep
  * billing and browser navigation isolated while exercising the page-private controllers.
  */
+
+// Each checkout owns a locale refresh listener that must not consume later tests' API replies.
+enableAutoUnmount(afterEach)
 
 // The transition stub retains payment content for component assertions; browser transition
 // behavior is verified separately against the rendered application.
@@ -630,14 +633,16 @@ describe('PaymentView recharge rate preview', () => {
 })
 
 describe('PaymentView subscription confirmation amounts', () => {
-  // A changed amount refreshes the original selection without silently placing a new order.
-  it('requires a second confirmation after the fee-inclusive quote changes', async () => {
+  // Two clicks at the old price must not leave a second preflight that can submit the new price.
+  it('locks subscription preflight and requires a new click after a quote change', async () => {
     const options = {
       checkout: { base_currency: 'CNY', exchange_rates: { USD: 7 } },
       method: { currency: 'CNY', fee_fixed: 1, fee_rate: 2 },
       plan: { currency: 'USD', price: 10 },
     }
     const wrapper = await mountSubscriptionConfirm(options)
+    const check = Promise.withResolvers<never[]>()
+    fetchActiveSubscriptions.mockClear().mockReturnValueOnce(check.promise)
     createOrder.mockRejectedValueOnce({ reason: 'PAYMENT_QUOTE_CHANGED' })
     getCheckoutInfo.mockResolvedValueOnce(
       checkoutInfoWithPlansFixture({
@@ -646,7 +651,11 @@ describe('PaymentView subscription confirmation amounts', () => {
       }),
     )
     const submit = wrapper.get('[data-testid="checkout-summary"] button')
-    await submit.trigger('click')
+    await Promise.all([submit.trigger('click'), submit.trigger('click')])
+    expect(fetchActiveSubscriptions).toHaveBeenCalledTimes(1)
+    expect(submit.attributes('disabled')).toBeDefined()
+    expect(createOrder).not.toHaveBeenCalled()
+    check.resolve([])
     await flushPromises()
     expect(createOrder).toHaveBeenCalledTimes(1)
     expect(createOrder).toHaveBeenCalledWith(
@@ -654,13 +663,89 @@ describe('PaymentView subscription confirmation amounts', () => {
     )
     expect(showWarning).toHaveBeenCalledWith('payment.errors.PAYMENT_QUOTE_CHANGED')
     expect(submit.text()).toContain(formatPaymentAmount(77.5, 'CNY'))
+    expect(submit.attributes('disabled')).toBeUndefined()
     createOrder.mockRejectedValueOnce({ reason: 'TOO_MANY_PENDING' })
     await submit.trigger('click')
     await flushPromises()
+    expect(createOrder).toHaveBeenCalledTimes(2)
     expect(createOrder).toHaveBeenLastCalledWith(
       expect.objectContaining({ plan_id: 7, expected_pay_amount: 77.5, expected_currency: 'CNY' }),
     )
   })
+
+  // Refreshing localized checkout data while the prompt is open cannot change the accepted total.
+  it('keeps the original charge through duplicate confirmation and unlocks on cancel or failure', async () => {
+    const options = {
+      checkout: { base_currency: 'CNY', exchange_rates: { USD: 7 } },
+      method: { currency: 'CNY' },
+      plan: { currency: 'USD', price: 10 },
+    }
+    const wrapper = await mountSubscriptionConfirm(options)
+    const submit = wrapper.get('[data-testid="checkout-summary"] button')
+    const dialog = wrapper.getComponent({ name: 'ConfirmDialog' })
+    fetchActiveSubscriptions.mockResolvedValue([{ plan_id: 7, status: 'active' }])
+    await submit.trigger('click')
+    await flushPromises()
+    expect(dialog.props('show')).toBe(true)
+    expect(submit.attributes('disabled')).toBeDefined()
+    dialog.vm.$emit('cancel')
+    await flushPromises()
+    expect(createOrder).not.toHaveBeenCalled()
+    expect(submit.attributes('disabled')).toBeUndefined()
+
+    await submit.trigger('click')
+    await flushPromises()
+    expect(dialog.props('show')).toBe(true)
+    getCheckoutInfo.mockResolvedValueOnce(
+      checkoutInfoWithPlansFixture({ ...options, plan: { ...options.plan, price: 11 } }),
+    )
+    window.dispatchEvent(new CustomEvent('locale-changed'))
+    await flushPromises()
+    expect(getCheckoutInfo).toHaveBeenCalledTimes(2)
+    createOrder.mockRejectedValueOnce({ reason: 'TOO_MANY_PENDING' })
+    dialog.vm.$emit('confirm')
+    dialog.vm.$emit('confirm')
+    await flushPromises()
+    expect(createOrder).toHaveBeenCalledTimes(1)
+    expect(createOrder).toHaveBeenCalledWith(
+      expect.objectContaining({
+        plan_id: 7,
+        amount: 10,
+        payment_type: 'wxpay',
+        expected_pay_amount: 70,
+        expected_currency: 'CNY',
+      }),
+    )
+    expect(submit.attributes('disabled')).toBeUndefined()
+  })
+
+  // Leaving the plan or checkout while the subscription lookup is pending cancels the intent.
+  it.each(['cancel', 'reselect', 'change method', 'unmount'])(
+    'abandons pending subscription checkout on %s',
+    async (action) => {
+      const wrapper = await mountSubscriptionConfirm()
+      const check = Promise.withResolvers<never[]>()
+      fetchActiveSubscriptions.mockReturnValueOnce(check.promise)
+      const summary = wrapper.get('[data-testid="checkout-summary"]')
+      await summary.get('button').trigger('click')
+      if (action === 'unmount') {
+        wrapper.unmount()
+      } else if (action === 'change method') {
+        wrapper.getComponent({ name: 'PaymentMethodSelector' }).vm.$emit('select', '')
+      } else {
+        await summary.get('button.btn-secondary').trigger('click')
+        if (action === 'reselect') {
+          const card = wrapper.getComponent(SubscriptionPlanCard)
+          card.vm.$emit('select', card.props('plan'))
+          await flushPromises()
+          expect(wrapper.find('[data-testid="checkout-summary"]').exists()).toBe(true)
+        }
+      }
+      check.resolve([])
+      await flushPromises()
+      expect(createOrder).not.toHaveBeenCalled()
+    },
+  )
 
   // Subscription checkout has distinct balance and subscription conversion multipliers. The
   // payment preview must use the configured subscription USD-to-CNY rate for the plan charge.

@@ -1,4 +1,4 @@
-import { computed, ref, type Ref } from 'vue'
+import { computed, onScopeDispose, ref, watch, type Ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useSubscriptionStore } from '@/stores/subscriptions'
 import type { CheckoutInfoResponse, SubscriptionPlan } from '@/api/payment.types'
@@ -30,9 +30,8 @@ interface SelectionInputs {
  *
  * Duplicate detection refreshes active subscriptions before each decision and
  * uses the cached list if refresh fails. A confirmation callback records the
- * selected plan identifier before allowing submission. The checkout page can
- * repeat hasActivePlan immediately before creating an order, covering a plan
- * that became active after the user first selected it.
+ * selected plan identifier before allowing submission. Checkout awaits a second
+ * check for plans that became active after the user first selected them.
  */
 export function usePaymentSelection({ checkout, selectedPlan, errorMessage }: SelectionInputs) {
   const { t } = useI18n()
@@ -41,7 +40,8 @@ export function usePaymentSelection({ checkout, selectedPlan, errorMessage }: Se
   // The displayed duplicate plan and its deferred action share one acknowledgement decision;
   // changing or closing the dialog clears that pending choice.
   const duplicatePlanDialogPlan = ref<SubscriptionPlan | null>(null)
-  const duplicatePlanDialogConfirm = ref<(() => void) | null>(null)
+  let resolveDuplicatePlan: ((confirmed: boolean) => void) | undefined
+  let selectionRevision = 0
   const duplicatePlanAcknowledgedId = ref<number | null>(null)
   // Renewal and duplicate prompts are owned by this page instance and share the selected plan
   // acknowledgement below.
@@ -116,34 +116,48 @@ export function usePaymentSelection({ checkout, selectedPlan, errorMessage }: Se
   }
 
   /**
-   * openDuplicatePlanDialog publishes a plan and its confirmation callback together. The
-   * callback belongs to that dialog selection and runs only when
-   * confirmDuplicatePlanPurchase consumes the currently stored callback.
+   * openDuplicatePlanDialog cancels any displaced prompt so a waiting checkout
+   * always receives a decision, even when another selection replaces the dialog.
    */
-  function openDuplicatePlanDialog(plan: SubscriptionPlan, onConfirm: () => void) {
+  function openDuplicatePlanDialog(plan: SubscriptionPlan, decide: (confirmed: boolean) => void) {
+    settleDuplicatePlan(false)
     duplicatePlanDialogPlan.value = plan
-    duplicatePlanDialogConfirm.value = onConfirm
+    resolveDuplicatePlan = decide
   }
 
-  /**
-   * closeDuplicatePlanDialog clears both the displayed plan and its deferred action.
-   * Dismissing the dialog therefore leaves checkout selection unchanged and prevents a later
-   * confirmation from invoking a stale callback.
-   */
-  function closeDuplicatePlanDialog() {
+  /** settleDuplicatePlan consumes the decision exactly once, before running its continuation. */
+  function settleDuplicatePlan(confirmed: boolean) {
+    const decide = resolveDuplicatePlan
+    resolveDuplicatePlan = undefined
     duplicatePlanDialogPlan.value = null
-    duplicatePlanDialogConfirm.value = null
+    decide?.(confirmed)
   }
 
+  // Cancel and reselect can produce the same ID before an old lookup returns.
+  // A locale refresh replacing the plan object with the same ID is not a new selection.
+  function invalidateSelection() {
+    selectionRevision++
+    settleDuplicatePlan(false)
+  }
+  watch(() => selectedPlan.value?.id, invalidateSelection, { flush: 'sync' })
+  onScopeDispose(invalidateSelection)
+
   /**
-   * confirmDuplicatePlanPurchase consumes the current confirmation action after closing the
-   * dialog. Clearing the stored action before invoking it keeps subsequent dialog state
-   * owned by whatever the callback does next.
+   * confirmSubscriptionPurchase keeps the original submission pending through both the
+   * subscription lookup and any prompt. Neither step may restart checkout on its own.
    */
-  function confirmDuplicatePlanPurchase() {
-    const onConfirm = duplicatePlanDialogConfirm.value
-    closeDuplicatePlanDialog()
-    onConfirm?.()
+  async function confirmSubscriptionPurchase(plan: SubscriptionPlan): Promise<boolean> {
+    if (duplicatePlanAcknowledgedId.value === plan.id) return true
+    const revision = selectionRevision
+    const active = await hasActivePlan(plan.id)
+    if (revision !== selectionRevision) return false
+    if (!active) return true
+    const confirmed = await new Promise<boolean>((resolve) =>
+      openDuplicatePlanDialog(plan, resolve),
+    )
+    if (!confirmed || revision !== selectionRevision) return false
+    duplicatePlanAcknowledgedId.value = plan.id
+    return true
   }
 
   /**
@@ -155,7 +169,9 @@ export function usePaymentSelection({ checkout, selectedPlan, errorMessage }: Se
     // An active copy extends the same plan duration, so show its acknowledgement before
     // applying the checkout selection.
     if (await hasActivePlan(plan.id)) {
-      openDuplicatePlanDialog(plan, () => applySelectedPlan(plan, true))
+      openDuplicatePlanDialog(plan, (confirmed) => {
+        if (confirmed) applySelectedPlan(plan, true)
+      })
       return
     }
     applySelectedPlan(plan)
@@ -170,7 +186,8 @@ export function usePaymentSelection({ checkout, selectedPlan, errorMessage }: Se
     // Renewal selection uses the same duplicate acknowledgement, retaining the modal until the
     // user accepts that plan purchase.
     if (await hasActivePlan(plan.id)) {
-      openDuplicatePlanDialog(plan, () => {
+      openDuplicatePlanDialog(plan, (confirmed) => {
+        if (!confirmed) return
         closeRenewalModal()
         applySelectedPlan(plan, true)
       })
@@ -190,16 +207,14 @@ export function usePaymentSelection({ checkout, selectedPlan, errorMessage }: Se
 
   return {
     duplicatePlanDialogPlan,
-    duplicatePlanAcknowledgedId,
     duplicatePlanDialogMessage,
     showRenewalModal,
     renewGroupId,
     renewalPlans,
     isPlanAvailableForGroup,
-    hasActivePlan,
-    openDuplicatePlanDialog,
-    closeDuplicatePlanDialog,
-    confirmDuplicatePlanPurchase,
+    confirmSubscriptionPurchase,
+    closeDuplicatePlanDialog: () => settleDuplicatePlan(false),
+    confirmDuplicatePlanPurchase: () => settleDuplicatePlan(true),
     selectPlan,
     selectPlanFromModal,
     closeRenewalModal,

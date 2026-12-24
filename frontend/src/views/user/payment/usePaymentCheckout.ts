@@ -99,9 +99,10 @@ export function usePaymentCheckout(inputs: CheckoutInputs) {
   const paymentPhase = ref<'select' | 'paying'>('select')
 
   /**
-   * CreateOrderOptions carries authorization return data and retry state for order creation.
+   * CreateOrderOptions carries an optional purchase check or authorization return data.
    */
   interface CreateOrderOptions {
+    confirm?: () => Promise<boolean> // Runs under the submission lock after capturing the request.
     openid?: string // WeChat authorized user identifier
     wechatResumeToken?: string // backend resume intent token
     paymentType?: string // requested visible method override
@@ -387,8 +388,8 @@ export function usePaymentCheckout(inputs: CheckoutInputs) {
   /**
    * createOrder creates an order and executes the launch action chosen from its reply.
    * Callers validate editable billing data before calling. Resume options can supply an
-   * authorization token or OpenID and override the selected method. If the selection is
-   * cleared while a subscription check is pending, the missing method stops order creation.
+   * authorization token or OpenID and override the selected method. Capture the charge and
+   * method before awaiting confirmation so a later refresh cannot authorize a new price.
    * The waiting state is published and persisted before opening a payment destination.
    *
    * WeChat cancellation returns to selection, successful JSAPI replies navigate to result
@@ -403,6 +404,7 @@ export function usePaymentCheckout(inputs: CheckoutInputs) {
     planId?: number,
     options: CreateOrderOptions = {},
   ) {
+    if (submitting.value) return
     const requestType =
       normalizeVisibleMethod(options.paymentType || selectedMethod.value) ||
       options.paymentType ||
@@ -444,6 +446,10 @@ export function usePaymentCheckout(inputs: CheckoutInputs) {
         payload.wechat_resume_token = options.wechatResumeToken
       }
 
+      if (options.confirm) {
+        if (!(await options.confirm())) return
+        if (selectedPlan.value?.id !== planId || selectedMethod.value !== requestType) return
+      }
       const result = (await paymentStore.createOrder(payload)) as CreateOrderResult & {
         resume_token?: string // public order recovery token
       }
@@ -623,11 +629,7 @@ export function usePaymentCheckout(inputs: CheckoutInputs) {
       } else if (await attemptMobileQrFallback(err, fallback)) {
         return
       } else {
-        const handled = applyScenarioError(
-          err,
-          normalizeVisibleMethod(options.paymentType || selectedMethod.value) ||
-            selectedMethod.value,
-        )
+        const handled = applyScenarioError(err, requestType)
         if (!handled) {
           errorMessage.value = extractI18nErrorMessage(
             err,
