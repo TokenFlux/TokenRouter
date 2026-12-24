@@ -324,6 +324,7 @@ describe('admin UsersView', () => {
   // Restored filters open their fields automatically. Retired definitions
   // cannot leave an invisible condition in the request or the badge.
   it('restores and clears custom choices and numeric filters inside the panel', async () => {
+    vi.useFakeTimers()
     localStorage.setItem(
       'user-filter-values',
       JSON.stringify({
@@ -343,6 +344,10 @@ describe('admin UsersView', () => {
     ])
     const wrapper = mountUsersView()
     await flushPromises()
+    // Let the deferred attribute lookup render before filter changes replace the page.
+    await vi.advanceTimersByTimeAsync(50)
+    await flushPromises()
+    expect(getBatchUserAttributes).toHaveBeenCalledWith([42])
     const trigger = wrapper.get('button[aria-label="common.filter"]')
     expect(trigger.text()).toBe('3')
     expect(listUsers.mock.calls[0][2].attributes).toEqual({ 7: '0', 8: 'gold' })
