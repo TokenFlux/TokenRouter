@@ -91,12 +91,18 @@ describe('ModelAttributeDetails', () => {
       attachTo: document.body,
     })
     await wrapper.get('button').trigger('click')
+    expect(panel().querySelectorAll('button.choice-chip')).toHaveLength(3)
     expect(panel().querySelector('[data-protocol="all"]')?.getAttribute('aria-pressed')).toBe(
       'true',
     )
     expect(panel().querySelectorAll('[data-modality^="output-"]')).toHaveLength(2)
     expect(panel().querySelector('[data-capability="video_read"]')).not.toBeNull()
     await choose('openai_images_generations')
+    expect(
+      panel()
+        .querySelector('[data-protocol="openai_images_generations"] button')
+        ?.getAttribute('aria-pressed'),
+    ).toBe('true')
     expect(panel().querySelector('[data-capability="video_read"]')).toBeNull()
     expect(panel().querySelector('[data-modality="output-text"]')?.getAttribute('data-state')).toBe(
       'unsupported',

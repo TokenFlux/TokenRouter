@@ -178,8 +178,8 @@
                     v-for="preset in studio.pixelPresetOptions.value"
                     :key="preset"
                     type="button"
-                    class="param-chip"
-                    :class="studio.imageSize.value === preset && 'param-chip-active'"
+                    class="choice-chip param-chip"
+                    :aria-pressed="studio.imageSize.value === preset"
                     @click="studio.selectSizePreset(preset)"
                   >
                     <Icon
@@ -282,8 +282,8 @@
                     v-for="preset in studio.pixelPresetOptions.value"
                     :key="preset"
                     type="button"
-                    class="param-chip"
-                    :class="studio.imageSize.value === preset && 'param-chip-active'"
+                    class="choice-chip param-chip"
+                    :aria-pressed="studio.imageSize.value === preset"
                     @click="studio.selectSizePreset(preset)"
                   >
                     <Icon
@@ -314,8 +314,8 @@
                       v-for="option in group.options"
                       :key="option.value"
                       type="button"
-                      class="param-chip"
-                      :class="group.value === option.value && 'param-chip-active'"
+                      class="choice-chip param-chip"
+                      :aria-pressed="group.value === option.value"
                       @click="group.select(option.value)"
                     >
                       <Icon
@@ -337,8 +337,8 @@
                     v-for="format in studio.outputFormatOptions.value"
                     :key="format"
                     type="button"
-                    class="param-chip"
-                    :class="studio.outputFormat.value === format && 'param-chip-active'"
+                    class="choice-chip param-chip"
+                    :aria-pressed="studio.outputFormat.value === format"
                     @click="studio.outputFormat.value = format"
                   >
                     <Icon
@@ -398,8 +398,8 @@
                     v-for="ratio in studio.aspectRatioOptions.value"
                     :key="ratio"
                     type="button"
-                    class="param-chip"
-                    :class="studio.aspectRatio.value === ratio && 'param-chip-active'"
+                    class="choice-chip param-chip"
+                    :aria-pressed="studio.aspectRatio.value === ratio"
                     @click="setAspectRatio(ratio)"
                   >
                     <Icon
@@ -421,8 +421,8 @@
                     v-for="bg in studio.backgroundOptions.value"
                     :key="bg"
                     type="button"
-                    class="param-chip disabled:cursor-not-allowed disabled:opacity-45"
-                    :class="studio.background.value === bg && 'param-chip-active'"
+                    class="choice-chip param-chip disabled:cursor-not-allowed disabled:opacity-45"
+                    :aria-pressed="studio.background.value === bg"
                     :disabled="!studio.supportsTransparentBackground.value && bg === 'transparent'"
                     @click="studio.background.value = bg"
                   >
@@ -458,8 +458,8 @@
                       v-for="option in group.options"
                       :key="option.value"
                       type="button"
-                      class="param-chip"
-                      :class="group.value === option.value && 'param-chip-active'"
+                      class="choice-chip param-chip"
+                      :aria-pressed="group.value === option.value"
                       @click="group.select(option.value)"
                     >
                       <Icon
@@ -1563,17 +1563,7 @@ defineExpose({ sendButtonRef, fillPrompt })
 }
 
 .param-chip {
-  @apply inline-flex items-center gap-1.5 rounded-control border border-black/8 px-2.5 py-1.5 text-xs text-gray-600 transition-colors;
-  @apply dark:border-dark-600 dark:text-dark-100;
-}
-
-.param-chip:enabled:not(.param-chip-active):hover {
-  @apply bg-surface-hover text-gray-900 dark:text-white;
-}
-
-.param-chip-active {
-  @apply border-black/30 bg-surface font-medium text-ink;
-  @apply dark:border-dark-400 dark:text-white;
+  @apply inline-flex items-center gap-1.5 rounded-control px-2.5 py-1.5 text-xs font-medium;
 }
 
 /* ratioPreviewStyle supplies bounded inline dimensions so each chip can show its aspect ratio while retaining this shared border treatment. */

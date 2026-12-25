@@ -20,6 +20,13 @@ describe('UsageSparkline', () => {
     expect(pathOf([0, 5, 10])).toBe('M0.00 30.00 L50.00 16.00 L100.00 2.00')
   })
 
+  // The card owns the theme color for both the SVG stroke and the HTML endpoint.
+  it('inherits the same foreground for the line and its endpoint', () => {
+    const wrapper = mount(UsageSparkline, { props: { values: [0, 5] } })
+    expect(wrapper.get('path').attributes('stroke')).toBe('currentColor')
+    expect(wrapper.get('[data-testid="sparkline-end"]').classes()).toContain('bg-current')
+  })
+
   // The series contains either all zeros or one nonzero bucket. The test protects a visible
   // horizontal line for both cases and the correct vertical level.
   it('全为 0 时画贴底平线，只有一个时段时画成横线', () => {

@@ -589,6 +589,7 @@ describe('PaymentProviderDialog Infini configuration and connection test', () =>
     await lateToggle.trigger('click')
 
     const method2Btn = wrapper.get('[data-testid="infini-pay-method-2"]')
+    expect(method2Btn.classes()).toContain('choice-chip')
     expect(method2Btn.attributes('aria-pressed')).toBe('true')
     await method2Btn.trigger('click')
     expect(method2Btn.attributes('aria-pressed')).toBe('false')

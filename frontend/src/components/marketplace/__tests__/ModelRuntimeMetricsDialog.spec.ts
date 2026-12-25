@@ -198,7 +198,10 @@ describe('ModelRuntimeMetricsDialog', () => {
     expect(wrapper.find('[data-testid="chart-stub"]').attributes('data-average')).toBe('520')
 
     // Clicking a sibling group pill emits selectGroup for in-place comparison.
-    await wrapper.find('[data-testid="runtime-metrics-group-20"]').trigger('click')
+    const activeGroup = wrapper.get('[data-testid="runtime-metrics-group-10"]')
+    expect(activeGroup.classes()).toContain('choice-chip')
+    expect(activeGroup.attributes('aria-pressed')).toBe('true')
+    await wrapper.get('[data-testid="runtime-metrics-group-20"]').trigger('click')
     expect(wrapper.emitted('selectGroup')).toEqual([[20]])
 
     // Force refresh bypasses the client cache.
@@ -229,7 +232,13 @@ describe('ModelRuntimeMetricsDialog', () => {
     const hint = '[data-testid="runtime-metrics-low-sample"]'
     expect(wrapper.find(legend).exists()).toBe(false)
     expect(wrapper.find(hint).exists()).toBe(true)
-    await wrapper.get('[data-testid="runtime-metric-card-cache_hit_rate"]').trigger('click')
+    const ttft = wrapper.get('[data-testid="runtime-metric-card-ttft"]')
+    const cache = wrapper.get('[data-testid="runtime-metric-card-cache_hit_rate"]')
+    expect(ttft.classes()).toContain('choice-card-selected')
+    await cache.trigger('click')
+    expect(ttft.classes()).not.toContain('choice-card-selected')
+    expect(cache.classes()).toContain('choice-card-selected')
+    expect(cache.find('.choice-sparkline').exists()).toBe(true)
     expect(wrapper.get(legend).text()).toBe('Limited data')
     expect(wrapper.find(hint).exists()).toBe(false)
     expect(wrapper.get('[data-testid="chart-stub"]').attributes('data-average')).toBe('94.4')

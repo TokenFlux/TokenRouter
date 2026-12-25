@@ -141,26 +141,14 @@
                 v-for="operation in creativeOperationChoices"
                 :key="operation"
                 type="button"
-                class="inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors"
-                :class="[
-                  item.operations.includes(operation)
-                    ? 'border-black/30 bg-surface text-gray-900 dark:border-dark-400 dark:bg-surface-subtle dark:text-white'
-                    : 'control-surface text-gray-600 hover:text-gray-900 dark:text-dark-300 dark:hover:text-dark-100',
-                  creativeOperationCheckboxDisabled(index, operation) &&
-                    'cursor-not-allowed opacity-50',
-                ]"
+                class="choice-chip inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-50"
                 :disabled="creativeOperationCheckboxDisabled(index, operation)"
                 :aria-pressed="item.operations.includes(operation)"
                 @click="
                   toggleCreativeOperation(index, operation, !item.operations.includes(operation))
                 "
               >
-                <Icon
-                  v-if="item.operations.includes(operation)"
-                  name="check"
-                  size="xs"
-                  :animate-on-hover="false"
-                />
+                <Icon class="choice-check" name="check" size="xs" :animate-on-hover="false" />
                 {{ t(`admin.settings.features.creative.modelSettings.operations.${operation}`) }}
               </button>
             </div>

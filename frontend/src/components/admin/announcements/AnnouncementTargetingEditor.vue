@@ -67,10 +67,7 @@
                       :key="plan.id"
                       type="button"
                       :aria-pressed="isPlanSelected(groupIndex, condIndex, plan.id)"
-                      :class="[
-                        'plan-chip',
-                        isPlanSelected(groupIndex, condIndex, plan.id) && 'plan-chip-active',
-                      ]"
+                      class="choice-chip inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-sm"
                       @click="
                         togglePlanSelection(
                           groupIndex,
@@ -81,7 +78,7 @@
                       "
                     >
                       <Icon
-                        v-if="isPlanSelected(groupIndex, condIndex, plan.id)"
+                        class="choice-check"
                         name="check"
                         size="xs"
                         :stroke-width="2.5"
@@ -591,28 +588,11 @@ const validationError = computed(() => {
 </script>
 
 <style scoped>
-/* Plan chips support multiple selections, with a higher-contrast neutral border and text marking selected plans. */
-.plan-chip {
-  @apply inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-sm;
-  @apply border-black/8 bg-surface text-gray-700;
-  @apply dark:border-dark-600 dark:text-dark-100;
-  @apply transition-colors duration-fast;
-}
-
-.plan-chip:enabled:not(.plan-chip-active):hover {
-  @apply bg-surface-hover;
-}
-
 .plan-chip-meta {
   @apply text-xs text-gray-400 dark:text-dark-400;
 }
 
-.plan-chip.plan-chip-active {
-  @apply border-black/30 bg-surface text-gray-900;
-  @apply dark:border-dark-400 dark:bg-surface-subtle dark:text-white;
-}
-
-.plan-chip-active .plan-chip-meta {
+.choice-chip[aria-pressed='true'] .plan-chip-meta {
   @apply text-gray-600 dark:text-dark-300;
 }
 </style>

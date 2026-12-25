@@ -84,12 +84,7 @@
           v-for="item in siblingGroups"
           :key="item.group.id"
           type="button"
-          class="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors duration-fast"
-          :class="
-            item.group.id === activeGroupId
-              ? 'border-black/30 bg-surface text-gray-900 dark:border-dark-400 dark:text-white'
-              : 'control-surface text-gray-600 hover:text-gray-900 dark:text-dark-300 dark:hover:text-dark-100'
-          "
+          class="choice-chip inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium"
           :aria-pressed="item.group.id === activeGroupId"
           :data-testid="`runtime-metrics-group-${item.group.id}`"
           @click="handleGroupChange(item.group.id)"
@@ -115,11 +110,7 @@
           :aria-selected="selectedMetric === metricKey"
           :data-testid="`runtime-metric-card-${metricKey}`"
           class="flex min-w-0 flex-col gap-2 rounded-surface border bg-surface p-3.5 text-left transition-colors duration-fast"
-          :class="
-            selectedMetric === metricKey
-              ? 'border-black/30 dark:border-dark-400'
-              : 'control-surface'
-          "
+          :class="selectedMetric === metricKey ? 'choice-card-selected' : 'control-surface'"
           @click="selectedMetric = metricKey"
         >
           <span class="truncate text-xs font-medium text-gray-500 dark:text-dark-400">
@@ -135,12 +126,7 @@
             </span>
             <UsageSparkline
               v-if="metricsData"
-              class="h-6 w-10 min-w-0 sm:h-7 sm:w-16"
-              :class="
-                selectedMetric === metricKey
-                  ? 'text-gray-900 dark:text-dark-100'
-                  : 'text-gray-400 dark:text-dark-500'
-              "
+              class="choice-sparkline h-6 w-10 min-w-0 sm:h-7 sm:w-16"
               :values="metricSeries(metricKey)"
               :low-samples="alignedPoints.map((point) => isLowSample(point, metricKey))"
               :span-gaps="false"

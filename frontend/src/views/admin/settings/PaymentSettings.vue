@@ -634,21 +634,11 @@
               v-for="pt in allPaymentTypes"
               :key="pt.value"
               type="button"
-              class="inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm font-medium transition-colors"
-              :class="
-                isPaymentTypeEnabled(pt.value)
-                  ? 'border-black/30 bg-surface text-gray-900 dark:border-dark-400 dark:bg-surface-subtle dark:text-white'
-                  : 'control-surface text-gray-600 hover:text-gray-900 dark:text-dark-300 dark:hover:text-dark-100'
-              "
+              class="choice-chip inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium"
               :aria-pressed="isPaymentTypeEnabled(pt.value)"
               @click="togglePaymentType(pt.value)"
             >
-              <Icon
-                v-if="isPaymentTypeEnabled(pt.value)"
-                name="check"
-                size="xs"
-                :animate-on-hover="false"
-              />
+              <Icon class="choice-check" name="check" size="xs" :animate-on-hover="false" />
               {{ pt.label }}
             </button>
           </div>

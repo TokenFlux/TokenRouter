@@ -920,6 +920,55 @@
     @apply hover:bg-surface-hover;
   }
 
+  /* @project-doc docs/architecture/frontend_ui_conventions.md#choice_selection */
+  .choice-chip {
+    @apply border border-black/8 bg-surface text-gray-600 transition-colors duration-fast;
+    @apply dark:border-dark-600 dark:text-dark-300;
+  }
+
+  /* Keep hover less specific than selection, including on checked labels. */
+  .choice-chip:where(:hover:not(:disabled, [aria-disabled='true'])) {
+    @apply bg-surface-hover text-ink dark:text-dark-100;
+  }
+
+  /* The attribute tooltip uses an inverse surface even in light mode. */
+  .tooltip-panel .choice-chip[aria-pressed='false'] {
+    @apply border-transparent text-white dark:text-dark-100;
+  }
+
+  .choice-chip[aria-pressed='true'],
+  .choice-chip[aria-selected='true'],
+  .choice-chip:has(> input:checked) {
+    @apply border-transparent bg-primary-100 text-primary-700;
+    @apply dark:border-transparent dark:bg-primary-500/8 dark:text-primary-500;
+  }
+
+  /* Keep the check's slot so toggling a chip cannot reflow the row. */
+  .choice-chip[aria-pressed='false'] > .choice-check {
+    @apply invisible;
+  }
+
+  /* Cards keep their own surface, data and icon colors. */
+  .choice-card-selected {
+    @apply border-primary-600 dark:border-primary-500;
+  }
+
+  .choice-sparkline {
+    @apply text-gray-400 transition-colors duration-fast dark:text-dark-500;
+  }
+
+  .choice-card-selected .choice-sparkline {
+    @apply text-primary-600 dark:text-primary-500;
+  }
+
+  .choice-indicator {
+    @apply border-gray-300 text-transparent dark:border-dark-500;
+  }
+
+  .choice-card-selected .choice-indicator {
+    @apply border-primary-700 bg-primary-700 text-white dark:border-primary-600 dark:bg-primary-600;
+  }
+
   .card-glass {
     @apply bg-surface/75 dark:bg-surface;
     @apply backdrop-blur-xl;

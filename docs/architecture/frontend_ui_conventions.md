@@ -301,7 +301,7 @@
 
 - 中性控件悬停：搜索、次级按钮、筛选、输入、选择器和分页悬停切 `bg-surface-hover` 并保留半透明边；有框自定义控件用 `border control-surface`，无框用 `hover:bg-surface-hover`，不加深边或阴影，禁用/只读不响应。
 - 卡片内嵌套子卡：位于 `.card` 内的子卡统一用 `bg-surface-subtle` 配细边框。模型广场的可交互模型卡用 `border-black/6`，运维看板的静态子卡用 `border-gray-200/70`，深色均用 `dark:border-dark-700`。
-- 品牌色边界：`primary-*`（`600` `#12A7E8`、深 `500` `#00D2FF`、`700` `#0B8FD8`）与 `accent-*` 色值固定，限主按钮、激活导航/页签/链接、进度条、角标、开关/复选/焦点环、单选字与勾、`.code` 及图表主线；插件 `--tr-color-*` 映射 `--surface-*`/`--ink-*`。
+- 品牌色边界：`primary-*`（`600` `#12A7E8`、深 `500` `#00D2FF`、`700` `#0B8FD8`）与 `accent-*` 色值固定，限主按钮、激活导航/页签/链接、进度条、角标、开关/复选/焦点环、单选字与勾、[选项标签与信息卡](#choice_selection)、`.code` 及图表主线；插件 `--tr-color-*` 映射 `--surface-*`/`--ink-*`。
 - 品牌色保真：凡需品牌色之处须取参考组件在对应主题与交互态下的精确 token，严禁替换、调亮调暗或降低透明度（使用 `oil-ui-pro` 等外部 UI 技能时同样适用）；对比度与可读性一律通过布局、字重或周边表面解决。
 - 品牌与菜单选中态：未选中悬停统一用 `hover:bg-surface-hover`；`.sidebar-link-active` 用 `bg-primary-100 dark:bg-primary-500/8` 配品牌字，悬停时颜色保持不变（系统设置页签同此），单选菜单仅用品牌字配对勾。
 - 柔和中性激活态：分页当前页、紧凑分段（`.segmented`）、时间窗与日期快捷项统一采用柔和中性激活态（浅色 `bg-surface-hover text-ink`，深色 `dark:bg-surface-strong dark:text-white`）。
@@ -310,6 +310,15 @@
 - 页面与导航底色：`html`/`body`/主题壳/滚动条轨道均用 `var(--page-bg)`（无渐变）。`.site-header` 与 `.sidebar` 均用不透明导航底色 `bg-surface dark:bg-surface-canvas`；顶栏与侧栏深色边线用 `dark-800`，控件与卡片用 `dark-600`。
 - 新手引导与遮罩：深色 `--overlay-bg` 为 `0.7`、`--overlay-bg-strong` 为 `0.85`。`styles/onboarding.css` 的弹窗主体、箭头、底栏和按钮背景统一读取 `var(--surface-*)`，状态提示盒通过 `--tour-*` 取色。
 - Vue Scoped 规则：`<style scoped>` 中深色后代规则必须写 `.dark .component-class`（含滚动条伪元素）。禁止写 `:global(.dark) .component-class`，避免编译为全局 `.dark` 污染根元素。
+
+<a id="choice_selection"></a>
+### 选项标签与信息卡
+
+- 小面积标签用色块，大面积信息卡用描边。选中态统一在 `style.css` 定义，调用处只设置布局、尺寸和业务内容。
+- 短标签用 `.choice-chip`，由 `aria-pressed`、`aria-selected` 或直属输入框的 `:checked` 驱动。选中时与侧栏和设置页签同色：浅色 `border-transparent bg-primary-100 text-primary-700`，深色 `dark:border-transparent dark:bg-primary-500/8 dark:text-primary-500`。
+- 选中标签悬停不变色，未选中时使用中性悬停底色。始终保留 1px 边框占位；行内勾选图标用 `.choice-check` 继承文字颜色，未选中时隐藏但保留位置，避免切换时相邻标签移动。
+- 信息卡选中时用 `.choice-card-selected`，边框与卡内 `.choice-sparkline` 的走势线、端点统一用浅色 `primary-600` / 深色 `primary-500`。正文、数值、说明及业务图标保留原色，圆形 `.choice-indicator` 用复选框填色。未选中时用 `.control-surface` 或卡片自身的中性样式。
+- 仅用于可切换的独立选项，不用于紧凑分段、日期快捷项、分页、筛选触发器或只读状态标记。
 
 ## 图表主题
 

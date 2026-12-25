@@ -106,12 +106,7 @@
                 type="button"
                 role="tab"
                 :aria-selected="activeGroupID === group.id"
-                :class="[
-                  'flex min-h-10 items-center gap-2 rounded-control border px-3 text-left text-sm transition-colors',
-                  activeGroupID === group.id
-                    ? 'border-black/30 bg-surface-subtle text-gray-900 dark:border-dark-400 dark:bg-surface-strong dark:text-white'
-                    : 'control-surface text-gray-700 dark:text-dark-300',
-                ]"
+                class="choice-chip flex min-h-10 items-center gap-2 rounded-control px-3 text-left text-sm"
                 @click="selectGroup(group.id)"
               >
                 <span class="max-w-48 truncate font-medium">{{ group.name }}</span>

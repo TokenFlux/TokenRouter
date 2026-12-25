@@ -219,6 +219,15 @@ describe('UserDashboardUsageChart', () => {
     expect(wrapper.get('[data-testid="usage-metric-cost"]').attributes('aria-selected')).toBe(
       'true',
     )
+    expect(wrapper.get('[data-testid="usage-metric-cost"]').classes()).toContain(
+      'choice-card-selected',
+    )
+    expect(wrapper.get('[data-testid="usage-sparkline-cost"]').classes()).toContain(
+      'choice-sparkline',
+    )
+    expect(wrapper.get('[data-testid="usage-metric-tokens"]').classes()).not.toContain(
+      'choice-card-selected',
+    )
     expect(JSON.parse(localStorage.getItem('dashboard-usage-chart') || '{}')).toEqual({
       metric: 'cost',
       range: '24h',

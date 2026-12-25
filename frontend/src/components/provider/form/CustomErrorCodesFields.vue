@@ -21,12 +21,7 @@
             :key="code.value"
             type="button"
             :aria-pressed="codes.includes(code.value)"
-            :class="[
-              'rounded-control px-3 py-1.5 text-sm font-medium transition-colors',
-              codes.includes(code.value)
-                ? 'bg-red-100 text-red-700 ring-1 ring-red-500 dark:bg-red-900/30 dark:text-red-400'
-                : 'bg-surface text-gray-600 ring-1 ring-inset ring-black/8 hover:bg-surface-hover dark:text-gray-400 dark:ring-dark-600',
-            ]"
+            class="choice-chip rounded-control px-3 py-1.5 text-sm font-medium"
             @click="toggleCode(code.value)"
           >
             {{ code.value }} {{ code.label }}

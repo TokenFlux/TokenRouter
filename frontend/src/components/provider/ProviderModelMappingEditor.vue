@@ -126,19 +126,14 @@
                   :key="level"
                   type="button"
                   :aria-pressed="batchSelectedEfforts.includes(level)"
-                  :class="[
-                    'inline-flex h-8 items-center gap-1.5 rounded-compact border px-2.5 font-mono text-xs font-medium transition-colors',
-                    batchSelectedEfforts.includes(level)
-                      ? 'border-black/30 bg-surface text-gray-900 dark:border-dark-400 dark:bg-surface-subtle dark:text-white'
-                      : 'control-surface text-gray-600 hover:text-gray-900 dark:text-dark-300 dark:hover:text-white',
-                  ]"
+                  class="choice-chip inline-flex h-8 items-center gap-1.5 rounded-compact px-2.5 font-mono text-xs font-medium"
                   :data-testid="
                     testId ? `${testId}-batch-effort-${level}` : `effort-mapping-batch-${level}`
                   "
                   @click="toggleBatchEffort(level)"
                 >
                   <Icon
-                    v-if="batchSelectedEfforts.includes(level)"
+                    class="choice-check"
                     name="check"
                     size="xs"
                     :stroke-width="2.5"

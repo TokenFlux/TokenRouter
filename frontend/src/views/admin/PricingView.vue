@@ -405,12 +405,7 @@
                       <label
                         v-for="gid in section.group_ids"
                         :key="gid"
-                        class="inline-flex cursor-pointer items-center gap-1 rounded-compact border px-2 py-1 text-xs transition-colors"
-                        :class="
-                          rule.group_ids.includes(gid)
-                            ? 'border-black/30 bg-surface text-gray-900 dark:border-dark-400 dark:bg-surface-subtle dark:text-white'
-                            : 'control-surface'
-                        "
+                        class="choice-chip inline-flex cursor-pointer items-center gap-1 rounded-compact px-2 py-1 text-xs"
                       >
                         <input
                           type="checkbox"
@@ -422,9 +417,7 @@
                               : rule.group_ids.push(gid)
                           "
                         />
-                        <span :class="['font-medium', 'text-gray-900 dark:text-gray-100']">{{
-                          getGroupNameById(gid)
-                        }}</span>
+                        <span class="font-medium">{{ getGroupNameById(gid) }}</span>
                       </label>
                     </div>
                     <p v-if="section.group_ids.length === 0" class="mt-1 text-xs text-gray-400">

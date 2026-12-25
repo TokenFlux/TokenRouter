@@ -48,13 +48,8 @@
             type="button"
             :disabled="updating"
             @click.stop="emit('toggleType', pt.value)"
-            :class="[
-              'rounded-compact border px-2 py-0.5 text-xs font-medium transition',
-              updating ? 'cursor-wait opacity-60' : '',
-              isSelected(pt.value)
-                ? 'border-black/30 bg-surface text-gray-900 dark:border-dark-400 dark:bg-surface-subtle dark:text-white'
-                : 'border-transparent bg-surface-badge text-gray-400 enabled:hover:bg-surface-hover enabled:hover:text-gray-700 dark:text-gray-500 dark:enabled:hover:text-dark-200',
-            ]"
+            class="choice-chip rounded-compact px-2 py-0.5 text-xs font-medium disabled:cursor-wait disabled:opacity-60"
+            :aria-pressed="isSelected(pt.value)"
           >
             {{ pt.label }}
           </button>

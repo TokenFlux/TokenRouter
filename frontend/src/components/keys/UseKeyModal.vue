@@ -49,11 +49,7 @@
             type="button"
             role="tab"
             :aria-selected="activeClient === client"
-            class="btn btn-secondary btn-sm"
-            :class="{
-              'border-black/30 bg-surface text-ink dark:border-dark-400 dark:text-white':
-                activeClient === client,
-            }"
+            class="btn btn-sm choice-chip"
             @click="activeClient = client"
           >
             <Icon v-if="client === 'opencode'" name="terminal" size="sm" />

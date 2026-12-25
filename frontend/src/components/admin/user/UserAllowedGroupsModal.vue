@@ -46,7 +46,7 @@
               class="group relative overflow-hidden rounded-surface border-2 p-4 transition duration-normal"
               :class="
                 config.isSelected
-                  ? 'border-black/30 bg-surface text-gray-900 shadow-sm dark:border-dark-400 dark:bg-surface-subtle dark:text-white'
+                  ? 'choice-card-selected bg-surface text-ink dark:bg-surface-subtle'
                   : 'control-surface'
               "
             >
@@ -58,19 +58,9 @@
                       type="checkbox"
                       :checked="config.isSelected"
                       @change="toggleExclusiveGroup(config.groupId)"
-                      class="peer sr-only"
+                      :aria-label="config.groupName"
+                      class="h-5 w-5"
                     />
-                    <div
-                      class="h-5 w-5 rounded-control border-2 border-gray-300 transition peer-checked:border-gray-900 peer-checked:bg-gray-900 dark:border-dark-500 peer-checked:dark:border-dark-50 peer-checked:dark:bg-dark-50"
-                    >
-                      <Icon
-                        name="check"
-                        size="md"
-                        :animate-on-hover="false"
-                        v-if="config.isSelected"
-                        class="h-full w-full text-white dark:text-dark-900"
-                      />
-                    </div>
                   </label>
                 </div>
 
@@ -141,7 +131,7 @@
               class="group relative overflow-hidden rounded-surface border-2 p-4 transition duration-normal"
               :class="
                 config.isSelected
-                  ? 'border-green-300 bg-green-50/50 shadow-sm dark:border-green-700/60 dark:bg-green-900/10'
+                  ? 'choice-card-selected bg-surface text-ink dark:bg-surface-subtle'
                   : 'control-surface'
               "
             >
@@ -153,19 +143,9 @@
                       type="checkbox"
                       :checked="config.isSelected"
                       @change="togglePublicGroup(config.groupId)"
-                      class="peer sr-only"
+                      :aria-label="config.groupName"
+                      class="h-5 w-5"
                     />
-                    <div
-                      class="h-5 w-5 rounded-control border-2 border-gray-300 transition peer-checked:border-green-500 peer-checked:bg-green-500 dark:border-dark-500 peer-checked:dark:border-green-600 peer-checked:dark:bg-green-600"
-                    >
-                      <Icon
-                        name="check"
-                        size="md"
-                        :animate-on-hover="false"
-                        v-if="config.isSelected"
-                        class="h-full w-full text-white"
-                      />
-                    </div>
                   </label>
                 </div>
 

@@ -972,12 +972,8 @@
               v-for="tab in settingsTabs"
               :key="tab.id"
               type="button"
-              class="inline-flex h-9 items-center whitespace-nowrap rounded-control px-3 py-1.5 text-sm font-medium transition-colors"
-              :class="
-                activeSettingsTab === tab.id
-                  ? 'bg-surface-subtle text-gray-900 dark:bg-surface-strong dark:text-white'
-                  : 'text-gray-500 hover:bg-surface-hover hover:text-gray-900 dark:text-gray-400 dark:hover:text-white'
-              "
+              class="choice-chip inline-flex h-9 items-center whitespace-nowrap rounded-control border-transparent px-3 py-1.5 text-sm font-medium dark:border-transparent"
+              :aria-pressed="activeSettingsTab === tab.id"
               @click="activeSettingsTab = tab.id"
             >
               {{ tab.label }}
@@ -1609,9 +1605,10 @@
                   :key="group.id"
                   type="button"
                   class="flex min-h-20 items-center justify-between rounded-control border p-4 text-left transition-colors"
+                  :aria-pressed="isGroupSelected(group.id)"
                   :class="
                     isGroupSelected(group.id)
-                      ? 'border-black/30 bg-surface text-gray-900 dark:border-dark-400 dark:bg-surface-subtle dark:text-white'
+                      ? 'choice-card-selected bg-surface text-ink dark:bg-surface-subtle'
                       : 'control-surface'
                   "
                   @click="toggleGroup(group.id)"
@@ -1623,12 +1620,7 @@
                     >
                   </span>
                   <span
-                    class="flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-full border"
-                    :class="
-                      isGroupSelected(group.id)
-                        ? 'border-gray-900 bg-gray-900 text-white dark:border-dark-50 dark:bg-dark-50 dark:text-dark-900'
-                        : 'border-gray-300 text-transparent dark:border-dark-500'
-                    "
+                    class="choice-indicator flex h-5 w-5 shrink-0 items-center justify-center rounded-full border"
                   >
                     <Icon name="check" size="xs" :stroke-width="2" :animate-on-hover="false" />
                   </span>
@@ -1664,9 +1656,10 @@
                   :key="option.value"
                   type="button"
                   class="rounded-control border p-3 text-left transition-colors"
+                  :aria-pressed="configForm.model_filter_type === option.value"
                   :class="
                     configForm.model_filter_type === option.value
-                      ? 'border-black/30 bg-surface text-gray-900 shadow-sm dark:border-dark-400 dark:bg-surface-subtle dark:text-white'
+                      ? 'choice-card-selected bg-surface text-ink dark:bg-surface-subtle'
                       : 'control-surface'
                   "
                   @click="setModelFilterType(option.value)"
@@ -1674,12 +1667,7 @@
                   <div class="flex items-center justify-between gap-2">
                     <span class="text-sm font-semibold">{{ option.label }}</span>
                     <span
-                      class="flex h-4 w-4 flex-shrink-0 items-center justify-center rounded-full border"
-                      :class="
-                        configForm.model_filter_type === option.value
-                          ? 'border-gray-900 bg-gray-900 text-white dark:border-dark-50 dark:bg-dark-50 dark:text-dark-900'
-                          : 'border-gray-300 text-transparent dark:border-dark-500'
-                      "
+                      class="choice-indicator flex h-4 w-4 shrink-0 items-center justify-center rounded-full border"
                     >
                       <Icon name="check" size="xs" :stroke-width="2" :animate-on-hover="false" />
                     </span>
@@ -2099,9 +2087,10 @@
                   :key="option.value"
                   type="button"
                   class="rounded-control border p-3 text-left transition-colors"
+                  :aria-pressed="configForm.keyword_blocking_mode === option.value"
                   :class="
                     configForm.keyword_blocking_mode === option.value
-                      ? 'border-black/30 bg-surface text-gray-900 shadow-sm dark:border-dark-400 dark:bg-surface-subtle dark:text-white'
+                      ? 'choice-card-selected bg-surface text-ink dark:bg-surface-subtle'
                       : 'control-surface'
                   "
                   @click="configForm.keyword_blocking_mode = option.value"
@@ -2109,12 +2098,7 @@
                   <div class="flex items-center justify-between gap-2">
                     <span class="text-sm font-semibold">{{ option.label }}</span>
                     <span
-                      class="flex h-4 w-4 flex-shrink-0 items-center justify-center rounded-full border"
-                      :class="
-                        configForm.keyword_blocking_mode === option.value
-                          ? 'border-gray-900 bg-gray-900 text-white dark:border-dark-50 dark:bg-dark-50 dark:text-dark-900'
-                          : 'border-gray-300 text-transparent dark:border-dark-500'
-                      "
+                      class="choice-indicator flex h-4 w-4 shrink-0 items-center justify-center rounded-full border"
                     >
                       <Icon name="check" size="xs" :stroke-width="2" :animate-on-hover="false" />
                     </span>

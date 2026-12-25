@@ -79,13 +79,9 @@
               v-for="pt in availableTypes"
               :key="pt.value"
               type="button"
+              class="choice-chip rounded-control px-2.5 py-1 text-xs font-medium"
+              :aria-pressed="isTypeSelected(pt.value)"
               @click="toggleType(pt.value)"
-              :class="[
-                'rounded-control border px-2.5 py-1 text-xs font-medium transition',
-                isTypeSelected(pt.value)
-                  ? 'border-black/30 bg-surface text-gray-900 dark:border-dark-400 dark:bg-surface-subtle dark:text-white'
-                  : 'control-surface text-gray-600 dark:text-gray-300',
-              ]"
             >
               {{ pt.label }}
             </button>
@@ -276,12 +272,7 @@
                 :data-testid="`infini-pay-method-${method.value}`"
                 :aria-pressed="isInfiniPayMethodSelected(method.value)"
                 @click="toggleInfiniPayMethod(method.value)"
-                :class="[
-                  'rounded-control border px-2.5 py-1 text-xs font-medium transition',
-                  isInfiniPayMethodSelected(method.value)
-                    ? 'border-black/30 bg-surface text-gray-900 dark:border-dark-400 dark:bg-surface-subtle dark:text-white'
-                    : 'control-surface text-gray-600 dark:text-gray-300',
-                ]"
+                class="choice-chip rounded-control px-2.5 py-1 text-xs font-medium"
               >
                 {{ t(method.labelKey) }}
               </button>

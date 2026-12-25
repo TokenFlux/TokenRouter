@@ -134,6 +134,50 @@ describe('surface theme', () => {
     )
   })
 
+  // Hover must not outrank a selected button, tab or checkbox label. The
+  // transparent border and hidden inline check both retain their layout slots.
+  it('keeps chip geometry stable and uses the navigation tint for every selection mode', () => {
+    expect(cssRules(parsedStyle, '.choice-chip').flatMap(applyTokens)).toEqual(
+      expect.arrayContaining(['border', 'border-black/8', 'bg-surface', 'dark:border-dark-600']),
+    )
+    const hover = ".choice-chip:where(:hover:not(:disabled, [aria-disabled='true']))"
+    expect(cssRules(parsedStyle, hover).flatMap(applyTokens)).toContain('bg-surface-hover')
+    expect(
+      cssRules(parsedStyle, ".choice-chip[aria-pressed='false'] > .choice-check").flatMap(
+        applyTokens,
+      ),
+    ).toEqual(['invisible'])
+    const navigation = cssRules(parsedStyle, '.sidebar-link-active').flatMap(applyTokens)
+    const tint = [
+      'bg-primary-100',
+      'text-primary-700',
+      'dark:bg-primary-500/8',
+      'dark:text-primary-500',
+    ]
+    expect(navigation).toEqual(expect.arrayContaining(tint))
+    for (const selector of [
+      ".choice-chip[aria-pressed='true']",
+      ".choice-chip[aria-selected='true']",
+      '.choice-chip:has(> input:checked)',
+    ]) {
+      expect(cssRules(parsedStyle, selector).flatMap(applyTokens).sort()).toEqual(
+        [...tint, 'border-transparent', 'dark:border-transparent'].sort(),
+      )
+    }
+  })
+
+  // Large selections must leave the card surface and typography untouched.
+  it('matches the selected card outline to its sparkline without tinting the card', () => {
+    const edge = ['border-primary-600', 'dark:border-primary-500']
+    expect(cssRules(parsedStyle, '.choice-card-selected').flatMap(applyTokens)).toEqual(edge)
+    expect(cssRules(parsedStyle, '.choice-sparkline').flatMap(applyTokens)).toEqual(
+      expect.arrayContaining(['text-gray-400', 'dark:text-dark-500']),
+    )
+    expect(
+      cssRules(parsedStyle, '.choice-card-selected .choice-sparkline').flatMap(applyTokens),
+    ).toEqual(['text-primary-600', 'dark:text-primary-500'])
+  })
+
   // Same-tier containers, table headers, and interactive controls must all resolve
   // to the primary surface token so peer elements never display mismatched shades.
   it.each([
@@ -226,7 +270,7 @@ describe('surface theme', () => {
     expect(cssRules(parsedStyle, '.code').flatMap(applyTokens)).toEqual(
       expect.arrayContaining([
         'bg-primary-100',
-        'dark:bg-surface-subtle',
+        'dark:bg-primary-600/10',
         'text-primary-700',
         'dark:text-primary-300',
       ]),

@@ -34,18 +34,13 @@
           class="flex cursor-pointer items-center gap-3 rounded-surface border-2 p-3 transition"
           :class="
             selectedGroupId === group.id
-              ? 'border-black/30 bg-surface text-gray-900 dark:border-dark-400 dark:bg-surface-subtle dark:text-white'
+              ? 'choice-card-selected bg-surface text-ink dark:bg-surface-subtle'
               : 'control-surface'
           "
         >
           <input type="radio" :value="group.id" v-model="selectedGroupId" class="sr-only" />
           <div
-            class="flex h-5 w-5 items-center justify-center rounded-full border-2 transition"
-            :class="
-              selectedGroupId === group.id
-                ? 'border-gray-900 bg-gray-900 dark:border-dark-50 dark:bg-dark-50'
-                : 'border-gray-300 dark:border-dark-500'
-            "
+            class="choice-indicator flex h-5 w-5 items-center justify-center rounded-full border-2 transition"
           >
             <div v-if="selectedGroupId === group.id" class="h-2 w-2 rounded-full bg-surface"></div>
           </div>

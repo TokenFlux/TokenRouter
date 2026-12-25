@@ -15,11 +15,7 @@
         :data-testid="`usage-metric-${item.key}`"
         :aria-selected="metric === item.key"
         class="metric-card card flex min-w-0 flex-col gap-1 overflow-hidden p-4 text-left transition-colors duration-fast sm:gap-3"
-        :class="
-          metric === item.key
-            ? 'border-black/[0.22] dark:border-dark-400/80'
-            : 'hover:bg-surface-hover'
-        "
+        :class="metric === item.key ? 'choice-card-selected' : 'hover:bg-surface-hover'"
         @click="selectMetric(item.key)"
       >
         <div class="flex min-w-0 items-center gap-2">
@@ -43,15 +39,9 @@
             <span aria-hidden="true">{{ animatedMetricValues[item.key] }}</span>
             <span class="sr-only">{{ item.value }}</span>
           </span>
-          <!-- Emphasize the selected metric's small trend with high-contrast neutral foreground text. -->
           <UsageSparkline
             v-if="loaded"
-            class="metric-sparkline h-8 w-20 shrink-0"
-            :class="
-              metric === item.key
-                ? 'text-gray-900 dark:text-dark-100'
-                : 'text-gray-400 dark:text-dark-500'
-            "
+            class="metric-sparkline choice-sparkline h-8 w-20 shrink-0"
             :values="item.series"
             :data-testid="`usage-sparkline-${item.key}`"
           />

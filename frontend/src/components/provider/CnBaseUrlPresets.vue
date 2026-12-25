@@ -5,12 +5,8 @@
       :key="preset.mode + ':' + preset.protocol + ':' + preset.url"
       type="button"
       data-testid="cn-base-url-preset"
-      :class="[
-        'rounded-control border px-3 py-1 text-xs transition-colors',
-        isActive(preset)
-          ? 'border-black/15 bg-surface-hover font-semibold text-ink dark:border-dark-500 dark:bg-surface-strong dark:text-white'
-          : 'border-black/8 bg-surface text-ink-secondary hover:bg-surface-hover hover:text-ink dark:border-dark-600 dark:hover:text-white',
-      ]"
+      class="choice-chip rounded-control px-3 py-1 text-xs font-medium"
+      :aria-pressed="isActive(preset)"
       @click="emit('select', preset)"
     >
       {{ preset.label }} ({{ displayUrl(preset.url) }})

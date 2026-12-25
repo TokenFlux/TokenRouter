@@ -7,22 +7,17 @@
         :key="amt"
         type="button"
         :aria-pressed="modelValue === amt"
-        :class="[
-          'relative flex h-9 min-w-0 items-center justify-center gap-1 rounded-control border px-1 text-sm tabular-nums sm:text-base',
-          modelValue === amt
-            ? 'border-gray-300 bg-surface-subtle font-semibold text-gray-900 dark:border-dark-500 dark:text-white'
-            : 'control-surface font-medium text-gray-700 dark:text-dark-100',
-        ]"
+        class="choice-chip relative flex h-9 min-w-0 items-center justify-center gap-1 rounded-control px-1 text-sm font-medium tabular-nums sm:text-base"
         @click="selectAmount(amt)"
       >
-        <span class="text-xs text-gray-500 dark:text-dark-300">{{ symbol }}</span>
+        <span class="text-xs">{{ symbol }}</span>
         <span>{{ formatNumberLocaleString(amt) }}</span>
         <!-- The corner check leaves the full button width available for currency codes on phones. -->
         <Icon
           v-if="modelValue === amt"
           name="check"
           size="xs"
-          class="pointer-events-none absolute right-1 top-1 text-emerald-700 sm:inset-y-0 sm:right-2 sm:my-auto dark:text-emerald-400"
+          class="pointer-events-none absolute right-1 top-1 sm:inset-y-0 sm:right-2 sm:my-auto"
           :stroke-width="3"
           :animate-on-hover="false"
         />

@@ -19,25 +19,20 @@
       <li v-if="selectable">
         <button
           type="button"
-          class="inline-flex items-center gap-1 rounded-compact bg-white/5 px-1.5 py-0.5 text-white transition-colors duration-fast hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-400 dark:bg-surface-subtle"
+          class="choice-chip inline-flex items-center gap-1 rounded-compact bg-white/5 px-1.5 py-0.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-400 dark:bg-surface-subtle"
           :aria-pressed="selected === null"
           data-protocol="all"
           @click="emit('update:selected', null)"
         >
-          <Icon v-if="selected === null" name="check" size="xs" />
+          <Icon class="choice-check" name="check" size="xs" :animate-on-hover="false" />
           {{ t('marketplace.allProtocols') }}
         </button>
       </li>
-      <!-- Native protocols use a green outline and fill; converted protocols retain the neutral panel background. -->
+      <!-- Native status is independent of which protocol the user selects. -->
       <li
         v-for="protocol in items"
         :key="protocol.id"
-        class="inline-flex items-center gap-1 rounded-compact px-1.5 py-0.5 text-white dark:text-dark-100"
-        :class="
-          protocol.native
-            ? 'bg-emerald-500/15 ring-1 ring-inset ring-emerald-400/60'
-            : 'bg-white/5 dark:bg-surface-subtle'
-        "
+        class="inline-flex"
         :data-protocol="protocol.id"
         :data-native="protocol.native"
         :title="`${protocol.endpoint} · ${t(protocol.native ? 'marketplace.protocolNativeHint' : 'marketplace.protocolConvertedHint')}`"
@@ -45,11 +40,23 @@
         <component
           :is="selectable ? 'button' : 'span'"
           :type="selectable ? 'button' : undefined"
-          class="inline-flex items-center gap-1 rounded-compact transition-colors duration-fast focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-400"
+          class="inline-flex items-center gap-1 rounded-compact px-1.5 py-0.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-400"
+          :class="[
+            selectable ? 'choice-chip' : 'text-white dark:text-dark-100',
+            protocol.native
+              ? 'bg-emerald-500/15 ring-1 ring-inset ring-emerald-400/60'
+              : 'bg-white/5 dark:bg-surface-subtle',
+          ]"
           :aria-pressed="selectable ? selected === protocol.id : undefined"
           @click="selectable && emit('update:selected', protocol.id)"
         >
-          <Icon v-if="selectable && selected === protocol.id" name="check" size="xs" />
+          <Icon
+            v-if="selectable"
+            class="choice-check"
+            name="check"
+            size="xs"
+            :animate-on-hover="false"
+          />
           <!-- OpenAI uses the panel text color so its monochrome mark stays visible on both themes. -->
           <ProviderIcon
             :brand="protocol.brand"

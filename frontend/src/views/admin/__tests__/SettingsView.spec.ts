@@ -1910,6 +1910,21 @@ describe('admin SettingsView payment visible method controls', () => {
     )
   })
 
+  // The provider chip reflects the unsaved selection independently of the fee checkboxes.
+  it('marks the selected payment provider chip in the draft', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+    await openPaymentTab(wrapper)
+
+    const stripe = wrapper.findAll('button.choice-chip').find((node) => node.text() === 'Stripe')
+    expect(stripe?.attributes('aria-pressed')).toBe('false')
+    const check = stripe?.get('.choice-check').element
+    await stripe?.trigger('click')
+    expect(stripe?.attributes('aria-pressed')).toBe('true')
+    expect(stripe?.get('.choice-check').element).toBe(check)
+    expect(updateSettings).not.toHaveBeenCalled()
+  })
+
   // Loaded payment settings include retired visible-method source and enablement
   // fields. Submitting the form omits all four fields from the current bulk
   // settings update request.
