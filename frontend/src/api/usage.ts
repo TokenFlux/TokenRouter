@@ -258,7 +258,9 @@ export async function getDashboardStats(): Promise<UserDashboardStats> {
  * getDashboardTrend retrieves user usage trend data and returns the server
  * result.
  */
-export async function getDashboardTrend(params?: TrendParams): Promise<TrendResponse> {
+export async function getDashboardTrend(
+  params?: TrendParams & { include_model_breakdown?: boolean },
+): Promise<TrendResponse> {
   const { data } = await apiClient.get<TrendResponse>('/usage/dashboard/trend', { params })
   return data
 }

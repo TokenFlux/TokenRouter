@@ -777,12 +777,15 @@ func (h *UsageHandler) DashboardStats(c *gin.Context) {
 	response.Success(c, stats)
 }
 
-// DashboardTrend returns usage buckets under authenticated actor and
-// owned-team filters. It supplies scalar chart bounds from
-// parseUserUsageFilters, passes granularity to storage, and displays the
-// range's final included date.
+// DashboardTrend optionally includes requested-model contributions under
+// the same authenticated actor, owned-team and time bounds as each bucket.
+// @project-doc docs/interfaces/http_api.md#user_dashboard_trend
 func (h *UsageHandler) DashboardTrend(c *gin.Context) {
 	parsed, ok := h.parseUserUsageFilters(c, true)
+	if !ok {
+		return
+	}
+	parsed.Filters.IncludeModelBreakdown, ok = parseBoolQueryWithDefault(c, "include_model_breakdown", false)
 	if !ok {
 		return
 	}

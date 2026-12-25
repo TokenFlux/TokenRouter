@@ -355,6 +355,7 @@ func (r *Store) getUsageTrendWithFilters(ctx context.Context, startTime, endTime
 		return nil, scopeErr
 	}
 
+	modelColumn, grouping := trendGrouping(filters.IncludeModelBreakdown, resolveModelDimensionExpression(usage.ModelSourceRequested))
 	query := fmt.Sprintf(`
 		SELECT
 			TO_CHAR(created_at, '%s') as date,
@@ -365,10 +366,10 @@ func (r *Store) getUsageTrendWithFilters(ctx context.Context, startTime, endTime
 			COALESCE(SUM(cache_read_tokens), 0) as cache_read_tokens,
 			COALESCE(SUM(input_tokens + output_tokens + cache_creation_tokens + cache_read_tokens), 0) as total_tokens,
 			COALESCE(SUM(total_cost), 0) as cost,
-			COALESCE(SUM(actual_cost), 0) as actual_cost
+			COALESCE(SUM(actual_cost), 0) as actual_cost%s
 		FROM %s
 		WHERE created_at >= $1 AND created_at < $2
-	`, dateFormat, source)
+	`, dateFormat, modelColumn, source)
 
 	if requestID != "" {
 		query += " AND " + usageRequestIDCondition("", len(args)+1)
@@ -410,7 +411,7 @@ func (r *Store) getUsageTrendWithFilters(ctx context.Context, startTime, endTime
 		args = append(args, int16(*filters.BillingType))
 	}
 	query, args = appendUsageLogBillingModeQueryFilter(query, args, filters.BillingMode, "")
-	query += " GROUP BY date ORDER BY date ASC"
+	query += grouping
 
 	rows, err := r.sql.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -425,7 +426,7 @@ func (r *Store) getUsageTrendWithFilters(ctx context.Context, startTime, endTime
 		}
 	}()
 
-	results, err = scanTrendRows(rows)
+	results, err = scanTrendRows(rows, filters.IncludeModelBreakdown)
 	if err != nil {
 		return nil, err
 	}
@@ -440,6 +441,7 @@ func shouldUsePreaggregatedTrend(granularity string, filters usage.UsageLogFilte
 		return false
 	}
 	return strings.TrimSpace(filters.RequestID) == "" &&
+		!filters.IncludeModelBreakdown &&
 		!filters.PersonalOnly &&
 		!filters.IncludeOwnedTeam &&
 		filters.UserID == 0 &&
@@ -517,7 +519,7 @@ func (r *Store) getUsageTrendFromAggregates(ctx context.Context, startTime, endT
 		}
 	}()
 
-	results, err = scanTrendRows(rows)
+	results, err = scanTrendRows(rows, false)
 	if err != nil {
 		return nil, err
 	}
@@ -1059,14 +1061,24 @@ func resolveModelDimensionExpressionWithAlias(modelType, alias string) string {
 	}
 }
 
-// scanTrendRows decodes the nine-column trend shape into an allocated slice. The
-// caller owns and closes rows; scan or iteration errors discard the partial
-// result before it can enter a report.
-func scanTrendRows(rows *sql.Rows) ([]usage.TrendDataPoint, error) {
+// trendGrouping keeps the bucket totals and their model contributions in
+// one filtered scan. Both sources normalize missing model names to empty
+// text, so only the bucket subtotal has a NULL model and sorts first.
+func trendGrouping(includeModels bool, modelExpr string) (column, grouping string) {
+	if !includeModels {
+		return "", " GROUP BY date ORDER BY date ASC"
+	}
+	return ", " + modelExpr + " AS trend_model", " GROUP BY date, ROLLUP(trend_model) ORDER BY date, trend_model NULLS FIRST"
+}
+
+// scanTrendRows retains the database subtotal rather than re-summing rounded
+// charge values. Any incomplete group or scan error discards the report.
+func scanTrendRows(rows *sql.Rows, includeModels bool) ([]usage.TrendDataPoint, error) {
 	results := make([]usage.TrendDataPoint, 0)
 	for rows.Next() {
 		var row usage.TrendDataPoint
-		if err := rows.Scan(
+		var model sql.NullString
+		dest := []any{
 			&row.Date,
 			&row.Requests,
 			&row.InputTokens,
@@ -1076,10 +1088,27 @@ func scanTrendRows(rows *sql.Rows) ([]usage.TrendDataPoint, error) {
 			&row.TotalTokens,
 			&row.Cost,
 			&row.ActualCost,
-		); err != nil {
+		}
+		if includeModels {
+			dest = append(dest, &model)
+		}
+		if err := rows.Scan(dest...); err != nil {
 			return nil, err
 		}
-		results = append(results, row)
+		if !model.Valid {
+			results = append(results, row)
+			continue
+		}
+		if len(results) == 0 || results[len(results)-1].Date != row.Date {
+			return nil, fmt.Errorf("missing usage trend subtotal for %s", row.Date)
+		}
+		bucket := &results[len(results)-1]
+		bucket.ByModel = append(bucket.ByModel, usage.TrendModelUsage{
+			Model:       model.String,
+			Requests:    row.Requests,
+			TotalTokens: row.TotalTokens,
+			ActualCost:  row.ActualCost,
+		})
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

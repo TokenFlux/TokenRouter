@@ -266,23 +266,23 @@ func (r *Store) getUsageTrendFromAnalytics(ctx context.Context, start, end time.
 	query.args = append(query.args, r.resolveUsageStatsTimezone())
 	timezonePosition := len(query.args)
 	dateFormat := safeDateFormat(granularity)
+	modelColumn, grouping := trendGrouping(filters.IncludeModelBreakdown, "requested_model")
 	rows, err := r.sql.QueryContext(ctx, query.cte+fmt.Sprintf(`
 		SELECT
-			TO_CHAR(occurred_at AT TIME ZONE $%d, '%s'),
+			TO_CHAR(occurred_at AT TIME ZONE $%d, '%s') AS date,
 			COALESCE(SUM(total_requests), 0), COALESCE(SUM(input_tokens), 0),
 			COALESCE(SUM(output_tokens), 0), COALESCE(SUM(cache_creation_tokens), 0),
 			COALESCE(SUM(cache_read_tokens), 0),
 			COALESCE(SUM(input_tokens + output_tokens + cache_creation_tokens + cache_read_tokens), 0),
-			COALESCE(SUM(total_cost), 0), COALESCE(SUM(actual_cost), 0)
-		FROM combined %s
-		GROUP BY 1 ORDER BY 1`, timezonePosition, dateFormat, query.where), query.args...)
+			COALESCE(SUM(total_cost), 0), COALESCE(SUM(actual_cost), 0)%s
+		FROM combined %s%s`, timezonePosition, dateFormat, modelColumn, query.where, grouping), query.args...)
 	if err != nil {
 		return nil, false, err
 	}
 	// Release the acquired report rows after scanning or an early return. Close
 	// errors are ignored here; query, scan, and iteration errors reject the result.
 	defer func() { _ = rows.Close() }()
-	results, err := scanTrendRows(rows)
+	results, err := scanTrendRows(rows, filters.IncludeModelBreakdown)
 	return results, true, err
 }
 

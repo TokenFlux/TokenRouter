@@ -329,6 +329,7 @@ export interface TrendDataPoint {
   total_tokens: number // Total consumed tokens.
   cost: number // Standard request billing amount.
   actual_cost: number // Actual account deduction amount.
+  by_model?: Pick<ModelStat, 'model' | 'requests' | 'total_tokens' | 'actual_cost'>[] // Sparse model contributions.
 }
 
 // ModelStat groups request consumption and billing totals by requested model.

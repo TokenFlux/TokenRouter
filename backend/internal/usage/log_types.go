@@ -70,15 +70,25 @@ type DashboardStats struct {
 // TrendDataPoint carries one formatted time bucket's usage and user charge
 // totals.
 type TrendDataPoint struct {
-	Date                string  `json:"date"`                  // formatted report bucket label
-	Requests            int64   `json:"requests"`              // matching usage record count
-	InputTokens         int64   `json:"input_tokens"`          // measured input token count
-	OutputTokens        int64   `json:"output_tokens"`         // measured output token count
-	CacheCreationTokens int64   `json:"cache_creation_tokens"` // measured cache creation token count
-	CacheReadTokens     int64   `json:"cache_read_tokens"`     // measured cache read token count
-	TotalTokens         int64   `json:"total_tokens"`          // combined general token total
-	Cost                float64 `json:"cost"`                  // standard cost sum USD
-	ActualCost          float64 `json:"actual_cost"`           // user charge sum USD
+	Date                string            `json:"date"`                  // formatted report bucket label
+	Requests            int64             `json:"requests"`              // matching usage record count
+	InputTokens         int64             `json:"input_tokens"`          // measured input token count
+	OutputTokens        int64             `json:"output_tokens"`         // measured output token count
+	CacheCreationTokens int64             `json:"cache_creation_tokens"` // measured cache creation token count
+	CacheReadTokens     int64             `json:"cache_read_tokens"`     // measured cache read token count
+	TotalTokens         int64             `json:"total_tokens"`          // combined general token total
+	Cost                float64           `json:"cost"`                  // standard cost sum USD
+	ActualCost          float64           `json:"actual_cost"`           // user charge sum USD
+	ByModel             []TrendModelUsage `json:"by_model,omitempty"`    // optional requested-model breakdown
+}
+
+// TrendModelUsage splits the bucket's additive totals by requested model.
+// TotalTokens includes the same input, output and cache counts as the bucket.
+type TrendModelUsage struct {
+	Model       string  `json:"model"`        // internal requested model
+	Requests    int64   `json:"requests"`     // matching usage record count
+	TotalTokens int64   `json:"total_tokens"` // combined token count
+	ActualCost  float64 `json:"actual_cost"`  // user charge sum USD
 }
 
 // ModelStat carries usage totals for one selected model reporting dimension.
@@ -313,12 +323,13 @@ type UsageLogFilters struct {
 	// EndpointSource selects inbound, upstream or path breakdowns in
 	// GetStatsWithFilters. Empty text requests each available endpoint chart for
 	// the same filtered totals.
-	EndpointSource string // selected endpoint chart source
-	UserID         int64  // positive actor visibility identifier
-	APIKeyID       int64  // positive key equality identifier
-	ProviderID     int64  // positive provider equality identifier
-	GroupID        int64  // positive group equality identifier
-	TeamID         int64  // positive team equality identifier
+	EndpointSource        string // selected endpoint chart source
+	IncludeModelBreakdown bool   // include requested-model contributions in trend buckets
+	UserID                int64  // positive actor visibility identifier
+	APIKeyID              int64  // positive key equality identifier
+	ProviderID            int64  // positive provider equality identifier
+	GroupID               int64  // positive group equality identifier
+	TeamID                int64  // positive team equality identifier
 	// IncludeOwnedTeam extends positive UserID visibility to its owned team's
 	// other members. PostgreSQL joins those records in disjoint branches so the
 	// actor's own rows are counted once.

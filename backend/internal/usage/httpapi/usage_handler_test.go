@@ -21,7 +21,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/usage/httpapi/ports"
 )
 
-// User usage handlers combine authenticated actor scope with optional report
+// usage_handler_test.go checks authenticated actor scope with optional report
 // selectors and metric visibility. Capture fixtures expose the filters and
 // sort values passed to storage, while encoded response assertions check user
 // costs, client IP and omission of administrator-only chart and routing data.
@@ -73,6 +73,7 @@ type userUsageRepoCapture struct {
 	listFilters              usage.UsageLogFilters       // captured complete user list selectors
 	statsFilters             usage.UsageLogFilters       // captured complete user statistics selectors
 	trendFilters             usage.UsageLogFilters       // captured user trend selectors
+	trend                    []usage.TrendDataPoint      // configured trend buckets
 	groupFilters             usage.UsageLogFilters       // captured user group selectors
 	listRows                 []usage.UsageLog            // configured shared usage record rows
 	stats                    *usage.UsageStats           // configured shared usage summary pointer
@@ -313,7 +314,7 @@ func (s *userUsageRepoCapture) GetUserStatsWithFilters(ctx context.Context, filt
 // snapshot scope assertions.
 func (s *userUsageRepoCapture) GetUsageTrendWithUsageFilters(_ context.Context, _, _ time.Time, _ string, filters usage.UsageLogFilters) ([]usage.TrendDataPoint, error) {
 	s.trendFilters = filters
-	return []usage.TrendDataPoint{}, nil
+	return s.trend, nil
 }
 
 // GetModelStatsWithUsageFiltersBySource returns the configured shared model
@@ -341,6 +342,7 @@ func newUserUsageRequestTypeTestRouter(repo *userUsageRepoCapture) *gin.Engine {
 	})
 	router.GET("/usage", handler.List)
 	router.GET("/usage/stats", handler.Stats)
+	router.GET("/usage/dashboard/trend", handler.DashboardTrend)
 	router.GET("/usage/dashboard/models", handler.DashboardModels)
 	router.GET("/usage/dashboard/snapshot-v2", handler.DashboardSnapshotV2)
 	return router
@@ -588,6 +590,40 @@ func TestUserUsageStatsUsesScopedFilters(t *testing.T) {
 	require.NotContains(t, rec.Body.String(), "total_provider_cost")
 	require.NotContains(t, rec.Body.String(), "upstream_endpoints")
 	require.NotContains(t, rec.Body.String(), "endpoint_paths")
+}
+
+// TestDashboardTrendModelBreakdown checks that only an explicit opt-in
+// requests model data, without changing the caller's visibility or filters.
+func TestDashboardTrendModelBreakdown(t *testing.T) {
+	repo := &userUsageRepoCapture{}
+	router := newUserUsageRequestTypeTestRouter(repo)
+	get := func(query string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/usage/dashboard/trend?group_id=11"+query, nil))
+		return rec
+	}
+	require.Equal(t, http.StatusBadRequest, get("&include_model_breakdown=invalid").Code)
+	require.Equal(t, http.StatusOK, get("").Code)
+	require.False(t, repo.trendFilters.IncludeModelBreakdown)
+
+	repo.trend = []usage.TrendDataPoint{{
+		Date: "2026-12-01", Requests: 2, TotalTokens: 42, ActualCost: 0.5,
+		ByModel: []usage.TrendModelUsage{{Model: "model-a", Requests: 2, TotalTokens: 42, ActualCost: 0.5}},
+	}}
+	rec := get("&include_model_breakdown=true")
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.True(t, repo.trendFilters.IncludeModelBreakdown)
+	require.Equal(t, int64(42), repo.trendFilters.UserID)
+	require.True(t, repo.trendFilters.IncludeOwnedTeam)
+	require.Equal(t, int64(11), repo.trendFilters.GroupID)
+	var response struct {
+		Data struct {
+			Trend []usage.TrendDataPoint `json:"trend"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &response))
+	require.Equal(t, repo.trend, response.Data.Trend)
+	require.NotContains(t, rec.Body.String(), "provider_cost")
 }
 
 // TestUserUsageDashboardModelsOmitsProviderCost supplies a model row carrying

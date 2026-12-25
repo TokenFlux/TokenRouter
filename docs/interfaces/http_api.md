@@ -12,7 +12,7 @@
 - [关键业务接口约定](#关键业务接口约定)：
   - [身份登录与 One Tap](#身份登录与-one-tap)、[API Key 结算策略](#api-key-结算策略)、[API Key 凭据轮换](#api_key_rotation)。
   - [Codex 模型发现](#codex_model_discovery)、[分组协议、价格与路由策略](#分组协议价格与路由策略)、[提供商管理、测试与调度诊断](#提供商管理测试与调度诊断)、[创作台接口与管理设置](#创作台接口与管理设置)。
-  - [支付管理恢复](#payment_admin_recovery)、[用户专属充值倍率与下单校验](#personal_recharge_multiplier_api)、[自动汇率与报价确认](#payment_quote_confirmation)、[订阅自助撤销](#subscription_self_revoke_api)、[使用记录后台导出与统计筛选](#usage_export_tasks_api)。
+  - [支付管理恢复](#payment_admin_recovery)、[用户专属充值倍率与下单校验](#personal_recharge_multiplier_api)、[自动汇率与报价确认](#payment_quote_confirmation)、[订阅自助撤销](#subscription_self_revoke_api)、[使用记录后台导出与统计筛选](#usage_export_tasks_api)、[用户仪表盘趋势](#user_dashboard_trend)。
   - [公告接口](#announcement_api)、[站点图标](#site_favicon)、[社交分享封面](#social_share_image)、[站点页面](#site_pages)、[备份与系统维护](#备份与系统维护)、[SystemOne 与 MCP OAuth 入口](#systemone-与-mcp-oauth-入口)。
 - [面板命令幂等](#write_idempotency)：幂等键构成、重放、冲突和存储故障策略。
 - [响应、错误与性能计时](#response_errors)：面板 envelope、协议错误格式与 `usage_logs.timings` 指标口径。
@@ -298,6 +298,13 @@ RequestLogger
 
 - `points` 按本地时间升序返回有记录的 `bucket`，小时格式为 `YYYY-MM-DD HH:00`，日格式为 `YYYY-MM-DD`。无流量时段省略，未观测的指标均值为 `null`，实测零值保留。
 - `avg_ttft_ms` 按各记录冻结的首包或首字模式统计，`avg_duration_ms` 统计含非流式的上游尝试耗时，`avg_tps` 对[单次输出速度](#response_errors)求算术平均。各自分母为 `ttft_sample_count`、`duration_sample_count` 和 `tps_sample_count`，均值保留一位小数。
+
+<a id="user_dashboard_trend"></a>
+### 用户仪表盘趋势
+
+`GET /api/v1/usage/dashboard/trend` 默认只返回各时段总量。`include_model_breakdown=true` 时，`trend` 各桶附带 `by_model` 数组，按内部请求模型列出该桶的 `model`、`requests`、`total_tokens` 和 `actual_cost`。Token 总量含输入、输出、缓存创建和缓存读取。不返回上游模型或提供商成本。无记录的桶或模型省略。
+
+分项与总量共用用户及其拥有团队的可见范围、筛选和时间边界，按[组合查询规则](../operations/pre_aggregation.md#query_routing_and_fallback)在同一次查询内汇总。整段时间的模型排行仅用于选择展示的模型，不能按全期占比反推时段明细。
 
 <a id="announcement_api"></a>
 ### 公告接口
