@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { ModelStat } from '@/api/usage.types'
-import { rankModels } from '../topModels'
+import { rankModels, splitModelTrend } from '../topModels'
 
 // topModels.spec.ts checks model ranking and remainder arithmetic using fixed request,
 // token, and cost totals. Each metric selects its eligible positive models, while shares
@@ -60,5 +60,57 @@ describe('rankModels', () => {
   it('全部模型都在排行内时没有其他行', () => {
     expect(rankModels(models, 'cost', 5).others).toBeNull()
     expect(rankModels([], 'cost', 5)).toEqual({ top: [], others: null })
+  })
+
+  it('keeps the same leaders across buckets and combines only the local remainder', () => {
+    const ranking = rankModels(models, 'requests', 2)
+    const points = [
+      { ...model('', 3, 0, 0), date: '2026-01-01', by_model: [models[3], models[0]] },
+      { ...model('', 0, 0, 0), date: '2026-01-02' },
+      { ...model('', 3, 0, 0), date: '2026-01-03', by_model: [models[1]] },
+    ]
+    expect(splitModelTrend(points, ranking, 'requests')).toEqual([
+      { model: 'd', values: [2, 0, 0] },
+      { model: 'b', values: [0, 0, 3] },
+      { model: null, values: [1, 0, 0] },
+    ])
+    expect(splitModelTrend(points, rankModels([], 'requests', 2), 'requests')).toEqual([])
+    expect(splitModelTrend([{ ...points[0], by_model: undefined }], ranking, 'requests')).toEqual(
+      [],
+    )
+  })
+
+  it('keeps the first nonzero stack order when the daily leader changes', () => {
+    const leaders = [model('a', 12, 200, 8), model('b', 4, 160, 2), model('c', 2, 180, 3)]
+    const points = [
+      {
+        ...model('', 4, 220, 2),
+        date: '2026-01-01',
+        by_model: [model('c', 1, 60, 0), model('a', 1, 0, 1), model('b', 2, 160, 1)],
+      },
+      {
+        ...model('', 14, 320, 11),
+        date: '2026-01-02',
+        by_model: [model('a', 11, 200, 7), model('c', 1, 120, 3), model('b', 2, 0, 1)],
+      },
+    ]
+    expect(splitModelTrend(points, rankModels(leaders, 'tokens', 3), 'tokens')).toEqual([
+      { model: 'b', values: [160, 0] },
+      { model: 'c', values: [60, 120] },
+      { model: 'a', values: [0, 200] },
+    ])
+  })
+
+  it('does not derive token shares from request counts on older servers', () => {
+    const ranking = rankModels(models, 'tokens', 2)
+    const point = {
+      ...model('', 4, 900, 4),
+      date: '2026-01-01',
+      by_model: [
+        { model: 'a', requests: 1, actual_cost: 3 },
+        { model: 'b', requests: 3, actual_cost: 1 },
+      ],
+    }
+    expect(splitModelTrend([point], ranking, 'tokens')).toEqual([])
   })
 })

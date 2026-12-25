@@ -6,7 +6,7 @@
       </h3>
       <ChartSkeleton v-if="loading" variant="plot" />
       <div v-else-if="lineData" class="h-48">
-        <Line :data="lineData" :options="lineOptions" />
+        <Line :data="lineData" :options="lineOptions" :plugins="linePlugins" />
       </div>
       <EmptyState
         v-else
@@ -53,11 +53,8 @@ import { Doughnut, Line } from 'vue-chartjs'
 import ChartSkeleton from '@/components/common/ChartSkeleton.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import { useBalanceDisplay } from '@/composables/useBalanceDisplay'
-import {
-  useChartTheme,
-  CHART_TICK_FONT_SIZE,
-  CHART_LEGEND_FONT_SIZE,
-} from '@/composables/useChartTheme'
+import { useTrendChart } from '@/components/charts/useTrendChart'
+import { CHART_LEGEND_FONT_SIZE } from '@/composables/useChartTheme'
 import { externalTooltipHandler, hideExternalTooltip } from '@/utils/chartExternalTooltip'
 import type { TeamUsageSummary } from '@/api/team'
 
@@ -111,9 +108,8 @@ const palette = [
 ]
 // Theme text and grid colors update both chart presentations when the application theme
 // changes, independently of the member palette.
-const { colors: themeColors } = useChartTheme()
-const textColor = computed(() => themeColors.value.text)
-const gridColor = computed(() => themeColors.value.grid)
+const { colors, timeAxis, valueAxis, linePlugins } = useTrendChart()
+
 // labels collects and sorts the union of supplied daily dates so every member dataset
 // uses the same horizontal axis positions.
 const labels = computed(() =>
@@ -177,7 +173,7 @@ const comparisonData = computed(() => {
 const legend = computed(() => ({
   position: 'top' as const,
   labels: {
-    color: textColor.value,
+    color: colors.value.text,
     usePointStyle: true,
     pointStyle: 'circle' as const,
     padding: 14,
@@ -203,18 +199,10 @@ const lineOptions = computed(() => ({
     },
   },
   scales: {
-    x: {
-      grid: { color: gridColor.value },
-      ticks: { color: textColor.value, font: { size: CHART_TICK_FONT_SIZE } },
-    },
+    x: timeAxis(),
     y: {
+      ...valueAxis({ format: (value) => formatBalanceAmount(value, { fractionDigits: 2 }) }),
       beginAtZero: true,
-      grid: { color: gridColor.value },
-      ticks: {
-        color: textColor.value,
-        callback: (value: string | number) =>
-          formatBalanceAmount(Number(value), { fractionDigits: 2 }),
-      },
     },
   },
 }))

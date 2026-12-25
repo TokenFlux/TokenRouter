@@ -22,7 +22,7 @@
 
     <!-- Reserve the visible ranking rows while the first model request is pending. -->
     <div v-if="!modelsLoaded" class="space-y-4" aria-hidden="true">
-      <div v-for="row in TOP_COUNT" :key="row" class="space-y-2 px-2">
+      <div v-for="row in TOP_MODEL_COUNT" :key="row" class="space-y-2 px-2">
         <div class="flex items-center gap-2">
           <Skeleton :width="16" :height="16" />
           <Skeleton width="55%" :height="16" />
@@ -88,7 +88,8 @@
                 :style="{
                   '--bar-w': `${row.share}%`,
                   '--bar-delay': `${index * TOP_MODEL_BAR_STEP_MS}ms`,
-                  opacity: barOpacity(index),
+                  backgroundColor: modelColors.get(row.model),
+                  opacity: modelColors.has(row.model) ? 1 : barOpacity(index),
                 }"
               ></div>
             </div>
@@ -124,22 +125,21 @@ import type { ModelStat } from '@/api/usage.types'
 import { cacheHitRateOf } from './usageChartData'
 import { TOP_MODEL_BAR_STEP_MS } from './dashboardMotion'
 import { injectUsageChartState } from './usageChartState'
-import { rankModels } from './topModels'
+import { TOP_MODEL_COUNT } from './topModels'
 
 // UserDashboardTopModels.vue displays model rankings for the selected dashboard
 // metric. Shared chart state supplies usage data and the active model filter;
 // selecting a row updates that filter, while refreshed data restarts the share
 // bar animation.
 
-// TOP_COUNT bounds both the visible ranking and its initial placeholder rows so their
-// occupied space corresponds.
-const TOP_COUNT = 5
+defineProps<{ modelColors: ReadonlyMap<string, string> }>()
 
 // Injected usage state supplies model totals, the selected metric, and model-filter actions
 // shared with the trend chart.
 const { t } = useI18n()
 const { formatBalanceAmount } = useBalanceDisplay()
-const { metric, models, modelsLoaded, filterState, applyModelFilter } = injectUsageChartState()
+const { metric, models, ranking, modelsLoaded, filterState, applyModelFilter } =
+  injectUsageChartState()
 
 // version changes when models or metric changes, remounting ranking rows so their share bars
 // replay the entrance animation.
@@ -180,10 +180,8 @@ const formatModelValue = (model: ModelStat): string => {
 const formatShare = (share: number): string =>
   `${share < 10 ? share.toFixed(1) : Math.round(share)}%`
 
-// ranking, rows, and others adapt the shared model totals into visible leaders and a
+// rows and others adapt the shared ranking into visible leaders and a
 // remainder summary for the card.
-const ranking = computed(() => rankModels(models.value, metric.value, TOP_COUNT))
-
 const rows = computed(() =>
   ranking.value.top.map(({ model, share }) => ({
     model: model.model,

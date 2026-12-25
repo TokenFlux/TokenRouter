@@ -422,7 +422,12 @@
             {{ t('admin.providers.stats.usageTrend') }}
           </h3>
           <div class="h-64">
-            <Line v-if="trendChartData" :data="trendChartData" :options="lineChartOptions" />
+            <Line
+              v-if="trendChartData"
+              :data="trendChartData"
+              :options="lineChartOptions"
+              :plugins="linePlugins"
+            />
             <div
               v-else
               class="flex h-full flex-col items-center justify-center gap-2 text-sm text-gray-500 dark:text-dark-400"
@@ -495,11 +500,8 @@ import { adminAPI } from '@/api/admin'
 import { externalTooltipHandler, hideExternalTooltip } from '@/utils/chartExternalTooltip'
 import type { Provider, ProviderUsageStatsResponse } from '@/api/admin/providers.types'
 import { formatTokens } from '@/utils/format'
-import {
-  useChartTheme,
-  CHART_TICK_FONT_SIZE,
-  CHART_LEGEND_FONT_SIZE,
-} from '@/composables/useChartTheme'
+import { useTrendChart } from '@/components/charts/useTrendChart'
+import { CHART_LEGEND_FONT_SIZE } from '@/composables/useChartTheme'
 
 /**
  * ProviderStatsModal.vue loads thirty days of provider accounting statistics and renders
@@ -561,7 +563,7 @@ const stats = ref<ProviderUsageStatsResponse | null>(null)
  * chartColors follows the active theme so chart labels, axes, and grid colors update when the
  * application theme changes.
  */
-const { colors: chartColors } = useChartTheme()
+const { colors: chartColors, timeAxis, valueAxis, linePlugins } = useTrendChart()
 
 /**
  * trendChartData combines provider USD cost, user balance-unit cost, and request counts by the
@@ -648,33 +650,9 @@ const lineChartOptions = computed(() => ({
     },
   },
   scales: {
-    x: {
-      grid: {
-        color: chartColors.value.grid,
-      },
-      ticks: {
-        color: chartColors.value.text,
-        font: {
-          size: CHART_TICK_FONT_SIZE,
-        },
-        maxRotation: 45,
-        minRotation: 0,
-      },
-    },
+    x: timeAxis(),
     y: {
-      type: 'linear' as const,
-      display: true,
-      position: 'left' as const,
-      grid: {
-        color: chartColors.value.grid,
-      },
-      ticks: {
-        color: '#3b82f6',
-        font: {
-          size: CHART_TICK_FONT_SIZE,
-        },
-        callback: (value: string | number) => formatCost(Number(value)),
-      },
+      ...valueAxis({ color: '#3b82f6', format: formatCost }),
       title: {
         display: true,
         text: t('usage.cost'),
@@ -685,19 +663,7 @@ const lineChartOptions = computed(() => ({
       },
     },
     y1: {
-      type: 'linear' as const,
-      display: true,
-      position: 'right' as const,
-      grid: {
-        drawOnChartArea: false,
-      },
-      ticks: {
-        color: '#f97316',
-        font: {
-          size: CHART_TICK_FONT_SIZE,
-        },
-        callback: (value: string | number) => formatNumber(Number(value)),
-      },
+      ...valueAxis({ position: 'right', color: '#f97316', integer: true, format: formatNumber }),
       title: {
         display: true,
         text: t('admin.providers.stats.requests'),

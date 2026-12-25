@@ -4,7 +4,12 @@
       <h3 class="text-sm font-semibold text-gray-900 dark:text-white">{{ chart.title }}</h3>
       <ChartSkeleton v-if="loading" variant="plot" class="mt-4" />
       <div v-else-if="chart.hasData && !failed" class="h-52">
-        <Line :aria-label="chart.title" :data="chart.data" :options="chart.options" />
+        <Line
+          :aria-label="chart.title"
+          :data="chart.data"
+          :options="chart.options"
+          :plugins="linePlugins"
+        />
       </div>
       <EmptyState
         v-else
@@ -35,12 +40,12 @@ import { Line } from 'vue-chartjs'
 import type { PerformanceTrendPoint } from '@/api/admin/usage'
 import ChartSkeleton from '@/components/common/ChartSkeleton.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
-import { CHART_PALETTE, CHART_TICK_FONT_SIZE, useChartTheme } from '@/composables/useChartTheme'
+import { useTrendChart } from '@/components/charts/useTrendChart'
+import { CHART_PALETTE } from '@/composables/useChartTheme'
 import {
   usageTrendLabel,
   usageTrendLegend,
   usageTrendLine,
-  usageTrendTimeAxis,
 } from '@/components/charts/usageTrendStyle'
 import { externalTooltipHandler, hideExternalTooltip } from '@/utils/chartExternalTooltip'
 import { enumerateMetricBucketKeys, parseRangeEndpoint } from '@/utils/dateRange'
@@ -60,7 +65,7 @@ const props = defineProps<{
   granularity: 'hour' | 'day' // Selected calendar grouping.
 }>()
 const { t } = useI18n()
-const { colors } = useChartTheme()
+const { colors, timeAxis, valueAxis, linePlugins } = useTrendChart()
 
 // Series pairs every measurement with its own denominator for the hover label.
 interface Series {
@@ -98,8 +103,6 @@ function buildChart(key: 'latency' | 'tps', title: string, series: Series[]) {
       ...usageTrendLine(color),
     }
   })
-  const ticks = { color: colors.value.text, font: { size: CHART_TICK_FONT_SIZE } }
-  const grid = { color: colors.value.grid }
   const options: ChartOptions<'line'> = {
     responsive: true,
     maintainAspectRatio: false,
@@ -120,12 +123,8 @@ function buildChart(key: 'latency' | 'tps', title: string, series: Series[]) {
       },
     },
     scales: {
-      x: usageTrendTimeAxis(props.granularity, colors.value),
-      y: {
-        grid,
-        beginAtZero: true,
-        ticks: { ...ticks, precision: 1, callback: (v) => formatValue(Number(v)) },
-      },
+      x: timeAxis(),
+      y: { ...valueAxis({ format: formatValue }), beginAtZero: true },
     },
   }
   const labels = buckets.value.map(({ key: bucket }) => usageTrendLabel(bucket, props.granularity))

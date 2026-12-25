@@ -5,7 +5,12 @@
     </h3>
     <div class="h-64">
       <ChartSkeleton v-if="loading" height="100%" />
-      <Line v-else-if="chartData" :data="chartData" :options="chartOptions" />
+      <Line
+        v-else-if="chartData"
+        :data="chartData"
+        :options="chartOptions"
+        :plugins="linePlugins"
+      />
       <div
         v-else
         class="flex h-full flex-col items-center justify-center gap-2 text-sm text-gray-500 dark:text-dark-400"
@@ -33,6 +38,7 @@ import {
   Filler,
 } from 'chart.js'
 import { Line } from 'vue-chartjs'
+import { useTrendChart } from '@/components/charts/useTrendChart'
 import { externalTooltipHandler, hideExternalTooltip } from '@/utils/chartExternalTooltip'
 import type { DailyPaymentStats } from '@/api/payment.types'
 
@@ -55,6 +61,7 @@ onBeforeUnmount(hideExternalTooltip)
 // t resolves the locale labels used by payment controls, validation messages, and
 // displayed order information.
 const { t } = useI18n()
+const { colors: themeColors, timeAxis, valueAxis, linePlugins } = useTrendChart()
 
 // props supplies parent-owned records and presentation state consumed by this component
 // and its event handlers.
@@ -112,31 +119,27 @@ const chartData = computed(() => {
 
 // chartOptions separates revenue and count axes and delegates tooltips to the shared
 // external renderer for dashboard presentation.
-const chartOptions = {
+const chartOptions = computed(() => ({
   responsive: true,
   maintainAspectRatio: false,
   interaction: { mode: 'index' as const, intersect: false },
   scales: {
+    x: timeAxis(),
     y: {
-      type: 'linear' as const,
-      display: true,
-      position: 'left' as const,
-      title: { display: true, text: t('payment.admin.revenue') },
+      ...valueAxis(),
+      title: { display: true, text: t('payment.admin.revenue'), color: themeColors.value.text },
     },
     y1: {
-      type: 'linear' as const,
-      display: true,
-      position: 'right' as const,
-      title: { display: true, text: t('payment.admin.orderCount') },
-      grid: { drawOnChartArea: false },
+      ...valueAxis({ position: 'right', integer: true }),
+      title: { display: true, text: t('payment.admin.orderCount'), color: themeColors.value.text },
     },
   },
   plugins: {
-    legend: { position: 'top' as const },
+    legend: { position: 'top' as const, labels: { color: themeColors.value.text } },
     tooltip: {
       enabled: false,
       external: externalTooltipHandler,
     },
   },
-}
+}))
 </script>

@@ -127,6 +127,7 @@
             <UsageSparkline
               v-if="metricsData"
               class="choice-sparkline h-6 w-10 min-w-0 sm:h-7 sm:w-16"
+              :style="metricKey === selectedMetric ? cacheLineStyle : undefined"
               :values="metricSeries(metricKey)"
               :low-samples="alignedPoints.map((point) => isLowSample(point, metricKey))"
               :span-gaps="false"
@@ -156,7 +157,10 @@
             class="flex flex-wrap items-center gap-3 text-xs text-gray-500 dark:text-dark-400"
           >
             <span class="inline-flex items-center gap-1.5">
-              <span class="h-0.5 w-3 rounded-full bg-primary-500"></span>
+              <span
+                class="h-0.5 w-3 rounded-full bg-current text-primary-600 dark:text-primary-500"
+                :style="cacheLineStyle"
+              ></span>
               {{ t('marketplace.runtimeMetrics.trendLegend') }}
             </span>
             <span
@@ -172,6 +176,7 @@
                 stroke="currentColor"
                 stroke-width="1.5"
                 class="text-primary-600 dark:text-primary-500"
+                :style="cacheLineStyle"
                 aria-hidden="true"
               >
                 <path d="M0 5h7M13 5h7" stroke-dasharray="3 2" opacity="0.55" />
@@ -266,6 +271,7 @@ import ProviderIcon from '@/components/common/ProviderIcon.vue'
 import Skeleton from '@/components/common/Skeleton.vue'
 import Icon from '@/components/icons/Icon.vue'
 import UsageSparkline from '@/components/user/dashboard/UsageSparkline.vue'
+import { CHART_SERIES_COLORS } from '@/composables/useChartTheme'
 import { groupBrandSource } from '@/utils/marketplaceCatalog'
 import { vSegmented } from '@/directives/segmented'
 import { getAvailableMarketplaceModelMetrics, getMarketplaceModelMetrics } from '@/api/marketplace'
@@ -329,6 +335,11 @@ const authStore = useAuthStore()
 const preset = ref<RuntimeMetricsPreset>('24h')
 const activeRange = ref<RuntimeMetricsRange>(resolvePresetMetricsRange('24h'))
 const selectedMetric = ref<MarketplaceRuntimeMetricKey>('ttft')
+const cacheLineStyle = computed(() =>
+  selectedMetric.value === 'cache_hit_rate'
+    ? { color: CHART_SERIES_COLORS.cacheHitRate }
+    : undefined,
+)
 const loading = ref(false)
 const errorMessage = ref('')
 const rangeWarning = ref('')

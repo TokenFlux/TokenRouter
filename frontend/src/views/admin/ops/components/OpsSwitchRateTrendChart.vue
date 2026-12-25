@@ -20,7 +20,7 @@ import HelpTooltip from '@/components/common/HelpTooltip.vue'
 import ChartSkeleton from '@/components/common/ChartSkeleton.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import { externalTooltipHandler, hideExternalTooltip } from '@/utils/chartExternalTooltip'
-import { useChartTheme, CHART_TICK_FONT_SIZE } from '@/composables/useChartTheme'
+import { useTrendChart } from '@/components/charts/useTrendChart'
 
 // OpsSwitchRateTrendChart.vue plots provider switch counts divided by request
 // counts for each history bucket. Buckets with no requests use zero, and the
@@ -48,10 +48,9 @@ const { t } = useI18n()
 
 // The chart palette uses the current theme to select contrasting grid and label
 // colors.
-const { colors: themeColors, isDark } = useChartTheme()
+const { colors: themeColors, isDark, timeAxis, valueAxis, linePlugins } = useTrendChart()
 const colors = computed(() => ({
   primary: isDark.value ? '#00D2FF' : '#0284c7',
-  grid: isDark.value ? '#27272A' : '#DDF4FC',
   text: isDark.value ? '#D4D4D8' : themeColors.value.text,
 }))
 
@@ -107,30 +106,8 @@ const options = computed(() => {
       },
     },
     scales: {
-      x: {
-        type: 'category' as const,
-        grid: { display: false },
-        ticks: {
-          color: c.text,
-          font: { size: CHART_TICK_FONT_SIZE },
-          maxTicksLimit: 8,
-          maxRotation: 0,
-          autoSkip: true,
-          autoSkipPadding: 10,
-        },
-      },
-      y: {
-        type: 'linear' as const,
-        display: true,
-        position: 'left' as const,
-        grid: { color: c.grid },
-        ticks: {
-          maxTicksLimit: 6,
-          color: c.text,
-          font: { size: CHART_TICK_FONT_SIZE },
-          callback: (value: any) => Number(value).toFixed(3),
-        },
-      },
+      x: timeAxis({ color: c.text }),
+      y: valueAxis({ color: c.text, format: (value) => value.toFixed(3) }),
     },
   }
 })
@@ -148,7 +125,12 @@ const options = computed(() => {
     </div>
 
     <div class="min-h-0 flex-1">
-      <Line v-if="state === 'ready' && chartData" :data="chartData" :options="options" />
+      <Line
+        v-if="state === 'ready' && chartData"
+        :data="chartData"
+        :options="options"
+        :plugins="linePlugins"
+      />
       <ChartSkeleton v-else-if="state === 'loading'" height="100%" />
       <div v-else class="flex h-full items-center justify-center">
         <EmptyState

@@ -52,7 +52,10 @@ describe('OpsThroughputTrendChart', () => {
       expect(series.borderDash).toBeUndefined()
     }
     expect(options.plugins.legend.labels.pointStyle).toBe('line')
-    expect(options.scales.y.grid.borderDash).toBeUndefined()
+    expect(options.scales.x.border.dash).toEqual([3, 3])
+    expect(options.scales.y.border.dash).toEqual([3, 3])
+    expect(options.scales.y1.grid.drawOnChartArea).toBe(false)
+    expect(options.scales.y1.ticks.count).toBe(options.scales.y.ticks.count)
     const { afterTitle } = options.plugins.tooltip.callbacks
     expect(afterTitle([{ dataIndex: 0 }])).toBe('admin.ops.partialBucket')
     expect(afterTitle([{ dataIndex: 1 }])).toBe('')
@@ -77,7 +80,8 @@ describe('OpsThroughputTrendChart', () => {
     const { data, options } = wrapper.getComponent({ name: 'Line' }).props()
     expect(data.datasets[0]).toMatchObject({ data: [0.25, 0], borderWidth: 1.5, fill: false })
     expect(data.datasets[0].borderDash).toBeUndefined()
-    expect(options.scales.y.grid.borderDash).toBeUndefined()
+    expect(options.scales.x.grid.display).toBe(true)
+    expect(options.scales.y.border.dash).toEqual([3, 3])
     wrapper.unmount()
   })
 

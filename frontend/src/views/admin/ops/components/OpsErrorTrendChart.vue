@@ -20,7 +20,7 @@ import HelpTooltip from '@/components/common/HelpTooltip.vue'
 import ChartSkeleton from '@/components/common/ChartSkeleton.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import { externalTooltipHandler, hideExternalTooltip } from '@/utils/chartExternalTooltip'
-import { useChartTheme, CHART_TICK_FONT_SIZE } from '@/composables/useChartTheme'
+import { useTrendChart } from '@/components/charts/useTrendChart'
 
 // OpsErrorTrendChart.vue plots SLA errors, upstream failures excluding 429 and
 // 529, and business-limit events as separate time series. Each plotted count
@@ -63,12 +63,11 @@ const { t } = useI18n()
 
 // Theme colors provide reactive axis and label contrast while dataset colors
 // identify the metric series.
-const { colors: themeColors, isDark } = useChartTheme()
+const { colors: themeColors, isDark, timeAxis, valueAxis, linePlugins } = useTrendChart()
 const colors = computed(() => ({
   sla: isDark.value ? '#fb7185' : '#dc2626',
   upstream: isDark.value ? '#a78bfa' : '#7c3aed',
   limited: isDark.value ? '#fbbf24' : '#b45309',
-  grid: themeColors.value.grid,
   text: themeColors.value.muted,
 }))
 
@@ -157,30 +156,8 @@ const options = computed(() => {
       },
     },
     scales: {
-      x: {
-        type: 'category' as const,
-        grid: { display: false },
-        ticks: {
-          color: c.text,
-          font: { size: CHART_TICK_FONT_SIZE },
-          maxTicksLimit: 8,
-          maxRotation: 0,
-          autoSkip: true,
-          autoSkipPadding: 10,
-        },
-      },
-      y: {
-        type: 'linear' as const,
-        display: true,
-        position: 'left' as const,
-        grid: { color: c.grid },
-        ticks: {
-          maxTicksLimit: 6,
-          color: c.text,
-          font: { size: CHART_TICK_FONT_SIZE },
-          precision: 0,
-        },
-      },
+      x: timeAxis({ color: c.text }),
+      y: valueAxis({ color: c.text, integer: true }),
     },
   }
 })
@@ -216,7 +193,12 @@ const options = computed(() => {
     </div>
 
     <div class="min-h-0 flex-1">
-      <Line v-if="state === 'ready' && chartData" :data="chartData" :options="options" />
+      <Line
+        v-if="state === 'ready' && chartData"
+        :data="chartData"
+        :options="options"
+        :plugins="linePlugins"
+      />
       <ChartSkeleton v-else-if="state === 'loading'" height="100%" />
       <div v-else class="flex h-full items-center justify-center">
         <EmptyState

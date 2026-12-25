@@ -22,7 +22,8 @@ import {
   type TooltipItem,
 } from 'chart.js'
 import { Line } from 'vue-chartjs'
-import { useChartTheme, CHART_TICK_FONT_SIZE } from '@/composables/useChartTheme'
+import { useTrendChart } from '@/components/charts/useTrendChart'
+import { CHART_SERIES_COLORS, CHART_TICK_FONT_SIZE } from '@/composables/useChartTheme'
 import { externalTooltipHandler, hideExternalTooltip } from '@/utils/chartExternalTooltip'
 import type {
   MarketplaceModelRuntimeMetricsPoint,
@@ -44,8 +45,7 @@ import {
 
 ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Tooltip)
 
-// BRAND_LINE_COLOR and CARD_SURFACE match the shared dashboard trend line and
-// modal card backgrounds in light and dark themes.
+// Non-cache metrics use the brand color. Cache hits share the usage charts' purple.
 const BRAND_LINE_COLOR = { light: '#12A7E8', dark: '#00D2FF' }
 const CARD_SURFACE = { light: '#FFFFFF', dark: '#0F0F10' }
 const LABEL_HEIGHT = 18
@@ -60,9 +60,19 @@ const props = defineProps<{
 }>()
 
 const { t } = useI18n()
-const { colors: themeColors, isDark } = useChartTheme()
+const {
+  colors: themeColors,
+  isDark,
+  timeAxis,
+  valueAxis,
+  linePlugins,
+  drawAverageLine,
+} = useTrendChart()
 
-const mainColor = computed(() => (isDark.value ? BRAND_LINE_COLOR.dark : BRAND_LINE_COLOR.light))
+const mainColor = computed(() => {
+  if (props.metric === 'cache_hit_rate') return CHART_SERIES_COLORS.cacheHitRate
+  return isDark.value ? BRAND_LINE_COLOR.dark : BRAND_LINE_COLOR.light
+})
 const surfaceColor = computed(() => (isDark.value ? CARD_SURFACE.dark : CARD_SURFACE.light))
 
 // series extracts numeric values or nulls for the selected metric in bucket order.
@@ -143,27 +153,6 @@ const chartData = computed<ChartData<'line', Array<number | null>>>(() => ({
   ],
 }))
 
-// crosshairPlugin paints a subtle vertical guide under the hovered bucket.
-const crosshairPlugin: Plugin<'line'> = {
-  id: 'marketplaceMetricsCrosshair',
-  beforeDatasetsDraw(chart) {
-    const active = chart.getActiveElements()
-    if (!active.length) return
-    const { ctx, chartArea } = chart
-    const x = active[0].element.x
-    ctx.save()
-    ctx.strokeStyle = themeColors.value.muted
-    ctx.globalAlpha = 0.45
-    ctx.lineWidth = 1
-    ctx.setLineDash([3, 3])
-    ctx.beginPath()
-    ctx.moveTo(x, chartArea.top)
-    ctx.lineTo(x, chartArea.bottom)
-    ctx.stroke()
-    ctx.restore()
-  },
-}
-
 // drawAverageCapsule renders a compact rounded pill at the right edge of the
 // dashed period-average line without overflowing the chart area.
 function drawAverageCapsule(
@@ -175,10 +164,11 @@ function drawAverageCapsule(
 ): void {
   const { ctx, chartArea } = chart
   const width = ctx.measureText(text).width + LABEL_PADDING_X * 2
-  const x = Math.max(chartArea.left, chartArea.right - width)
+  const x = chartArea.right - width - 4
+  if (x < chartArea.left + 4) return
   const clampedY = Math.min(
-    Math.max(y - LABEL_HEIGHT / 2, chartArea.top),
-    chartArea.bottom - LABEL_HEIGHT,
+    Math.max(y - LABEL_HEIGHT / 2, chartArea.top + 4),
+    chartArea.bottom - LABEL_HEIGHT - 4,
   )
   // The legend already shows this value. Keep the latest measurements visible
   // when the average label would cover the line or a low-sample marker.
@@ -217,16 +207,7 @@ const averageLinePlugin: Plugin<'line'> = {
     const y = yScale.getPixelForValue(avg)
     if (!Number.isFinite(y) || y < chartArea.top - 1 || y > chartArea.bottom + 1) return
 
-    ctx.save()
-    ctx.strokeStyle = themeColors.value.muted
-    ctx.globalAlpha = 0.7
-    ctx.lineWidth = 1.25
-    ctx.setLineDash([4, 4])
-    ctx.beginPath()
-    ctx.moveTo(chartArea.left, y)
-    ctx.lineTo(chartArea.right, y)
-    ctx.stroke()
-    ctx.restore()
+    drawAverageLine(chart, y)
 
     ctx.save()
     ctx.font = `500 ${CHART_TICK_FONT_SIZE + 1}px ${ChartJS.defaults.font.family}`
@@ -237,7 +218,7 @@ const averageLinePlugin: Plugin<'line'> = {
   },
 }
 
-const chartPlugins: Plugin<'line'>[] = [crosshairPlugin, averageLinePlugin]
+const chartPlugins = [...linePlugins, averageLinePlugin]
 
 const chartOptions = computed<ChartOptions<'line'>>(() => ({
   responsive: true,
@@ -284,34 +265,11 @@ const chartOptions = computed<ChartOptions<'line'>>(() => ({
     },
   },
   scales: {
-    x: {
-      grid: { display: false },
-      border: { display: false },
-      ticks: {
-        color: themeColors.value.text,
-        maxRotation: 0,
-        autoSkip: true,
-        autoSkipPadding: 16,
-        maxTicksLimit: 7,
-        font: { size: CHART_TICK_FONT_SIZE },
-        callback(_value, index) {
-          const label = props.points[index]?.bucket ?? ''
-          return formatBucketAxis(label)
-        },
-      },
-    },
+    x: timeAxis({ format: (index) => formatBucketAxis(props.points[index]?.bucket ?? '') }),
     y: {
+      ...valueAxis({ format: (value) => formatRuntimeMetricAxisValue(props.metric, value) }),
       beginAtZero: true,
       ...(props.metric === 'cache_hit_rate' ? { max: 100 } : { grace: '15%' }),
-      grid: { color: themeColors.value.grid, drawTicks: false },
-      border: { display: false },
-      ticks: {
-        color: themeColors.value.text,
-        padding: 8,
-        maxTicksLimit: 5,
-        font: { size: CHART_TICK_FONT_SIZE },
-        callback: (value) => formatRuntimeMetricAxisValue(props.metric, Number(value)),
-      },
     },
   },
 }))

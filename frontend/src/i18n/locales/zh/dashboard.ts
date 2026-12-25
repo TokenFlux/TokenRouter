@@ -15,16 +15,11 @@ export default {
         cacheHitRate: '缓存命中率',
       },
       series: {
-        input: '输入',
-        output: '输出',
-        cacheCreation: '缓存创建',
-        cacheRead: '缓存读取',
         actualCost: '实际扣费',
+        others: '其他模型',
         total: '合计',
       },
       currentPeriod: '本期',
-      previousPeriod: '上一周期',
-      peak: '峰值',
       average: '均值',
       vsPrevious: '较上一周期',
       vsPreviousShort: '较上期', // compact comparison label

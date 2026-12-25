@@ -101,7 +101,11 @@ describe('UsagePerformanceCharts', () => {
     })
     const lines = wrapper.findAllComponents({ name: 'Line' })
     expect(lines).toHaveLength(1)
-    expect(lines[0].props('options').scales.x.ticks.maxRotation).toBe(50)
+    expect(lines[0].props('options').scales.x.ticks).toMatchObject({
+      maxRotation: 0,
+      autoSkip: true,
+      maxTicksLimit: 8,
+    })
     expect(lines[0].props('data').datasets[1].data).toEqual([null, 2300])
     expect(wrapper.getComponent({ name: 'EmptyState' }).props('title')).toBe(
       'admin.dashboard.noDataAvailable',

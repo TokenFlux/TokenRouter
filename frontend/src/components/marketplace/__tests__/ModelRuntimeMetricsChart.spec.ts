@@ -1,6 +1,7 @@
 import { mount } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
 import { createI18n } from 'vue-i18n'
+import { CHART_SERIES_COLORS } from '@/composables/useChartTheme'
 import ModelRuntimeMetricsChart from '../ModelRuntimeMetricsChart.vue'
 
 // ModelRuntimeMetricsChart.spec.ts checks the Chart.js configuration produced
@@ -51,7 +52,17 @@ describe('ModelRuntimeMetricsChart', () => {
       },
     })
     const line = wrapper.getComponent({ name: 'Line' })
+    const { x, y } = line.props('options').scales
+    expect(x.grid).toMatchObject({ display: true, drawTicks: false, color: y.grid.color })
+    expect(x.border.dash).toEqual(y.border.dash)
+    expect(y.ticks.count).toBe(5)
+    expect(x.ticks.callback(5, 1)).toBe('05')
+    expect(line.props('plugins').map((plugin) => plugin.id)).toEqual([
+      'trendGuides',
+      'marketplaceMetricsAverage',
+    ])
     const dataset = line.props('data').datasets[0]
+    expect(dataset.borderColor).toBe(CHART_SERIES_COLORS.cacheHitRate)
     expect(dataset.data).toEqual([90, 25, 95, 0, null, 0, null, 0])
     expect(dataset.spanGaps).toBe(false)
     expect(dataset.clip).toBeGreaterThanOrEqual(
@@ -73,6 +84,9 @@ describe('ModelRuntimeMetricsChart', () => {
     expect(footer([{ dataIndex: 1 }])).toBe('Limited data')
     expect(footer([{ dataIndex: 3 }])).toBe('')
     await wrapper.setProps({ metric: 'ttft' })
+    expect(wrapper.getComponent({ name: 'Line' }).props('data').datasets[0].borderColor).not.toBe(
+      dataset.borderColor,
+    )
     expect(
       wrapper
         .getComponent({ name: 'Line' })

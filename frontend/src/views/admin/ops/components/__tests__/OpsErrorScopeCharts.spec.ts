@@ -174,7 +174,8 @@ describe('Ops SLA-scoped error charts', () => {
       expect(item).toMatchObject({ borderWidth: 1.5, fill: false, pointRadius: 2 })
       expect(item.borderDash).toBeUndefined()
     }
-    expect(options.scales.y.grid.borderDash).toBeUndefined()
+    expect(options.scales.x.grid.display).toBe(true)
+    expect(options.scales.y.border.dash).toEqual([3, 3])
     const requestErrorsButton = wrapper.findAll('button')[0]
     expect(requestErrorsButton.attributes('disabled')).toBeDefined()
   })

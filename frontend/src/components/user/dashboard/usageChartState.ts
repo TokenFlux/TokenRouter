@@ -20,6 +20,7 @@ import {
   type UsageTotals,
 } from './usageChartData'
 import { useUsageChartFilters } from './useUsageChartFilters'
+import { rankModels, TOP_MODEL_COUNT } from './topModels'
 
 // usageChartState.ts coordinates dashboard usage selection and asynchronous current,
 // comparison, and model queries. The page provides one state instance to its toolbar and
@@ -105,15 +106,14 @@ export function createUsageChartState() {
   const loading = ref(false)
   const loaded = ref(false)
   const current = ref<TrendDataPoint[]>([])
-  // previous and previousTotals represent the comparison interval. Failed queries clear
-  // both values so the trend omits its comparison line and metric deltas together.
-  const previous = ref<TrendDataPoint[]>([])
+  // Only the card deltas use the comparison interval.
   const previousTotals = ref<UsageTotals | null>(null)
   // models supplies ranking records for the active interval and conditions;
   // modelsLoaded distinguishes the initial skeleton from an empty completed result.
   const models = ref<ModelStat[]>([])
   const modelsLoaded = ref(false)
   const totals = computed(() => summarizeTrend(current.value))
+  const ranking = computed(() => rankModels(models.value, metric.value, TOP_MODEL_COUNT))
 
   const filterState = useUsageChartFilters()
 
@@ -157,11 +157,12 @@ export function createUsageChartState() {
   // fetchRange requests usage buckets for a supplied interval and the current filters.
   // Callers handle request rejection and decide whether the response still belongs to the
   // active selection.
-  const fetchRange = (range: UsageRange) =>
+  const fetchRange = (range: UsageRange, includeModels = false) =>
     usageAPI.getDashboardTrend({
       start_date: formatQueryTime(range.startAt),
       end_date: formatQueryTime(range.endAt),
       granularity: range.granularity,
+      ...(includeModels && { include_model_breakdown: true }),
       ...filterState.queryParams.value,
     })
 
@@ -178,7 +179,7 @@ export function createUsageChartState() {
   // loadTrend loads current usage, its preceding comparison interval, and model totals as
   // one display batch. Each invocation advances a sequence so a late batch cannot overwrite
   // a more recent selection. The requests settle independently: failed current usage becomes
-  // zero-filled buckets, failed comparison clears its totals and line, and failed models
+  // zero-filled buckets, failed comparison clears its totals, and failed models
   // clear the ranking. An unfiltered successful model result also seeds filter choices for
   // that interval.
   const loadTrend = async (range: UsageRange) => {
@@ -188,7 +189,7 @@ export function createUsageChartState() {
     const unfiltered = filterState.activeCount.value === 0
     loading.value = true
     const [currentResult, previousResult, modelsResult] = await Promise.allSettled([
-      fetchRange(range),
+      fetchRange(range, true),
       fetchRange(previousRange(range)),
       fetchModels(range),
     ])
@@ -203,16 +204,10 @@ export function createUsageChartState() {
       // zero observations for the chart and totals while ending its initial loading state.
       current.value = fillTrendBuckets([], bucketKeys(range))
     }
-    if (previousResult.status === 'fulfilled') {
-      const points = previousResult.value.trend || []
-      previous.value = fillTrendBuckets(points, bucketKeys(previousRange(range)))
-      previousTotals.value = summarizeTrend(points)
-    } else {
-      // Failed comparison data cannot support either a comparison line or metric deltas, so
-      // clear both representations together while retaining this batch's current usage.
-      previous.value = []
-      previousTotals.value = null
-    }
+    previousTotals.value =
+      previousResult.status === 'fulfilled'
+        ? summarizeTrend(previousResult.value.trend || [])
+        : null
     if (modelsResult.status === 'fulfilled') {
       models.value = modelsResult.value.models || []
       if (unfiltered) filterState.setModelOptions(models.value)
@@ -337,9 +332,9 @@ export function createUsageChartState() {
     loading,
     loaded,
     current,
-    previous,
     previousTotals,
     models,
+    ranking,
     modelsLoaded,
     totals,
     pickerStart,

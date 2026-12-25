@@ -43,6 +43,7 @@
             v-if="loaded"
             class="metric-sparkline choice-sparkline h-8 w-20 shrink-0"
             :values="item.series"
+            :style="item.key === 'cacheHitRate' && isRate ? { color: rateColor } : undefined"
             :data-testid="`usage-sparkline-${item.key}`"
           />
         </div>
@@ -85,49 +86,43 @@
             </h3>
             <span class="text-xs text-gray-500 dark:text-dark-400">{{ granularityHint }}</span>
           </div>
-          <!-- Legend controls toggle individual token categories or the previous-period comparison for other metrics. -->
-          <div class="flex flex-wrap gap-2">
-            <template v-if="metric === 'tokens'">
-              <button
-                v-for="series in tokenSeries"
-                :key="series.key"
-                type="button"
-                class="legend-chip"
-                :class="
-                  hiddenTokenSeries.includes(series.key) ? 'legend-chip-off' : 'legend-chip-on'
-                "
-                :aria-pressed="!hiddenTokenSeries.includes(series.key)"
-                :data-testid="`usage-series-${series.key}`"
-                @click="toggleTokenSeries(series.key)"
-              >
-                <span
-                  class="h-2 w-2 rounded-full"
-                  :class="{ 'opacity-30': hiddenTokenSeries.includes(series.key) }"
-                  :style="{ backgroundColor: series.color }"
-                ></span>
-                {{ series.label }}
-              </button>
-            </template>
+          <div
+            class="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-secondary"
+          >
+            <span
+              v-if="isRate"
+              class="inline-flex items-center gap-2"
+              data-testid="usage-legend-current"
+            >
+              <span class="h-0.5 w-4 rounded-full" :style="{ backgroundColor: rateColor }"></span>
+              {{ t('dashboard.usageChart.currentPeriod') }}
+            </span>
             <template v-else>
-              <span class="legend-chip legend-chip-on" data-testid="usage-legend-current">
-                <span class="h-0.5 w-3 rounded-full" :style="{ backgroundColor: mainColor }"></span>
-                {{ t('dashboard.usageChart.currentPeriod') }}
-              </span>
-              <button
-                type="button"
-                class="legend-chip"
-                :class="showPrevious ? 'legend-chip-on' : 'legend-chip-off'"
-                :aria-pressed="showPrevious"
-                data-testid="usage-series-previous"
-                @click="showPrevious = !showPrevious"
+              <component
+                :is="barSeries.length > 1 ? 'button' : 'span'"
+                v-for="series in barSeries"
+                :key="series.key"
+                :type="barSeries.length > 1 ? 'button' : undefined"
+                class="inline-flex min-h-7 min-w-0 max-w-full items-center gap-2 transition-colors duration-fast"
+                :class="[
+                  hiddenSeries.has(series.key) && 'text-ink-muted line-through',
+                  barSeries.length > 1 && 'hover:text-ink',
+                ]"
+                :aria-pressed="barSeries.length > 1 ? !hiddenSeries.has(series.key) : undefined"
+                :data-testid="`usage-series-${series.key}`"
+                :title="series.label"
+                @click="toggleSeries(series.key)"
               >
                 <span
-                  class="w-3 border-t-2 border-dashed"
-                  :style="{ borderColor: themeColors.muted }"
-                  :class="{ 'opacity-30': !showPrevious }"
+                  class="h-2 w-2 shrink-0 rounded-full"
+                  :class="{ 'opacity-30': hiddenSeries.has(series.key) }"
+                  :style="{
+                    backgroundColor: series.color,
+                    backgroundImage: series.key === 'others' ? otherLegendFill : undefined,
+                  }"
                 ></span>
-                {{ t('dashboard.usageChart.previousPeriod') }}
-              </button>
+                <span class="max-w-40 truncate">{{ series.label }}</span>
+              </component>
             </template>
           </div>
         </div>
@@ -142,12 +137,21 @@
             <Icon name="chart" size="lg" class="text-gray-300 dark:text-dark-600" />
             {{ t('dashboard.usageChart.empty') }}
           </div>
+          <Bar
+            v-else-if="!isRate"
+            :key="chartKey"
+            :data="barData"
+            :options="barOptions"
+            :plugins="barPlugins"
+            :aria-label="chartTitle"
+            dataset-id-key="key"
+          />
           <template v-else>
-            <!-- Recreate the chart after metric or data changes so the entrance reveal starts from the beginning. -->
             <Line
               ref="lineRef"
               :key="chartKey"
-              :data="chartData"
+              :data="lineData"
+              :aria-label="chartTitle"
               :options="chartOptions"
               :plugins="chartPlugins"
             />
@@ -156,7 +160,7 @@
               v-if="livePoint"
               data-testid="usage-live-point"
               class="pointer-events-none absolute"
-              :style="{ left: `${livePoint.x}px`, top: `${livePoint.y}px`, color: mainColor }"
+              :style="{ left: `${livePoint.x}px`, top: `${livePoint.y}px`, color: rateColor }"
               aria-hidden="true"
             >
               <span
@@ -170,7 +174,7 @@
         </div>
       </div>
 
-      <UserDashboardTopModels class="xl:col-span-1" />
+      <UserDashboardTopModels class="xl:col-span-1" :model-colors="modelColors" />
     </div>
   </div>
 </template>
@@ -183,6 +187,7 @@ import {
   Chart as ChartJS,
   CategoryScale,
   LinearScale,
+  BarElement,
   PointElement,
   LineElement,
   Tooltip,
@@ -192,7 +197,7 @@ import {
   type ScriptableLineSegmentContext,
   type TooltipItem,
 } from 'chart.js'
-import { Line } from 'vue-chartjs'
+import { Bar, Line } from 'vue-chartjs'
 import ChartSkeleton from '@/components/common/ChartSkeleton.vue'
 import Skeleton from '@/components/common/Skeleton.vue'
 import Icon from '@/components/icons/Icon.vue'
@@ -200,66 +205,60 @@ import type { IconName } from '@/components/icons/registry'
 import UsageSparkline from './UsageSparkline.vue'
 import UserDashboardTopModels from './UserDashboardTopModels.vue'
 import { useBalanceDisplay } from '@/composables/useBalanceDisplay'
+import { useTrendChart } from '@/components/charts/useTrendChart'
 import {
-  useChartTheme,
+  CHART_OTHER_COLOR,
   CHART_SERIES_COLORS,
   CHART_TICK_FONT_SIZE,
 } from '@/composables/useChartTheme'
 import { useCountUp } from '@/composables/useCountUp'
 import { externalTooltipHandler, hideExternalTooltip } from '@/utils/chartExternalTooltip'
 import { formatNumberLocaleString as formatNumber, formatTokensK } from '@/utils/format'
-import type { TrendDataPoint } from '@/api/usage.types'
+import { splitModelTrend } from './topModels'
 import { cacheHitRateOf } from './usageChartData'
 import { CHART_REVEAL_MS, COUNT_UP_MS } from './dashboardMotion'
-import { METRIC_TONES } from './metricTones'
+import { OTHER_MODEL_STRIPE, METRIC_TONES, MODEL_STACK_COLORS, otherModelFill } from './metricTones'
 import { injectUsageChartState, type UsageMetric } from './usageChartState'
 
-// UserDashboardUsageChart.vue renders selectable usage totals and their time
-// series from the dashboard's shared query state. Each card presents the selected
-// period alongside its previous period comparison. Request, token, and cost
-// changes use neutral colors because increases alone do not establish a better
-// result; cache hit rate changes retain directional status colors.
-//
-// Selecting a metric changes the chart and model ranking together. Token series
-// can be hidden independently, while other metrics support a previous period
-// overlay. Incomplete time buckets use dashed segments and an animated endpoint,
-// with custom drawing plugins positioning peak and average annotations relative
-// to the chart scales.
+// UserDashboardUsageChart.vue pairs selectable metric totals with the current interval's
+// trend. Additive metrics stack absolute quantities; cache hit rate uses a 0–100% line.
+// The comparison interval contributes to the card deltas only.
 
-ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Tooltip)
+ChartJS.register(CategoryScale, LinearScale, BarElement, PointElement, LineElement, Tooltip)
 
-// TokenSeriesKey identifies one separately toggleable token category in the usage trend.
-type TokenSeriesKey =
-  'input_tokens' | 'output_tokens' | 'cache_creation_tokens' | 'cache_read_tokens'
-
-// UsageDataset extends Chart.js line data with a comparison-period tooltip marker.
-type UsageDataset = ChartDataset<'line', Array<number | null>> & {
-  // previous marks the comparison dataset so tooltip labels can include its own
-  // date while the horizontal axis remains aligned to current-period bucket positions.
-  previous?: boolean
+type BarSeries = {
+  key: string
+  model?: string
+  label: string
+  color: string
+  values: number[]
 }
 
-// BRAND_LINE_COLOR supplies the theme-specific request and spending line color shared with
-// selected metric controls.
-const BRAND_LINE_COLOR = { light: '#12A7E8', dark: '#00D2FF' }
-// CARD_SURFACE matches card backgrounds so hover points and peak rings appear hollow against
-// the surrounding plot.
 const CARD_SURFACE = { light: '#FFFFFF', dark: '#0F0F10' }
-// OPEN_SEGMENT_DASH and PREVIOUS_DASH distinguish incomplete live data and comparison
-// periods from completed current-period line segments.
 const OPEN_SEGMENT_DASH = [4, 4]
-const PREVIOUS_DASH = [4, 4]
-// LABEL_HEIGHT, LABEL_PADDING_X, and LABEL_GAP size annotation capsules and separate their
-// text from the plotted peak.
 const LABEL_HEIGHT = 18
 const LABEL_PADDING_X = 6
-const LABEL_GAP = 10
+const REVEAL_MARGIN = 10
 
 // Translations, balance formatting, chart theme, and injected usage state supply the metric
 // cards and their shared trend selection.
 const { t } = useI18n()
 const { formatBalanceAmount } = useBalanceDisplay()
-const { colors: themeColors, isDark } = useChartTheme()
+const {
+  colors: themeColors,
+  isDark,
+  timeAxis,
+  valueAxis,
+  linePlugins,
+  barPlugins,
+  drawAverageLine,
+} = useTrendChart()
+const rateColor = CHART_SERIES_COLORS.cacheHitRate
+const stripe = computed(() => (isDark.value ? OTHER_MODEL_STRIPE.dark : OTHER_MODEL_STRIPE.light))
+const otherBarFill = computed(() => otherModelFill(stripe.value))
+const otherLegendFill = computed(
+  () => `repeating-linear-gradient(135deg, ${stripe.value} 0 2px, transparent 2px 4px)`,
+)
 const reducedMotion = usePreferredReducedMotion()
 const {
   metric,
@@ -267,16 +266,14 @@ const {
   loading,
   loaded,
   current,
-  previous,
+  ranking,
   previousTotals,
   totals,
   selectMetric,
 } = injectUsageChartState()
 
-// hiddenTokenSeries and showPrevious retain local legend choices; chart element refs and
-// livePoint connect canvas drawing with positioned HTML decorations.
-const hiddenTokenSeries = ref<TokenSeriesKey[]>([])
-const showPrevious = ref(true)
+const isRate = computed(() => metric.value === 'cacheHitRate')
+const hiddenSeries = ref(new Set<string>())
 const lineRef = ref<{ chart?: Chart /* Mounted Chart.js drawing instance. */ } | null>(null)
 const chartCardRef = ref<HTMLElement | null>(null)
 const livePoint = ref<{
@@ -355,17 +352,6 @@ const formatPercent = (value: number | null): string =>
 const formatCostTotal = (value: number): string =>
   formatBalanceAmount(value, { fractionDigits: value >= 1 ? 2 : 4 })
 
-// metricValueOf selects the requested metric from one usage bucket. Cache-hit rate delegates
-// input-side calculation and returns null when the bucket has no positive input total for a
-// defined percentage.
-const metricValueOf = (point: TrendDataPoint, key: UsageMetric): number | null => {
-  if (key === 'tokens') return point.total_tokens
-  if (key === 'cost') return point.actual_cost
-  if (key === 'cacheHitRate')
-    return cacheHitRateOf(point.input_tokens, point.cache_creation_tokens, point.cache_read_tokens)
-  return point.requests
-}
-
 // Animated card values follow totals while static card series, deltas, and settled
 // screen-reader strings live in separate computeds so count-up animation frames only
 // format the four tweened numbers without remapping bucket series.
@@ -374,27 +360,15 @@ const animatedTokens = useCountUp(() => totals.value.tokens, COUNT_UP_MS)
 const animatedCost = useCountUp(() => totals.value.cost, COUNT_UP_MS)
 const animatedHitRate = useCountUp(() => totals.value.cacheHitRate ?? 0, COUNT_UP_MS)
 
-// currentMetricSeries maps current buckets once per query response into per-metric arrays
-// shared by card sparklines, single-metric chart datasets, and peak/average annotations.
-const currentMetricSeries = computed<Record<UsageMetric, Array<number | null>>>(() => {
-  const points = current.value
-  const requests: Array<number | null> = new Array(points.length)
-  const tokens: Array<number | null> = new Array(points.length)
-  const cost: Array<number | null> = new Array(points.length)
-  const cacheHitRate: Array<number | null> = new Array(points.length)
-  for (let index = 0; index < points.length; index++) {
-    const point = points[index]
-    requests[index] = point.requests
-    tokens[index] = point.total_tokens
-    cost[index] = point.actual_cost
-    cacheHitRate[index] = cacheHitRateOf(
-      point.input_tokens,
-      point.cache_creation_tokens,
-      point.cache_read_tokens,
-    )
-  }
-  return { requests, tokens, cost, cacheHitRate }
-})
+// Only cache-hit percentages can be missing: no input differs from zero hits.
+const currentMetricSeries = computed(() => ({
+  requests: current.value.map((point) => point.requests),
+  tokens: current.value.map((point) => point.total_tokens),
+  cost: current.value.map((point) => point.actual_cost),
+  cacheHitRate: current.value.map((point) =>
+    cacheHitRateOf(point.input_tokens, point.cache_creation_tokens, point.cache_read_tokens),
+  ),
+}))
 
 // staticMetricCards pairs each settled total with its period-over-period delta and
 // sparkline series independently of per-frame count-up values.
@@ -446,35 +420,47 @@ const animatedMetricValues = computed<Record<UsageMetric, string>>(() => ({
   cacheHitRate: totals.value.cacheHitRate === null ? '—' : formatPercent(animatedHitRate.value),
 }))
 
-// tokenSeries assigns labels and colors to the four independently displayed input, output,
-// cache-creation, and cache-read quantities.
-const tokenSeries = computed(() => [
-  {
-    key: 'input_tokens' as const,
-    label: t('dashboard.usageChart.series.input'),
-    color: CHART_SERIES_COLORS.input,
-  },
-  {
-    key: 'output_tokens' as const,
-    label: t('dashboard.usageChart.series.output'),
-    color: CHART_SERIES_COLORS.output,
-  },
-  {
-    key: 'cache_creation_tokens' as const,
-    label: t('dashboard.usageChart.series.cacheCreation'),
-    color: CHART_SERIES_COLORS.cacheCreation,
-  },
-  {
-    key: 'cache_read_tokens' as const,
-    label: t('dashboard.usageChart.series.cacheRead'),
-    color: CHART_SERIES_COLORS.cacheRead,
-  },
-])
+// Keep colors and order tied to the full selection, not the visible subset or
+// the local leaders in an individual hour. Missing detail falls back to totals.
+const barSeries = computed<BarSeries[]>(() => {
+  const key = metric.value
+  if (key === 'cacheHitRate') return []
+  const split = splitModelTrend(current.value, ranking.value, key)
+  if (!split.length) {
+    return [
+      {
+        key,
+        label:
+          key === 'cost'
+            ? t('dashboard.usageChart.series.actualCost')
+            : t(`dashboard.usageChart.metrics.${key}`),
+        color: MODEL_STACK_COLORS[0],
+        values: currentMetricSeries.value[key],
+      },
+    ]
+  }
+  return split.map(({ model, values }, index) => ({
+    key: model === null ? 'others' : `model:${model}`,
+    model: model ?? undefined,
+    label: model === null ? t('dashboard.usageChart.series.others') : model || t('common.unknown'),
+    color: model === null ? CHART_OTHER_COLOR : MODEL_STACK_COLORS[index],
+    values,
+  }))
+})
 
-// hasUsage selects the plot when any additive total is positive, otherwise the chart card
-// displays its empty state.
-const hasUsage = computed(
-  () => totals.value.requests > 0 || totals.value.tokens > 0 || totals.value.cost > 0,
+// The ranking stays sorted by amount even when the stack follows first use.
+const modelColors = computed(() => {
+  const colors = new Map<string, string>()
+  for (const { model, color } of barSeries.value) {
+    if (model !== undefined) colors.set(model, color)
+  }
+  return colors
+})
+
+const hasUsage = computed(() =>
+  metric.value === 'cacheHitRate'
+    ? totals.value.cacheHitRate !== null
+    : totals.value[metric.value] > 0,
 )
 
 // shortLabel abbreviates a bucket timestamp to hours or month-day according to query
@@ -486,14 +472,31 @@ const shortLabel = (date: string): string =>
 // annotation surface colors.
 const axisLabels = computed(() => current.value.map((point) => shortLabel(point.date)))
 
-const brandColor = computed(() => (isDark.value ? BRAND_LINE_COLOR.dark : BRAND_LINE_COLOR.light))
 const surfaceColor = computed(() => (isDark.value ? CARD_SURFACE.dark : CARD_SURFACE.light))
 
-// mainColor uses the cache-rate series color for that metric and the theme-specific brand
-// color for other single lines.
-const mainColor = computed(() =>
-  metric.value === 'cacheHitRate' ? CHART_SERIES_COLORS.cacheHitRate : brandColor.value,
-)
+const barData = computed(() => ({
+  labels: axisLabels.value,
+  datasets: barSeries.value
+    .filter((series) => !hiddenSeries.value.has(series.key))
+    .map(({ key, label, color, values }) => ({
+      key,
+      label,
+      data: values,
+      backgroundColor: key === 'others' ? otherBarFill.value : color,
+      // The external HTML tooltip needs a CSS color rather than a CanvasPattern.
+      tooltip: {
+        callbacks: { labelColor: () => ({ backgroundColor: color, borderColor: color }) },
+      },
+      borderRadius: 0,
+      maxBarThickness: 44,
+    })),
+}))
+
+// Keep at least one series visible so the chart can always be restored via its legend.
+function toggleSeries(key: string) {
+  if (hiddenSeries.value.delete(key)) return
+  if (barData.value.datasets.length > 1) hiddenSeries.value.add(key)
+}
 
 // openBucketIndex identifies the final still-accumulating bucket when the interval includes
 // the current instant and contains multiple points.
@@ -510,80 +513,25 @@ const segmentStyle = {
     context.p1DataIndex === openBucketIndex.value ? OPEN_SEGMENT_DASH : undefined,
 }
 
-// lineDataset builds a current-period dataset with gap spanning and monotone interpolation.
-// Missing values connect surrounding observations, and shared segment styling identifies an
-// incomplete final bucket in the active interval.
-const lineDataset = (label: string, data: Array<number | null>, color: string): UsageDataset => ({
-  label,
-  data,
-  borderColor: color,
-  backgroundColor: color,
-  borderWidth: 2,
-  fill: false,
-  cubicInterpolationMode: 'monotone' as const,
-  segment: segmentStyle,
-  pointRadius: 0,
-  pointHoverRadius: 5,
-  pointHoverBorderWidth: 2,
-  pointHoverBorderColor: surfaceColor.value,
-  pointHoverBackgroundColor: color,
-  spanGaps: true,
-})
-
-// chartData renders visible token categories or one selected metric with an optional
-// comparison line. Comparison points align by index with the current period, so its axis
-// labels continue to describe current dates.
-const chartData = computed(() => {
-  const points = current.value
-  if (metric.value === 'tokens') {
-    const visible = tokenSeries.value.filter(
-      (series) => !hiddenTokenSeries.value.includes(series.key),
-    )
-    return {
-      labels: axisLabels.value,
-      datasets: visible.map((series) => ({
-        ...lineDataset(
-          series.label,
-          points.map((point) => point[series.key]),
-          series.color,
-        ),
-        borderWidth: 1.75,
-      })),
-    }
+const lineData = computed(() => {
+  const data = currentMetricSeries.value.cacheHitRate
+  const rate: ChartDataset<'line', Array<number | null>> = {
+    label: t('dashboard.usageChart.metrics.cacheHitRate'),
+    data,
+    borderColor: rateColor,
+    backgroundColor: rateColor,
+    borderWidth: 2,
+    fill: false,
+    cubicInterpolationMode: 'monotone',
+    segment: segmentStyle,
+    pointRadius: data.filter((value) => value !== null).length === 1 ? 3 : 0,
+    pointHoverRadius: 5,
+    pointHoverBorderWidth: 2,
+    pointHoverBorderColor: surfaceColor.value,
+    pointHoverBackgroundColor: rateColor,
+    spanGaps: true,
   }
-  const datasets: UsageDataset[] = [
-    lineDataset(
-      metric.value === 'cost'
-        ? t('dashboard.usageChart.series.actualCost')
-        : t(`dashboard.usageChart.metrics.${metric.value}`),
-      currentMetricSeries.value[metric.value],
-      mainColor.value,
-    ),
-  ]
-  if (showPrevious.value && previous.value.length > 0) {
-    // Align comparison data by bucket position and truncate to available current
-    // buckets; the higher order draws that comparison beneath the current line.
-    datasets.push({
-      label: t('dashboard.usageChart.previousPeriod'),
-      data: previous.value
-        .slice(0, points.length)
-        .map((point) => metricValueOf(point, metric.value)),
-      borderColor: themeColors.value.muted,
-      backgroundColor: themeColors.value.muted,
-      borderWidth: 1.5,
-      borderDash: PREVIOUS_DASH,
-      fill: false,
-      cubicInterpolationMode: 'monotone' as const,
-      pointRadius: 0,
-      pointHoverRadius: 3,
-      pointHoverBorderWidth: 0,
-      pointHoverBackgroundColor: themeColors.value.muted,
-      spanGaps: true,
-      order: 1,
-      previous: true,
-    })
-  }
-  return { labels: axisLabels.value, datasets }
+  return { labels: axisLabels.value, datasets: [rate] }
 })
 
 // formatAxisValue formats vertical ticks according to the selected metric. Cost ticks omit
@@ -596,151 +544,90 @@ const formatAxisValue = (value: number): string => {
   return formatNumber(value)
 }
 
-// formatValue formats tooltip and annotation amounts for the selected metric. Missing values
-// use a dash; request averages retain one decimal below one hundred and round to whole
-// requests above it.
-const formatValue = (value: number | null): string => {
-  if (value === null) return '—'
-  if (metric.value === 'tokens') return formatTokensK(value)
-  if (metric.value === 'cacheHitRate') return formatPercent(value)
-  if (metric.value === 'cost') return formatBalanceAmount(value, { fractionDigits: 4 })
-  // Request averages can be fractional; retain tenths below one hundred requests.
-  return formatNumber(value >= 100 ? Math.round(value) : Math.round(value * 10) / 10)
-}
+// Shares always refer to the complete bucket, even when a legend item is hidden.
+const formatAmount = (value: number) =>
+  metric.value === 'cost' ? formatBalanceAmount(value, { fractionDigits: 4 }) : formatNumber(value)
 
-// annotation derives a peak from present values and a mean from completed buckets; token
-// breakdowns and empty usage do not receive these single-series annotations.
-const annotation = computed(() => {
-  if (metric.value === 'tokens' || !hasUsage.value) return null
-  const values = currentMetricSeries.value[metric.value]
-  let peakIndex = -1
-  values.forEach((value, index) => {
-    if (value !== null && (peakIndex < 0 || value > (values[peakIndex] as number)))
-      peakIndex = index
-  })
-  if (peakIndex < 0 || !values[peakIndex]) return null
-  const closed = values.filter(
+// Exclude the open bucket and absent samples, but keep measured zeroes.
+const closedAverage = computed(() => {
+  const closed = currentMetricSeries.value.cacheHitRate.filter(
     (value, index): value is number => value !== null && index !== openBucketIndex.value,
   )
-  const average =
-    closed.length > 0 ? closed.reduce((sum, value) => sum + value, 0) / closed.length : null
-  return { peakIndex, peakValue: values[peakIndex] as number, average }
+  return closed.length ? closed.reduce((sum, value) => sum + value, 0) / closed.length : null
 })
 
-// chartOptions combines theme-aware axes with external tooltip rendering and metric-specific
-// formatting, ordering, and totals for the visible datasets.
+type TrendTooltip = TooltipItem<'line' | 'bar'>
+
 const chartOptions = computed(() => ({
   responsive: true,
   maintainAspectRatio: false,
-  // Draw points at their final heights from the first frame so the reveal plugin
-  // exposes the settled curve instead of a line rising from the baseline.
   animation: false as const,
   interaction: { intersect: false, mode: 'index' as const },
-  // Annotation capsules can extend above the plot, so reserve half their height
-  // in the chart layout before the canvas clips the outer drawing area.
-  layout: { padding: { top: LABEL_HEIGHT / 2 } },
+  layout: { padding: { right: isRate.value ? 8 : 0 } },
   plugins: {
     legend: { display: false },
     tooltip: {
       enabled: false,
       external: externalTooltipHandler,
-      // Sort token categories by their hovered amounts for comparison; single-metric
-      // tooltips retain dataset order so the current period precedes its comparison.
-      itemSort: (a: TooltipItem<'line'>, b: TooltipItem<'line'>) =>
-        metric.value === 'tokens'
-          ? ((b.raw as number | null) ?? 0) - ((a.raw as number | null) ?? 0)
-          : a.datasetIndex - b.datasetIndex,
       callbacks: {
-        title: (items: TooltipItem<'line'>[]) => current.value[items[0]?.dataIndex]?.date ?? '',
-        label: (context: TooltipItem<'line'>) => {
-          const dataset = context.dataset as UsageDataset
-          const value = formatValue(context.raw as number | null)
-          if (!dataset.previous) return `${dataset.label}: ${value}`
-          const previousDate = previous.value[context.dataIndex]?.date
-          return `${dataset.label}${previousDate ? ` (${shortLabel(previousDate)})` : ''}: ${value}`
+        title: (items: TrendTooltip[]) => current.value[items[0]?.dataIndex]?.date ?? '',
+        label: (item: TrendTooltip) => {
+          const value = item.raw as number
+          const label = item.dataset.label
+          if (isRate.value) return `${label}: ${formatPercent(value)}`
+          const total = currentMetricSeries.value[metric.value][item.dataIndex]
+          const share =
+            total && barSeries.value.length > 1 ? ` (${formatPercent((value / total) * 100)})` : ''
+          return `${label}: ${formatAmount(value)}${share}`
         },
-        footer: (items: TooltipItem<'line'>[]) => {
-          if (metric.value !== 'tokens' || items.length < 2) return ''
-          const sum = items.reduce((total, item) => total + ((item.raw as number | null) ?? 0), 0)
-          return `${t('dashboard.usageChart.series.total')}: ${formatTokensK(sum)}`
+        footer: (items: TrendTooltip[]) => {
+          if (barSeries.value.length < 2 || !items.length) return ''
+          const total = currentMetricSeries.value[metric.value][items[0].dataIndex] ?? 0
+          return `${t('dashboard.usageChart.series.total')}: ${formatAmount(total)}`
         },
       },
     },
   },
   scales: {
-    x: {
-      grid: { display: false },
-      ticks: {
-        color: themeColors.value.text,
-        autoSkip: true,
-        maxTicksLimit: 8,
-        maxRotation: 0,
-        font: { size: CHART_TICK_FONT_SIZE },
-      },
-    },
+    x: { ...timeAxis(), stacked: !isRate.value },
     y: {
+      ...valueAxis({
+        integer: metric.value === 'requests' || metric.value === 'tokens',
+        format: formatAxisValue,
+      }),
       beginAtZero: true,
-      // Percentages share a fixed upper bound; additive metrics reserve headroom
-      // so peak labels can sit near their points without crowding the plot edge.
-      ...(metric.value === 'cacheHitRate' ? { max: 100 } : { grace: '15%' }),
-      grid: { color: themeColors.value.grid, drawTicks: false },
-      border: { display: false, dash: [3, 3] },
-      ticks: {
-        color: themeColors.value.text,
-        padding: 8,
-        maxTicksLimit: 5,
-        font: { size: CHART_TICK_FONT_SIZE },
-        callback: (value: string | number) => formatAxisValue(Number(value)),
-      },
+      stacked: !isRate.value,
+      ...(isRate.value && { max: 100 }),
     },
   },
 }))
 
-// crosshairPlugin draws the active bucket guide beneath datasets so the hover position
-// remains visible without covering the plotted points.
-const crosshairPlugin: Plugin<'line'> = {
-  id: 'usageCrosshair',
-  // beforeDatasetsDraw paints a guide for the active hover position before chart datasets
-  // render. It saves and restores canvas drawing state so guide styling does not leak into
-  // the lines.
-  beforeDatasetsDraw(chart) {
-    const active = chart.getActiveElements()
-    if (!active.length) return
-    const { ctx, chartArea } = chart
-    const x = active[0].element.x
-    ctx.save()
-    ctx.strokeStyle = themeColors.value.muted
-    ctx.globalAlpha = 0.5
-    ctx.lineWidth = 1
-    ctx.setLineDash([3, 3])
-    ctx.beginPath()
-    ctx.moveTo(x, chartArea.top)
-    ctx.lineTo(x, chartArea.bottom)
-    ctx.stroke()
-    ctx.restore()
-  },
-}
+// Bars rise together; only the line needs the clipped reveal and canvas annotations.
+const barOptions = computed(() => ({
+  ...chartOptions.value,
+  animation: reducedMotion.value === 'reduce' ? (false as const) : { duration: CHART_REVEAL_MS },
+}))
 
-// drawLabel paints an annotation capsule at the supplied canvas position using measured text
-// width. The caller supplies drawing font and baseline; canvases without roundRect receive a
-// rectangular capsule.
-const drawLabel = (
-  ctx: CanvasRenderingContext2D,
-  text: string,
-  x: number,
-  y: number,
-  fill: string,
-  color: string,
-) => {
+// Keep the average label inside the frame even at 0% and 100%.
+function drawAverage(chart: Chart) {
+  const average = closedAverage.value
+  if (average === null || !chart.isDatasetVisible(0)) return
+  const { ctx, chartArea, scales } = chart
+  const y = scales.y.getPixelForValue(average)
+  drawAverageLine(chart, y)
+  ctx.font = `500 ${CHART_TICK_FONT_SIZE + 1}px ${ChartJS.defaults.font.family}`
+  ctx.textBaseline = 'middle'
+  const text = `${t('dashboard.usageChart.average')} · ${formatPercent(average)}`
   const width = ctx.measureText(text).width + LABEL_PADDING_X * 2
-  ctx.fillStyle = fill
-  ctx.beginPath()
-  if (typeof ctx.roundRect === 'function')
-    ctx.roundRect(x, y, width, LABEL_HEIGHT, LABEL_HEIGHT / 2)
-  else ctx.rect(x, y, width, LABEL_HEIGHT)
-  ctx.fill()
-  ctx.fillStyle = color
-  ctx.fillText(text, x + LABEL_PADDING_X, y + LABEL_HEIGHT / 2)
+  const x = chartArea.right - width - 4
+  const top = Math.min(
+    Math.max(y - LABEL_HEIGHT / 2, chartArea.top + 4),
+    chartArea.bottom - LABEL_HEIGHT - 4,
+  )
+  ctx.fillStyle = surfaceColor.value
+  ctx.fillRect(x, top, width, LABEL_HEIGHT)
+  ctx.fillStyle = themeColors.value.muted
+  ctx.fillText(text, x + LABEL_PADDING_X, top + LABEL_HEIGHT / 2)
 }
 
 // revealProgress and revealFrame track the active left-to-right reveal; a completed or
@@ -761,9 +648,9 @@ const revealPlugin: Plugin<'line'> = {
     if (revealProgress < 1) {
       ctx.beginPath()
       ctx.rect(
-        chartArea.left - LABEL_GAP,
+        chartArea.left - REVEAL_MARGIN,
         0,
-        (chartArea.width + LABEL_GAP * 2) * revealProgress,
+        (chartArea.width + REVEAL_MARGIN * 2) * revealProgress,
         chart.height,
       )
       ctx.clip()
@@ -773,7 +660,7 @@ const revealPlugin: Plugin<'line'> = {
   // state. It pairs with this plugin's beforeDatasetsDraw so later chart drawing is not left
   // clipped.
   afterDatasetsDraw(chart) {
-    drawAnnotations(chart)
+    drawAverage(chart)
     chart.ctx.restore()
   },
   // afterDraw refreshes the HTML endpoint position after the canvas layout and datasets
@@ -783,70 +670,14 @@ const revealPlugin: Plugin<'line'> = {
   },
 }
 
-// drawAnnotations paints a closed-bucket average line and a peak ring for the current
-// dataset. Missing, hidden, or nonfinite points skip their annotations, and label placement
-// uses chart-area measurements to limit overflow.
-const drawAnnotations = (chart: Chart) => {
-  const info = annotation.value
-  const meta = chart.getDatasetMeta(0)
-  if (!info || !meta || meta.hidden) return
-  const { ctx, chartArea, scales } = chart
-  ctx.font = `500 ${CHART_TICK_FONT_SIZE + 1}px ${ChartJS.defaults.font.family}`
-  ctx.textBaseline = 'middle'
-
-  if (info.average !== null) {
-    const y = scales.y.getPixelForValue(info.average)
-    ctx.save()
-    ctx.strokeStyle = themeColors.value.muted
-    ctx.globalAlpha = 0.6
-    ctx.lineWidth = 1
-    ctx.setLineDash([2, 4])
-    ctx.beginPath()
-    ctx.moveTo(chartArea.left, y)
-    ctx.lineTo(chartArea.right, y)
-    ctx.stroke()
-    ctx.restore()
-    const text = `${t('dashboard.usageChart.average')} · ${formatValue(info.average)}`
-    const width = ctx.measureText(text).width + LABEL_PADDING_X * 2
-    drawLabel(
-      ctx,
-      text,
-      chartArea.right - width,
-      y - LABEL_HEIGHT / 2,
-      surfaceColor.value,
-      themeColors.value.muted,
-    )
-  }
-
-  const point = meta.data[info.peakIndex]
-  if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y)) return
-  ctx.save()
-  ctx.strokeStyle = mainColor.value
-  ctx.fillStyle = surfaceColor.value
-  ctx.lineWidth = 2
-  ctx.beginPath()
-  ctx.arc(point.x, point.y, 4.5, 0, Math.PI * 2)
-  ctx.fill()
-  ctx.stroke()
-  ctx.restore()
-  const text = `${t('dashboard.usageChart.peak')} · ${formatValue(info.peakValue)}`
-  const width = ctx.measureText(text).width + LABEL_PADDING_X * 2
-  const x = Math.min(Math.max(point.x - width / 2, chartArea.left), chartArea.right - width)
-  // Move the capsule below a high peak when the upper position would exceed the
-  // annotation margin, keeping its text within the chart's reserved drawing area.
-  const above = point.y - LABEL_GAP - LABEL_HEIGHT
-  const y = above >= chartArea.top - LABEL_HEIGHT / 2 ? above : point.y + LABEL_GAP
-  drawLabel(ctx, text, x, y, `${mainColor.value}26`, mainColor.value)
-}
-
-// updateLivePoint publishes the canvas location of the incomplete current bucket for its
-// HTML marker. Token breakdowns, unfinished reveals, hidden datasets, and missing points
-// clear the marker until a drawable single-series endpoint exists.
+// Missing input has no rate, even if Chart.js places the skipped point on the baseline.
 const updateLivePoint = (chart: Chart) => {
   const index = openBucketIndex.value
   const meta = chart.getDatasetMeta(0)
   const point =
-    index === null || metric.value === 'tokens' || revealProgress < 1 ? null : meta?.data[index]
+    index === null || currentMetricSeries.value.cacheHitRate[index] === null || revealProgress < 1
+      ? null
+      : meta?.data[index]
   if (!point || meta.hidden || !Number.isFinite(point.x) || !Number.isFinite(point.y)) {
     if (livePoint.value) livePoint.value = null
     return
@@ -857,7 +688,7 @@ const updateLivePoint = (chart: Chart) => {
 
 // chartPlugins preserves crosshair drawing before reveal clipping so the guide and datasets
 // use their intended canvas layering.
-const chartPlugins = [crosshairPlugin, revealPlugin]
+const chartPlugins = [...linePlugins, revealPlugin]
 
 // cancelReveal cancels the scheduled reveal frame and clears its handle. Repeated calls are
 // safe during replacement animation setup and component disposal, when a frame may already
@@ -894,16 +725,17 @@ const playReveal = () => {
   revealFrame = requestAnimationFrame(tick)
 }
 
-// chartVersion increments when current data changes; chartKey also includes the metric so
-// either change recreates the chart for a fresh entrance.
-const chartVersion = ref(0)
-const chartKey = computed(() => `${metric.value}-${chartVersion.value}`)
+// Recreate the canvas for a fresh entrance when its metric or interval changes.
+const chartKey = ref(0)
 
-watch(current, () => {
-  chartVersion.value += 1
-  playReveal()
+watch([current, metric], () => {
+  chartKey.value += 1
+  hiddenSeries.value.clear()
+  livePoint.value = null
+  hideExternalTooltip()
+  if (isRate.value) playReveal()
+  else cancelReveal()
 })
-watch(metric, playReveal)
 
 // Cancel the owned animation frame and hide the shared external tooltip before navigation
 // removes this chart from the document.
@@ -911,13 +743,6 @@ onBeforeUnmount(() => {
   cancelReveal()
   hideExternalTooltip()
 })
-
-// toggleTokenSeries adds or removes a token category from the local hidden list.
-const toggleTokenSeries = (key: TokenSeriesKey) => {
-  hiddenTokenSeries.value = hiddenTokenSeries.value.includes(key)
-    ? hiddenTokenSeries.value.filter((item) => item !== key)
-    : [...hiddenTokenSeries.value, key]
-}
 
 // DashboardView uses chartCardRef to scroll this card into view after a heatmap date selects
 // hourly details.
@@ -938,18 +763,5 @@ defineExpose({ chartCardRef })
   .metric-sparkline {
     display: block;
   }
-}
-
-/* Legend capsules are also dataset visibility controls. */
-.legend-chip {
-  @apply inline-flex items-center gap-2 rounded-full border border-gray-200 px-3 py-1 text-xs transition-colors duration-fast dark:border-dark-600;
-}
-
-.legend-chip-on {
-  @apply text-gray-700 dark:text-dark-100;
-}
-
-.legend-chip-off {
-  @apply text-gray-400 dark:text-dark-500;
 }
 </style>

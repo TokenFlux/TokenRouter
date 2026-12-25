@@ -1,7 +1,7 @@
-import { CHART_TICK_FONT_SIZE, CHART_LEGEND_FONT_SIZE } from '@/composables/useChartTheme'
+import { CHART_LEGEND_FONT_SIZE } from '@/composables/useChartTheme'
 
 // usageTrendStyle.ts keeps the token and performance charts on the same
-// line, legend and time-axis conventions. Missing samples remain gaps.
+// line, legend and date-label conventions. Missing samples remain gaps.
 
 // usageTrendLine uses the translucent area color for the point and legend
 // interiors. Chart.js draws their outlines with the solid series color.
@@ -26,23 +26,6 @@ export function usageTrendLegend(text: string) {
       pointStyle: 'circle' as const,
       padding: 15,
       font: { size: CHART_LEGEND_FONT_SIZE },
-    },
-  }
-}
-
-// usageTrendTimeAxis lets dense day labels rotate before skipping ticks.
-export function usageTrendTimeAxis(
-  granularity: 'hour' | 'day',
-  colors: { text: string; grid: string },
-) {
-  return {
-    grid: { color: colors.grid },
-    ticks: {
-      color: colors.text,
-      autoSkip: true,
-      maxRotation: granularity === 'hour' ? 0 : 50,
-      minRotation: 0,
-      font: { size: CHART_TICK_FONT_SIZE },
     },
   }
 }

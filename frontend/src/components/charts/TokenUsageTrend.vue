@@ -8,7 +8,7 @@
     </h3>
     <ChartSkeleton v-if="loading" variant="plot" />
     <div v-else-if="chartData" :class="compactHeader ? 'h-52' : 'h-48'">
-      <Line :data="chartData" :options="lineOptions" />
+      <Line :data="chartData" :options="lineOptions" :plugins="linePlugins" />
     </div>
     <EmptyState
       v-else
@@ -37,18 +37,10 @@ import {
 import { Line } from 'vue-chartjs'
 import ChartSkeleton from '@/components/common/ChartSkeleton.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
-import {
-  usageTrendLabel,
-  usageTrendLegend,
-  usageTrendLine,
-  usageTrendTimeAxis,
-} from './usageTrendStyle'
+import { usageTrendLabel, usageTrendLegend, usageTrendLine } from './usageTrendStyle'
 import { useBalanceDisplay } from '@/composables/useBalanceDisplay'
-import {
-  useChartTheme,
-  CHART_SERIES_COLORS,
-  CHART_TICK_FONT_SIZE,
-} from '@/composables/useChartTheme'
+import { useTrendChart } from '@/components/charts/useTrendChart'
+import { CHART_SERIES_COLORS } from '@/composables/useChartTheme'
 import { externalTooltipHandler, hideExternalTooltip } from '@/utils/chartExternalTooltip'
 import type { TrendDataPoint } from '@/api/usage.types'
 import { formatTokens } from '@/utils/format'
@@ -107,12 +99,7 @@ const props = withDefaults(
 
 // Theme colors govern text and grid lines, while the shared semantic palette keeps token
 // categories recognizable across theme changes.
-const { colors: themeColors } = useChartTheme()
-const chartColors = computed(() => ({
-  text: themeColors.value.text,
-  grid: themeColors.value.grid,
-  ...CHART_SERIES_COLORS,
-}))
+const { colors, timeAxis, valueAxis, linePlugins } = useTrendChart()
 
 // chartLabels applies the selected abbreviation to every supplied bucket in order,
 // keeping labels aligned with dataset values and tooltip indices.
@@ -138,22 +125,22 @@ const chartData = computed(() => {
       {
         label: 'Input',
         data: props.trendData.map((d) => d.input_tokens),
-        ...usageTrendLine(chartColors.value.input),
+        ...usageTrendLine(CHART_SERIES_COLORS.input),
       },
       {
         label: 'Output',
         data: props.trendData.map((d) => d.output_tokens),
-        ...usageTrendLine(chartColors.value.output),
+        ...usageTrendLine(CHART_SERIES_COLORS.output),
       },
       {
         label: 'Cache Creation',
         data: props.trendData.map((d) => d.cache_creation_tokens),
-        ...usageTrendLine(chartColors.value.cacheCreation),
+        ...usageTrendLine(CHART_SERIES_COLORS.cacheCreation),
       },
       {
         label: 'Cache Read',
         data: props.trendData.map((d) => d.cache_read_tokens),
-        ...usageTrendLine(chartColors.value.cacheRead),
+        ...usageTrendLine(CHART_SERIES_COLORS.cacheRead),
       },
       {
         label: 'Cached Input %',
@@ -163,7 +150,7 @@ const chartData = computed(() => {
           const inputSideTokens = d.input_tokens + d.cache_creation_tokens + d.cache_read_tokens
           return inputSideTokens > 0 ? (d.cache_read_tokens / inputSideTokens) * 100 : 0
         }),
-        ...usageTrendLine(chartColors.value.cacheHitRate, false),
+        ...usageTrendLine(CHART_SERIES_COLORS.cacheHitRate, false),
         yAxisID: 'yPercent',
       },
     ],
@@ -180,7 +167,7 @@ const lineOptions = computed(() => ({
     mode: 'index' as const,
   },
   plugins: {
-    legend: usageTrendLegend(chartColors.value.text),
+    legend: usageTrendLegend(colors.value.text),
     tooltip: {
       enabled: false,
       external: externalTooltipHandler,
@@ -209,33 +196,16 @@ const lineOptions = computed(() => ({
     },
   },
   scales: {
-    x: usageTrendTimeAxis(props.granularity, chartColors.value),
-    y: {
-      grid: {
-        color: chartColors.value.grid,
-      },
-      ticks: {
-        color: chartColors.value.text,
-        font: {
-          size: CHART_TICK_FONT_SIZE,
-        },
-        callback: (value: string | number) => formatTokens(Number(value)),
-      },
-    },
+    x: timeAxis(),
+    y: valueAxis({ integer: true, format: formatTokens }),
     yPercent: {
-      position: 'right' as const,
+      ...valueAxis({
+        position: 'right',
+        color: CHART_SERIES_COLORS.cacheHitRate,
+        format: (value) => `${value}%`,
+      }),
       min: 0,
       max: 100,
-      grid: {
-        drawOnChartArea: false,
-      },
-      ticks: {
-        color: chartColors.value.cacheHitRate,
-        font: {
-          size: CHART_TICK_FONT_SIZE,
-        },
-        callback: (value: string | number) => `${value}%`,
-      },
     },
   },
 }))

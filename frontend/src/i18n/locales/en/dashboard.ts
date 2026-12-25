@@ -15,16 +15,11 @@ export default {
         cacheHitRate: 'Cache hit rate',
       },
       series: {
-        input: 'Input',
-        output: 'Output',
-        cacheCreation: 'Cache creation',
-        cacheRead: 'Cache read',
         actualCost: 'Charged',
+        others: 'Other models',
         total: 'Total',
       },
       currentPeriod: 'This period',
-      previousPeriod: 'Previous period',
-      peak: 'Peak',
       average: 'Avg',
       vsPrevious: 'vs previous period',
       vsPreviousShort: 'vs prior', // compact comparison label

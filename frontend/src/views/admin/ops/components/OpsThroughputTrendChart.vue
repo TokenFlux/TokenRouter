@@ -26,7 +26,7 @@ import ChartSkeleton from '@/components/common/ChartSkeleton.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import { formatNumber } from '@/utils/format'
 import { externalTooltipHandler, hideExternalTooltip } from '@/utils/chartExternalTooltip'
-import { useChartTheme, CHART_TICK_FONT_SIZE } from '@/composables/useChartTheme'
+import { useTrendChart } from '@/components/charts/useTrendChart'
 
 // OpsThroughputTrendChart.vue plots request throughput beside token throughput
 // for the selected history range. Token rates use thousands of tokens per second
@@ -82,11 +82,10 @@ watch(
 
 // Theme colors provide reactive axis and label contrast while dataset colors
 // identify the metric series.
-const { colors: themeColors, isDark } = useChartTheme()
+const { colors: themeColors, isDark, timeAxis, valueAxis, linePlugins } = useTrendChart()
 const colors = computed(() => ({
   blue: isDark.value ? '#60a5fa' : '#2563eb',
   green: isDark.value ? '#34d399' : '#047857',
-  grid: themeColors.value.grid,
   text: themeColors.value.muted,
 }))
 
@@ -164,32 +163,9 @@ const options = computed(() => {
       },
     },
     scales: {
-      x: {
-        type: 'category' as const,
-        grid: { display: false },
-        ticks: {
-          color: c.text,
-          font: { size: CHART_TICK_FONT_SIZE },
-          maxTicksLimit: 8,
-          maxRotation: 0,
-          autoSkip: true,
-          autoSkipPadding: 10,
-        },
-      },
-      y: {
-        type: 'linear' as const,
-        display: true,
-        position: 'left' as const,
-        grid: { color: c.grid },
-        ticks: { maxTicksLimit: 6, color: c.blue, font: { size: CHART_TICK_FONT_SIZE } },
-      },
-      y1: {
-        type: 'linear' as const,
-        display: true,
-        position: 'right' as const,
-        grid: { display: false },
-        ticks: { maxTicksLimit: 6, color: c.green, font: { size: CHART_TICK_FONT_SIZE } },
-      },
+      x: timeAxis({ color: c.text }),
+      y: valueAxis({ color: c.blue }),
+      y1: valueAxis({ position: 'right', color: c.green }),
     },
   }
 })
@@ -297,6 +273,7 @@ function downloadChart() {
         ref="throughputChartRef"
         :data="chartData"
         :options="options"
+        :plugins="linePlugins"
       />
       <ChartSkeleton v-else-if="state === 'loading'" height="100%" />
       <div v-else class="flex h-full items-center justify-center">
