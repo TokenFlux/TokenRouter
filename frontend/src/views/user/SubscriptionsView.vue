@@ -179,7 +179,7 @@
                 <span
                   v-for="group in chain.plan.applicable_groups"
                   :key="group.id"
-                  class="rounded-compact bg-surface-badge px-2 py-0.5 text-xs text-gray-700 dark:text-dark-200"
+                  class="group-tag bg-surface-badge px-2 text-gray-700 dark:text-dark-200"
                 >
                   {{ group.name || `#${group.id}` }}
                 </span>

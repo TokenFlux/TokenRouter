@@ -182,10 +182,8 @@
               <span
                 v-for="binding in visibleCompositeGroups(row)"
                 :key="`${row.id}-${binding.group_id}`"
-                :class="[
-                  'inline-flex min-w-0 items-center gap-1.5 rounded-compact px-2 py-0.5 text-xs leading-5',
-                  compositeGroupChipClass(binding.group?.display_brand),
-                ]"
+                class="group-tag min-w-0 gap-1.5 px-2"
+                :class="compositeGroupChipClass(binding.group?.display_brand)"
               >
                 <span class="max-w-24 truncate font-mono font-medium">{{ binding.prefix }}</span>
                 <span class="opacity-40">/</span>
@@ -195,7 +193,7 @@
               </span>
               <span
                 v-if="hiddenCompositeGroupCount(row) > 0"
-                class="inline-flex items-center rounded-compact bg-surface-subtle px-2 py-0.5 text-xs leading-5 text-gray-500 dark:text-dark-400"
+                class="group-tag bg-surface-subtle px-2 text-gray-500 dark:text-dark-400"
               >
                 {{ t('keys.composite.moreMappings', { count: hiddenCompositeGroupCount(row) }) }}
               </span>

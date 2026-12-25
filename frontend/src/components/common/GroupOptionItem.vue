@@ -16,7 +16,7 @@
       </span>
     </div>
 
-    <div class="flex shrink-0 flex-wrap items-start justify-end gap-2 pt-0.5">
+    <div class="flex min-h-6 shrink-0 flex-wrap items-center justify-end gap-2">
       <GroupCapacityBadge
         v-if="capacity"
         class="max-w-[11rem] justify-end"
@@ -35,7 +35,7 @@
         size="sm"
         :animate-on-hover="false"
         v-if="showCheckmark && selected"
-        class="h-4 w-4 shrink-0 self-center text-primary-700 dark:text-primary-500"
+        class="h-4 w-4 shrink-0 text-primary-700 dark:text-primary-500"
       />
 
       <span

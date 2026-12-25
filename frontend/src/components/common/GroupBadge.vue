@@ -1,10 +1,5 @@
 <template>
-  <span
-    :class="[
-      'inline-flex items-center gap-1.5 rounded-compact px-2 py-0.5 text-xs font-medium transition-colors',
-      badgeClass,
-    ]"
-  >
+  <span class="group-tag gap-1.5 px-2 font-medium transition-colors" :class="badgeClass">
     <ProviderIcon v-if="brandName" :brand="brandName" size="14px" />
 
     <!-- The group name establishes the badge baseline. Matching the padded right label to that baseline keeps neighboring mobile card labels aligned. -->

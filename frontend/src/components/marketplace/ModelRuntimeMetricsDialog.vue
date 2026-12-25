@@ -19,7 +19,7 @@
         <ModelIdLabel :model-id="model.id" />
         <span
           v-if="group && siblingGroups.length <= 1"
-          class="inline-flex items-center gap-1 rounded-compact bg-surface-subtle px-1.5 py-0.5 text-xs font-medium text-gray-600 dark:text-dark-300"
+          class="group-tag gap-1 bg-surface-subtle px-1.5 font-medium text-gray-600 dark:text-dark-300"
         >
           <ProviderIcon :brand="groupBrandSource(group)" size="12px" hide-fallback />
           {{ group.name }}

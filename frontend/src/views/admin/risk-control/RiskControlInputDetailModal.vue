@@ -92,7 +92,7 @@
           </div>
           <span
             v-if="row.group_name"
-            class="inline-flex rounded-compact bg-sky-50 px-2.5 py-1 text-xs font-medium text-sky-700 dark:bg-sky-900/20 dark:text-sky-300"
+            class="group-tag bg-sky-50 px-2.5 font-medium text-sky-700 dark:bg-sky-900/20 dark:text-sky-300"
           >
             {{ row.group_name }}
           </span>

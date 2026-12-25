@@ -97,6 +97,7 @@
 ### 选择框、分段切换与输入框图标
 
 - 选择框与下拉触发器：统一用 `components/common/Select.vue`，禁用原生 `<select>`（需代码评审把关）；`Select`、`DateRangePicker`、`DateTimePicker` 触发器组合 `input input-trigger` 与状态类。
+- 分组标签：普通分组、复合 Key 映射和仅展示分组名的标签共用 `.group-tag`，单行高 24px。含标签的 `.input-trigger` 缩小上下内边距，保持 36px 高度。
 - 分段切换：2 到 5 个互斥选项用 `.segmented`、`.segmented-item`、`.segmented-item-active` 加 `v-segmented`（`directives/segmented.ts`），放进 36px 工具栏加 `h-9 items-stretch`。卡片顶部的下划线页签轨道用 `UsageDetailTabs` 这类 `border-b-2` 指示条样式，系统设置页签用侧栏链接状态。
 - 分段视觉细节：选中项保留 1px 描边以保证浅色辨识度；圆角取 `--segmented-item-radius`（`control` 减 1px 边框与 2px 内边距，调整轨道边框或内边距时同步更新）。
 - 输入框图标与前后缀：使用 `style.css` 的 `input-icon-wrap`、`input-icon` / `input-icon-right`（可点操作加 `input-icon-action`）与 `input-has-icon` / `input-has-icon-right`。留白由 `inset + slot` 推算：
@@ -155,7 +156,7 @@
 
 列表工具栏的筛选面板统一使用 `FilterDropdown`，面板呈可折叠字段列表，单次点击即可切换条件。
 
-- 筛选触发器：统一用 `btn btn-secondary btn-filter`（48×36px 胶囊）配 `listFilter` 图标（`md`、描边 2），与旁边的方形刷新等操作区分。筛选字段在面板内展开，工具栏保留关键词搜索。可监听 `open` 按需加载候选项。
+- 筛选触发器：统一用 `btn btn-secondary btn-filter`（36×36px 正圆）配 `listFilter` 图标（`md`、描边 2），与旁边的方形刷新等操作区分。筛选字段在面板内展开，工具栏保留关键词搜索。可监听 `open` 按需加载候选项。
 - 面板外壳：宽 `18rem`、`rounded-surface` 配 `p-1.5`，由 `getFloatingPanelPosition` 左对齐防溢出。激活态触发器显高对比中性描边与品牌色角标（`.filter-trigger-count`），底部含「重置筛选」，支持 `keep-mounted` 与 `trigger-class`。
 - 字段行（`FilterField`）：传 `label` 与 `icon`，标题行高 36px（悬停中性灰）。收起且有值时箭头左侧显示品牌色摘要，展开后隐藏。打开面板时有值字段自动展开，总数不超过 3 个时全展开，支持多字段同时展开。
 - 选项行（`FilterOptions`）：props/事件同 `Select`，行高 32px，`.check-mark` 与标题图标同列；选中项无浅蓝底块，用品牌文字（`font-medium text-primary-700 dark:text-primary-500`）配勾选标记，悬停中性灰（`hover:bg-surface-hover`）。

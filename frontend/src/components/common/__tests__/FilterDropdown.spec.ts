@@ -42,13 +42,7 @@ const openAt = async (left: number) => {
     props: { activeCount: 0 },
     global: { stubs },
   })
-  vi.spyOn(wrapper.element, 'getBoundingClientRect').mockReturnValue({
-    left,
-    right: left + 48,
-    top: 0,
-    bottom: 36,
-    width: 48,
-  } as DOMRect)
+  vi.spyOn(wrapper.element, 'getBoundingClientRect').mockReturnValue(new DOMRect(left, 0, 36, 36))
   await wrapper.get('button').trigger('click')
   return wrapper.get('.filter-panel')
 }
@@ -108,8 +102,8 @@ describe('FilterDropdown', () => {
   // than drifting to the left viewport edge.
   it('移动端右侧触发按钮展开时面板贴齐按钮右缘而不是飘移到左侧', async () => {
     window.innerWidth = MOBILE_VIEWPORT_WIDTH
-    const panel = await openAt(416)
-    expect(panel.attributes('style')).toContain('left: -240px')
+    const panel = await openAt(428)
+    expect(panel.attributes('style')).toContain('left: -252px')
     expect(panel.attributes('style')).toContain('width: 288px')
   })
 

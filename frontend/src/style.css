@@ -753,9 +753,9 @@
     @apply inline-flex h-9 w-9 items-center justify-center rounded-control p-0;
   }
 
-  /* Filter triggers stand apart from adjacent square toolbar actions. */
+  /* Circular filter triggers stand apart from adjacent square toolbar actions. */
   .btn-filter {
-    @apply w-12 rounded-full px-0;
+    @apply size-9 rounded-full p-0;
   }
 
   /*
@@ -1077,6 +1077,16 @@
 
   .badge-purple {
     @apply bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-400;
+  }
+
+  /* Group names and composite mappings share a 24px single-line height. */
+  .group-tag {
+    @apply inline-flex items-center rounded-compact py-0.5 text-xs leading-5;
+  }
+
+  /* Leave room for the tag within the standard 36px trigger. */
+  .input-trigger:has(.group-tag) {
+    @apply py-1;
   }
 
   /* Dropdown surfaces provide a shared floating menu appearance. */
@@ -1749,7 +1759,7 @@
   /* Inline and block code use monospace text with separate surface and scrolling rules. */
   .code {
     @apply font-mono text-sm;
-    @apply bg-primary-100 dark:bg-surface-subtle;
+    @apply bg-primary-100 dark:bg-primary-600/10;
     @apply rounded-compact px-1.5 py-0.5;
     @apply text-primary-700 dark:text-primary-300;
   }
