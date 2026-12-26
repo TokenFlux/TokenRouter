@@ -89,20 +89,7 @@
           >
             {{ t('admin.providers.usageWindow.passiveSampled') }}
           </span>
-          <button
-            type="button"
-            class="inline-flex items-center gap-0.5 rounded-compact px-1.5 py-0.5 text-xs font-medium text-gray-600 enabled:hover:bg-surface-hover enabled:hover:text-gray-900 dark:text-dark-300 dark:enabled:hover:text-white transition-colors"
-            :disabled="activeQueryLoading"
-            @click="loadActiveUsage"
-          >
-            <Icon
-              name="refresh"
-              size="xs"
-              :class="{ 'animate-spin': activeQueryLoading }"
-              :stroke-width="2"
-            />
-            {{ t('admin.providers.usageWindow.activeQuery') }}
-          </button>
+          <ProviderUsageQueryButton :loading="activeQueryLoading" @click="loadActiveUsage" />
         </div>
       </div>
 
@@ -137,20 +124,7 @@
         />
         <OpenAIQuotaResetCell :provider="provider">
           <template #pre-actions>
-            <button
-              type="button"
-              class="inline-flex items-center gap-0.5 rounded-compact px-1.5 py-0.5 text-xs font-medium text-gray-600 transition-colors enabled:hover:bg-surface-hover enabled:hover:text-gray-900 disabled:cursor-not-allowed disabled:opacity-50 dark:text-dark-300 dark:enabled:hover:text-white"
-              :disabled="activeQueryLoading"
-              @click="loadActiveUsage"
-            >
-              <Icon
-                name="refresh"
-                size="xs"
-                :class="{ 'animate-spin': activeQueryLoading }"
-                :stroke-width="2"
-              />
-              {{ t('admin.providers.usageWindow.activeQuery') }}
-            </button>
+            <ProviderUsageQueryButton :loading="activeQueryLoading" @click="loadActiveUsage" />
           </template>
           <span
             v-if="openAIQuotaAutoPaused"
@@ -300,20 +274,7 @@
       <div v-else class="text-xs text-gray-400">-</div>
 
       <div v-if="!loading" class="mt-0.5 flex items-center justify-end gap-1.5 lg:justify-start">
-        <button
-          type="button"
-          class="inline-flex items-center gap-0.5 rounded-compact px-1.5 py-0.5 text-xs font-medium text-gray-600 transition-colors enabled:hover:bg-surface-hover enabled:hover:text-gray-900 disabled:cursor-not-allowed disabled:opacity-50 dark:text-dark-300 dark:enabled:hover:text-white"
-          :disabled="activeQueryLoading"
-          @click="loadActiveUsage"
-        >
-          <Icon
-            name="refresh"
-            size="xs"
-            :class="{ 'animate-spin': activeQueryLoading }"
-            :stroke-width="2"
-          />
-          {{ t('admin.providers.usageWindow.activeQuery') }}
-        </button>
+        <ProviderUsageQueryButton :loading="activeQueryLoading" @click="loadActiveUsage" />
       </div>
     </template>
 
@@ -497,20 +458,7 @@
             cached
           </span>
         </div>
-        <button
-          type="button"
-          class="inline-flex items-center gap-0.5 rounded-compact px-1.5 py-0.5 text-xs font-medium text-gray-600 enabled:hover:bg-surface-hover enabled:hover:text-gray-900 disabled:cursor-not-allowed disabled:opacity-50 dark:text-dark-300 dark:enabled:hover:text-white transition-colors"
-          :disabled="activeQueryLoading"
-          @click="loadActiveUsage"
-        >
-          <Icon
-            name="refresh"
-            size="xs"
-            :class="{ 'animate-spin': activeQueryLoading }"
-            :stroke-width="2"
-          />
-          {{ t('admin.providers.usageWindow.activeQuery') }}
-        </button>
+        <ProviderUsageQueryButton :loading="activeQueryLoading" @click="loadActiveUsage" />
       </div>
       <div v-else-if="usageInfo?.error" class="space-y-1">
         <div
@@ -519,20 +467,7 @@
         >
           {{ usageErrorLabel }}
         </div>
-        <button
-          type="button"
-          class="inline-flex items-center gap-0.5 rounded-compact px-1.5 py-0.5 text-xs font-medium text-gray-600 enabled:hover:bg-surface-hover enabled:hover:text-gray-900 disabled:cursor-not-allowed disabled:opacity-50 dark:text-dark-300 dark:enabled:hover:text-white transition-colors"
-          :disabled="activeQueryLoading"
-          @click="loadActiveUsage"
-        >
-          <Icon
-            name="refresh"
-            size="xs"
-            :class="{ 'animate-spin': activeQueryLoading }"
-            :stroke-width="2"
-          />
-          {{ t('admin.providers.usageWindow.activeQuery') }}
-        </button>
+        <ProviderUsageQueryButton :loading="activeQueryLoading" @click="loadActiveUsage" />
       </div>
       <div v-else class="text-xs text-gray-400">-</div>
     </template>
@@ -808,6 +743,7 @@ import OpenAIQuotaResetCell from './OpenAIQuotaResetCell.vue'
 import GrokQuotaProbeCell from './GrokQuotaProbeCell.vue'
 import OllamaCloudUsageCell from './OllamaCloudUsageCell.vue'
 import ProviderUpstreamUsageCell from './ProviderUpstreamUsageCell.vue'
+import ProviderUsageQueryButton from './ProviderUsageQueryButton.vue'
 import ProviderUsageStatsChips from './ProviderUsageStatsChips.vue'
 import ProviderUpstreamUsageQueryButton from './ProviderUpstreamUsageQueryButton.vue'
 

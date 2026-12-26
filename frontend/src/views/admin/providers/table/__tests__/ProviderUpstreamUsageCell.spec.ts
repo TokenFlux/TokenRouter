@@ -190,7 +190,14 @@ describe('ProviderUpstreamUsageCell', () => {
 
     const button = wrapper.find('button')
     expect(button.text()).toContain('admin.providers.usageWindow.activeQuery')
-    expect(button.classes()).toContain('font-medium')
+    expect(button.classes()).toEqual(
+      expect.arrayContaining([
+        'font-medium',
+        'text-ink-ui',
+        'enabled:hover:text-primary-700',
+        'dark:enabled:hover:text-primary-500',
+      ]),
+    )
     expect(wrapper.text()).not.toContain('admin.providers.upstreamUsage.source')
     expect(wrapper.text()).not.toContain('admin.providers.upstreamUsage.localSource')
     expect(wrapper.findAll('.usage-bar')).toHaveLength(1)

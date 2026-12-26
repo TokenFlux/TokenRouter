@@ -1,23 +1,18 @@
 <template>
-  <button
+  <ProviderUsageQueryButton
     v-if="queryEnabled"
-    type="button"
-    class="inline-flex items-center gap-0.5 rounded-compact px-1.5 py-0.5 text-xs font-medium text-gray-600 transition-colors enabled:hover:bg-surface-hover enabled:hover:text-gray-900 disabled:cursor-not-allowed disabled:opacity-50 dark:text-dark-300 dark:enabled:hover:text-white"
-    :disabled="loading"
+    :loading="loading"
     :title="t('admin.providers.upstreamUsage.query')"
     :aria-label="t('admin.providers.upstreamUsage.query')"
     @click="query"
-  >
-    <Icon name="refresh" size="xs" :class="{ 'animate-spin': loading }" :stroke-width="2" />
-    {{ t('admin.providers.usageWindow.activeQuery') }}
-  </button>
+  />
 </template>
 
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { Provider } from '@/api/admin/providers.types'
-import Icon from '@/components/icons/Icon.vue'
+import ProviderUsageQueryButton from './ProviderUsageQueryButton.vue'
 import { isUpstreamUsageQueryEnabled } from '@/utils/upstreamUsage'
 
 /**

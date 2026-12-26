@@ -440,6 +440,10 @@ describe('DateRangePicker', () => {
     expect(wrapper.find('.date-picker-actions .btn-primary').attributes('disabled')).toBeDefined()
     await dayButton(5).trigger('click')
     expect(wrapper.findAll('.date-picker-day-in-range')).toHaveLength(16)
+    expect(
+      wrapper.findAll('.date-picker-day[aria-pressed="true"]').map((day) => day.text()),
+    ).toEqual(['5', '20'])
+    expect(wrapper.find('.date-picker-preset[aria-pressed="true"]').exists()).toBe(false)
 
     await wrapper.find('.date-picker-actions .btn-primary').trigger('click')
     expect(wrapper.emitted('change')?.[0]).toEqual([
@@ -475,7 +479,7 @@ describe('DateRangePicker', () => {
     await presetButton!.trigger('click')
 
     expect(wrapper.find('.input-trigger').text()).toBe(triggerText)
-    expect(wrapper.find('.date-picker-preset-active').text()).toContain('Last 7 Days')
+    expect(wrapper.get('.date-picker-preset[aria-pressed="true"]').text()).toContain('Last 7 Days')
 
     const cancelButton = wrapper
       .findAll('.date-picker-actions .btn')

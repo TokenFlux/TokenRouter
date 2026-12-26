@@ -185,12 +185,9 @@ defineExpose({
 </script>
 
 <style scoped>
-/*
-  Active filters use a high-contrast neutral trigger border and icon with a
-  brand-colored count badge at the upper right.
-*/
+/* Keep the icon neutral alongside the shared active border and the count badge. */
 .filter-trigger-active {
-  @apply border-black/30 text-gray-900 dark:border-dark-400 dark:text-dark-50;
+  @apply text-gray-900 dark:text-dark-50;
 }
 
 .filter-trigger-count {

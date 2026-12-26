@@ -136,7 +136,7 @@ describe('surface theme', () => {
 
   // Hover must not outrank a selected button, tab or checkbox label. The
   // transparent border and hidden inline check both retain their layout slots.
-  it('keeps chip geometry stable and uses the navigation tint for every selection mode', () => {
+  it('keeps chip geometry stable and shares the navigation tint with pages and date pickers', () => {
     expect(cssRules(parsedStyle, '.choice-chip').flatMap(applyTokens)).toEqual(
       expect.arrayContaining(['border', 'border-black/8', 'bg-surface', 'dark:border-dark-600']),
     )
@@ -155,10 +155,19 @@ describe('surface theme', () => {
       'dark:text-primary-500',
     ]
     expect(navigation).toEqual(expect.arrayContaining(tint))
+    const softEdge = ['border-primary-200', 'dark:border-primary-500/20']
+    expect(cssRules(parsedStyle, '.filter-trigger-active').flatMap(applyTokens)).toEqual(softEdge)
+    const currentPage = ".pagination-page-button[aria-current='page']"
+    expect(cssRules(parsedStyle, currentPage).flatMap(applyTokens).sort()).toEqual(
+      [...tint, ...softEdge].sort(),
+    )
     for (const selector of [
       ".choice-chip[aria-pressed='true']",
       ".choice-chip[aria-selected='true']",
       '.choice-chip:has(> input:checked)',
+      ".date-picker-preset[aria-pressed='true']",
+      ".date-picker-day[aria-pressed='true']",
+      ".date-time-picker-option[aria-selected='true']",
     ]) {
       expect(cssRules(parsedStyle, selector).flatMap(applyTokens).sort()).toEqual(
         [...tint, 'border-transparent', 'dark:border-transparent'].sort(),

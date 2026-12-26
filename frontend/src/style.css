@@ -936,16 +936,71 @@
     @apply border-transparent text-white dark:text-dark-100;
   }
 
+  /* Both calendars share the same shortcuts and day buttons. */
+  .date-picker-preset,
+  .date-picker-day,
+  .date-time-picker-option {
+    @apply flex items-center rounded-control text-sm text-gray-700 transition-colors duration-fast dark:text-gray-300;
+  }
+
+  .date-picker-preset {
+    @apply justify-between gap-2 px-2.5 py-1.5 text-left aria-pressed:font-medium;
+    @apply max-sm:border max-sm:border-black/8 max-sm:dark:border-dark-600;
+  }
+
+  .date-picker-day {
+    @apply relative h-9 w-9 justify-center tabular-nums aria-pressed:font-semibold;
+    @apply disabled:cursor-not-allowed disabled:text-gray-300 dark:disabled:text-dark-600;
+  }
+
+  .date-time-picker-option {
+    @apply h-8 shrink-0 justify-center tabular-nums aria-selected:font-semibold;
+  }
+
+  .date-picker-preset:where(:hover),
+  .date-picker-day:where(:hover:enabled),
+  .date-time-picker-option:where(:hover) {
+    @apply bg-surface-hover;
+  }
+
+  .date-picker-day-today::after {
+    content: '';
+    @apply absolute bottom-1 left-1/2 h-1 w-1 -translate-x-1/2 rounded-full bg-ink-secondary;
+  }
+
+  .date-picker-day-today[aria-pressed='true']::after {
+    @apply bg-current;
+  }
+
   .choice-chip[aria-pressed='true'],
   .choice-chip[aria-selected='true'],
-  .choice-chip:has(> input:checked) {
-    @apply border-transparent bg-primary-100 text-primary-700;
-    @apply dark:border-transparent dark:bg-primary-500/8 dark:text-primary-500;
+  .choice-chip:has(> input:checked),
+  .date-picker-preset[aria-pressed='true'],
+  .date-picker-day[aria-pressed='true'],
+  .date-time-picker-option[aria-selected='true'] {
+    @apply border-transparent dark:border-transparent;
+  }
+
+  .choice-chip[aria-pressed='true'],
+  .choice-chip[aria-selected='true'],
+  .choice-chip:has(> input:checked),
+  .date-picker-preset[aria-pressed='true'],
+  .date-picker-day[aria-pressed='true'],
+  .date-time-picker-option[aria-selected='true'],
+  .pagination-page-button[aria-current='page'] {
+    @apply bg-primary-100 text-primary-700 dark:bg-primary-500/8 dark:text-primary-500;
   }
 
   /* Keep the check's slot so toggling a chip cannot reflow the row. */
-  .choice-chip[aria-pressed='false'] > .choice-check {
+  .choice-chip[aria-pressed='false'] > .choice-check,
+  .date-picker-preset[aria-pressed='false'] > .choice-check {
     @apply invisible;
+  }
+
+  /* The page number and filter count carry the emphasis, so their edges stay subtle. */
+  .filter-trigger-active,
+  .pagination-page-button[aria-current='page'] {
+    @apply border-primary-200 dark:border-primary-500/20;
   }
 
   /* Cards keep their own surface, data and icon colors. */

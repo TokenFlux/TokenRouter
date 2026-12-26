@@ -6,11 +6,9 @@
         :key="chip.key"
         :data-stat="chip.key"
         :title="chip.hint"
-        class="whitespace-nowrap rounded-compact bg-surface-badge px-1.5 py-0.5"
+        class="whitespace-nowrap rounded-compact bg-surface-badge px-1.5 py-0.5 text-ink-ui"
       >
-        <span class="text-gray-400 dark:text-gray-500">{{ chip.label }}</span
-        >{{ ' '
-        }}<span class="tabular-nums text-gray-600 dark:text-gray-300">{{ chip.value }}</span>
+        {{ chip.label }} <span class="tabular-nums text-ink">{{ chip.value }}</span>
       </span>
     </div>
   </div>

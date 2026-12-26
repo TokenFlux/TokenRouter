@@ -327,12 +327,15 @@ describe('KeyUsageView', () => {
     await flushPromises()
 
     // Select 7 Days (2026-11-27 through 2026-12-03 = 7 calendar days).
+    const activeRange = '.choice-chip[aria-pressed="true"]'
+    expect(wrapper.get(activeRange).text()).toBe('Today')
     const sevenDaysButton = wrapper
-      .findAll('button')
+      .findAll('.choice-chip')
       .find((button) => button.text().trim() === '7 Days')
     expect(sevenDaysButton).toBeDefined()
     await sevenDaysButton!.trigger('click')
     await flushPromises()
+    expect(wrapper.get(activeRange).text()).toBe('7 Days')
 
     const sevenDayUrl = String(vi.mocked(fetch).mock.calls.at(-1)?.[0])
     expect(sevenDayUrl).toContain('start_date=2026-11-27')
@@ -340,11 +343,12 @@ describe('KeyUsageView', () => {
 
     // Select 30 Days (2026-11-04 through 2026-12-03 = 30 calendar days).
     const thirtyDaysButton = wrapper
-      .findAll('button')
+      .findAll('.choice-chip')
       .find((button) => button.text().trim() === '30 Days')
     expect(thirtyDaysButton).toBeDefined()
     await thirtyDaysButton!.trigger('click')
     await flushPromises()
+    expect(wrapper.findAll(activeRange).map((button) => button.text())).toEqual(['30 Days'])
 
     const thirtyDayUrl = String(vi.mocked(fetch).mock.calls.at(-1)?.[0])
     expect(thirtyDayUrl).toContain('start_date=2026-11-04')

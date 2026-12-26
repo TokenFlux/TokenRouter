@@ -126,12 +126,21 @@ describe('FilterDropdown', () => {
     expect(trigger.classes()).toContain('btn-filter')
     expect(trigger.get('icon-stub').attributes('name')).toBe('listFilter')
     await trigger.trigger('click')
+    expect(trigger.classes()).not.toContain('filter-trigger-active')
     expect(wrapper.find('[data-testid="filter-reset"]').exists()).toBe(false)
 
     await wrapper.setProps({ activeCount: 2 })
-    expect(wrapper.get('button').text()).toBe('2')
+    expect(trigger.classes()).toContain('filter-trigger-active')
+    expect(trigger.get('.filter-trigger-count').text()).toBe('2')
+    await trigger.trigger('click')
+    expect(trigger.attributes('aria-expanded')).toBe('false')
+    expect(trigger.classes()).toContain('filter-trigger-active')
+    await trigger.trigger('click')
     await wrapper.get('[data-testid="filter-reset"]').trigger('click')
     expect(wrapper.emitted('reset')).toHaveLength(1)
+    await wrapper.setProps({ activeCount: 0 })
+    expect(trigger.classes()).not.toContain('filter-trigger-active')
+    expect(trigger.find('.filter-trigger-count').exists()).toBe(false)
   })
 
   // A panel with three fields opens. Every field expands, including those without an

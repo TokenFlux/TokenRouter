@@ -39,6 +39,7 @@ describe('DateTimePicker', () => {
     const wrapper = mount(DateTimePicker, {
       props: {
         modelValue: '2026-11-15T08:30:45',
+        presets: [{ key: 'start', label: 'Start', resolve: () => '2026-11-15T08:30:45' }],
       },
       global: {
         stubs: {
@@ -53,7 +54,14 @@ describe('DateTimePicker', () => {
     expect(listboxes).toHaveLength(2)
     expect(listboxes.map((node) => node.attributes('aria-label'))).toEqual(['Hour', 'Minute'])
 
+    expect(wrapper.get('.date-picker-preset[aria-pressed="true"]').text()).toBe('Start')
+    expect(wrapper.get('.date-picker-day[aria-pressed="true"]').text()).toBe('15')
     await listboxes[1].find('[data-value="45"]').trigger('click')
+    expect(
+      wrapper
+        .findAll('.date-time-picker-option[aria-selected="true"]')
+        .map((option) => option.text()),
+    ).toEqual(['08', '45'])
     const confirmBtn = wrapper
       .findAll('button')
       .find((button) => button.text().trim() === 'Confirm')

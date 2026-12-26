@@ -88,7 +88,7 @@
   2. 文本、数字、搜索、多行输入（`.input`）和组合输入外壳（`.input-frame`）仅在可编辑且未聚焦时悬停改变底色。聚焦后即使指针仍在框内也恢复静止底色和边框，只显示输入光标，不额外增加描边或阴影。校验状态不随焦点变化。
      - 组合输入只在外壳显示一圈边框。标签、可搜索的分组列表、协议地址前缀和支付回调路径与输入区共用该边框。
      - 模型标签和协议地址外壳保留默认的 `primary-900/10` 描边。
-  3. 下拉触发器、次级按钮和自定义中性控件用 `aria-expanded` 标识展开状态。展开时保持悬停底色 `bg-surface-hover`，鼠标移入面板后仍保留，不额外加深边框或增加阴影。已生效的筛选保留高对比边框和数量角标，与面板开合无关。
+  3. 下拉触发器、次级按钮和自定义中性控件用 `aria-expanded` 标识展开状态。展开时保持悬停底色 `bg-surface-hover`，鼠标移入面板后仍保留，不额外加深边框或增加阴影。[筛选按钮](#filter_panel)的生效状态与面板开合无关。
   4. 校验态用 `.input-error`（自带深色变体），调用处不加 `focus:ring*` 或 offset 底色类。
 - 复选框：保持原生 `<input type="checkbox">`，由 `style.css` 统一样式（浅色填充 `primary-700`，深色填充 `primary-600`，白色勾选路径描边 1.75，`--motion-fast` 缩放透明过渡，半选显横线）；系统强制配色时回退浏览器原生外观。
 - 文本链接：跳转文字用 `.text-link`（常态浅下划线，悬停/聚焦或外层 `.text-link-area` 激活时过渡为品牌色下划线 `primary-600` / 深色 `primary-500`）；Markdown 容器用 `.text-link-content`。
@@ -145,10 +145,10 @@
 
 原生 `type="date"` 和 `type="datetime-local"` 配色与深色主题不匹配，统一用自绘组件：
 
-- `DateRangePicker`：左快捷范围、右单月日历，两次点击定起止（反向对调，最晚明天，`dateOnly` 藏子日项）；仅「应用」（`.btn-primary`）用品牌色，激活态、起止点（`bg-surface-strong`）、区间（`bg-surface-hover`）与今日点（`bg-ink-secondary`）均为中性色。
+- `DateRangePicker`：左快捷范围、右单月日历，两次点击定起止（反向对调，最晚明天，`dateOnly` 藏子日项）；快捷项和起止日期用[品牌色选中态](#choice_selection)，多日区间用更浅的蓝色带连接，单日不画连接带。
 - `DateRangePicker` 关闭与定位：未应用直接取消、点外部或按 Esc 丢弃草稿，弹层打开时 Esc 只关弹层不关外层弹窗；定位由 `getFloatingPanelPosition` 按触发器所在视口左右半边对齐。
 - 本地“今天”与跨日更新：使用记录页与无已存范围的仪表盘默认本地“今天”（选“今天”后刷新重算当天边界）。用量排行与 `DateRangePicker` 共用 `useLocalDay`（按下一本地零点调度，兼容夏令时），零点、回焦、后台返回或手动刷新跨日重查；未编辑选区跟随更新，已编辑草稿保留，早发迟到请求不覆盖新请求。
-- `DateTimePicker`：值格式为 `YYYY-MM-DDTHH:mm`（空串未设）。左侧单月日历（可选未来、`min` 前置灰），右侧与日历等高时分双列滚动；`placeholder` 说明空值含义，有值右侧显 `×` 清空。仅「确定」主按钮（`.btn-primary`）使用品牌色；快捷项、选中日期、今日圆点与时分选中项均使用中性色阶。
+- `DateTimePicker`：值格式为 `YYYY-MM-DDTHH:mm`（空串未设）。左侧单月日历（可选未来、`min` 前置灰），右侧与日历等高时分双列滚动；`placeholder` 说明空值含义，有值右侧显 `×` 清空。快捷项、日期和时间列共用[品牌色选中态](#choice_selection)。
 - `DateTimePicker` 写回与快捷项：点确定才写回，“此刻”直写当前时间；`presets` 增左侧快捷列点击直写（公告结束时间为 1、3、7、30 天，从开始时间或现在起算）。Esc 与定位规则同 `DateRangePicker`。
 
 <a id="filter_panel"></a>
@@ -157,7 +157,8 @@
 列表工具栏的筛选面板统一使用 `FilterDropdown`，面板呈可折叠字段列表，单次点击即可切换条件。
 
 - 筛选触发器：统一用 `btn btn-secondary btn-filter`（36×36px 正圆）配 `listFilter` 图标（`md`、描边 2），与旁边的方形刷新等操作区分。筛选字段在面板内展开，工具栏保留关键词搜索。可监听 `open` 按需加载候选项。
-- 面板外壳：宽 `18rem`、`rounded-surface` 配 `p-1.5`，由 `getFloatingPanelPosition` 左对齐防溢出。激活态触发器显高对比中性描边与品牌色角标（`.filter-trigger-count`），底部含「重置筛选」，支持 `keep-mounted` 与 `trigger-class`。
+- 有生效条件时，触发器用[与分页当前页相同的浅蓝描边](#choice_selection)和品牌色数量角标（`.filter-trigger-count`），图标和底色保持中性。清空条件后恢复默认描边并隐藏角标。
+- 面板外壳：宽 `18rem`、`rounded-surface` 配 `p-1.5`，由 `getFloatingPanelPosition` 左对齐防溢出。底部含「重置筛选」，支持 `keep-mounted` 与 `trigger-class`。
 - 字段行（`FilterField`）：传 `label` 与 `icon`，标题行高 36px（悬停中性灰）。收起且有值时箭头左侧显示品牌色摘要，展开后隐藏。打开面板时有值字段自动展开，总数不超过 3 个时全展开，支持多字段同时展开。
 - 选项行（`FilterOptions`）：props/事件同 `Select`，行高 32px，`.check-mark` 与标题图标同列；选中项无浅蓝底块，用品牌文字（`font-medium text-primary-700 dark:text-primary-500`）配勾选标记，悬停中性灰（`hover:bg-surface-hover`）。
 - 分段标题（`kind: 'group'`）：只在该段有匹配行时显示，不计入选项数量、不参与键盘导航。
@@ -257,7 +258,7 @@
 | 1. 主表面 | `--surface-base` | `bg-surface` | `#FFFFFF` | `#0F0F10` | 同级容器与控件统一底色：卡片、表格（`thead`、`tbody`、固定列、分页栏）、`.input`、`.btn-secondary`、下拉/日期/筛选触发器、端点条、全局搜索入口、弹窗、`.dropdown`、`.action-menu`、`.kbd`、未选复选框、浅色 `.sidebar`、浅色 `.site-header`、`.canvas-island`（`/85`） |
 | 2. 静态弱底 | `--surface-subtle` | `bg-surface-subtle` | `#FAFAFA` | `#131315` | 卡片或弹窗内的嵌套子卡与轻度嵌套区域（模型广场模型卡、运维 KPI 与系统状态子卡、`SettingsSubpanel`、贴边弹窗侧栏、展开行、`.segmented` 轨道、引用块、代码块、禁用输入框、细边框中性 chip） |
 | 3. 悬停反馈 | `--surface-hover` | `hover:bg-surface-hover` | `#F4F4F5` | `#17171A` | 全部中性交互悬停态（表格行、可排序表头、次级/幽灵按钮、菜单项、侧栏链接、分页按钮） |
-| 4. 强中性填充 | `--surface-strong` | `bg-surface-strong` | `#E4E4E7` | `#27272A` | 骨架屏 `.skeleton`、进度条轨道 `.progress`、深色分段选中滑块、日期区间端点 |
+| 4. 强中性填充 | `--surface-strong` | `bg-surface-strong` | `#E4E4E7` | `#27272A` | 骨架屏 `.skeleton`、进度条轨道 `.progress`、深色分段选中滑块 |
 | 中性徽章与图标底色 | `--surface-badge` | `bg-surface-badge` | 引用 `--surface-hover` | 引用 `--surface-strong` | 灰色标签（含 `.badge-gray`）、计数、状态标记和菜单或卡片内的灰色图标底。文字、边框与彩色状态分别由组件指定 |
 | 反色浮层 | `--surface-inverse` | `bg-surface-inverse` | `#18181B` | `#0F0F10` | 深色提示与浮条：`.tooltip-panel`、`.tooltip-caret`、`SettingsSaveBar`、`.code-block` |
 | 表格选中行 | `--surface-selected` | `bg-surface-selected` | `#F5FBFF` | `#0E1F23` | `DataTable` 选中行及其固定列不透明底色，避免横向滚动时固定列透底 |
@@ -299,12 +300,12 @@
 
 表面与配色约束：
 
-- 中性控件悬停：搜索、次级按钮、筛选、输入、选择器和分页悬停切 `bg-surface-hover` 并保留半透明边；有框自定义控件用 `border control-surface`，无框用 `hover:bg-surface-hover`，不加深边或阴影，禁用/只读不响应。
+- 中性控件悬停：搜索、次级按钮、筛选、输入、选择器和非当前页的分页按钮悬停切 `bg-surface-hover` 并保留半透明边；有框自定义控件用 `border control-surface`，无框用 `hover:bg-surface-hover`，不加深边或阴影，禁用/只读不响应。
 - 卡片内嵌套子卡：位于 `.card` 内的子卡统一用 `bg-surface-subtle` 配细边框。模型广场的可交互模型卡用 `border-black/6`，运维看板的静态子卡用 `border-gray-200/70`，深色均用 `dark:border-dark-700`。
 - 品牌色边界：`primary-*`（`600` `#12A7E8`、深 `500` `#00D2FF`、`700` `#0B8FD8`）与 `accent-*` 色值固定，限主按钮、激活导航/页签/链接、进度条、角标、开关/复选/焦点环、单选字与勾、[选项标签与信息卡](#choice_selection)、`.code` 及图表主线；插件 `--tr-color-*` 映射 `--surface-*`/`--ink-*`。
 - 品牌色保真：凡需品牌色之处须取参考组件在对应主题与交互态下的精确 token，严禁替换、调亮调暗或降低透明度（使用 `oil-ui-pro` 等外部 UI 技能时同样适用）；对比度与可读性一律通过布局、字重或周边表面解决。
 - 品牌与菜单选中态：未选中悬停统一用 `hover:bg-surface-hover`；`.sidebar-link-active` 用 `bg-primary-100 dark:bg-primary-500/8` 配品牌字，悬停时颜色保持不变（系统设置页签同此），单选菜单仅用品牌字配对勾。
-- 柔和中性激活态：分页当前页、紧凑分段（`.segmented`）、时间窗与日期快捷项统一采用柔和中性激活态（浅色 `bg-surface-hover text-ink`，深色 `dark:bg-surface-strong dark:text-white`）。
+- 柔和中性激活态：紧凑分段（`.segmented`）及分段式时间窗采用柔和中性激活态（浅色 `bg-surface-hover text-ink`，深色 `dark:bg-surface-strong dark:text-white`）。
 - 禁用离散中性色：`check:ui` 拦截 `dark-950`、深色 `gray/slate/zinc/neutral/stone/black` 底、浅色低阶灰底、半透明中性底、`<style>` 硬编码底、`text-primary-900/*` 与 `text-slate/zinc/neutral/stone-*`（品牌例外加 `check-ui-allow`）。
 - 透明度与中性边框：浅色容器/控件边用 `border-black/8`、分隔线 `border-black/6`；深色统一用 `dark-*`（修饰符与档位透明度相乘，如 `dark:border-dark-600/70` 为 3.15%，裸 CSS 用 `theme('borderColor.dark.600')`），禁 `gray`/`slate` 实色边。
 - 页面与导航底色：`html`/`body`/主题壳/滚动条轨道均用 `var(--page-bg)`（无渐变）。`.site-header` 与 `.sidebar` 均用不透明导航底色 `bg-surface dark:bg-surface-canvas`；顶栏与侧栏深色边线用 `dark-800`，控件与卡片用 `dark-600`。
@@ -318,7 +319,9 @@
 - 短标签用 `.choice-chip`，由 `aria-pressed`、`aria-selected` 或直属输入框的 `:checked` 驱动。选中时与侧栏和设置页签同色：浅色 `border-transparent bg-primary-100 text-primary-700`，深色 `dark:border-transparent dark:bg-primary-500/8 dark:text-primary-500`。
 - 选中标签悬停不变色，未选中时使用中性悬停底色。始终保留 1px 边框占位；行内勾选图标用 `.choice-check` 继承文字颜色，未选中时隐藏但保留位置，避免切换时相邻标签移动。
 - 信息卡选中时用 `.choice-card-selected`，边框与卡内 `.choice-sparkline` 的走势线、端点默认用浅色 `primary-600` / 深色 `primary-500`。缓存命中率缩略线与[主图](#trend_chart_guides)同色。正文、数值、说明及业务图标保留原色，圆形 `.choice-indicator` 用复选框填色。未选中时用 `.control-surface` 或卡片自身的中性样式。
-- 仅用于可切换的独立选项，不用于紧凑分段、日期快捷项、分页、筛选触发器或只读状态标记。
+- 分页当前页（`aria-current="page"`）和已生效的筛选按钮（`.filter-trigger-active`）共用 1px 浅蓝描边（浅色 `primary-200`、深色 `primary-500/20`）。当前页另沿用短标签选中色块和文字色。
+- 日期快捷项和选中日期（`aria-pressed`）、时分秒选项（`aria-selected`）与短标签共用选中色块和文字色。今日圆点默认用 `bg-ink-secondary`，选中时跟随文字颜色。
+- 紧凑分段和只读状态标记保留各自的中性样式。
 
 <a id="trend_chart_guides"></a>
 ## 图表主题

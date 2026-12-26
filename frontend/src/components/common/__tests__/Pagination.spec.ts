@@ -50,7 +50,14 @@ describe('pagination result boundaries', () => {
     await wrapper.get('[aria-label="pagination.previous"]').trigger('click')
     await wrapper.get('[aria-label="pagination.next"]').trigger('click')
     expect(wrapper.emitted('update:page')).toEqual([[1], [3]])
+    const current = '.pagination-page-button[aria-current="page"]'
+    expect(wrapper.get(current).text()).toBe('2')
+    expect(wrapper.get(current).classes()).not.toContain('control-surface')
     await wrapper.setProps({ page: 3 })
+    expect(wrapper.findAll(current).map((button) => button.text())).toEqual(['3'])
+    expect(
+      wrapper.findAll('.pagination-page-button.control-surface').map((button) => button.text()),
+    ).toEqual(['1', '2'])
     expect(wrapper.get('[aria-label="pagination.next"]').attributes('disabled')).toBeDefined()
     expect(wrapper.get('[aria-label="pagination.previous"]').attributes('disabled')).toBeUndefined()
     wrapper.unmount()

@@ -98,10 +98,10 @@
           @click="typeof pageNum === 'number' && goToPage(pageNum)"
           :disabled="typeof pageNum !== 'number'"
           :class="[
-            'pagination-control pagination-page-button relative inline-flex h-7 min-w-7 items-center justify-center border px-2 py-0 text-sm font-medium',
+            'pagination-control pagination-page-button relative inline-flex h-7 min-w-7 items-center justify-center border px-2 py-0 text-sm',
             pageNum === page
-              ? 'z-10 border-black/15 bg-surface-hover font-semibold text-ink dark:border-dark-500 dark:bg-surface-strong'
-              : 'control-surface text-ink-secondary',
+              ? 'z-10 font-semibold'
+              : 'control-surface font-medium text-ink-secondary',
             typeof pageNum !== 'number' && 'cursor-default',
           ]"
           :aria-label="

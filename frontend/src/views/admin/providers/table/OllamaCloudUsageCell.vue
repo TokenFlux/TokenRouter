@@ -21,18 +21,13 @@
       data-testid="ollama-cloud-seven-day"
     />
     <div v-if="state.configured" class="flex items-center pt-0.5">
-      <button
-        type="button"
-        class="inline-flex items-center gap-0.5 rounded-compact px-1.5 py-0.5 text-xs font-medium text-gray-600 transition-colors enabled:hover:bg-surface-hover enabled:hover:text-gray-900 disabled:cursor-not-allowed disabled:opacity-50 dark:text-dark-300 dark:enabled:hover:text-white"
-        :disabled="refreshing"
+      <ProviderUsageQueryButton
+        :loading="refreshing"
         :title="t('admin.providers.usageWindow.activeQuery')"
         :aria-label="t('admin.providers.usageWindow.activeQuery')"
         data-testid="ollama-cloud-usage-query"
         @click="refreshUsage"
-      >
-        <Icon name="refresh" size="xs" :class="{ 'animate-spin': refreshing }" :stroke-width="2" />
-        {{ t('admin.providers.usageWindow.activeQuery') }}
-      </button>
+      />
     </div>
   </div>
   <span v-else class="text-sm text-gray-400 dark:text-dark-500">-</span>
@@ -43,7 +38,7 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { adminAPI } from '@/api/admin'
 import type { Provider, OllamaCloudUsageState } from '@/api/admin/providers.types'
-import Icon from '@/components/icons/Icon.vue'
+import ProviderUsageQueryButton from './ProviderUsageQueryButton.vue'
 import UsageProgressBar from './UsageProgressBar.vue'
 
 /**

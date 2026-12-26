@@ -49,18 +49,15 @@
               v-for="preset in presets"
               :key="preset.key"
               type="button"
-              :class="[
-                'date-time-picker-preset',
-                isPresetActive(preset) && 'date-time-picker-preset-active',
-              ]"
+              class="date-picker-preset"
+              :aria-pressed="isPresetActive(preset)"
               @click="selectPreset(preset)"
             >
               <span class="truncate">{{ preset.label }}</span>
               <Icon
-                v-if="isPresetActive(preset)"
                 name="check"
                 size="sm"
-                class="date-time-picker-preset-check"
+                class="choice-check hidden shrink-0 sm:block"
                 :animate-on-hover="false"
               />
             </button>
@@ -103,11 +100,8 @@
                   :disabled="cell.disabled"
                   :aria-label="cell.ariaLabel"
                   :aria-pressed="cell.selected"
-                  :class="[
-                    'date-time-picker-day',
-                    cell.selected && 'date-time-picker-day-selected',
-                    cell.isToday && 'date-time-picker-day-today',
-                  ]"
+                  class="date-picker-day"
+                  :class="{ 'date-picker-day-today': cell.isToday }"
                   @click="selectDay(cell.date)"
                 >
                   {{ cell.day }}
@@ -140,10 +134,7 @@
                     role="option"
                     :aria-selected="column.selected === value"
                     :data-value="value"
-                    :class="[
-                      'date-time-picker-option',
-                      column.selected === value && 'date-time-picker-option-selected',
-                    ]"
+                    class="date-time-picker-option"
                     @click="column.select(value)"
                   >
                     {{ pad(value) }}
@@ -742,24 +733,6 @@ onUnmounted(() => {
   @apply px-2.5 py-1.5 text-xs font-medium text-gray-400 dark:text-dark-400;
 }
 
-.date-time-picker-preset {
-  @apply flex items-center justify-between gap-2 rounded-control px-2.5 py-1.5 text-left text-sm;
-  @apply text-gray-700 dark:text-gray-300;
-  @apply hover:bg-surface-hover dark:hover:text-white;
-  @apply transition-colors duration-fast;
-  @apply max-sm:border max-sm:border-black/8 max-sm:dark:border-dark-600;
-}
-
-/* Selected shortcuts share the DateRangePicker soft-neutral selection palette. */
-.date-time-picker-preset-active {
-  @apply bg-surface-hover font-medium text-ink ring-1 ring-inset ring-black/15 hover:bg-surface-hover max-sm:border-transparent;
-  @apply dark:bg-surface-strong dark:text-white dark:ring-dark-500 dark:hover:bg-surface-strong;
-}
-
-.date-time-picker-preset-check {
-  @apply hidden shrink-0 sm:block;
-}
-
 .date-time-picker-calendar {
   @apply min-w-0 flex-1 p-3;
 }
@@ -791,29 +764,6 @@ onUnmounted(() => {
 
 .date-time-picker-day-cell {
   @apply flex h-9 items-center justify-center;
-}
-
-.date-time-picker-day {
-  @apply relative flex h-9 w-9 items-center justify-center rounded-control text-sm tabular-nums;
-  @apply text-gray-700 dark:text-gray-300;
-  @apply hover:bg-surface-hover;
-  @apply transition-colors duration-fast;
-  @apply disabled:cursor-not-allowed disabled:text-gray-300 disabled:hover:bg-transparent dark:disabled:text-dark-600;
-}
-
-/* Today uses a bottom dot independent of the filled selected-day surface. */
-.date-time-picker-day-today::after {
-  content: '';
-  @apply absolute bottom-1 left-1/2 h-1 w-1 -translate-x-1/2 rounded-full bg-ink-secondary;
-}
-
-.date-time-picker-day.date-time-picker-day-selected {
-  @apply bg-surface-strong font-semibold text-ink ring-1 ring-inset ring-black/20 hover:bg-surface-strong;
-  @apply dark:text-white dark:ring-white/25;
-}
-
-.date-time-picker-day-selected.date-time-picker-day-today::after {
-  @apply bg-ink dark:bg-white;
 }
 
 /* Time columns sit below the calendar on narrow screens and beside it with a divider from sm. */
@@ -855,18 +805,6 @@ onUnmounted(() => {
 
 .date-time-picker-column::-webkit-scrollbar {
   display: none;
-}
-
-.date-time-picker-option {
-  @apply flex h-8 shrink-0 items-center justify-center rounded-control text-sm tabular-nums;
-  @apply text-gray-700 dark:text-gray-300;
-  @apply hover:bg-surface-hover;
-  @apply transition-colors duration-fast;
-}
-
-.date-time-picker-option.date-time-picker-option-selected {
-  @apply bg-surface-hover font-semibold text-ink ring-1 ring-inset ring-black/15 hover:bg-surface-hover;
-  @apply dark:bg-surface-strong dark:text-white dark:ring-dark-500 dark:hover:bg-surface-strong;
 }
 
 .date-time-picker-actions {

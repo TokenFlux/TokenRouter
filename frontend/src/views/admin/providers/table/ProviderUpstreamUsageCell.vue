@@ -73,17 +73,11 @@
       v-if="queryEnabled && showQueryButton"
       class="mt-0.5 flex items-center justify-end gap-1.5 lg:justify-start"
     >
-      <button
-        type="button"
-        class="inline-flex items-center gap-0.5 rounded-compact px-1.5 py-0.5 text-xs font-medium text-gray-600 transition-colors enabled:hover:bg-surface-hover enabled:hover:text-gray-900 disabled:cursor-not-allowed disabled:opacity-50 dark:text-dark-300 dark:enabled:hover:text-white"
-        :disabled="loading"
-        :title="t('admin.providers.upstreamUsage.query')"
-        :aria-label="t('admin.providers.upstreamUsage.query')"
-        @click="query(true)"
-      >
-        <Icon name="refresh" size="xs" :class="{ 'animate-spin': loading }" :stroke-width="2" />
-        {{ t('admin.providers.usageWindow.activeQuery') }}
-      </button>
+      <ProviderUpstreamUsageQueryButton
+        :provider="provider"
+        :loading="loading"
+        :request="request"
+      />
     </div>
     <!-- The owning provider usage cell supplies the placeholder when no query observation is available. -->
     <div
@@ -103,7 +97,7 @@ import type {
   UpstreamUsageQueryError,
   UpstreamUsageQueryResult,
 } from '@/api/admin/providers.types'
-import Icon from '@/components/icons/Icon.vue'
+import ProviderUpstreamUsageQueryButton from './ProviderUpstreamUsageQueryButton.vue'
 import UsageProgressBar from './UsageProgressBar.vue'
 import { isCnProviderPlatform } from '@/components/provider/form/providerEndpoints'
 import { isUpstreamUsageQueryEnabled } from '@/utils/upstreamUsage'
@@ -486,14 +480,5 @@ const formatObservedAt = (value: string) => {
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return value
   return date.toLocaleString()
-}
-
-/**
- * query delegates an upstream usage request with the supplied force flag. An absent callback
- * produces no work; the parent owns result publication, loading feedback, and query error
- * state.
- */
-const query = (force: boolean) => {
-  props.request?.(props.provider, { force })
 }
 </script>

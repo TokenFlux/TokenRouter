@@ -38,17 +38,14 @@
                 :key="preset.value"
                 type="button"
                 @click="selectPreset(preset)"
-                :class="[
-                  'date-picker-preset',
-                  isPresetActive(preset) && 'date-picker-preset-active',
-                ]"
+                class="date-picker-preset"
+                :aria-pressed="isPresetActive(preset)"
               >
                 <span class="truncate">{{ t(preset.labelKey) }}</span>
                 <Icon
-                  v-if="isPresetActive(preset)"
                   name="check"
                   size="sm"
-                  class="date-picker-preset-check"
+                  class="choice-check hidden shrink-0 sm:block"
                   :animate-on-hover="false"
                 />
               </button>
@@ -98,11 +95,8 @@
                   :disabled="cell.disabled"
                   :aria-label="cell.ariaLabel"
                   :aria-pressed="cell.isRangeStart || cell.isRangeEnd"
-                  :class="[
-                    'date-picker-day',
-                    (cell.isRangeStart || cell.isRangeEnd) && 'date-picker-day-selected',
-                    cell.isToday && 'date-picker-day-today',
-                  ]"
+                  class="date-picker-day"
+                  :class="{ 'date-picker-day-today': cell.isToday }"
                   @click="selectDay(cell.date)"
                   @mouseenter="hoverDate = cell.date"
                 >
@@ -1029,24 +1023,6 @@ onUnmounted(() => {
   @apply sm:mt-1 sm:border-t sm:border-black/6 sm:pt-1 sm:dark:border-dark-700;
 }
 
-.date-picker-preset {
-  @apply flex items-center justify-between gap-2 rounded-control px-2.5 py-1.5 text-left text-sm;
-  @apply text-gray-700 dark:text-gray-300;
-  @apply hover:bg-surface-hover dark:hover:text-white;
-  @apply transition-colors duration-fast;
-  @apply max-sm:border max-sm:border-black/8 max-sm:dark:border-dark-600;
-}
-
-.date-picker-preset-active {
-  /* Selected presets use a soft-bordered neutral fill so only Apply carries brand color. */
-  @apply bg-surface-hover font-medium text-ink ring-1 ring-inset ring-black/15 hover:bg-surface-hover max-sm:border-transparent;
-  @apply dark:bg-surface-strong dark:text-white dark:ring-dark-500 dark:hover:bg-surface-strong;
-}
-
-.date-picker-preset-check {
-  @apply hidden shrink-0 sm:block;
-}
-
 .date-picker-calendar {
   @apply min-w-0 flex-1 p-3;
 }
@@ -1073,57 +1049,30 @@ onUnmounted(() => {
   @apply flex h-8 items-center justify-center text-xs font-medium text-gray-400 dark:text-dark-400;
 }
 
-/*
-  Cell pseudo-elements join neighboring range highlights into a band; endpoint cells
-  fill the inward half so the band stops at the selected days.
-*/
+/* Stop the band at the edge of each translucent endpoint to avoid layering two tints. */
 .date-picker-day-cell {
-  @apply relative flex h-9 items-center justify-center;
+  @apply grid h-9 grid-cols-[1fr_auto_1fr] items-center;
 }
 
-.date-picker-day-cell::before {
-  content: '';
-  @apply absolute inset-y-0 hidden bg-surface-hover;
+.date-picker-day-cell .date-picker-day {
+  @apply col-start-2 row-start-1;
 }
 
 .date-picker-day-in-range::before {
-  @apply left-0 right-0 block;
-}
-
-.date-picker-day-in-range.date-picker-day-range-start::before {
-  @apply left-1/2;
-}
-
-.date-picker-day-in-range.date-picker-day-range-end::before {
-  @apply right-1/2;
-}
-
-.date-picker-day {
-  @apply relative flex h-9 w-9 items-center justify-center rounded-control text-sm tabular-nums;
-  @apply text-gray-700 dark:text-gray-300;
-  @apply hover:bg-surface-hover;
-  @apply transition-colors duration-fast;
-  @apply disabled:cursor-not-allowed disabled:text-gray-300 disabled:hover:bg-transparent dark:disabled:text-dark-600;
-}
-
-.date-picker-day-in-range .date-picker-day {
-  @apply text-ink dark:text-dark-100;
-}
-
-/* A bottom dot identifies today independently of the filled selection surface. */
-.date-picker-day-today::after {
   content: '';
-  @apply absolute bottom-1 left-1/2 h-1 w-1 -translate-x-1/2 rounded-full bg-ink-secondary;
+  @apply col-span-full row-start-1 h-full bg-primary-500/8 dark:bg-primary-500/5;
 }
 
-.date-picker-day.date-picker-day-selected {
-  /* Range endpoints use a soft-bordered monochrome anchor so only Apply carries brand color. */
-  @apply bg-surface-strong font-semibold text-ink ring-1 ring-inset ring-black/20 hover:bg-surface-strong;
-  @apply dark:text-white dark:ring-white/25;
+.date-picker-day-range-start::before {
+  @apply col-start-3;
 }
 
-.date-picker-day-selected.date-picker-day-today::after {
-  @apply bg-ink dark:bg-white;
+.date-picker-day-range-end::before {
+  @apply col-end-2;
+}
+
+.date-picker-day-in-range .date-picker-day[aria-pressed='false'] {
+  @apply text-ink dark:text-dark-100;
 }
 
 .date-picker-actions {

@@ -1308,12 +1308,16 @@ describe('ProviderUsageCell', () => {
       'admin.providers.usageStats.hints.userCost',
     )
 
-    const statsBadge = wrapper.find('[data-stat="requests"]')
+    for (const badge of wrapper.findAll('[data-stat]')) {
+      expect(badge.classes()).toContain('text-ink-ui')
+      expect(badge.get('.tabular-nums').classes()).toContain('text-ink')
+    }
+
+    const statsBadge = wrapper.get('[data-stat="requests"]')
     const queryButton = wrapper.find('button')
-    expect(statsBadge).toBeDefined()
     expect(queryButton.exists()).toBe(true)
     expect(
-      statsBadge!.element.compareDocumentPosition(queryButton.element) &
+      statsBadge.element.compareDocumentPosition(queryButton.element) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy()
   })

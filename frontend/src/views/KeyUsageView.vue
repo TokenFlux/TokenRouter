@@ -105,13 +105,10 @@
             <button
               v-for="range in dateRanges"
               :key="range.key"
+              type="button"
+              class="choice-chip rounded-control px-3 py-1.5 text-xs"
+              :aria-pressed="currentRange === range.key"
               @click="setDateRange(range.key)"
-              class="text-xs px-3 py-1.5 rounded-control border transition"
-              :class="
-                currentRange === range.key
-                  ? 'border-black/30 bg-surface text-ink dark:border-dark-400 dark:text-white'
-                  : 'control-surface text-gray-700 dark:text-dark-200'
-              "
             >
               {{ range.label }}
             </button>
