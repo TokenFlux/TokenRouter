@@ -71,3 +71,29 @@ func TestIsOpenAICompatibleAPIKeyRequestExcludesRetiredPrefix(t *testing.T) {
 		require.Equal(t, tc.want, IsOpenAICompatibleAPIKeyRequest(c), tc.path)
 	}
 }
+
+// A Base64 search request can exceed the text budget on either alias. Fetch
+// must retain its smaller JSON-only budget.
+func TestDeepSeekSearchUsesMediaBodyLimit(t *testing.T) {
+	noop := func(c *gin.Context) { c.Next() }
+	ok := func(c *gin.Context) { c.Status(http.StatusOK) }
+	engine := gin.New()
+	RegisterGatewayRoutes(engine, RouteEndpoints{OperationRoutes: OperationRoutes{DeepSeekSearch: ok, DeepSeekFetch: ok}}, RouteMiddleware{
+		BodyLimit:       func(c *gin.Context) { c.Header("X-Body-Limit", "media") },
+		TextBodyLimit:   func(c *gin.Context) { c.Header("X-Body-Limit", "text") },
+		ClientRequestID: noop, OpsErrorLogger: noop, EndpointNormalization: noop,
+		ForceAntigravity: noop, APIKeyAuth: noop, GoogleAPIKeyAuth: noop, RequireGroupAnthropic: noop, RequireGroupGoogle: noop,
+		Access:                func(*gin.Context) RouteAccess { return RouteAccess{} },
+		InstallClientProtocol: func(*gin.Context, protocol.ProtocolID) {},
+		ObserveBusinessLimit:  func(*gin.Context, string) {},
+	})
+	for path, want := range map[string]string{
+		"/tools/search": "media", "/v1/tools/search": "media",
+		"/tools/fetch": "text", "/v1/tools/fetch": "text",
+	} {
+		rec := httptest.NewRecorder()
+		engine.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, path, nil))
+		require.Equal(t, http.StatusOK, rec.Code)
+		require.Equal(t, want, rec.Header().Get("X-Body-Limit"), path)
+	}
+}

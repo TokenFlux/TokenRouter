@@ -41,7 +41,7 @@ import (
 const (
 	// ToolSearch, ToolFetch, ToolOCR, ToolTTS, and ToolASR identify which
 	// DeepSeek standalone tool operation is executing.
-	ToolSearch ToolKind = "search" // standalone web search tool
+	ToolSearch ToolKind = "search" // standalone web and image search tool
 	ToolFetch  ToolKind = "fetch"  // standalone webpage Markdown fetch tool
 	ToolOCR    ToolKind = "ocr"    // standalone document and image OCR tool
 	ToolTTS    ToolKind = "tts"    // standalone text-to-speech synthesis tool
@@ -82,14 +82,15 @@ type RequestValidationError struct {
 }
 
 // PreparedToolRequest carries a validated DeepSeek tool payload alongside its
-// outbound content negotiation headers, optional moderation text, and precounted
+// outbound content negotiation headers, optional moderation inputs, and precounted
 // TTS input runes.
 type PreparedToolRequest struct {
-	Body              []byte // validated raw JSON or multipart request bytes
-	ContentType       string // outbound Content-Type header preserving boundary parameters
-	Accept            string // outbound Accept header matching JSON or binary audio output
-	ModerationText    string // extracted query, URL, or TTS text for moderation; empty for uploads
-	RequestedTTSChars int    // Unicode rune count of submitted TTS text
+	Body              []byte       // validated raw JSON or multipart request bytes
+	ContentType       string       // outbound Content-Type header preserving boundary parameters
+	Accept            string       // outbound Accept header matching JSON or binary audio output
+	ModerationText    string       // extracted query, URL, or TTS text for moderation; empty for uploads
+	ModerationImage   *SearchImage // optional query image, borrowed until moderation completes
+	RequestedTTSChars int          // Unicode rune count of submitted TTS text
 }
 
 // ToolErrorDecision describes gateway failover and health policy for one
@@ -268,22 +269,16 @@ func PrepareToolRequest(kind ToolKind, contentType string, body []byte) (Prepare
 		if len(bytes.TrimSpace(body)) == 0 {
 			return PreparedToolRequest{}, &RequestValidationError{Message: "request body is required"}
 		}
-		if err := wirejson.ValidateRequestObject(body); err != nil {
+		validate := wirejson.ValidateRequestObject
+		if kind == ToolSearch {
+			validate = wirejson.ValidateDeepSeekSearchRequest
+		}
+		if err := validate(body); err != nil {
 			return PreparedToolRequest{}, err
 		}
 		switch kind {
 		case ToolSearch:
-			field := gjson.GetBytes(body, "query")
-			query := strings.TrimSpace(field.String())
-			if !field.Exists() || field.Type != gjson.String || query == "" {
-				return PreparedToolRequest{}, &RequestValidationError{Message: "query is required"}
-			}
-			return PreparedToolRequest{
-				Body:           body,
-				ContentType:    "application/json",
-				Accept:         "application/json",
-				ModerationText: query,
-			}, nil
+			return prepareSearchRequest(body)
 		case ToolFetch:
 			field := gjson.GetBytes(body, "url")
 			targetURL := strings.TrimSpace(field.String())

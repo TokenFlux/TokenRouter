@@ -422,7 +422,7 @@ export default {
         audio_stt_price_per_hour:
           'Applies to Grok speech-to-text, prorated by input audio duration.',
         deepseek_search_price_per_1k:
-          'Applies to standalone DeepSeek Search (/v1/tools/search) and DeepSeek Codex Alpha Search queries. Prorated per billable call; default is $0.75/1K.',
+          'DeepSeek web and image searches (/v1/tools/search) share this rate with Codex Alpha Search queries. Each successful standalone search with results counts once. Default $0.75/1K.',
         deepseek_fetch_price_per_1k:
           'Applies to standalone DeepSeek Fetch (/v1/tools/fetch) and DeepSeek Codex Alpha Search page opens. Prorated per billable call; default is $0.75/1K.',
         deepseek_ocr_price_per_1k_pages:

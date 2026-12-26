@@ -1075,6 +1075,107 @@ describe('ProviderTestModal', () => {
     wrapper.unmount()
   })
 
+  it('sends image search probes without a model and keeps image inputs scoped to the selected mode', async () => {
+    getAvailableModels.mockResolvedValue([])
+    const send = vi
+      .fn()
+      .mockImplementation(async () =>
+        createStreamResponse([
+          'data: {"type":"test_start","model":"deepseek-search"}\n',
+          'data: {"type":"image","image_url":"https://example.org/full","thumbnail_url":"https://example.org/thumb"}\n',
+          'data: {"type":"content","text":"search results"}\n',
+          'data: {"type":"test_complete","success":true}\n',
+        ]),
+      )
+    global.fetch = send
+    const wrapper = mountModal({
+      id: 77,
+      name: 'DeepSeek Search',
+      platform: 'deepseek',
+      type: 'apikey',
+      status: 'active',
+      credentials: { upstream_protocols: ['deepseek_search'] },
+    })
+    await wrapper.setProps({ show: true })
+    await flushPromises()
+    const chooseMode = async (value: string) => {
+      wrapper
+        .getComponent('[data-testid="provider-test-search-type"]')
+        .vm.$emit('update:modelValue', value)
+      await wrapper.vm.$nextTick()
+    }
+    const submit = async () => {
+      await wrapper.get('[data-testid="provider-test-start"]').trigger('click')
+      await flushPromises()
+      return JSON.parse(send.mock.calls.at(-1)![1].body)
+    }
+    expect(wrapper.find('[data-testid="provider-test-model"]').exists()).toBe(false)
+    await chooseMode('image_to_image')
+    const address = wrapper.get('[data-testid="provider-test-search-url"]')
+    await address.setValue('https://user:pass@example.org/a')
+    expect(wrapper.get('[data-testid="provider-test-start"]').attributes('disabled')).toBeDefined()
+    await address.setValue('https://example.org/a?sig=%2F')
+    expect(wrapper.find('[data-testid="provider-test-tool-file"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="provider-test-search-crop"]').setValue(true)
+    await wrapper.get('[data-testid="provider-test-search-x_min"]').setValue('1')
+    expect(wrapper.get('[data-testid="provider-test-start"]').attributes('disabled')).toBeDefined()
+    await wrapper.get('[data-testid="provider-test-search-x_min"]').setValue('0.15')
+    await wrapper.get('[data-testid="provider-test-search-content"]').setValue(true)
+    expect(await submit()).toEqual({
+      model_id: '',
+      test_type: 'text',
+      protocol: 'deepseek_search',
+      prompt: '',
+      deepseek_tool: {
+        search_type: 'image_to_image',
+        image_url: 'https://example.org/a?sig=%2F',
+        need_content: true,
+        region: { x_min: 0.15, y_min: 0, x_max: 1, y_max: 1 },
+      },
+    })
+    const preview = wrapper.get('img[alt="admin.providers.imagePreviewAlt"]')
+    expect(preview.attributes('src')).toBe('https://example.org/thumb')
+    await preview.trigger('click')
+    expect(
+      document.body
+        .querySelector('img[alt="admin.providers.imageLightboxAlt"]')
+        ?.getAttribute('src'),
+    ).toBe('https://example.org/full')
+
+    await address.setValue('')
+    const file = wrapper.get('[data-testid="provider-test-tool-file"]')
+    expect(file.attributes('accept')).toContain('.gif')
+    Object.defineProperty(file.element, 'files', {
+      value: [
+        {
+          name: 'query.gif',
+          type: 'image/gif',
+          size: 3,
+          arrayBuffer: async () => new Uint8Array([71, 73, 70]).buffer,
+        },
+      ],
+    })
+    await file.trigger('change')
+    await flushPromises()
+    expect(address.attributes('disabled')).toBeDefined()
+    await wrapper.get('textarea.textarea-stub').setValue('similar')
+    const byFile = await submit()
+    expect(byFile.prompt).toBe('similar')
+    expect(byFile.deepseek_tool.file_base64).toBe('R0lG')
+    expect(byFile.deepseek_tool.image_url).toBeUndefined()
+    await chooseMode('text_to_image')
+    expect((await submit()).deepseek_tool).toEqual({
+      search_type: 'text_to_image',
+      need_content: true,
+    })
+    await chooseMode('image_to_image')
+    expect(
+      wrapper.get('[data-testid="provider-test-search-url"]').attributes('disabled'),
+    ).toBeUndefined()
+    expect(wrapper.find('[data-testid="provider-test-tool-file-clear"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   // Tool-only DeepSeek providers expose only their enabled standalone tools and
   // omit both batch scope and the multi-text all-protocol option. Mixed providers
   // with two text endpoints still offer "all" and require selecting a chat model.

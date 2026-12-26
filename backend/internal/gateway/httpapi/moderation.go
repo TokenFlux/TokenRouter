@@ -328,6 +328,15 @@ func RunContentModeration(endpoints ModerationEndpoints, c *gin.Context, reqLog 
 		return nil
 	}
 	input := BuildContentModerationInput(endpoints, c, apiKey, subject, protocol, model, body)
+	return CheckContentModeration(c, reqLog, svc, input)
+}
+
+// CheckContentModeration applies the same check and diagnostics to raw and
+// pre-extracted inputs built with BuildContentModerationInput.
+func CheckContentModeration(c *gin.Context, reqLog *zap.Logger, svc ModerationPort, input moderation.ContentModerationCheckInput) *moderation.Decision {
+	if svc == nil || c == nil || c.Request == nil {
+		return nil
+	}
 	if reqLog != nil {
 		reqLog.Info("content_moderation.gateway_check_start",
 			zap.String("request_id", input.RequestID),
@@ -342,7 +351,7 @@ func RunContentModeration(endpoints ModerationEndpoints, c *gin.Context, reqLog 
 			zap.String("provider", input.Provider),
 			zap.String("protocol", input.Protocol),
 			zap.String("model", input.Model),
-			zap.Int("body_bytes", len(body)),
+			zap.Int("body_bytes", len(input.Body)),
 		)
 	}
 	decision, err := svc.Check(c.Request.Context(), input)

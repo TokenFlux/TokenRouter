@@ -44,6 +44,7 @@ export interface ProviderTestLogLine {
  */
 export interface ProviderTestImage {
   url: string // returned image resource URL
+  thumbnailUrl?: string // smaller preview when the image service supplies one
   mimeType?: string // optional image MIME type
 }
 
@@ -56,10 +57,13 @@ export interface ProviderTestAudio {
 }
 
 /**
- * DeepSeekToolTestInput carries optional tool-specific fields for standalone DeepSeek OCR, TTS,
- * and ASR connection tests.
+ * DeepSeekToolTestInput carries optional standalone DeepSeek tool probe parameters.
  */
 export interface DeepSeekToolTestInput {
+  search_type?: 'text' | 'text_to_image' | 'image_to_image' // standalone search mode
+  image_url?: string // query image URL instead of file_base64
+  region?: Record<'x_min' | 'y_min' | 'x_max' | 'y_max', number> // relative search bounds
+  need_content?: boolean // request page content alongside search hits
   purpose?: string // optional DeepSeek OCR purpose
   voice_id?: string // optional DeepSeek TTS voice identifier
   file_base64?: string // optional base64-encoded image, PDF, or audio bytes
@@ -141,6 +145,7 @@ interface ProviderTestEvent {
   success?: boolean // server terminal success flag
   error?: string // server terminal failure message
   image_url?: string // returned image resource URL
+  thumbnail_url?: string // optional smaller preview
   audio_url?: string // returned audio resource or data URL
   mime_type?: string // optional image or audio MIME type
   data?: {
@@ -302,7 +307,11 @@ export async function executeProviderTest(options: {
       case 'image':
         if (event.image_url) {
           markFirstToken()
-          run.images.push({ url: event.image_url, mimeType: event.mime_type })
+          run.images.push({
+            url: event.image_url,
+            thumbnailUrl: event.thumbnail_url,
+            mimeType: event.mime_type,
+          })
           addLine(t('admin.providers.imageReceived', { count: run.images.length }), 'info')
         }
         break

@@ -25,7 +25,7 @@ import (
 // Gin after event output.
 
 // maxProviderTestRequestBytes caps admin connection-test JSON payloads to 16 MiB
-// so base64-encoded 10 MiB DeepSeek OCR or ASR sample uploads fit within a bounded heap allocation.
+// so base64-encoded 10 MiB DeepSeek tool sample uploads fit within a bounded heap allocation.
 const maxProviderTestRequestBytes = 16 << 20
 
 // TestHandler binds provider-test requests to synchronous SSE output and
@@ -68,8 +68,7 @@ type TestProviderRequest struct {
 	// It follows the same trimming and normalization rules, including unknown
 	// nonblank values selecting an explicit text test.
 	TestMode string `json:"test_mode"` // legacy test operation selector
-	// DeepSeekTool carries optional OCR purpose, TTS voice_id, or uploaded media
-	// bytes when testing a standalone DeepSeek tool endpoint.
+	// DeepSeekTool carries standalone search, media and speech probe options.
 	DeepSeekTool *provider.DeepSeekToolTestInput `json:"deepseek_tool,omitempty"`
 }
 

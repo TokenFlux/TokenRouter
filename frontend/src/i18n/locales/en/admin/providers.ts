@@ -2210,6 +2210,27 @@ export default {
     imageReceived: 'Received test image #{count}',
     audioReceived: 'Received test audio #{count}',
     deepseekToolTest: {
+      searchType: 'Search mode',
+      webSearch: 'Web search',
+      textToImage: 'Find images by text',
+      imageToImage: 'Find similar images',
+      optionalQuery: 'Description (optional)',
+      imageQueryPlaceholder: 'For example, find the same backpack in blue',
+      imageUrl: 'Image URL (optional)',
+      invalidImageUrl:
+        'Enter an HTTP or HTTPS image URL without credentials, up to 8,192 characters.',
+      searchSampleHint:
+        'Enter a URL or upload a JPEG, PNG, GIF or WebP (up to 10 MiB). Leave both empty to use the sample PNG.',
+      crop: 'Search a region of the image',
+      x_min: 'Left',
+      x_max: 'Right',
+      y_min: 'Top',
+      y_max: 'Bottom',
+      regionHint:
+        'Use relative coordinates from (0, 0) at the top left to (1, 1) at the bottom right.',
+      invalidRegion:
+        'Use values from 0 to 1. Left must be less than right and top must be less than bottom.',
+      needContent: 'Include page content',
       searchQueryLabel: 'Search query',
       searchQueryPlaceholder: 'Example: DeepSeek API docs',
       searchQueryDefault: 'DeepSeek',

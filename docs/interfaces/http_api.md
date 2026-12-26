@@ -11,7 +11,7 @@
 - [认证与安全机制](#认证与安全机制)：各类凭据的授权范围与外部支付管理集成。
 - [关键业务接口约定](#关键业务接口约定)：
   - [身份登录与 One Tap](#身份登录与-one-tap)、[API Key 结算策略](#api-key-结算策略)、[API Key 凭据轮换](#api_key_rotation)。
-  - [Codex 模型发现](#codex_model_discovery)、[分组协议、价格与路由策略](#分组协议价格与路由策略)、[提供商管理、测试与调度诊断](#提供商管理测试与调度诊断)、[创作台接口与管理设置](#创作台接口与管理设置)。
+  - [Codex 模型发现](#codex_model_discovery)、[DeepSeek 搜索](#deepseek_search)、[分组协议、价格与路由策略](#分组协议价格与路由策略)、[提供商管理、测试与调度诊断](#提供商管理测试与调度诊断)、[创作台接口与管理设置](#创作台接口与管理设置)。
   - [支付管理恢复](#payment_admin_recovery)、[用户专属充值倍率与下单校验](#personal_recharge_multiplier_api)、[自动汇率与报价确认](#payment_quote_confirmation)、[订阅自助撤销](#subscription_self_revoke_api)、[使用记录后台导出与统计筛选](#usage_export_tasks_api)、[用户仪表盘趋势](#user_dashboard_trend)。
   - [公告接口](#announcement_api)、[站点图标](#site_favicon)、[社交分享封面](#social_share_image)、[站点页面](#site_pages)、[备份与系统维护](#备份与系统维护)、[SystemOne 与 MCP OAuth 入口](#systemone-与-mcp-oauth-入口)。
 - [面板命令幂等](#write_idempotency)：幂等键构成、重放、冲突和存储故障策略。
@@ -171,6 +171,23 @@ RequestLogger
 
 客户端标识只参与格式协商。清单不代理上游，`/backend-api/codex/models` 保留 404。
 
+<a id="deepseek_search"></a>
+### DeepSeek 搜索
+
+`POST /v1/tools/search` 与 `POST /tools/search` 接受[官方 Search API](https://api-docs.deepseek.com/zh-cn/api/search/) 的 JSON 请求。分组与提供商均须启用 `deepseek_search`，使用普通 Key，无需 `model`。三种模式共享[计费与故障转移规则](../domains/routing_and_billing.md#deepseek_tools_pricing)。
+
+| `type` | 检索条件 | `results[].content` |
+| --- | --- | --- |
+| `text`（默认） | 必填 `query`，不接受 `image` | 网页正文字符串 |
+| `text_to_image` | 必填 `query`，不接受 `image` | 按原顺序排列的图文分段数组 |
+| `image_to_image` | 必填 `image`，可省略辅助 `query` | 同上 |
+
+- `query` 提供时为 1 至 10000 个 Unicode 字符，不能全为空白。`ori_question` 可省略或为 `null`，提供文本时长度相同。搜索词、原问题和查询图片一并参与[内容审核](../domains/content_moderation.md#content_moderation_decision_pipeline)。
+- `count` 为 1 至 50 的整数，默认 10。`localization` 指定本地化 IP，`need_content` 默认关闭，此时正文为空字符串或空数组。搜索参数（含 `image` 和 `region` 子字段）须使用规定的大小写，重名或拼写大小写冲突在审核前拒绝。合法请求按原始字节转发，包括未识别扩展字段。
+- 图片来源二选一。`image.url` 为包含主机、不带凭据的 HTTP(S) 地址，最多 8192 字符，由上游获取。`image.base64` 使用不含 Data URL 前缀的标准 Base64。图片限 32 MiB，JPEG、PNG、GIF（首帧）或 WebP，宽高分别为 10 至 8192 像素。
+- 可选 `image.region` 使用 0 至 1 的相对坐标。缺省 `x_min`、`y_min` 为 0，`x_max`、`y_max` 为 1。右边界和下边界须分别大于左边界和上边界。网关只校验参数，裁剪由上游完成。
+- 响应保留 `type`、来源页、`image` 和图文分段。`image.url` 与 `image.thumbnail_url` 可能为 `null`，临时链接按[官方指南](https://api-docs.deepseek.com/zh-cn/guides/search/)原样使用，有效期 7 天，访问无需 Key。原站的 `originurl` 可能缺失或不可访问。
+
 ### 分组协议、价格与路由策略
 
 - 分组协议：分组无 `platform`、`is_default` 及平台筛选；用 `allowed_protocols`、`protocol_fallbacks`（缺键=自动、空数组=仅原生、非空=有序目标）与 `responses_image_policy`，提供商用 `credentials.upstream_protocols`。
@@ -199,7 +216,8 @@ RequestLogger
 | `model_id`、`prompt`、`mode` | `text` 与 `image` 使用自定义 `prompt`；DeepSeek 独立工具无需 `model_id`；OpenAI `mode` 的 `compact`/`legacy_compact` 为固定载荷测试，忽略提示词且不改能力开关 |
 | `test_type` | 取值 `text`/`image`/`decision`（兼容旧别名 `test_mode`；未传时旧调用按模型名判断） |
 | `protocol` | OpenAI API Key 可选 `responses`/`chat_completions`，OAuth 仅 `responses`；Kimi、Zhipu、DeepSeek 可选已启用 `chat_completions`/`anthropic`/`responses`，DeepSeek 另支持已启用 `deepseek_{search,fetch,ocr,tts,asr}`；其他平台携带即拒绝 |
-| `deepseek_tool` | DeepSeek 工具专用，支持可选 `purpose`、`voice_id`、`file_base64`、`file_name`、`mime_type`；未传文件时发送内置示例 PNG/WAV |
+| `deepseek_tool` | DeepSeek 工具专用，支持可选 `purpose`、`voice_id`、`file_base64`、`file_name`、`mime_type`；OCR/ASR 未传文件时发送内置示例 PNG/WAV |
+| `deepseek_tool.search_type` | 选择[搜索模式](#deepseek_search)，以 `prompt` 传搜索词，可设 `need_content`。以图搜图可传 `image_url` 或 `file_base64` 以及 `region`，两种来源均省略时使用示例 PNG，空提示词不补查询。测试上传限 10 MiB |
 | 事件与状态影响 | 图片走 `image`、TTS 走 `audio`、文字与工具摘要走 `content`，无对应图片端点返回流式错误事件；不保存为能力探测状态，但认证错误、限流与额度观测照常记录 |
 
 - 高级调度评分诊断（仅管理员，不占并发槽、不写粘性，不返回凭据、代理认证、session hash 和上游响应）：

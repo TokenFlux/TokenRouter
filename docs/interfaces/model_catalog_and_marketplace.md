@@ -121,6 +121,7 @@
 - 模型项携带 `attributes`（有效显示名、长度、模态与能力），`input_modalities` 和 `output_modalities` 保留为兼容字段。未知字段不按价格或名称猜测，仅旧接口缺少 `attributes` 时前端回退历史模态推断；属性读取失败不影响价格展示。
 - `protocols` 取自 `RequestableModel.Protocols`（与 `model_protocols` 同源），普通聊天模型的协议标签过滤 `deepseek_*` 独立工具协议。`native_protocols` 表示承接该模型的每个提供商对该协议都无需转换；只要任一提供商需要转换，就不算原生。
 - 当分组 `allowed_protocols` 与组内可调度 DeepSeek API Key 提供商同时启用某个独立工具协议时，模型广场在该分组下合成独立工具卡片（`deepseek-search`、`deepseek-fetch`、`deepseek-ocr`、`deepseek-tts`、`deepseek-asr`），展示经分组倍率换算的操作单价与协议端点；这些合成标识不注入 `/v1/models` 或分组常规模型列表。
+- [DeepSeek 搜索](http_api.md#deepseek_search)卡片合并展示文字与图片输入、输出模态，三种搜索模式共用同一端点和操作单价。
 - 模型广场在模型名旁的信息浮层顶部展示协议（有属性或协议时显示信息图标）：原生协议带绿色描边，悬停显示端点和是否原生，默认选中「全部协议」，点击可切换完整属性；独立 DeepSeek 工具卡片的信息浮层直接展示原生协议芯片与 HTTP 端点，不渲染 LLM 上下文和推理属性行。卡片始终显示总体模态并集，浮层内固定位置并将所选协议明确不支持的模态置灰，未知模态以中性色和「未知」提示；关闭浮层重置选择；无 `protocol_attributes` 时显示静态协议标签。
 - 未登录用户无法读取管理员协议目录，前端在 `utils/marketplaceProtocols.ts` 维护协议顺序、品牌和端点，由单元测试通过 `protocol-catalog.json` 与后端核对一致。
 - TypeSafe 品牌键为 `typesafe`，`jev`、`jev-latest` 和 `typesafe/jev-latest` 共用该图标与筛选键，SystemOne 协议图标也使用 TypeSafe。

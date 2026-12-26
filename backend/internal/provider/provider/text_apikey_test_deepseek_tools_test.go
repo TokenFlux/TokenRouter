@@ -21,6 +21,7 @@ import (
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/deepseek"
 )
 
 // text_apikey_test_deepseek_tools_test.go verifies standalone DeepSeek tool
@@ -143,7 +144,7 @@ func TestNativeProtocolTestDeepSeekToolsSingleSelect(t *testing.T) {
 	}
 	svc := providercore.NewTestService(deepSeekTestLoaderStub{native: native, record: record}, providercore.TestOptions{Now: time.Now})
 
-	customPNG, err := defaultDeepSeekOCRTestPNG()
+	customPNG, err := defaultDeepSeekTestPNG()
 	require.NoError(t, err)
 
 	for _, tc := range []struct {
@@ -313,4 +314,85 @@ func TestNativeProtocolTestAdaptiveSkipsToolsWhenTextEnabledAndProbesToolOnly(t 
 	routedRun := NewTestRun(routedCtx, nil, routeSink)
 	defer routedRun.Cancel()
 	require.NoError(t, nativeWithStrictAttrs.ExecuteAdaptive(routedRun, toolOnlyRecord, "", "", protocol.ProtocolDeepSeekOCR))
+}
+
+func TestBuildDeepSeekSearchProbe(t *testing.T) {
+	sample, err := defaultDeepSeekTestPNG()
+	require.NoError(t, err)
+	encoded := base64.StdEncoding.EncodeToString(sample)
+	left := 0.25
+	for _, tc := range []struct {
+		name, query string
+		custom      *providercore.DeepSeekToolTestInput
+		want        string
+	}{
+		{"legacy", "", nil, `{"query":"DeepSeek","count":3}`},
+		{"by text", "  blue ", &providercore.DeepSeekToolTestInput{SearchType: "text_to_image", NeedContent: true}, `{"type":"text_to_image","query":"blue","count":3,"need_content":true}`},
+		{"by URL", "", &providercore.DeepSeekToolTestInput{SearchType: "image_to_image", ImageURL: "https://example.org/a", Region: &providercore.DeepSeekSearchRegion{XMin: &left}}, `{"type":"image_to_image","count":3,"image":{"url":"https://example.org/a","region":{"x_min":0.25}}}`},
+		{"sample", "", &providercore.DeepSeekToolTestInput{SearchType: "image_to_image"}, `{"type":"image_to_image","count":3,"image":{"base64":"` + encoded + `"}}`},
+		{"upload", "similar", &providercore.DeepSeekToolTestInput{SearchType: "image_to_image", FileBase64: encoded}, `{"type":"image_to_image","count":3,"query":"similar","image":{"base64":"` + encoded + `"}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := buildDeepSeekToolTestRequest(deepseek.ToolSearch, tc.query, tc.custom)
+			require.NoError(t, err)
+			require.JSONEq(t, tc.want, string(got.Body))
+		})
+	}
+	for _, invalid := range []*providercore.DeepSeekToolTestInput{
+		{SearchType: "image_to_image", FileBase64: encoded, ImageURL: "https://example.org/a"},
+		{SearchType: "text_to_image", FileBase64: encoded},
+		{SearchType: "image_to_image", ImageURL: "ftp://example.org/a"},
+		{SearchType: "image_to_image", FileBase64: "aGVsbG8="},
+		{SearchType: "image_to_image", Region: &providercore.DeepSeekSearchRegion{XMin: &left, XMax: &left}},
+	} {
+		_, err := buildDeepSeekSearchProbe("probe", invalid)
+		require.Error(t, err)
+	}
+}
+
+func TestEmitSearchPreviews(t *testing.T) {
+	sink := &imageProbeSink{}
+	run := NewTestRun(t.Context(), nil, sink)
+	defer run.Cancel()
+	emitSearchPreviews(run, []byte(`{"type":"text_to_image","results":[
+		{"image":{"url":"https://example.org/a?s=%2B","thumbnail_url":"https://example.org/thumb"}},
+		{"image":{"url":null,"thumbnail_url":"https://example.org/b"}},
+		{"image":{"originurl":"https://example.org/original","url":null,"thumbnail_url":null}},
+		{"image":{"url":"javascript:alert(1)","thumbnail_url":"https://a:b@example.org/image"}}
+	]}`))
+	require.Equal(t, []providercore.TestEvent{
+		{Type: "image", ImageURL: "https://example.org/a?s=%2B", ThumbnailURL: "https://example.org/thumb"},
+		{Type: "image", ImageURL: "https://example.org/b", ThumbnailURL: "https://example.org/b"},
+	}, sink.events)
+}
+
+func TestSearchPreviewLimitCountsUsableImages(t *testing.T) {
+	sink := &imageProbeSink{}
+	run := NewTestRun(t.Context(), nil, sink)
+	defer run.Cancel()
+	emitSearchPreviews(run, []byte(`{"type":"image_to_image","results":[
+		{"image":{"url":null}},
+		{"image":{"url":"https://example.org/1"}},
+		{"image":{"url":"http://example.org/not-secure"}},
+		{"image":{"thumbnail_url":"https://example.org/2"}},
+		{"image":{"url":"https://example.org/3"}},
+		{"image":{"url":"https://example.org/4"}},
+		{"image":{"url":"https://example.org/5"}}
+	]}`))
+	require.Len(t, sink.events, 3)
+	require.Equal(t, "https://example.org/1", sink.events[0].ImageURL)
+	require.Equal(t, "https://example.org/2", sink.events[1].ImageURL)
+	require.Equal(t, "https://example.org/3", sink.events[2].ImageURL)
+}
+
+func TestSearchPreviewPreservesLongSignedLinks(t *testing.T) {
+	sink := &imageProbeSink{}
+	run := NewTestRun(t.Context(), nil, sink)
+	defer run.Cancel()
+	link := "https://example.org/image?signature=%2F%2B" + strings.Repeat("a", 8192)
+	thumb := link + "&thumb=true"
+	emitSearchPreviews(run, []byte(`{"type":"text_to_image","results":[{"image":{"url":"`+link+`","thumbnail_url":"`+thumb+`"}}]}`))
+	require.Len(t, sink.events, 1)
+	require.Equal(t, link, sink.events[0].ImageURL)
+	require.Equal(t, thumb, sink.events[0].ThumbnailURL)
 }

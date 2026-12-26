@@ -152,6 +152,7 @@ Grok 探针可以更新配额快照和延长限流。OAuth 探针在派发前记
 - 平台端点与属性匹配：OpenAI API Key 和 Grok 图片能力按图片生成端点查属性，自动文字探针按实际文字端点查询并匹配协议限定规则。OpenAI 属性查询与发送共用协议选择（显式测试协议优先于文字路由）；Grok 自动图片探针读所选分组属性，显式文字测试保持 Responses。
 - Kimi、Zhipu、DeepSeek 文本协议测试：仅测 `upstream_protocols` 中已启用的原生端点（空集直接报错）；`protocol=chat_completions|anthropic|responses` 指定单个已启用文本协议（未启用则在发请求前失败）。
 - DeepSeek 工具与缺省顺序：支持指定已启用的 `deepseek_{search,fetch,ocr,tts,asr}`（免填模型，默认发内置 PNG/WAV 或查询词，或经 `deepseek_tool` 传文件并收 TTS `audio` 事件）；省略 `protocol` 先测已启用文本协议，无文本协议才回退首个独立工具端点。
+- [DeepSeek 搜索测试](../interfaces/http_api.md#deepseek_search)复用网关校验，请求 3 条结果，最多发送 3 个有效图片预览事件，跳过无效链接。图片搜索通过 `image` 事件原样提供 HTTPS 临时链接，缩略图用于列表，原图用于放大。查询图片的 URL 长度限制不用于结果链接。没有可用链接时仍展示 JSON 摘要。
 - 自定义中继复用：测试复用自定义 Base URL、代理、TLS 指纹和受保护 Header Override。自定义 Anthropic 中继在模型同步等 OpenAI 格式请求中仅去除末尾 `/anthropic`，保留 host 和前缀路径。
 - `test_type` 与提示词：连接测试显式传入 `test_type=text|image` 和自定义 `prompt`。文字测试不因模型名含图片标记切端点，图片测试走 OpenAI、Gemini 或 Grok 图片端点（不支持平台直接报错）。
 - OpenAI 测试型号经映射后选 [Codex 指令](../interfaces/openai_upstream.md#codex_instructions)；OAuth 额度探针固定 `codex-auto-review`（不走测试映射）。

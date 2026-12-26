@@ -813,6 +813,9 @@ func TestMarketplaceSynthesizesDeepSeekToolsAndQuotesPerRequest(t *testing.T) {
 	require.Equal(t, "per_request", customPerReq.Pricing.PricingMode)
 	require.Equal(t, []dto.ModelMarketplaceRequestUnit{{Unit: "request", USDPerUnit: 0.08}}, customPerReq.Pricing.RequestUnits)
 
+	require.Equal(t, []string{"text", "image"}, byModel["deepseek-search"].InputModalities)
+	require.Equal(t, []string{"text", "image"}, byModel["deepseek-search"].OutputModalities)
+
 	// Group 1 overrides OCR ($0.50 * 2 = $1.00/1K pages) and inherits defaults for Search/TTS/ASR (* 2).
 	require.Equal(t, []dto.ModelMarketplaceRequestUnit{{Unit: "1k_pages", USDPerUnit: 1.0}}, byModel["deepseek-ocr"].Pricing.RequestUnits)
 	require.Equal(t, []dto.ModelMarketplaceRequestUnit{{Unit: "1k_calls", USDPerUnit: 1.5}}, byModel["deepseek-search"].Pricing.RequestUnits)

@@ -14,7 +14,6 @@ import (
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
-	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/deepseek"
 )
 
@@ -29,10 +28,17 @@ type Handler struct {
 	DeepSeekTools func(context.Context, *gin.Context, *gatewayadapter.ExecutionProvider, deepseek.ToolKind, deepseek.PreparedToolRequest) (deepseek.ToolResult, error)
 }
 
-// deepSeekToolIsMultipart reports whether id accepts bounded binary multipart
-// uploads so raw PDF, image, or audio payloads stay out of parse diagnostics.
-func deepSeekToolIsMultipart(id protocol.ProtocolID) bool {
-	return id == protocol.ProtocolDeepSeekOCR || id == protocol.ProtocolDeepSeekASR
+// Media-bearing requests have endpoint-specific limits and must stay out
+// of parse diagnostics, including malformed JSON containing inline images.
+func toolUploadLimit(kind deepseek.ToolKind) int64 {
+	switch kind {
+	case deepseek.ToolSearch:
+		return deepseek.MaxSearchBodyBytes
+	case deepseek.ToolOCR, deepseek.ToolASR:
+		return deepSeekUploadBodyLimit
+	default:
+		return 0
+	}
 }
 
 // DeepSeekSearch handles POST /v1/tools/search and its /tools/search alias.
@@ -62,7 +68,7 @@ func (h *Handler) DeepSeekASR(c *gin.Context) {
 
 // handleDeepSeekTool validates standalone DeepSeek tool admission, acquires
 // user concurrency, rechecks post-wait funding, bounds and validates the JSON
-// or multipart body, runs content moderation when text is present, and executes
+// or multipart body, moderates text and images, and executes
 // serial DeepSeek provider failover. User admission and funding precede body
 // reads so concurrency-limited or unfunded callers cannot buffer large uploads.
 func (h *Handler) handleDeepSeekTool(c *gin.Context, kind deepseek.ToolKind) {
@@ -109,21 +115,22 @@ func (h *Handler) handleDeepSeekTool(c *gin.Context, kind deepseek.ToolKind) {
 		gatewayhttp.DefaultOpenAIErrorOutput().WriteError(c, failure.Status, failure.Code, failure.Message)
 		return
 	}
-	multipart := deepSeekToolIsMultipart(kind.ProtocolID())
-	// Cap OCR and ASR multipart bodies below the general gateway limit so oversized
-	// uploads fail with 413 before PrepareToolRequest parses multipart parts.
-	if multipart && c.Request != nil && c.Request.Body != nil {
-		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, deepSeekUploadBodyLimit)
+	limit := toolUploadLimit(kind)
+	if limit > 0 && c.Request.Body != nil {
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, limit)
 	}
 	body, ok := gatewayhttp.ReadOperationBody(c, gatewayhttp.DefaultOpenAIErrorOutput().WriteError)
 	if !ok {
 		return
 	}
+	// Compressed bodies can grow past the transport limit during decoding.
+	if limit > 0 && int64(len(body)) > limit {
+		gatewayhttp.DefaultOpenAIErrorOutput().WriteError(c, http.StatusRequestEntityTooLarge, "invalid_request_error", gatewayhttp.BodyTooLargeMessage(limit))
+		return
+	}
 	prepared, err := deepseek.PrepareToolRequest(kind, c.GetHeader("Content-Type"), body)
 	if err != nil {
-		// Suppress raw body logging on OCR and ASR multipart uploads so binary PDF,
-		// image, or audio bytes are never emitted into structured parse-error logs.
-		if !multipart {
+		if limit == 0 {
 			gatewayhttp.LogRequestBodyParseFailure(log, body, nil)
 		}
 		errMsg := gatewayhttp.RequestBodyParseErrorMessage(err)
@@ -133,9 +140,7 @@ func (h *Handler) handleDeepSeekTool(c *gin.Context, kind deepseek.ToolKind) {
 		gatewayhttp.DefaultOpenAIErrorOutput().WriteError(c, http.StatusBadRequest, "invalid_request_error", errMsg)
 		return
 	}
-	// Binary multipart uploads for OCR and ASR carry no extractable prompt string,
-	// so content moderation inspects only Search, Fetch, and TTS text payloads.
-	if prepared.ModerationText != "" && h.moderate(c, log, logicalModel, prepared.ModerationText) {
+	if h.moderate(c, log, kind, &prepared) {
 		return
 	}
 	subscription, _ := gatewayhttp.SubscriptionFromContext(c)

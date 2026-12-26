@@ -56,6 +56,10 @@ type ContentModerationCheckInput struct {
 	// PreExtracted supplies current-turn units already extracted from the identical
 	// Body and Protocol earlier in the same request, skipping duplicate JSON parsing.
 	PreExtracted *ContentModerationInput // optional pre-extracted current-turn content
+	// Extract builds owned current-turn content after scope checks when there is
+	// no PreExtracted snapshot. Check invokes it synchronously at most once and
+	// drops it before queueing so it can safely borrow the request body.
+	Extract func() ContentModerationInput
 	// NoMediaRetention omits ordinary log excerpts, input items, and image
 	// snapshots while retaining decisions, categories, scores, and completeness
 	// metadata. Flagged-input hash recording remains a separate cache operation

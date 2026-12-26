@@ -281,7 +281,7 @@ token 计费支持 `max_reasoning_effort_multiplier`（有限正数，`1` 不加
 
 | 入口或场景 | 计费计数口径 | 费用、默认单价与倍率规则 |
 | --- | --- | --- |
-| 独立 Search（`POST /v1/tools/search`、`/tools/search`） | 仅 HTTP 200 且响应 `results` 非空时计 1 次 Search，空结果计 0 次 | 按 `deepseek_search_price_per_1k`（默认 `$0.75/1K`）与非高峰基础倍率以 `per_request` 结算；逻辑模型记为 `deepseek-search` |
+| [独立 Search](../interfaces/http_api.md#deepseek_search)（网页搜索、以文搜图、以图搜图） | 仅 HTTP 200 且响应 `results` 非空时计 1 次 Search，空结果计 0 次。与条数、图片数量和正文类型无关 | 按 `deepseek_search_price_per_1k`（默认 `$0.75/1K`）与非高峰基础倍率以 `per_request` 结算；逻辑模型记为 `deepseek-search` |
 | 独立 Fetch（`POST /v1/tools/fetch`、`/tools/fetch`） | 仅 HTTP 200 且响应 `content` 非空时计 1 次 Fetch，空内容计 0 次 | 按 `deepseek_fetch_price_per_1k`（默认 `$0.75/1K`）与非高峰基础倍率以 `per_request` 结算；逻辑模型记为 `deepseek-fetch` |
 | 独立 OCR（`POST /v1/tools/ocr`、`/tools/ocr`） | `multipart/form-data` 上传图片或 PDF，仅 HTTP 200 时按响应正整数 `page_count` 计页数，忽略响应内参考性 `usage` token 字段 | 按 `page_count / 1000 × deepseek_ocr_price_per_1k_pages`（默认 `$0.225/千页`）与非高峰基础倍率以 `per_request` 结算；逻辑模型记为 `deepseek-ocr` |
 | 独立 TTS（`POST /v1/tools/tts`、`/tools/tts`） | JSON 提交 `text` 与 `voice_id`，仅 HTTP 200 且返回非空 `audio/wav` 字节时按请求 `text` 的 Unicode 字符数计数 | 按 `chars / 10000 × deepseek_tts_price_per_10k_chars`（默认 `$0.45/万字符`）与非高峰基础倍率以 `per_request` 结算；逻辑模型记为 `deepseek-tts` |

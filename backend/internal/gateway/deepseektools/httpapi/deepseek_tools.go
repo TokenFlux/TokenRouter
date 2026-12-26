@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -72,21 +71,25 @@ type toolOutcome struct {
 	started       time.Time
 }
 
-// ModerateDeepSeekTool evaluates extracted Search query, Fetch URL, or TTS
-// speech text using the shared moderation service. A blocked decision writes an
-// OpenAI-shaped error response and returns true to halt admission.
-func (h *Handler) moderate(c *gin.Context, log *zap.Logger, model string, text string) bool {
-	key, _ := keyhttp.GetAPIKeyFromContext(c)
-	subject, _ := authctx.GetAuthSubjectFromContext(c)
-	auditBody, err := json.Marshal(map[string]any{
-		"messages": []map[string]string{
-			{"role": "user", "content": text},
-		},
-	})
-	if err != nil {
+// Consume the image reference before scheduling. Only in-scope moderation
+// checks need an owned data URL, and no retry needs to keep that copy alive.
+func (h *Handler) moderate(c *gin.Context, log *zap.Logger, kind deepseek.ToolKind, prepared *deepseek.PreparedToolRequest) bool {
+	text, image := prepared.ModerationText, prepared.ModerationImage
+	prepared.ModerationImage = nil
+	if text == "" && image == nil {
 		return false
 	}
-	decision := h.Moderate(c, log, key, subject, moderation.ContentModerationProtocolOpenAIChat, model, auditBody)
+	key, _ := keyhttp.GetAPIKeyFromContext(c)
+	subject, _ := authctx.GetAuthSubjectFromContext(c)
+	input := gatewayhttp.BuildContentModerationInput(gatewayhttp.GatewayModerationEndpoints{}, c, key, subject, string(kind.ProtocolID()), kind.LogicalModel(), prepared.Body)
+	input.Extract = func() moderation.ContentModerationInput {
+		content := moderation.ContentModerationInput{Text: text}
+		if image != nil {
+			content.Images = []string{image.Reference()}
+		}
+		return content
+	}
+	decision := gatewayhttp.CheckContentModeration(c, log, h.Resources.Moderation, input)
 	if decision == nil || !decision.Blocked {
 		return false
 	}

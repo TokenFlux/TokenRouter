@@ -51,14 +51,15 @@ const (
 
 // TestEvent is an SSE event emitted during provider testing.
 type TestEvent struct {
-	Type     string `json:"type"`                // event dispatch kind name
-	Text     string `json:"text,omitempty"`      // emitted test content fragment
-	Model    string `json:"model,omitempty"`     // test event model identifier
-	Status   string `json:"status,omitempty"`    // platform test status label
-	Code     string `json:"code,omitempty"`      // platform diagnostic code label
-	ImageURL string `json:"image_url,omitempty"` // image URL or data URL
-	AudioURL string `json:"audio_url,omitempty"` // audio URL or data URL for TTS playback
-	MimeType string `json:"mime_type,omitempty"` // image or audio MIME type
+	Type         string `json:"type"`                    // event dispatch kind name
+	Text         string `json:"text,omitempty"`          // emitted test content fragment
+	Model        string `json:"model,omitempty"`         // test event model identifier
+	Status       string `json:"status,omitempty"`        // platform test status label
+	Code         string `json:"code,omitempty"`          // platform diagnostic code label
+	ImageURL     string `json:"image_url,omitempty"`     // image URL or data URL
+	ThumbnailURL string `json:"thumbnail_url,omitempty"` // optional smaller preview of ImageURL
+	AudioURL     string `json:"audio_url,omitempty"`     // audio URL or data URL for TTS playback
+	MimeType     string `json:"mime_type,omitempty"`     // image or audio MIME type
 	// Data is included in JSON encoding of the whole event. Producers keep its
 	// mutable values stable during synchronous sink use; unsupported values make
 	// the background sink discard even otherwise usable content.
@@ -67,14 +68,25 @@ type TestEvent struct {
 	Error   string `json:"error,omitempty"`   // emitted test failure text
 }
 
-// DeepSeekToolTestInput carries optional tool-specific fields for standalone
-// DeepSeek OCR, TTS, and ASR connection tests.
+// DeepSeekSearchRegion preserves omitted edges for the provider's whole-image defaults.
+type DeepSeekSearchRegion struct {
+	XMin *float64 `json:"x_min,omitempty"`
+	YMin *float64 `json:"y_min,omitempty"`
+	XMax *float64 `json:"x_max,omitempty"`
+	YMax *float64 `json:"y_max,omitempty"`
+}
+
+// DeepSeekToolTestInput carries optional standalone tool probe parameters.
 type DeepSeekToolTestInput struct {
-	Purpose    string `json:"purpose,omitempty"`     // optional OCR purpose value
-	VoiceID    string `json:"voice_id,omitempty"`    // optional TTS voice identifier
-	FileBase64 string `json:"file_base64,omitempty"` // optional base64-encoded image, PDF, or audio bytes
-	FileName   string `json:"file_name,omitempty"`   // optional filename for multipart upload framing
-	MimeType   string `json:"mime_type,omitempty"`   // optional uploaded file MIME type
+	SearchType  string                `json:"search_type,omitempty" binding:"omitempty,oneof=text text_to_image image_to_image" jsonschema:"Search mode. Defaults to text. Only image_to_image accepts an image URL or file and optional region."`
+	ImageURL    string                `json:"image_url,omitempty"`    // HTTP(S) alternative to an inline search image
+	Region      *DeepSeekSearchRegion `json:"region,omitempty"`       // optional normalized search rectangle
+	NeedContent bool                  `json:"need_content,omitempty"` // request full Search result content
+	Purpose     string                `json:"purpose,omitempty"`      // optional OCR purpose value
+	VoiceID     string                `json:"voice_id,omitempty"`     // optional TTS voice identifier
+	FileBase64  string                `json:"file_base64,omitempty"`  // optional base64-encoded image, PDF, or audio bytes
+	FileName    string                `json:"file_name,omitempty"`    // optional filename for multipart upload framing
+	MimeType    string                `json:"mime_type,omitempty"`    // optional uploaded file MIME type
 }
 
 // TestRequest supplies provider selection and caller input for one synchronous
@@ -94,8 +106,8 @@ type TestRequest struct {
 	// SystemOneImages carries the caller's explicit TypeSafe image opt-in header.
 	// Scheduled probes leave it empty and retain their text-only request behavior.
 	SystemOneImages string
-	// DeepSeekTool supplies optional OCR purpose, TTS voice_id, or uploaded media
-	// bytes when Protocol selects a standalone DeepSeek tool endpoint.
+	// DeepSeekTool supplies optional search, media and speech parameters
+	// when Protocol selects a standalone DeepSeek tool endpoint.
 	DeepSeekTool *DeepSeekToolTestInput
 
 	ProviderID int64 // selected provider record identifier

@@ -1239,3 +1239,68 @@ func TestContentModerationMediaRetentionControl(t *testing.T) {
 	require.Equal(t, "ready", log.Media[0].SnapshotStatus)
 	require.NotEmpty(t, log.Media[0].Content, "对照组快照必须包含图片字节")
 }
+
+// Deferred extraction must not allocate image data outside policy scope or
+// keep its borrowed request alive in a queued observation.
+func TestContentModerationCheckDeferredExtraction(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		configure func(*ContentModerationConfig)
+		wantCalls int
+	}{
+		{"disabled", func(c *ContentModerationConfig) { c.Enabled = false }, 0},
+		{"off", func(c *ContentModerationConfig) { c.Mode = ContentModerationModeOff }, 0},
+		{"other group", func(c *ContentModerationConfig) {
+			c.AllGroups = false
+			c.GroupIDs = []int64{42}
+		}, 0},
+		{"other model", func(c *ContentModerationConfig) {
+			c.ModelFilter = ContentModerationModelFilter{Type: ContentModerationModelFilterInclude, Models: []string{"other-model"}}
+		}, 0},
+		{"observe", nil, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := defaultContentModerationConfig()
+			cfg.Enabled = true
+			cfg.Mode = ContentModerationModeObserve
+			if tc.configure != nil {
+				tc.configure(cfg)
+			}
+			raw, err := json.Marshal(cfg)
+			require.NoError(t, err)
+			svc := &ContentModerationService{
+				runtime: testModerationRuntime(),
+				settingRepo: &contentModerationTestSettingRepo{values: map[string]string{
+					settings.SettingKeyRiskControlEnabled: "true",
+					SettingKeyContentModerationConfig:     string(raw),
+				}},
+				repo:       &contentModerationTestRepo{},
+				asyncQueue: make(chan contentModerationTask, 1),
+			}
+			calls := 0
+			groupID := int64(7)
+			const ref = "data:image/png;base64,c2FtcGxl"
+			decision, err := svc.Check(t.Context(), ContentModerationCheckInput{
+				Protocol: "deepseek_search", Model: "deepseek-search", GroupID: &groupID,
+				Body: []byte(`{"type":"image_to_image","image":{"base64":"c2FtcGxl"}}`),
+				Extract: func() ContentModerationInput {
+					calls++
+					return ContentModerationInput{Images: []string{ref}}
+				},
+			})
+			require.NoError(t, err)
+			require.True(t, decision.Allowed)
+			require.Equal(t, tc.wantCalls, calls)
+			require.Len(t, svc.asyncQueue, tc.wantCalls)
+			if tc.wantCalls > 0 {
+				task := <-svc.asyncQueue
+				svc.releaseContentModerationBufferedBytes(task.bufferedBytes)
+				require.Nil(t, task.input.Body)
+				require.Nil(t, task.input.Extract)
+				require.Equal(t, []string{ref}, task.content.Images)
+				require.Len(t, task.content.ImageItems, 1)
+				require.Equal(t, ref, task.content.ImageItems[0].Reference)
+			}
+		})
+	}
+}

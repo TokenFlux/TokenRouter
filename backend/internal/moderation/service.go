@@ -818,9 +818,16 @@ func (s *ContentModerationService) Check(ctx context.Context, input ContentModer
 		content = input.PreExtracted.Clone()
 	} else {
 		extractStart := time.Now()
-		content = ExtractContentModerationInput(input.Protocol, input.Body)
+		if input.Extract != nil {
+			content = input.Extract()
+		} else {
+			content = ExtractContentModerationInput(input.Protocol, input.Body)
+		}
 		timing.ObserveSubstage(ctx, "moderation_extract_ms", time.Since(extractStart))
 	}
+	// Queued checks need only the selected units, never the borrowed source.
+	input.Extract = nil
+	input.PreExtracted = nil
 	if content.IsEmpty() {
 		slog.Info("content_moderation.skip_empty_input",
 			"user_id", input.UserID,

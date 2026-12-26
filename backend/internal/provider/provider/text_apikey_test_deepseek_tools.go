@@ -27,9 +27,12 @@ import (
 // Search, Fetch, OCR, TTS, and ASR connection probes through NativeProtocolTest.
 // Each probe reuses deepseek.ToolExecutor so administrator tests validate the
 // same URL resolution, multipart or JSON framing, and response verification as
-// gateway traffic while emitting audio playback or readable content summaries.
+// gateway traffic while emitting image, audio and text previews.
 
 const (
+	// Request and display the same number of search hits even if a relay overdelivers.
+	searchPreviewLimit = 3
+
 	// maxDeepSeekToolTestUploadBytes bounds base64-decoded administrator test
 	// uploads so manual connection probes remain lightweight in memory.
 	maxDeepSeekToolTestUploadBytes = 10 << 20 // 10 MiB decoded upload cap
@@ -193,7 +196,7 @@ func (s *NativeProtocolTest) executeDeepSeekTool(
 // buildDeepSeekToolTestRequest assembles and validates a JSON or multipart
 // probe request for kind using administrator overrides or built-in samples.
 // Blank prompts fall back to safe default queries, URLs, or speech text, while
-// OCR and ASR synthesize minimal in-memory media when no file is uploaded.
+// image search, OCR and ASR synthesize in-memory media when no file is uploaded.
 func buildDeepSeekToolTestRequest(
 	kind deepseek.ToolKind,
 	prompt string,
@@ -202,14 +205,7 @@ func buildDeepSeekToolTestRequest(
 	trimmedPrompt := strings.TrimSpace(prompt)
 	switch kind {
 	case deepseek.ToolSearch:
-		if trimmedPrompt == "" {
-			trimmedPrompt = "DeepSeek"
-		}
-		raw, err := json.Marshal(map[string]any{"query": trimmedPrompt, "count": 3})
-		if err != nil {
-			return deepseek.PreparedToolRequest{}, err
-		}
-		return deepseek.PrepareToolRequest(kind, "application/json", raw)
+		return buildDeepSeekSearchProbe(trimmedPrompt, custom)
 	case deepseek.ToolFetch:
 		if trimmedPrompt == "" || !strings.Contains(trimmedPrompt, "://") {
 			trimmedPrompt = "https://api-docs.deepseek.com/"
@@ -237,7 +233,7 @@ func buildDeepSeekToolTestRequest(
 		if custom != nil && strings.TrimSpace(custom.Purpose) != "" {
 			purpose = strings.TrimSpace(custom.Purpose)
 		}
-		fileName, fileBytes, err := resolveDeepSeekToolUpload(custom, "sample-ocr.png", defaultDeepSeekOCRTestPNG)
+		fileName, fileBytes, err := resolveDeepSeekToolUpload(custom, "sample-ocr.png", defaultDeepSeekTestPNG)
 		if err != nil {
 			return deepseek.PreparedToolRequest{}, err
 		}
@@ -259,6 +255,57 @@ func buildDeepSeekToolTestRequest(
 	default:
 		return deepseek.PreparedToolRequest{}, fmt.Errorf("unsupported DeepSeek tool kind: %s", kind)
 	}
+}
+
+// A missing prompt in image-to-image mode must stay absent. A probe without
+// either image source uses the same locally generated sample as OCR.
+func buildDeepSeekSearchProbe(query string, custom *providercore.DeepSeekToolTestInput) (deepseek.PreparedToolRequest, error) {
+	if custom == nil {
+		custom = &providercore.DeepSeekToolTestInput{}
+	}
+	payload := map[string]any{"count": searchPreviewLimit}
+	if custom.SearchType != "" {
+		payload["type"] = custom.SearchType
+	}
+	if custom.NeedContent {
+		payload["need_content"] = true
+	}
+	address := strings.TrimSpace(custom.ImageURL)
+	hasFile := custom.FileBase64 != "" || custom.FileName != "" || custom.MimeType != ""
+	if custom.SearchType == deepseek.SearchImageToImage {
+		img := make(map[string]any)
+		if address != "" {
+			if hasFile {
+				return deepseek.PreparedToolRequest{}, errors.New("choose either an image URL or an uploaded file")
+			}
+			img["url"] = address
+		} else {
+			_, data, err := resolveDeepSeekToolUpload(custom, "sample-search.png", defaultDeepSeekTestPNG)
+			if err != nil {
+				return deepseek.PreparedToolRequest{}, err
+			}
+			img["base64"] = data
+		}
+		if custom.Region != nil {
+			img["region"] = custom.Region
+		}
+		payload["image"] = img
+	} else {
+		if address != "" || hasFile || custom.Region != nil {
+			return deepseek.PreparedToolRequest{}, errors.New("search images and regions require image_to_image")
+		}
+		if query == "" {
+			query = "DeepSeek"
+		}
+	}
+	if query != "" {
+		payload["query"] = query
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return deepseek.PreparedToolRequest{}, err
+	}
+	return deepseek.PrepareToolRequest(deepseek.ToolSearch, "application/json", raw)
 }
 
 // resolveDeepSeekToolUpload decodes an optional base64 administrator file upload
@@ -328,10 +375,10 @@ func encodeDeepSeekMultipart(fields map[string]string, fileName string, fileByte
 	return writer.FormDataContentType(), buf.Bytes(), nil
 }
 
-// defaultDeepSeekOCRTestPNG synthesizes a compact 120x40 high-contrast PNG with
+// defaultDeepSeekTestPNG synthesizes a compact 120x40 high-contrast PNG with
 // block glyphs ("OK") on a white background. DeepSeek OCR can parse a valid
 // single-page image without bundling external binary fixtures.
-func defaultDeepSeekOCRTestPNG() ([]byte, error) {
+func defaultDeepSeekTestPNG() ([]byte, error) {
 	img := image.NewRGBA(image.Rect(0, 0, 120, 40))
 	white := color.RGBA{R: 255, G: 255, B: 255, A: 255}
 	black := color.RGBA{R: 20, G: 20, B: 20, A: 255}
@@ -393,7 +440,7 @@ func defaultDeepSeekASRTestWAV() ([]byte, error) {
 
 // emitDeepSeekToolTestResult emits a base64 audio playback event plus byte and
 // character summary for TTS. Search, Fetch, OCR, and ASR emit a pretty-printed
-// JSON content preview truncated to 4,000 characters.
+// JSON content preview truncated to 4,000 bytes. Search may also emit images.
 func emitDeepSeekToolTestResult(c *TestRun, kind deepseek.ToolKind, result deepseek.ToolResult) {
 	output := TestStreamOutput{}
 	if kind == deepseek.ToolTTS {
@@ -419,6 +466,10 @@ func emitDeepSeekToolTestResult(c *TestRun, kind deepseek.ToolKind, result deeps
 		return
 	}
 
+	if kind == deepseek.ToolSearch {
+		emitSearchPreviews(c, result.MediaBody)
+	}
+
 	var pretty bytes.Buffer
 	var text string
 	// Cap preview text at 4,000 UTF-8 bytes so large crawled pages do not bloat SSE events.
@@ -434,4 +485,37 @@ func emitDeepSeekToolTestResult(c *TestRun, kind deepseek.ToolKind, result deeps
 		Type: "content",
 		Text: text,
 	})
+}
+
+// Only opaque HTTPS links from the image service are eligible for previews.
+// Source pages and origin URLs remain in the JSON preview and are never fetched.
+func emitSearchPreviews(c *TestRun, raw []byte) {
+	var response struct {
+		Type    string `json:"type"`
+		Results []struct {
+			Image struct {
+				URL       string `json:"url"`
+				Thumbnail string `json:"thumbnail_url"`
+			} `json:"image"`
+		} `json:"results"`
+	}
+	if json.Unmarshal(raw, &response) != nil || (response.Type != deepseek.SearchTextToImage && response.Type != deepseek.SearchImageToImage) {
+		return
+	}
+	remaining := searchPreviewLimit
+	for _, item := range response.Results {
+		full := deepseek.SearchPreviewURL(item.Image.URL)
+		thumb := deepseek.SearchPreviewURL(item.Image.Thumbnail)
+		if full == "" {
+			full = thumb
+		}
+		if full == "" {
+			continue
+		}
+		(TestStreamOutput{}).SendEvent(c, providercore.TestEvent{Type: "image", ImageURL: full, ThumbnailURL: thumb})
+		remaining--
+		if remaining == 0 {
+			return
+		}
+	}
 }

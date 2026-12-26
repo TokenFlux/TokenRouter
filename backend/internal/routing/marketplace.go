@@ -54,8 +54,9 @@ var deepSeekMarketplaceTools = []deepSeekMarketplaceToolSpec{
 		Tool:             "search",
 		Protocol:         protocol.ProtocolDeepSeekSearch,
 		Endpoint:         "POST /v1/tools/search",
-		InputModalities:  []string{"text"},
-		OutputModalities: []string{"text"},
+		InputModalities:  []string{"text", "image"},
+		OutputModalities: []string{"text", "image"},
+		Attachment:       true,
 	},
 	{
 		ID:               "deepseek-fetch",
@@ -325,7 +326,7 @@ type deepSeekMarketplaceToolSpec struct {
 	Endpoint         string              // searchable HTTP endpoint hint
 	InputModalities  []string            // accepted input modalities
 	OutputModalities []string            // produced output modalities
-	Attachment       bool                // true when multipart file uploads are accepted
+	Attachment       bool                // true when the tool accepts file inputs
 }
 
 // NewMarketplace retains readers for active groups, models, prices, and

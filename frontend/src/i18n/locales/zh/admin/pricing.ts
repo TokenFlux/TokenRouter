@@ -389,7 +389,7 @@ export default {
         audio_tts_price_per_million_chars: '用于 Grok 文本转语音，按实际输入字符数折算。',
         audio_stt_price_per_hour: '用于 Grok 语音转文本，按输入音频时长折算。',
         deepseek_search_price_per_1k:
-          '用于独立 DeepSeek 搜索（/v1/tools/search）及 DeepSeek Codex Alpha Search 查询，按有效返回结果次数折算，默认 $0.75/千次。',
+          'DeepSeek 网页搜索、以文搜图、以图搜图（/v1/tools/search）与 Codex Alpha Search 查询共用此单价。独立搜索仅在成功且有结果时计一次，默认 $0.75/千次。',
         deepseek_fetch_price_per_1k:
           '用于独立 DeepSeek 网页抓取（/v1/tools/fetch）及 DeepSeek Codex Alpha Search 网页打开，按有效提取内容次数折算，默认 $0.75/千次。',
         deepseek_ocr_price_per_1k_pages:

@@ -147,6 +147,14 @@
           />
         </div>
 
+        <DeepSeekSearchFields
+          v-if="testScope === 'single' && testProtocol === 'deepseek_search'"
+          :key="`${provider?.id}-${show}`"
+          :disabled="busy"
+          :has-file="readingToolFile || !!uploadedToolFile"
+          @change="updateSearchInput"
+        />
+
         <div v-if="testScope === 'single' && testProtocol === 'deepseek_ocr'" class="space-y-1.5">
           <label class="input-label" :for="ocrPurposeFieldId">{{
             t('admin.providers.deepseekToolTest.ocrPurposeLabel')
@@ -178,7 +186,9 @@
         <div
           v-if="
             testScope === 'single' &&
-            (testProtocol === 'deepseek_ocr' || testProtocol === 'deepseek_asr')
+            (testProtocol === 'deepseek_ocr' ||
+              testProtocol === 'deepseek_asr' ||
+              (searchByImage && !searchInput.image_url))
           "
           class="space-y-1.5"
         >
@@ -344,6 +354,7 @@ import { platformIconClass } from '@/utils/platformColors'
 import { resolveProviderBrand } from '@/utils/providerBrand'
 import type { Provider } from '@/api/admin/providers.types'
 import type { ClaudeModel } from '@/api/models.types'
+import DeepSeekSearchFields from './DeepSeekSearchFields.vue'
 import ProviderTestBatchPanel from './ProviderTestBatchPanel.vue'
 import ProviderTestResultView from './ProviderTestResultView.vue'
 import SystemOneTestForm from './SystemOneTestForm.vue'
@@ -360,6 +371,7 @@ import {
   createProviderTestRun,
   executeProviderTest,
   resetProviderTestRun,
+  type DeepSeekToolTestInput,
   type ProviderTestRequestBody,
 } from './providerTestRun'
 import { BATCH_CONCURRENCY_OPTIONS, useProviderBatchTest } from './useProviderBatchTest'
@@ -419,7 +431,7 @@ const ttsVoiceFieldId = 'provider-test-tts-voice'
 const toolFileFieldId = 'provider-test-tool-file'
 
 /**
- * MAX_TOOL_TEST_FILE_BYTES caps optional OCR and ASR test uploads to 10 MiB before base64
+ * MAX_TOOL_TEST_FILE_BYTES caps standalone tool test uploads to 10 MiB before base64
  * encoding so administrator probes stay bounded in browser and server memory.
  */
 const MAX_TOOL_TEST_FILE_BYTES = 10 * 1024 * 1024
@@ -510,7 +522,7 @@ const isCNProvider = computed(() => isCnProviderPlatform(props.provider?.platfor
 
 /**
  * UploadedToolFile retains an optional administrator file decoded as base64 for standalone
- * DeepSeek OCR or ASR connection tests.
+ * DeepSeek tool connection tests.
  */
 interface UploadedToolFile {
   name: string // selected filename sent in multipart framing
@@ -519,7 +531,7 @@ interface UploadedToolFile {
 }
 
 /**
- * Standalone DeepSeek tool controls hold OCR purpose, TTS voice_id, and optional multipart
+ * Standalone DeepSeek tool controls hold OCR purpose, TTS voice_id, and optional media
  * file upload state scoped to the active single-endpoint test.
  */
 const ocrPurpose = ref<'rich_layout_recognition' | 'text_recognition'>('rich_layout_recognition')
@@ -540,6 +552,19 @@ const ocrPurposeOptions = [
  */
 const protocolPlan = computed(() => providerTestProtocolPlan(props.provider))
 const testProtocol = ref<ProviderTestProtocol | 'native' | 'all'>('native')
+const searchInput = ref<DeepSeekToolTestInput>({})
+const searchValid = ref(true)
+const searchByImage = computed(
+  () =>
+    testProtocol.value === 'deepseek_search' && searchInput.value.search_type === 'image_to_image',
+)
+
+function updateSearchInput(input: DeepSeekToolTestInput, valid: boolean) {
+  if (input.image_url && toolUploadError.value) clearUploadedToolFile()
+  searchInput.value = input
+  searchValid.value = valid
+}
+
 const isDeepSeekToolProtocol = computed(() => isDeepSeekToolTestProtocol(testProtocol.value))
 const isToolOnlyPlan = computed(
   () => protocolPlan.value.options.length > 0 && !hasNonToolTestProtocol(protocolPlan.value),
@@ -693,16 +718,23 @@ const showPromptInput = computed(
     testProtocol.value !== 'deepseek_asr',
 )
 const toolFileAccept = computed(() =>
-  testProtocol.value === 'deepseek_ocr' ? '.png,.jpg,.jpeg,.webp,.pdf' : '.wav,.opus,.mp3,.ogg',
+  searchByImage.value
+    ? '.png,.jpg,.jpeg,.webp,.gif'
+    : testProtocol.value === 'deepseek_ocr'
+      ? '.png,.jpg,.jpeg,.webp,.pdf'
+      : '.wav,.opus,.mp3,.ogg',
 )
 const toolFileSampleHint = computed(() =>
-  testProtocol.value === 'deepseek_ocr'
-    ? t('admin.providers.deepseekToolTest.ocrSampleHint')
-    : t('admin.providers.deepseekToolTest.asrSampleHint'),
+  searchByImage.value
+    ? t('admin.providers.deepseekToolTest.searchSampleHint')
+    : testProtocol.value === 'deepseek_ocr'
+      ? t('admin.providers.deepseekToolTest.ocrSampleHint')
+      : t('admin.providers.deepseekToolTest.asrSampleHint'),
 )
 const promptInputLabel = computed(() => {
   if (testType.value === 'image') return t('admin.providers.imagePromptLabel')
   if (testProtocol.value === 'deepseek_search') {
+    if (searchByImage.value) return t('admin.providers.deepseekToolTest.optionalQuery')
     return t('admin.providers.deepseekToolTest.searchQueryLabel')
   }
   if (testProtocol.value === 'deepseek_fetch') {
@@ -716,6 +748,7 @@ const promptInputLabel = computed(() => {
 const promptInputPlaceholder = computed(() => {
   if (testType.value === 'image') return t('admin.providers.imagePromptPlaceholder')
   if (testProtocol.value === 'deepseek_search') {
+    if (searchByImage.value) return t('admin.providers.deepseekToolTest.imageQueryPlaceholder')
     return t('admin.providers.deepseekToolTest.searchQueryPlaceholder')
   }
   if (testProtocol.value === 'deepseek_fetch') {
@@ -742,7 +775,7 @@ function bytesToBase64(bytes: Uint8Array): string {
 }
 
 /**
- * openToolFilePicker triggers the hidden file input for OCR or ASR sample replacement.
+ * openToolFilePicker triggers the hidden file input for tool sample replacement.
  */
 function openToolFilePicker() {
   toolFileInputRef.value?.click()
@@ -750,7 +783,7 @@ function openToolFilePicker() {
 
 /**
  * clearUploadedToolFile advances toolFileReadSeq to invalidate any in-flight file read and
- * clears custom OCR or ASR media alongside upload validation errors. Resetting the underlying
+ * clears custom tool media alongside upload validation errors. Resetting the underlying
  * input element lets the administrator reselect the same local file path on a subsequent attempt.
  */
 function clearUploadedToolFile() {
@@ -764,7 +797,7 @@ function clearUploadedToolFile() {
 }
 
 /**
- * handleToolFileChange validates that a selected OCR or ASR upload is non-empty and at most
+ * handleToolFileChange validates that a selected tool upload is non-empty and at most
  * 10 MiB before decoding its bytes into base64. Empty or oversized files clear the file input
  * immediately and surface a localized error that can be dismissed to restore built-in samples.
  *
@@ -835,6 +868,7 @@ const canTestSingle = computed(
     !readingToolFile.value &&
     (!requiresModelSelection.value || !!selectedModelId.value.trim()) &&
     !toolUploadError.value &&
+    (testProtocol.value !== 'deepseek_search' || searchValid.value) &&
     (!isDecisionProvider.value || !!decisionPayload.value),
 )
 
@@ -890,6 +924,7 @@ watch(
 function resolveDefaultPrompt(): string {
   if (testType.value === 'image') return t('admin.providers.imagePromptDefault')
   if (testProtocol.value === 'deepseek_search') {
+    if (searchByImage.value) return ''
     return t('admin.providers.deepseekToolTest.searchQueryDefault')
   }
   if (testProtocol.value === 'deepseek_fetch') {
@@ -913,8 +948,8 @@ function updateDefaultPrompt() {
     lastDefaultPrompt = nextDefaultPrompt
   }
 }
-watch([selectedModelId, testType, testProtocol], updateDefaultPrompt)
-watch(testProtocol, () => {
+watch([selectedModelId, testType, testProtocol, searchByImage], updateDefaultPrompt)
+watch([testProtocol, searchByImage], () => {
   clearUploadedToolFile()
 })
 
@@ -975,31 +1010,24 @@ const buildRequestBody = (model: string): ProviderTestRequestBody => {
   if (requestProtocol.value) {
     body.protocol = requestProtocol.value
   }
-  if (testScope.value === 'single' && testProtocol.value === 'deepseek_ocr') {
-    body.deepseek_tool = {
-      purpose: ocrPurpose.value,
-      ...(uploadedToolFile.value
-        ? {
-            file_base64: uploadedToolFile.value.base64,
-            file_name: uploadedToolFile.value.name,
-            mime_type: uploadedToolFile.value.mimeType || undefined,
-          }
-        : {}),
-    }
-  } else if (
-    testScope.value === 'single' &&
-    testProtocol.value === 'deepseek_asr' &&
-    uploadedToolFile.value
-  ) {
-    body.deepseek_tool = {
-      file_base64: uploadedToolFile.value.base64,
-      file_name: uploadedToolFile.value.name,
-      mime_type: uploadedToolFile.value.mimeType || undefined,
-    }
-  } else if (testScope.value === 'single' && testProtocol.value === 'deepseek_tts') {
-    body.deepseek_tool = {
-      voice_id: ttsVoiceId.value.trim() || 'stella',
-    }
+  if (testScope.value !== 'single') return body
+  const file = uploadedToolFile.value
+  const upload = file
+    ? { file_base64: file.base64, file_name: file.name, mime_type: file.mimeType || undefined }
+    : undefined
+  switch (testProtocol.value) {
+    case 'deepseek_search':
+      body.deepseek_tool = { ...searchInput.value, ...(searchByImage.value ? upload : undefined) }
+      break
+    case 'deepseek_ocr':
+      body.deepseek_tool = { purpose: ocrPurpose.value, ...upload }
+      break
+    case 'deepseek_asr':
+      body.deepseek_tool = upload
+      break
+    case 'deepseek_tts':
+      body.deepseek_tool = { voice_id: ttsVoiceId.value.trim() || 'stella' }
+      break
   }
   return body
 }

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"unicode"
 	"unsafe"
@@ -37,6 +38,9 @@ const (
 	scopeExactDupOnly fieldScope = iota
 	scopeSkipSubtree
 	scopeRoot
+	scopeDeepSeekSearch
+	scopeSearchImage
+	scopeSearchRegion
 	scopeMetadata
 	scopeThinking
 	scopeReasoning
@@ -133,6 +137,12 @@ func ValidateRequestObject(data []byte) error {
 		return ErrRequestJSONMustBeObject
 	}
 	return ValidateRequestJSON(data)
+}
+
+// ValidateDeepSeekSearchRequest extends the common request rules only for
+// standalone Search. Other protocols can assign a different shape to image.
+func ValidateDeepSeekSearchRequest(data []byte) error {
+	return validateScopedJSON(data, scopeDeepSeekSearch, true)
 }
 
 // ValidateRequestJSON verifies that data encodes one valid RFC 8259 JSON value
@@ -341,6 +351,15 @@ func validateCanonicalFieldCase(scope fieldScope, name, folded string) error {
 // return scopeExactDupOnly so arbitrary caller property names stay valid.
 func childObjectScope(parent fieldScope, key string) fieldScope {
 	switch parent {
+	case scopeSearchImage:
+		if key == "region" {
+			return scopeSearchRegion
+		}
+	case scopeDeepSeekSearch:
+		if key == "image" {
+			return scopeSearchImage
+		}
+		fallthrough
 	case scopeRoot:
 		switch key {
 		case "thinking":
@@ -423,7 +442,7 @@ func childObjectScope(parent fieldScope, key string) fieldScope {
 // JSON array stored under key within parent.
 func childArrayElemScope(parent fieldScope, key string) fieldScope {
 	switch parent {
-	case scopeRoot:
+	case scopeRoot, scopeDeepSeekSearch:
 		switch key {
 		case "messages":
 			return scopeMessage
@@ -647,6 +666,10 @@ func buildCanonicalFieldsByScope() [fieldScopeCount]map[string]string {
 		"duration", "reference_images", "sdp", "session", "response",
 		"query", "items",
 	)
+	register(scopeDeepSeekSearch, "type", "count", "ori_question", "localization", "need_content")
+	maps.Copy(scopes[scopeDeepSeekSearch], scopes[scopeRoot])
+	register(scopeSearchImage, "url", "base64", "region")
+	register(scopeSearchRegion, "x_min", "y_min", "x_max", "y_max")
 	register(scopeMetadata, "user_id")
 	register(scopeThinking, "type", "budget_tokens")
 	register(scopeReasoning, "effort", "experimental")

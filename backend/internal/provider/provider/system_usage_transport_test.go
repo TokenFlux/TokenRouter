@@ -252,6 +252,8 @@ func TestSystemUsageTransportDeepSeekTools(t *testing.T) {
 		wantOutcome string  // expected recorded Outcome
 	}{
 		{"search", "/tools/search", "/v1/tools/search", `{"query":"DeepSeek"}`, "application/json", `{"results":[{"title":"Docs"}]}`, http.StatusOK, "search", 1, "success"},
+		{"image search", "/v1/tools/search", "/v1/tools/search", `{"type":"image_to_image","image":{"url":"https://example.org/cat"}}`, "application/json", `{"type":"image_to_image","results":[{"image":{"url":null},"content":[]},{"image":{"url":"https://example.org/a"}}]}`, http.StatusOK, "search", 1, "success"},
+		{"empty image search", "/tools/search", "/v1/tools/search", `{"type":"text_to_image","query":"cat"}`, "application/json", `{"type":"text_to_image","results":[]}`, http.StatusOK, "search", 0, "success"},
 		{"fetch empty", "/v1/tools/fetch", "/v1/tools/fetch", `{"url":"https://api-docs.deepseek.com/"}`, "application/json", `{"content":""}`, http.StatusOK, "fetch", 0, "success"},
 		{"ocr ignores informational tokens", "/v1/tools/ocr", "/v1/tools/ocr", "--boundary--", "application/json", `{"page_count":3,"markdown":"OK","usage":{"input_tokens":500,"output_tokens":40}}`, http.StatusOK, "ocr", 3, "success"},
 		{"tts binary wav", "/v1/tools/tts", "/v1/tools/tts", `{"text":"你好世界","voice_id":"stella"}`, "audio/wav", "RIFF\x24\x00\x00\x00WAVEfmt ", http.StatusOK, "tts", 4, "success"},

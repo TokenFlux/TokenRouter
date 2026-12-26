@@ -125,7 +125,8 @@
               @click="previewImageUrl = image.url"
             >
               <img
-                :src="image.url"
+                :src="image.thumbnailUrl || image.url"
+                referrerpolicy="no-referrer"
                 :alt="t('admin.providers.imagePreviewAlt', { index: index + 1 })"
                 class="max-h-64 w-full object-contain"
               />
@@ -213,6 +214,7 @@
           </button>
           <img
             :src="previewImageUrl"
+            referrerpolicy="no-referrer"
             :alt="t('admin.providers.imageLightboxAlt')"
             class="max-h-[90vh] max-w-[90vw] rounded-control object-contain shadow-2xl"
           />
