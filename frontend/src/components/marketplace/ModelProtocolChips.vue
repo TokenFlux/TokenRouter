@@ -19,7 +19,7 @@
       <li v-if="selectable">
         <button
           type="button"
-          class="choice-chip inline-flex items-center gap-1 rounded-compact bg-white/5 px-1.5 py-0.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-400 dark:bg-surface-subtle"
+          class="choice-chip inline-flex items-center rounded-compact bg-white/5 px-1.5 py-0.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-400 dark:bg-surface-subtle"
           :aria-pressed="selected === null"
           data-protocol="all"
           @click="emit('update:selected', null)"
@@ -40,9 +40,9 @@
         <component
           :is="selectable ? 'button' : 'span'"
           :type="selectable ? 'button' : undefined"
-          class="inline-flex items-center gap-1 rounded-compact px-1.5 py-0.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-400"
+          class="inline-flex items-center rounded-compact px-1.5 py-0.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-400"
           :class="[
-            selectable ? 'choice-chip' : 'text-white dark:text-dark-100',
+            selectable ? 'choice-chip' : 'gap-1 text-white dark:text-dark-100',
             protocol.native
               ? 'bg-emerald-500/15 ring-1 ring-inset ring-emerald-400/60'
               : 'bg-white/5 dark:bg-surface-subtle',

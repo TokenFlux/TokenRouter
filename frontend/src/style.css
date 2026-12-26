@@ -991,8 +991,23 @@
     @apply bg-primary-100 text-primary-700 dark:bg-primary-500/8 dark:text-primary-500;
   }
 
-  /* Keep the check's slot so toggling a chip cannot reflow the row. */
-  .choice-chip[aria-pressed='false'] > .choice-check,
+  /* A 12px check and one 4px gap take the same space as two 4px
+     spacers and their gaps. Center unchecked content without reflow. */
+  .choice-chip:has(> .choice-check) {
+    @apply gap-1;
+  }
+
+  .choice-chip[aria-pressed='false'] > .choice-check {
+    @apply hidden;
+  }
+
+  .choice-chip[aria-pressed='false']:has(> .choice-check)::before,
+  .choice-chip[aria-pressed='false']:has(> .choice-check)::after {
+    content: '';
+    @apply w-1 shrink-0;
+  }
+
+  /* Calendar presets keep the check in its own trailing column. */
   .date-picker-preset[aria-pressed='false'] > .choice-check {
     @apply invisible;
   }

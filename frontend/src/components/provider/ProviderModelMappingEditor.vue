@@ -126,7 +126,7 @@
                   :key="level"
                   type="button"
                   :aria-pressed="batchSelectedEfforts.includes(level)"
-                  class="choice-chip inline-flex h-8 items-center gap-1.5 rounded-compact px-2.5 font-mono text-xs font-medium"
+                  class="choice-chip inline-flex h-8 items-center rounded-compact px-2.5 font-mono text-xs font-medium"
                   :data-testid="
                     testId ? `${testId}-batch-effort-${level}` : `effort-mapping-batch-${level}`
                   "

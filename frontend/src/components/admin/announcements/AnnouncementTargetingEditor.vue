@@ -67,7 +67,7 @@
                       :key="plan.id"
                       type="button"
                       :aria-pressed="isPlanSelected(groupIndex, condIndex, plan.id)"
-                      class="choice-chip inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-sm"
+                      class="choice-chip inline-flex h-8 items-center rounded-full px-3 text-sm"
                       @click="
                         togglePlanSelection(
                           groupIndex,

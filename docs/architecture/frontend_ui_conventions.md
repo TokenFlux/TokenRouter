@@ -317,7 +317,7 @@
 
 - 小面积标签用色块，大面积信息卡用描边。选中态统一在 `style.css` 定义，调用处只设置布局、尺寸和业务内容。
 - 短标签用 `.choice-chip`，由 `aria-pressed`、`aria-selected` 或直属输入框的 `:checked` 驱动。选中时与侧栏和设置页签同色：浅色 `border-transparent bg-primary-100 text-primary-700`，深色 `dark:border-transparent dark:bg-primary-500/8 dark:text-primary-500`。
-- 选中标签悬停不变色，未选中时使用中性悬停底色。始终保留 1px 边框占位；行内勾选图标用 `.choice-check` 继承文字颜色，未选中时隐藏但保留位置，避免切换时相邻标签移动。
+- 选中标签悬停不变色，未选中时使用中性悬停底色。始终保留 1px 边框占位。带勾的短标签使用直属 `.choice-check` 图标（`size="xs"`），由共享样式控制间距。未选中时隐藏勾并将其空间均分到内容两侧，保持文字居中和标签宽度不变。
 - 信息卡选中时用 `.choice-card-selected`，边框与卡内 `.choice-sparkline` 的走势线、端点统一用浅色 `primary-600` / 深色 `primary-500`。正文、数值、说明及业务图标保留原色，圆形 `.choice-indicator` 用复选框填色。未选中时用 `.control-surface` 或卡片自身的中性样式。
 - 分页当前页（`aria-current="page"`）沿用短标签选中色块和文字色，保留 1px 浅蓝描边（浅色 `primary-200`、深色 `primary-500/20`），与相邻页码分隔线衔接。
 - 日期快捷项和选中日期（`aria-pressed`）、时分秒选项（`aria-selected`）与短标签共用选中色块和文字色。今日圆点默认用 `bg-ink-secondary`，选中时跟随文字颜色。

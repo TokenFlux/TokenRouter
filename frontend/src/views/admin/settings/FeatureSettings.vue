@@ -141,7 +141,7 @@
                 v-for="operation in creativeOperationChoices"
                 :key="operation"
                 type="button"
-                class="choice-chip inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-50"
+                class="choice-chip inline-flex items-center rounded-full px-3 py-1.5 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-50"
                 :disabled="creativeOperationCheckboxDisabled(index, operation)"
                 :aria-pressed="item.operations.includes(operation)"
                 @click="

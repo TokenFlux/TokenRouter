@@ -134,19 +134,13 @@ describe('surface theme', () => {
     )
   })
 
-  // Hover must not outrank a selected button, tab or checkbox label. The
-  // transparent border and hidden inline check both retain their layout slots.
+  // Hover must not outrank a selected button, tab or checkbox label.
   it('keeps chip geometry stable and shares the navigation tint with pages and date pickers', () => {
     expect(cssRules(parsedStyle, '.choice-chip').flatMap(applyTokens)).toEqual(
       expect.arrayContaining(['border', 'border-black/8', 'bg-surface', 'dark:border-dark-600']),
     )
     const hover = ".choice-chip:where(:hover:not(:disabled, [aria-disabled='true']))"
     expect(cssRules(parsedStyle, hover).flatMap(applyTokens)).toContain('bg-surface-hover')
-    expect(
-      cssRules(parsedStyle, ".choice-chip[aria-pressed='false'] > .choice-check").flatMap(
-        applyTokens,
-      ),
-    ).toEqual(['invisible'])
     const navigation = cssRules(parsedStyle, '.sidebar-link-active').flatMap(applyTokens)
     const tint = [
       'bg-primary-100',
@@ -171,6 +165,26 @@ describe('surface theme', () => {
         [...tint, 'border-transparent', 'dark:border-transparent'].sort(),
       )
     }
+  })
+
+  it('balances the space of an unchecked chip without moving calendar labels', () => {
+    const unchecked = ".choice-chip[aria-pressed='false']"
+    expect(cssRules(parsedStyle, '.choice-chip:has(> .choice-check)').flatMap(applyTokens)).toEqual(
+      ['gap-1'],
+    )
+    expect(cssRules(parsedStyle, `${unchecked} > .choice-check`).flatMap(applyTokens)).toEqual([
+      'hidden',
+    ])
+    for (const side of ['before', 'after']) {
+      const spacer = cssRules(parsedStyle, `${unchecked}:has(> .choice-check)::${side}`)
+      expect(spacer.flatMap(applyTokens)).toEqual(['w-1', 'shrink-0'])
+      expect(spacer.flatMap((rule) => declarations(rule, 'content'))).toEqual(["''"])
+    }
+    expect(
+      cssRules(parsedStyle, ".date-picker-preset[aria-pressed='false'] > .choice-check").flatMap(
+        applyTokens,
+      ),
+    ).toEqual(['invisible'])
   })
 
   // Show the applied count without changing the toolbar button's border in either theme.
