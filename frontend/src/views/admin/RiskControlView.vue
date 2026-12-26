@@ -972,7 +972,7 @@
               v-for="tab in settingsTabs"
               :key="tab.id"
               type="button"
-              class="choice-chip inline-flex h-9 items-center whitespace-nowrap rounded-control border-transparent px-3 py-1.5 text-sm font-medium dark:border-transparent"
+              class="choice-chip inline-flex h-9 items-center whitespace-nowrap rounded-control px-3 py-1.5 text-sm font-medium"
               :aria-pressed="activeSettingsTab === tab.id"
               @click="activeSettingsTab = tab.id"
             >

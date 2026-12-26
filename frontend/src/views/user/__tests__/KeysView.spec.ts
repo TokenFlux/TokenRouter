@@ -896,6 +896,21 @@ describe('user KeysView column settings', () => {
     },
   )
 
+  // The default duration, custom expiry and a newly chosen duration share one selection.
+  it('moves the expiry highlight between the day shortcuts and the custom chip', async () => {
+    const wrapper = await mountView()
+    await getButtonByText(wrapper, 'Create API Key').trigger('click')
+    await wrapper.get('#key-expiration').trigger('click')
+    const chips = wrapper.findAll('#key-form button.choice-chip')
+    const selected = () => chips.filter((chip) => chip.attributes('aria-pressed') === 'true')
+    expect(chips).toHaveLength(4)
+    expect(selected()).toEqual([chips[1]])
+    await getButtonByText(wrapper, 'keys.customDate').trigger('click')
+    expect(selected()).toEqual([chips[3]])
+    await chips[0].trigger('click')
+    expect(selected()).toEqual([chips[0]])
+  })
+
   // Clearing the date while expiration remains enabled blocks the update. The
   // user can still explicitly remove the saved expiry by turning the switch off.
   it('requires a date when editing a key with expiration enabled', async () => {

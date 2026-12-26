@@ -1234,13 +1234,9 @@
                 v-for="days in ['7', '30', '90']"
                 :key="days"
                 type="button"
+                class="choice-chip rounded-control px-3 py-1.5 text-sm"
+                :aria-pressed="formData.expiration_preset === days"
                 @click="setExpirationDays(parseInt(days))"
-                :class="[
-                  'rounded-control px-3 py-1.5 text-sm transition-colors',
-                  formData.expiration_preset === days
-                    ? 'bg-primary-100 text-primary-700 dark:bg-primary-500/8 dark:text-primary-500'
-                    : 'bg-surface-subtle text-gray-600 hover:bg-surface-hover dark:text-gray-400',
-                ]"
               >
                 {{
                   showEditModal ? t('keys.extendDays', { days }) : t('keys.expiresInDays', { days })
@@ -1248,13 +1244,9 @@
               </button>
               <button
                 type="button"
+                class="choice-chip rounded-control px-3 py-1.5 text-sm"
+                :aria-pressed="formData.expiration_preset === 'custom'"
                 @click="formData.expiration_preset = 'custom'"
-                :class="[
-                  'rounded-control px-3 py-1.5 text-sm transition-colors',
-                  formData.expiration_preset === 'custom'
-                    ? 'bg-primary-100 text-primary-700 dark:bg-primary-500/8 dark:text-primary-500'
-                    : 'bg-surface-subtle text-gray-600 hover:bg-surface-hover dark:text-gray-400',
-                ]"
               >
                 {{ t('keys.customDate') }}
               </button>

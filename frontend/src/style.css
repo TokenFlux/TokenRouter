@@ -976,9 +976,9 @@
   .choice-chip[aria-selected='true'],
   .choice-chip:has(> input:checked),
   .date-picker-preset[aria-pressed='true'],
-  .date-picker-day[aria-pressed='true'],
-  .date-time-picker-option[aria-selected='true'] {
-    @apply border-transparent dark:border-transparent;
+  .pagination-page-button[aria-current='page'] {
+    /* Calendar shortcuts only have a border width when they wrap into chips. */
+    @apply border-primary-200 dark:border-primary-500/20;
   }
 
   .choice-chip[aria-pressed='true'],
@@ -1010,11 +1010,6 @@
   /* Calendar presets keep the check in its own trailing column. */
   .date-picker-preset[aria-pressed='false'] > .choice-check {
     @apply invisible;
-  }
-
-  /* Keep the shared edges between page numbers visible against the selected fill. */
-  .pagination-page-button[aria-current='page'] {
-    @apply border-primary-200 dark:border-primary-500/20;
   }
 
   /* Cards keep their own surface, data and icon colors. */

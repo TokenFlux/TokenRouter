@@ -149,21 +149,25 @@ describe('surface theme', () => {
       'dark:text-primary-500',
     ]
     expect(navigation).toEqual(expect.arrayContaining(tint))
-    const currentPage = ".pagination-page-button[aria-current='page']"
-    expect(cssRules(parsedStyle, currentPage).flatMap(applyTokens).sort()).toEqual(
-      [...tint, 'border-primary-200', 'dark:border-primary-500/20'].sort(),
-    )
     for (const selector of [
       ".choice-chip[aria-pressed='true']",
       ".choice-chip[aria-selected='true']",
       '.choice-chip:has(> input:checked)',
+      ".pagination-page-button[aria-current='page']",
       ".date-picker-preset[aria-pressed='true']",
+    ]) {
+      expect(cssRules(parsedStyle, selector).flatMap(applyTokens).sort()).toEqual(
+        [...tint, 'border-primary-200', 'dark:border-primary-500/20'].sort(),
+      )
+    }
+    const preset = cssRules(parsedStyle, '.date-picker-preset').flatMap(applyTokens)
+    expect(preset).toContain('max-sm:border')
+    expect(preset).not.toContain('border')
+    for (const selector of [
       ".date-picker-day[aria-pressed='true']",
       ".date-time-picker-option[aria-selected='true']",
     ]) {
-      expect(cssRules(parsedStyle, selector).flatMap(applyTokens).sort()).toEqual(
-        [...tint, 'border-transparent', 'dark:border-transparent'].sort(),
-      )
+      expect(cssRules(parsedStyle, selector).flatMap(applyTokens).sort()).toEqual([...tint].sort())
     }
   })
 
