@@ -155,11 +155,9 @@ describe('surface theme', () => {
       'dark:text-primary-500',
     ]
     expect(navigation).toEqual(expect.arrayContaining(tint))
-    const softEdge = ['border-primary-200', 'dark:border-primary-500/20']
-    expect(cssRules(parsedStyle, '.filter-trigger-active').flatMap(applyTokens)).toEqual(softEdge)
     const currentPage = ".pagination-page-button[aria-current='page']"
     expect(cssRules(parsedStyle, currentPage).flatMap(applyTokens).sort()).toEqual(
-      [...tint, ...softEdge].sort(),
+      [...tint, 'border-primary-200', 'dark:border-primary-500/20'].sort(),
     )
     for (const selector of [
       ".choice-chip[aria-pressed='true']",
@@ -173,6 +171,18 @@ describe('surface theme', () => {
         [...tint, 'border-transparent', 'dark:border-transparent'].sort(),
       )
     }
+  })
+
+  // Show the applied count without changing the toolbar button's border in either theme.
+  it('keeps the active filter border neutral and highlights the count', () => {
+    const { styles } = parseVue('components/common/FilterDropdown.vue')
+    for (const sheet of [parsedStyle, styles]) {
+      const active = cssRules(sheet, '.filter-trigger-active').flatMap(applyTokens)
+      expect(active.filter((token) => /(^|:)border(-|$)/.test(token))).toEqual([])
+    }
+    expect(cssRules(styles, '.filter-trigger-count').flatMap(applyTokens)).toContain(
+      'bg-primary-600',
+    )
   })
 
   // Large selections must leave the card surface and typography untouched.

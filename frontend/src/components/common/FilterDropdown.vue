@@ -185,7 +185,7 @@ defineExpose({
 </script>
 
 <style scoped>
-/* Keep the icon neutral alongside the shared active border and the count badge. */
+/* The badge signals active filters while the trigger keeps its normal toolbar border. */
 .filter-trigger-active {
   @apply text-gray-900 dark:text-dark-50;
 }

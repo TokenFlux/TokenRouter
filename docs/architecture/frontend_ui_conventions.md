@@ -157,7 +157,7 @@
 列表工具栏的筛选面板统一使用 `FilterDropdown`，面板呈可折叠字段列表，单次点击即可切换条件。
 
 - 筛选触发器：统一用 `btn btn-secondary btn-filter`（36×36px 正圆）配 `listFilter` 图标（`md`、描边 2），与旁边的方形刷新等操作区分。筛选字段在面板内展开，工具栏保留关键词搜索。可监听 `open` 按需加载候选项。
-- 有生效条件时，触发器用[与分页当前页相同的浅蓝描边](#choice_selection)和品牌色数量角标（`.filter-trigger-count`），图标和底色保持中性。清空条件后恢复默认描边并隐藏角标。
+- 筛选触发器始终沿用次级按钮的中性边框。有生效条件时加深图标并显示品牌色数量角标（`.filter-trigger-count`），清空条件后恢复默认图标颜色并隐藏角标。
 - 面板外壳：宽 `18rem`、`rounded-surface` 配 `p-1.5`，由 `getFloatingPanelPosition` 左对齐防溢出。底部含「重置筛选」，支持 `keep-mounted` 与 `trigger-class`。
 - 字段行（`FilterField`）：传 `label` 与 `icon`，标题行高 36px（悬停中性灰）。收起且有值时箭头左侧显示品牌色摘要，展开后隐藏。打开面板时有值字段自动展开，总数不超过 3 个时全展开，支持多字段同时展开。
 - 选项行（`FilterOptions`）：props/事件同 `Select`，行高 32px，`.check-mark` 与标题图标同列；选中项无浅蓝底块，用品牌文字（`font-medium text-primary-700 dark:text-primary-500`）配勾选标记，悬停中性灰（`hover:bg-surface-hover`）。
@@ -319,7 +319,7 @@
 - 短标签用 `.choice-chip`，由 `aria-pressed`、`aria-selected` 或直属输入框的 `:checked` 驱动。选中时与侧栏和设置页签同色：浅色 `border-transparent bg-primary-100 text-primary-700`，深色 `dark:border-transparent dark:bg-primary-500/8 dark:text-primary-500`。
 - 选中标签悬停不变色，未选中时使用中性悬停底色。始终保留 1px 边框占位；行内勾选图标用 `.choice-check` 继承文字颜色，未选中时隐藏但保留位置，避免切换时相邻标签移动。
 - 信息卡选中时用 `.choice-card-selected`，边框与卡内 `.choice-sparkline` 的走势线、端点默认用浅色 `primary-600` / 深色 `primary-500`。缓存命中率缩略线与[主图](#trend_chart_guides)同色。正文、数值、说明及业务图标保留原色，圆形 `.choice-indicator` 用复选框填色。未选中时用 `.control-surface` 或卡片自身的中性样式。
-- 分页当前页（`aria-current="page"`）和已生效的筛选按钮（`.filter-trigger-active`）共用 1px 浅蓝描边（浅色 `primary-200`、深色 `primary-500/20`）。当前页另沿用短标签选中色块和文字色。
+- 分页当前页（`aria-current="page"`）沿用短标签选中色块和文字色，保留 1px 浅蓝描边（浅色 `primary-200`、深色 `primary-500/20`），与相邻页码分隔线衔接。
 - 日期快捷项和选中日期（`aria-pressed`）、时分秒选项（`aria-selected`）与短标签共用选中色块和文字色。今日圆点默认用 `bg-ink-secondary`，选中时跟随文字颜色。
 - 紧凑分段和只读状态标记保留各自的中性样式。
 

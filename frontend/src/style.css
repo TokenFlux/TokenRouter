@@ -997,8 +997,7 @@
     @apply invisible;
   }
 
-  /* The page number and filter count carry the emphasis, so their edges stay subtle. */
-  .filter-trigger-active,
+  /* Keep the shared edges between page numbers visible against the selected fill. */
   .pagination-page-button[aria-current='page'] {
     @apply border-primary-200 dark:border-primary-500/20;
   }

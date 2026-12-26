@@ -32,7 +32,7 @@
                   <Icon
                     name="clock"
                     size="sm"
-                    :class="autoRefreshEnabled ? 'text-primary-500' : ''"
+                    :class="{ 'text-primary-700 dark:text-primary-500': autoRefreshEnabled }"
                   />
                 </button>
                 <MotionTransition name="dropdown-fade">
