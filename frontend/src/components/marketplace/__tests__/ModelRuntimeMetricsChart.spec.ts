@@ -63,6 +63,8 @@ describe('ModelRuntimeMetricsChart', () => {
     ])
     const dataset = line.props('data').datasets[0]
     expect(dataset.borderColor).toBe(CHART_SERIES_COLORS.cacheHitRate)
+    expect(dataset.fill).toBe(true)
+    expect(dataset.backgroundColor).toBe(`${dataset.borderColor}20`)
     expect(dataset.data).toEqual([90, 25, 95, 0, null, 0, null, 0])
     expect(dataset.spanGaps).toBe(false)
     expect(dataset.clip).toBeGreaterThanOrEqual(
@@ -84,9 +86,9 @@ describe('ModelRuntimeMetricsChart', () => {
     expect(footer([{ dataIndex: 1 }])).toBe('Limited data')
     expect(footer([{ dataIndex: 3 }])).toBe('')
     await wrapper.setProps({ metric: 'ttft' })
-    expect(wrapper.getComponent({ name: 'Line' }).props('data').datasets[0].borderColor).not.toBe(
-      dataset.borderColor,
-    )
+    const ttft = wrapper.getComponent({ name: 'Line' }).props('data').datasets[0]
+    expect(ttft.borderColor).not.toBe(dataset.borderColor)
+    expect(ttft.backgroundColor).toBe(`${ttft.borderColor}20`)
     expect(
       wrapper
         .getComponent({ name: 'Line' })

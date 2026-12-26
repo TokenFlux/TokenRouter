@@ -1,15 +1,21 @@
 import { CHART_LEGEND_FONT_SIZE } from '@/composables/useChartTheme'
 
-// usageTrendStyle.ts keeps the token and performance charts on the same
-// line, legend and date-label conventions. Missing samples remain gaps.
+// usageTrendStyle.ts shares area, line, legend and date-label styling across
+// the usage and runtime charts.
+
+// Match the alpha channel of the Chart.js fill in currentColor SVG previews.
+const AREA_ALPHA = '20'
+export const USAGE_AREA_OPACITY = Number.parseInt(AREA_ALPHA, 16) / 255
+
+export function usageTrendArea(color: string, fill = true) {
+  return { borderColor: color, backgroundColor: `${color}${AREA_ALPHA}`, fill }
+}
 
 // usageTrendLine uses the translucent area color for the point and legend
 // interiors. Chart.js draws their outlines with the solid series color.
 export function usageTrendLine(color: string, fill = true) {
   return {
-    borderColor: color,
-    backgroundColor: `${color}20`,
-    fill,
+    ...usageTrendArea(color, fill),
     tension: 0.3,
     pointRadius: 3,
     spanGaps: false,

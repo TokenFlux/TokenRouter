@@ -11,7 +11,7 @@ import UsageSparkline from '../UsageSparkline.vue'
 // with present points; empty-series behavior is inspected directly through the component
 // wrapper.
 const pathOf = (values: Array<number | null>) =>
-  mount(UsageSparkline, { props: { values } }).find('path').attributes('d')
+  mount(UsageSparkline, { props: { values } }).get('path[stroke="currentColor"]').attributes('d')
 
 describe('UsageSparkline', () => {
   // A three-point series contains zero, a midpoint, and its maximum. The test checks the
@@ -20,10 +20,11 @@ describe('UsageSparkline', () => {
     expect(pathOf([0, 5, 10])).toBe('M0.00 30.00 L50.00 16.00 L100.00 2.00')
   })
 
-  // The card owns the theme color for both the SVG stroke and the HTML endpoint.
-  it('inherits the same foreground for the line and its endpoint', () => {
+  it('uses the card color for the translucent area, line and endpoint', () => {
     const wrapper = mount(UsageSparkline, { props: { values: [0, 5] } })
-    expect(wrapper.get('path').attributes('stroke')).toBe('currentColor')
+    const area = wrapper.get('path[fill="currentColor"]')
+    expect(Number(area.attributes('fill-opacity'))).toBe(0x20 / 255)
+    expect(wrapper.get('path[fill="none"]').attributes('stroke')).toBe('currentColor')
     expect(wrapper.get('[data-testid="sparkline-end"]').classes()).toContain('bg-current')
   })
 
@@ -60,12 +61,26 @@ describe('UsageSparkline', () => {
         lowSamples: [false, false, true, false, false, true],
       },
     })
-    expect(wrapper.get('path:not([stroke-dasharray])').attributes('d')).toBe(
+    expect(wrapper.get('path[stroke]:not([stroke-dasharray])').attributes('d')).toBe(
       'M0.00 2.00 L20.00 9.00',
     )
     const dashed = wrapper.get('path[stroke-dasharray]')
     expect(dashed.attributes('d')).toBe('M20.00 9.00 L40.00 23.00 L60.00 2.00M100.00 30.00l0 0')
     expect(dashed.attributes('opacity')).toBe('0.5')
+    expect(wrapper.get('path[fill="currentColor"]').attributes('d')).toBe(
+      'M0.00 30 L0.00 2.00 L20.00 9.00 L40.00 23.00 L60.00 2.00 V30 Z',
+    )
     expect(wrapper.get('[data-testid="sparkline-end"]').classes()).toContain('border-current')
+  })
+
+  it('closes each filled area at its own baseline and leaves isolated samples unfilled', async () => {
+    const wrapper = mount(UsageSparkline, {
+      props: { values: [2, 4, null, 4, 2], spanGaps: false },
+    })
+    expect(wrapper.get('path[fill="currentColor"]').attributes('d')).toBe(
+      'M0.00 30 L0.00 16.00 L25.00 2.00 V30 ZM75.00 30 L75.00 2.00 L100.00 16.00 V30 Z',
+    )
+    await wrapper.setProps({ values: [2, null, 4] })
+    expect(wrapper.find('path[fill="currentColor"]').exists()).toBe(false)
   })
 })

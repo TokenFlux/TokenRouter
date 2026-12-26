@@ -281,7 +281,7 @@ describe('UserDashboardUsageChart', () => {
     })
   })
 
-  it('renders all four card previews as unfilled lines', async () => {
+  it('shades the area below each of the four card previews', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(new Date(2026, 0, 15, 13, 30))
     vi.mocked(usageAPI.getDashboardTrend).mockResolvedValue(
@@ -307,8 +307,8 @@ describe('UserDashboardUsageChart', () => {
     const sparklines = wrapper.findAll('[data-testid^="usage-sparkline-"]')
     expect(sparklines).toHaveLength(4)
     for (const sparkline of sparklines) {
-      expect(sparkline.get('path').attributes('fill')).toBe('none')
-      expect(sparkline.get('path').attributes('stroke')).toBe('currentColor')
+      expect(sparkline.get('path[fill="currentColor"]').attributes('fill-opacity')).toBeDefined()
+      expect(sparkline.get('path[fill="none"]').attributes('stroke')).toBe('currentColor')
     }
   })
 
@@ -648,6 +648,9 @@ describe('UserDashboardUsageChart', () => {
     expect(datasets[0].pointRadius).toBeGreaterThan(0)
     const violet = CHART_SERIES_COLORS.cacheHitRate
     expect(datasets[0].borderColor).toBe(violet)
+    expect(datasets[0].fill).toBe(true)
+    expect(datasets[0].backgroundColor).toBe(`${violet}20`)
+    expect(datasets[0].pointBackgroundColor).toBe(violet)
     expect(datasets[0].pointHoverBackgroundColor).toBe(violet)
     const swatch = document.createElement('span').style
     swatch.color = violet

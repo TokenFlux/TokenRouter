@@ -230,6 +230,7 @@ import {
   CategoryScale,
   LinearScale,
   BarElement,
+  Filler,
   PointElement,
   LineElement,
   Tooltip,
@@ -248,6 +249,7 @@ import UsageSparkline from './UsageSparkline.vue'
 import UserDashboardTopModels from './UserDashboardTopModels.vue'
 import { useBalanceDisplay } from '@/composables/useBalanceDisplay'
 import { useTrendChart } from '@/components/charts/useTrendChart'
+import { usageTrendArea } from '@/components/charts/usageTrendStyle'
 import {
   CHART_OTHER_COLOR,
   CHART_SERIES_COLORS,
@@ -267,7 +269,7 @@ import { injectUsageChartState, type UsageMetric } from './usageChartState'
 // trend. Additive metrics stack absolute quantities; cache hit rate uses a 0–100% line.
 // The comparison interval contributes to the card deltas only.
 
-ChartJS.register(CategoryScale, LinearScale, BarElement, PointElement, LineElement, Tooltip)
+ChartJS.register(CategoryScale, LinearScale, BarElement, PointElement, LineElement, Tooltip, Filler)
 
 type BarSeries = {
   key: string
@@ -564,13 +566,12 @@ const lineData = computed(() => {
   const rate: ChartDataset<'line', Array<number | null>> = {
     label: t('dashboard.usageChart.metrics.cacheHitRate'),
     data,
-    borderColor: rateColor,
-    backgroundColor: rateColor,
+    ...usageTrendArea(rateColor),
     borderWidth: 2,
-    fill: false,
     cubicInterpolationMode: 'monotone',
     segment: segmentStyle,
     pointRadius: data.filter((value) => value !== null).length === 1 ? 3 : 0,
+    pointBackgroundColor: rateColor,
     pointHoverRadius: 5,
     pointHoverBorderWidth: 2,
     pointHoverBorderColor: surfaceColor.value,

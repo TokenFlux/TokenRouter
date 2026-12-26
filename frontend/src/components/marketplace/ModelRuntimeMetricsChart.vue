@@ -10,6 +10,7 @@ import { useI18n } from 'vue-i18n'
 import {
   Chart as ChartJS,
   CategoryScale,
+  Filler,
   LinearScale,
   PointElement,
   LineElement,
@@ -23,6 +24,7 @@ import {
 } from 'chart.js'
 import { Line } from 'vue-chartjs'
 import { useTrendChart } from '@/components/charts/useTrendChart'
+import { usageTrendArea } from '@/components/charts/usageTrendStyle'
 import { CHART_SERIES_COLORS, CHART_TICK_FONT_SIZE } from '@/composables/useChartTheme'
 import { externalTooltipHandler, hideExternalTooltip } from '@/utils/chartExternalTooltip'
 import type {
@@ -43,7 +45,7 @@ import {
 // line rather than dropping to zero, while isolated single-bucket observations
 // receive a visible dot so they remain readable.
 
-ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Tooltip)
+ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Tooltip, Filler)
 
 // Non-cache metrics use the brand color. Cache hits share the usage charts' purple.
 const BRAND_LINE_COLOR = { light: '#12A7E8', dark: '#00D2FF' }
@@ -128,11 +130,9 @@ const chartData = computed<ChartData<'line', Array<number | null>>>(() => ({
     {
       label: t(`marketplace.runtimeMetrics.shortLabels.${props.metric}`),
       data: series.value,
-      borderColor: mainColor.value,
-      backgroundColor: mainColor.value,
+      ...usageTrendArea(mainColor.value),
       borderWidth: 2,
       tension: 0.25,
-      fill: false,
       spanGaps: false,
       // Leave room for the entire hover ring at the zero and 100% boundaries.
       clip: 6,

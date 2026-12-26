@@ -1,7 +1,7 @@
 <template>
   <div class="usage-sparkline relative" aria-hidden="true">
     <!-- Recreate the wrapper when its path changes to replay the horizontal reveal. Keep clipping on the wrapper so percentages follow the container rather than SVG coordinates. -->
-    <div :key="`${paths.normal}-${paths.low}`" class="sparkline-wipe h-full w-full">
+    <div :key="`${paths.lines.normal}-${paths.lines.low}`" class="sparkline-wipe h-full w-full">
       <svg
         class="h-full w-full overflow-visible"
         viewBox="0 0 100 32"
@@ -9,7 +9,13 @@
         focusable="false"
       >
         <path
-          v-for="(d, kind) in paths"
+          v-if="paths.area"
+          :d="paths.area"
+          fill="currentColor"
+          :fill-opacity="USAGE_AREA_OPACITY"
+        />
+        <path
+          v-for="(d, kind) in paths.lines"
           :key="kind"
           :d="d"
           :stroke-dasharray="kind === 'low' ? '2 2' : undefined"
@@ -26,7 +32,7 @@
     <!-- Render the endpoint as HTML so stretching the SVG keeps the marker circular. -->
     <span
       v-if="endPoint"
-      :key="`end-${paths.normal}-${paths.low}`"
+      :key="`end-${paths.lines.normal}-${paths.lines.low}`"
       data-testid="sparkline-end"
       class="sparkline-end absolute h-1.5 w-1.5 rounded-full"
       :class="endPoint.low ? 'border border-current bg-surface' : 'bg-current'"
@@ -37,6 +43,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import { USAGE_AREA_OPACITY } from '@/components/charts/usageTrendStyle'
 
 // UsageSparkline.vue draws a compact usage trend. Dashboard charts span idle buckets by
 // default. Marketplace cards break the line at gaps and dim low-sample segments.
@@ -63,6 +70,7 @@ const WIDTH = 100
 const HEIGHT = 32
 // PADDING keeps the line stroke inside the vertical viewport at zero and maximum values.
 const PADDING = 2
+const BASELINE = HEIGHT - PADDING
 
 // coordinates retains each bucket index on the horizontal axis while scaling present values
 // against their maximum and a zero baseline.
@@ -72,7 +80,7 @@ const coordinates = computed(() => {
   // toY converts a present metric value into its vertically padded SVG coordinate.
   const toY = (value: number) => {
     const ratio = max > 0 ? value / max : 0
-    return HEIGHT - PADDING - ratio * (HEIGHT - PADDING * 2)
+    return BASELINE - ratio * (HEIGHT - PADDING * 2)
   }
   const step = values.length > 1 ? WIDTH / (values.length - 1) : 0
   return values.flatMap((value, index) =>
@@ -89,15 +97,16 @@ const coordinates = computed(() => {
   )
 })
 
-// paths partitions the line at gaps and style changes. A round zero-length stroke
-// keeps isolated observations visible without drawing through missing buckets.
+// Close the fill at each gap, but keep it continuous when only the stroke
+// switches to dashes. Isolated observations have no area.
 const paths = computed(() => {
   const points = coordinates.value
-  const result: Partial<Record<'normal' | 'low', string>> = {}
+  const lines: Partial<Record<'normal' | 'low', string>> = {}
+  const result = { lines, area: '' }
   if (!points.length) return result
   if (props.values.length === 1) {
     const y = points[0].y.toFixed(2)
-    result[points[0].low ? 'low' : 'normal'] = `M0 ${y} L${WIDTH} ${y}`
+    lines[points[0].low ? 'low' : 'normal'] = `M0 ${y} L${WIDTH} ${y}`
     return result
   }
 
@@ -106,16 +115,21 @@ const paths = computed(() => {
   points.forEach((point, i) => {
     const position = `${point.x.toFixed(2)} ${point.y.toFixed(2)}`
     const prev = points[i - 1]
+    const next = points[i + 1]
+    const endsHere = !next || (!props.spanGaps && next.index !== point.index + 1)
     if (!prev || (!props.spanGaps && point.index !== prev.index + 1)) {
       lastKind = undefined
-      if (!props.spanGaps && points[i + 1]?.index !== point.index + 1) {
+      if (!props.spanGaps && endsHere) {
         const kind = point.low ? 'low' : 'normal'
-        result[kind] = (result[kind] ?? '') + `M${position}l0 0`
+        lines[kind] = (lines[kind] ?? '') + `M${position}l0 0`
       }
     } else {
+      if (!lastKind) result.area += `M${prev.x.toFixed(2)} ${BASELINE} L${lastPosition}`
+      result.area += ` L${position}`
+      if (endsHere) result.area += ` V${BASELINE} Z`
       const kind = prev.low || point.low ? 'low' : 'normal'
       const start = lastKind === kind ? '' : `M${lastPosition}`
-      result[kind] = (result[kind] ?? '') + `${start} L${position}`
+      lines[kind] = (lines[kind] ?? '') + `${start} L${position}`
       lastKind = kind
     }
     lastPosition = position

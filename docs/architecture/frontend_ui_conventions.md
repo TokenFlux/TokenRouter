@@ -334,6 +334,7 @@
 - 分布表悬停：模型、分组与端点分布表的名称与箭头固定用中性主色（`text-gray-900 dark:text-white`），可展开行通过整行悬停底色（`hover:bg-surface-hover`）提供交互反馈；关闭明细或分组 ID `<= 0` 的行无悬停底色。
 - 用户仪表盘趋势图（`UserDashboardUsageChart`）：请求数、Token 和实际消费按[时段内模型贡献](../interfaces/http_api.md#user_dashboard_trend)堆叠为直角柱。全期前五按首次出现顺序从下向上分层，同时出现按该桶 Token 降序、模型名升序排列；其他模型用灰色斜纹置顶。图例与柱层同序，排行按指标排序并与柱层同色。悬停占比以完整时段总量为分母。
 - 仪表盘模型柱用 `metricTones.ts` 的固定分类色。仪表盘和模型广场的缓存命中率主图折线和图例用 `CHART_SERIES_COLORS.cacheHitRate` 的紫色。图例无边框，柱用圆点、线用短线。摘要卡缩略图统一用折线，颜色跟随[信息卡选中态](#choice_selection)，上期仅用于摘要卡环比。
+- 用户仪表盘和模型广场运行数据的主折线与缩略线沿用管理端耗时趋势的同色半透明填充（`components/charts/usageTrendStyle.ts`）。从曲线到零基线保持约 12.5% 不透明度，断线处留白，孤立点不填色。
 - 运维看板的切换、吞吐和错误趋势共用 `views/admin/ops/utils/opsTrend.ts`。各序列使用 1.5px 实线，不填充曲线下方区域，图例用同色短线。单点序列保留圆点。
 - 管理端用户趋势与运维切换率图的刻度和图例在浅色模式下使用 `useChartTheme` 的 `colors.text`，深色使用 `#D4D4D8`。`TeamMemberUsageCharts` 成员配色与 `DailyRevenueChart` 业务配色保留在组件内。
 - 数值格式：token 格式化用 `utils/format.ts` 的 `formatTokens`（两位小数千分位）和 `formatTokensK`（一位小数）；`ProviderTodayStatsCell` 保留 K1/M2 混合精度。
