@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 
 import { defineComponent, h, onMounted } from 'vue'
+import { BarElement } from 'chart.js'
 import { mockMotionEnvironment } from '@/__tests__/helpers/motion'
 import UserDashboardUsageChart from '../UserDashboardUsageChart.vue'
 import UserDashboardUsageToolbar from '../UserDashboardUsageToolbar.vue'
@@ -150,6 +151,40 @@ const mountChart = async () => {
   })
   await flushPromises()
   return wrapper
+}
+
+// Lay out a stack using real Chart.js hit boxes, one pixel per unit from
+// the baseline at 200. Index mode returns every layer, even at zero height.
+function barPointer(wrapper: Awaited<ReturnType<typeof mountChart>>, width = 760) {
+  const bar = wrapper.getComponent(Bar)
+  const plugin = bar.props('plugins').find((item) => item.id === 'usageBarHover')
+  const chart = {
+    width,
+    chartArea: { width, top: 12 },
+    canvas: document.createElement('canvas'),
+    get data() {
+      return bar.props('data')
+    },
+    getActiveElements: vi.fn(),
+    setActiveElements: vi.fn(),
+    draw: vi.fn(),
+  }
+  async function move(x: number, y: number, index = 0) {
+    let bottom = 200
+    chart.getActiveElements.mockReturnValue(
+      chart.data.datasets.map(({ data }, datasetIndex) => {
+        const base = bottom
+        bottom -= data[index]
+        const element = new BarElement({ x, width: 20, base, y: bottom })
+        return { element, index, datasetIndex }
+      }),
+    )
+    const args = { event: { x, y }, inChartArea: y >= chart.chartArea.top, changed: false }
+    plugin.afterEvent(chart, args)
+    await wrapper.vm.$nextTick()
+    return args.changed
+  }
+  return { chart, move }
 }
 
 describe('UserDashboardUsageChart', () => {
@@ -381,18 +416,39 @@ describe('UserDashboardUsageChart', () => {
       ['beta', [35, 0]],
     ])
     expect(datasets.every((item) => item.borderRadius === 0)).toBe(true)
-    const tooltip = bar.props('options').plugins.tooltip.callbacks
-    const item = { dataset: datasets[0], raw: 65, dataIndex: 0 }
-    expect(tooltip.title([item])).toBe('2026-01-15 00:00')
-    expect(tooltip.label(item)).toBe('alpha: 65 (65.0%)')
-    expect(tooltip.label({ ...item, raw: 0, dataIndex: 1 })).toBe('alpha: 0')
+    const { move, chart } = barPointer(wrapper)
+    await move(100, 150)
+    const tooltip = wrapper.get('[role="tooltip"]')
+    expect(tooltip.text()).toContain('2026-01-15 00:00')
+    const activeValues = () =>
+      tooltip.findAll('[data-active=true] .bar-tooltip-values span').map((cell) => cell.text())
+    expect(activeValues()).toEqual(['alpha', '65', '65.0%'])
+    expect(parseFloat(tooltip.element.style.left)).toBeGreaterThan(110)
+    const position = tooltip.attributes('style')
+    expect(await move(100, 160)).toBe(false)
+    expect(await move(100, 120)).toBe(true)
+    expect(activeValues()).toEqual(['beta', '35', '35.0%'])
+    expect(tooltip.attributes('style')).toBe(position)
+    await move(100, 40)
+    expect(tooltip.find('[data-active=true]').exists()).toBe(false)
+    expect(tooltip.findAll('[data-active]')).toHaveLength(2)
+    await move(125, 100, 1)
+    expect(wrapper.find('[role="tooltip"]').exists()).toBe(false)
     const beta = wrapper.get('[data-testid="usage-series-model:beta"]')
     expect(beta.attributes('aria-pressed')).toBe('true')
     await beta.trigger('click')
     expect(beta.attributes('aria-pressed')).toBe('false')
     expect(bar.props('data').datasets).toHaveLength(1)
-    expect(tooltip.label(item)).toContain('65.0%')
-    expect(tooltip.footer([item])).toBe('dashboard.usageChart.series.total: 100')
+    await move(100, 160)
+    const filtered = wrapper.get('[role="tooltip"]')
+    expect(filtered.text()).not.toContain('beta')
+    expect(filtered.text()).toContain('65.0%')
+    expect(filtered.get('.bar-tooltip-total span:last-child').text()).toBe('100')
+    document.dispatchEvent(new Event('pointerdown'))
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[role="tooltip"]').exists()).toBe(false)
+    expect(chart.setActiveElements).toHaveBeenCalledWith([])
+    expect(chart.draw).toHaveBeenCalledOnce()
     await wrapper.get('[data-testid="usage-series-model:alpha"]').trigger('click')
     expect(bar.props('data').datasets).toHaveLength(1)
   })
@@ -448,7 +504,12 @@ describe('UserDashboardUsageChart', () => {
     expect(other.key).toBe('others')
     expect(other.data[0]).toBe(3)
     expect(other.backgroundColor.setTransform).toHaveBeenCalledWith({ degrees: 45 })
-    expect(other.tooltip.callbacks.labelColor().backgroundColor).toBe(CHART_OTHER_COLOR)
+    await barPointer(wrapper).move(200, 173)
+    const remainder = wrapper.get('[role="tooltip"] [data-active=true]')
+    expect(remainder.text()).toContain('dashboard.usageChart.series.others')
+    const swatch = document.createElement('span').style
+    swatch.backgroundColor = CHART_OTHER_COLOR
+    expect(remainder.get('span').element.style.backgroundColor).toBe(swatch.backgroundColor)
     expect(ctx.fillRect).toHaveBeenCalledWith(0, 0, 3, 6)
     await wrapper.get('[data-testid="usage-series-model:model-0"]').trigger('click')
     expect(bar.props('data').datasets[0].backgroundColor).toBe(MODEL_STACK_COLORS[1])
@@ -513,10 +574,18 @@ describe('UserDashboardUsageChart', () => {
     expect(wrapper.findAll('[data-testid^="top-model-"]')[0].attributes('data-testid')).toBe(
       'top-model-b',
     )
-    const tooltip = cost.props('options').plugins.tooltip.callbacks
-    const item = { dataset: datasets[1], dataIndex: 0, raw: 3 }
-    expect(tooltip.label(item)).toBe('b: 3 (75.0%)')
-    expect(tooltip.footer([item])).toBe('dashboard.usageChart.series.total: 4')
+    const { move } = barPointer(wrapper, 300)
+    await move(180, 197)
+    const tooltip = wrapper.get('[role="tooltip"]')
+    expect(tooltip.findAll('.bar-tooltip-name').map((name) => name.text())).toEqual(['b', 'a'])
+    expect(tooltip.get('[data-active=true] .bar-tooltip-name').text()).toBe('b')
+    expect(tooltip.get('[data-active=true] .bar-tooltip-share').text()).toBe('75.0%')
+    expect(tooltip.get('.bar-tooltip-total span:last-child').text()).toBe('4')
+    const { right, width } = tooltip.element.style
+    expect(300 - parseFloat(right)).toBeLessThan(170)
+    expect(parseFloat(width)).toBeLessThan(180)
+    await move(180, 0)
+    expect(wrapper.find('[role="tooltip"]').exists()).toBe(false)
     setThemeMode('dark')
     await flushPromises()
     const updated = cost.props('data').datasets
@@ -560,8 +629,15 @@ describe('UserDashboardUsageChart', () => {
     const bars = wrapper.getComponent(Bar).props('data').datasets
     expect(bars).toHaveLength(1)
     expect(bars[0].data[0]).toBe(30)
+    await barPointer(wrapper).move(80, 180)
+    const tooltip = wrapper.get('[role="tooltip"]')
+    expect(tooltip.get('.bar-tooltip-name').text()).toBe('dashboard.usageChart.metrics.requests')
+    expect(tooltip.text()).toContain('30')
+    expect(tooltip.text()).not.toContain('%')
+    expect(tooltip.text()).not.toContain('dashboard.usageChart.series.total')
     await wrapper.get('[data-testid="usage-metric-cacheHitRate"]').trigger('click')
     expect(wrapper.findComponent(Bar).exists()).toBe(false)
+    expect(wrapper.find('[role="tooltip"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="usage-series-previous"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="usage-delta-cacheHitRate"]').text()).toContain('+25.0 pt')
     const line = wrapper.getComponent(Line)

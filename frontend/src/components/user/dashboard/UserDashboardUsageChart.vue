@@ -137,22 +137,65 @@
             <Icon name="chart" size="lg" class="text-gray-300 dark:text-dark-600" />
             {{ t('dashboard.usageChart.empty') }}
           </div>
-          <Bar
-            v-else-if="!isRate"
-            :key="chartKey"
-            :data="barData"
-            :options="barOptions"
-            :plugins="barPlugins"
-            :aria-label="chartTitle"
-            dataset-id-key="key"
-          />
+          <template v-else-if="!isRate">
+            <Bar
+              :key="chartKey"
+              :data="barData"
+              :options="barOptions"
+              :plugins="usageBarPlugins"
+              :aria-label="chartTitle"
+              dataset-id-key="key"
+            />
+            <div
+              v-if="barTooltip"
+              role="tooltip"
+              class="bar-tooltip pointer-events-none absolute z-chart-tooltip rounded-control border border-black/8 bg-surface p-1.5 text-xs tabular-nums text-ink shadow-lg dark:border-dark-600"
+              :style="barTooltip.style"
+            >
+              <div class="px-1.5 py-1 font-semibold">{{ barTooltip.date }}</div>
+              <div
+                v-for="row in barTooltip.rows"
+                :key="row.key"
+                class="bar-tooltip-row flex gap-2 rounded-compact p-1.5 data-[active=true]:bg-surface-hover dark:data-[active=true]:bg-surface-strong"
+                :data-active="row.active"
+              >
+                <span
+                  class="w-1 shrink-0 rounded-full"
+                  :style="{
+                    backgroundColor: row.color,
+                    backgroundImage: row.key === 'others' ? otherLegendFill : undefined,
+                  }"
+                ></span>
+                <div class="bar-tooltip-values flex min-w-0 flex-1 flex-wrap items-center gap-x-2">
+                  <span
+                    class="bar-tooltip-name min-w-0 flex-1 truncate"
+                    :class="{ 'font-semibold': row.active }"
+                    >{{ row.label }}</span
+                  >
+                  <span>{{ row.amount }}</span>
+                  <span
+                    v-if="row.share"
+                    class="bar-tooltip-share ml-auto w-12 text-right text-ink-secondary"
+                    >{{ row.share }}</span
+                  >
+                </div>
+              </div>
+              <div
+                v-if="barTooltip.total"
+                class="bar-tooltip-total mt-1 flex flex-wrap justify-between gap-x-2 border-t border-black/6 px-1.5 pb-1 pt-2 font-semibold dark:border-dark-600"
+              >
+                <span>{{ t('dashboard.usageChart.series.total') }}</span>
+                <span>{{ barTooltip.total }}</span>
+              </div>
+            </div>
+          </template>
           <template v-else>
             <Line
               ref="lineRef"
               :key="chartKey"
               :data="lineData"
               :aria-label="chartTitle"
-              :options="chartOptions"
+              :options="lineOptions"
               :plugins="chartPlugins"
             />
             <!-- The drawing plugin publishes the incomplete bucket position for this decorative endpoint after each redraw. -->
@@ -215,6 +258,7 @@ import { useCountUp } from '@/composables/useCountUp'
 import { externalTooltipHandler, hideExternalTooltip } from '@/utils/chartExternalTooltip'
 import { formatNumberLocaleString as formatNumber, formatTokensK } from '@/utils/format'
 import { splitModelTrend } from './topModels'
+import { useUsageBarHover } from './useUsageBarHover'
 import { cacheHitRateOf } from './usageChartData'
 import { CHART_REVEAL_MS, COUNT_UP_MS } from './dashboardMotion'
 import { OTHER_MODEL_STRIPE, METRIC_TONES, MODEL_STACK_COLORS, otherModelFill } from './metricTones'
@@ -474,28 +518,31 @@ const axisLabels = computed(() => current.value.map((point) => shortLabel(point.
 
 const surfaceColor = computed(() => (isDark.value ? CARD_SURFACE.dark : CARD_SURFACE.light))
 
+const { hover: barHover, plugin: barHoverPlugin } = useUsageBarHover()
+const usageBarPlugins = [...barPlugins, barHoverPlugin]
+const visibleSeries = computed(() =>
+  barSeries.value.filter((series) => !hiddenSeries.value.has(series.key)),
+)
 const barData = computed(() => ({
   labels: axisLabels.value,
-  datasets: barSeries.value
-    .filter((series) => !hiddenSeries.value.has(series.key))
-    .map(({ key, label, color, values }) => ({
+  datasets: visibleSeries.value.map(({ key, label, color, values }) => {
+    const fill = key === 'others' ? otherBarFill.value : color
+    return {
       key,
       label,
       data: values,
-      backgroundColor: key === 'others' ? otherBarFill.value : color,
-      // The external HTML tooltip needs a CSS color rather than a CanvasPattern.
-      tooltip: {
-        callbacks: { labelColor: () => ({ backgroundColor: color, borderColor: color }) },
-      },
+      backgroundColor: fill,
+      hoverBackgroundColor: fill,
       borderRadius: 0,
       maxBarThickness: 44,
-    })),
+    }
+  }),
 }))
 
 // Keep at least one series visible so the chart can always be restored via its legend.
 function toggleSeries(key: string) {
   if (hiddenSeries.value.delete(key)) return
-  if (barData.value.datasets.length > 1) hiddenSeries.value.add(key)
+  if (visibleSeries.value.length > 1) hiddenSeries.value.add(key)
 }
 
 // openBucketIndex identifies the final still-accumulating bucket when the interval includes
@@ -544,9 +591,32 @@ const formatAxisValue = (value: number): string => {
   return formatNumber(value)
 }
 
-// Shares always refer to the complete bucket, even when a legend item is hidden.
 const formatAmount = (value: number) =>
   metric.value === 'cost' ? formatBalanceAmount(value, { fractionDigits: 4 }) : formatNumber(value)
+
+// Sort the breakdown independently of stack order. Hidden models still count
+// toward the complete bucket total and each visible model's share.
+const barTooltip = computed(() => {
+  if (!barHover.value || isRate.value) return null
+  const { index, datasetIndex, style } = barHover.value
+  const total = currentMetricSeries.value[metric.value][index]
+  if (!total) return null
+  const split = barSeries.value.length > 1
+  const selected = datasetIndex === undefined ? undefined : visibleSeries.value[datasetIndex]
+  const rows = visibleSeries.value
+    .filter(({ values }) => values[index] > 0)
+    .sort((a, b) => b.values[index] - a.values[index])
+    .map(({ key, label, color, values }) => ({
+      key,
+      label,
+      color,
+      active: key === selected?.key,
+      amount: formatAmount(values[index]),
+      share: split ? formatPercent((values[index] / total) * 100) : '',
+    }))
+  if (!rows.length) return null
+  return { style, date: current.value[index].date, rows, total: split ? formatAmount(total) : '' }
+})
 
 // Exclude the open bucket and absent samples, but keep measured zeroes.
 const closedAverage = computed(() => {
@@ -556,38 +626,12 @@ const closedAverage = computed(() => {
   return closed.length ? closed.reduce((sum, value) => sum + value, 0) / closed.length : null
 })
 
-type TrendTooltip = TooltipItem<'line' | 'bar'>
-
 const chartOptions = computed(() => ({
   responsive: true,
   maintainAspectRatio: false,
   animation: false as const,
   interaction: { intersect: false, mode: 'index' as const },
   layout: { padding: { right: isRate.value ? 8 : 0 } },
-  plugins: {
-    legend: { display: false },
-    tooltip: {
-      enabled: false,
-      external: externalTooltipHandler,
-      callbacks: {
-        title: (items: TrendTooltip[]) => current.value[items[0]?.dataIndex]?.date ?? '',
-        label: (item: TrendTooltip) => {
-          const value = item.raw as number
-          const label = item.dataset.label
-          if (isRate.value) return `${label}: ${formatPercent(value)}`
-          const total = currentMetricSeries.value[metric.value][item.dataIndex]
-          const share =
-            total && barSeries.value.length > 1 ? ` (${formatPercent((value / total) * 100)})` : ''
-          return `${label}: ${formatAmount(value)}${share}`
-        },
-        footer: (items: TrendTooltip[]) => {
-          if (barSeries.value.length < 2 || !items.length) return ''
-          const total = currentMetricSeries.value[metric.value][items[0].dataIndex] ?? 0
-          return `${t('dashboard.usageChart.series.total')}: ${formatAmount(total)}`
-        },
-      },
-    },
-  },
   scales: {
     x: { ...timeAxis(), stacked: !isRate.value },
     y: {
@@ -602,9 +646,26 @@ const chartOptions = computed(() => ({
   },
 }))
 
+const lineOptions = computed(() => ({
+  ...chartOptions.value,
+  plugins: {
+    legend: { display: false },
+    tooltip: {
+      enabled: false,
+      external: externalTooltipHandler,
+      callbacks: {
+        title: (items: TooltipItem<'line'>[]) => current.value[items[0]?.dataIndex]?.date ?? '',
+        label: (item: TooltipItem<'line'>) =>
+          `${item.dataset.label}: ${formatPercent(item.raw as number)}`,
+      },
+    },
+  },
+}))
+
 // Bars rise together; only the line needs the clipped reveal and canvas annotations.
 const barOptions = computed(() => ({
   ...chartOptions.value,
+  plugins: { legend: { display: false }, tooltip: { enabled: false } },
   animation: reducedMotion.value === 'reduce' ? (false as const) : { duration: CHART_REVEAL_MS },
 }))
 
@@ -762,6 +823,30 @@ defineExpose({ chartCardRef })
 @container (min-width: 200px) {
   .metric-sparkline {
     display: block;
+  }
+}
+
+.bar-tooltip {
+  container-type: inline-size;
+  overflow-wrap: anywhere;
+}
+
+/* Stack amounts below the name when only a narrow strip beside the bar is available. */
+@container (max-width: 240px) {
+  .bar-tooltip-row {
+    @apply gap-1 p-1;
+  }
+
+  .bar-tooltip-values {
+    @apply gap-x-1;
+  }
+
+  .bar-tooltip-name {
+    flex-basis: 100%;
+  }
+
+  .bar-tooltip-share {
+    width: auto;
   }
 }
 </style>
