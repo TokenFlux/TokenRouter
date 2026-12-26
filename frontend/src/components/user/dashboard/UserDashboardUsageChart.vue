@@ -43,7 +43,6 @@
             v-if="loaded"
             class="metric-sparkline choice-sparkline h-8 w-20 shrink-0"
             :values="item.series"
-            :style="item.key === 'cacheHitRate' && isRate ? { color: rateColor } : undefined"
             :data-testid="`usage-sparkline-${item.key}`"
           />
         </div>

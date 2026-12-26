@@ -654,9 +654,9 @@ describe('UserDashboardUsageChart', () => {
     expect(
       wrapper.get('[data-testid="usage-legend-current"] > span').element.style.backgroundColor,
     ).toBe(swatch.color)
-    expect(wrapper.get('[data-testid="usage-sparkline-cacheHitRate"]').element.style.color).toBe(
-      swatch.color,
-    )
+    const sparkline = wrapper.get('[data-testid="usage-sparkline-cacheHitRate"]')
+    expect(sparkline.classes()).toContain('choice-sparkline')
+    expect(sparkline.element.style.color).toBe('')
     setThemeMode('dark')
     await flushPromises()
     expect(line.props('data').datasets[0].borderColor).toBe(violet)

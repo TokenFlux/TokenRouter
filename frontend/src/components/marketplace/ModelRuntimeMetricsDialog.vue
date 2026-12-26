@@ -127,7 +127,6 @@
             <UsageSparkline
               v-if="metricsData"
               class="choice-sparkline h-6 w-10 min-w-0 sm:h-7 sm:w-16"
-              :style="metricKey === selectedMetric ? cacheLineStyle : undefined"
               :values="metricSeries(metricKey)"
               :low-samples="alignedPoints.map((point) => isLowSample(point, metricKey))"
               :span-gaps="false"

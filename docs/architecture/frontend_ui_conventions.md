@@ -318,7 +318,7 @@
 - 小面积标签用色块，大面积信息卡用描边。选中态统一在 `style.css` 定义，调用处只设置布局、尺寸和业务内容。
 - 短标签用 `.choice-chip`，由 `aria-pressed`、`aria-selected` 或直属输入框的 `:checked` 驱动。选中时与侧栏和设置页签同色：浅色 `border-transparent bg-primary-100 text-primary-700`，深色 `dark:border-transparent dark:bg-primary-500/8 dark:text-primary-500`。
 - 选中标签悬停不变色，未选中时使用中性悬停底色。始终保留 1px 边框占位；行内勾选图标用 `.choice-check` 继承文字颜色，未选中时隐藏但保留位置，避免切换时相邻标签移动。
-- 信息卡选中时用 `.choice-card-selected`，边框与卡内 `.choice-sparkline` 的走势线、端点默认用浅色 `primary-600` / 深色 `primary-500`。缓存命中率缩略线与[主图](#trend_chart_guides)同色。正文、数值、说明及业务图标保留原色，圆形 `.choice-indicator` 用复选框填色。未选中时用 `.control-surface` 或卡片自身的中性样式。
+- 信息卡选中时用 `.choice-card-selected`，边框与卡内 `.choice-sparkline` 的走势线、端点统一用浅色 `primary-600` / 深色 `primary-500`。正文、数值、说明及业务图标保留原色，圆形 `.choice-indicator` 用复选框填色。未选中时用 `.control-surface` 或卡片自身的中性样式。
 - 分页当前页（`aria-current="page"`）沿用短标签选中色块和文字色，保留 1px 浅蓝描边（浅色 `primary-200`、深色 `primary-500/20`），与相邻页码分隔线衔接。
 - 日期快捷项和选中日期（`aria-pressed`）、时分秒选项（`aria-selected`）与短标签共用选中色块和文字色。今日圆点默认用 `bg-ink-secondary`，选中时跟随文字颜色。
 - 紧凑分段和只读状态标记保留各自的中性样式。
@@ -333,7 +333,7 @@
 - 饼图与环图：扇区按原始值绘制，不做对数压缩、不设最小占比、零值不占区，“其他”按实际值计算。分组、端点、成员消费与运维请求时长分布用环形饼图（分组与端点旁留明细表，成员与时长用图例 + tooltip）。
 - 分布表悬停：模型、分组与端点分布表的名称与箭头固定用中性主色（`text-gray-900 dark:text-white`），可展开行通过整行悬停底色（`hover:bg-surface-hover`）提供交互反馈；关闭明细或分组 ID `<= 0` 的行无悬停底色。
 - 用户仪表盘趋势图（`UserDashboardUsageChart`）：请求数、Token 和实际消费按[时段内模型贡献](../interfaces/http_api.md#user_dashboard_trend)堆叠为直角柱。全期前五按首次出现顺序从下向上分层，同时出现按该桶 Token 降序、模型名升序排列；其他模型用灰色斜纹置顶。图例与柱层同序，排行按指标排序并与柱层同色。悬停占比以完整时段总量为分母。
-- 仪表盘模型柱用 `metricTones.ts` 的固定分类色。仪表盘和模型广场的缓存命中率折线、选中缩略线和图例用 `CHART_SERIES_COLORS.cacheHitRate` 的紫色。图例无边框，柱用圆点、线用短线。摘要卡缩略图统一用折线，上期仅用于摘要卡环比。
+- 仪表盘模型柱用 `metricTones.ts` 的固定分类色。仪表盘和模型广场的缓存命中率主图折线和图例用 `CHART_SERIES_COLORS.cacheHitRate` 的紫色。图例无边框，柱用圆点、线用短线。摘要卡缩略图统一用折线，颜色跟随[信息卡选中态](#choice_selection)，上期仅用于摘要卡环比。
 - 运维看板的切换、吞吐和错误趋势共用 `views/admin/ops/utils/opsTrend.ts`。各序列使用 1.5px 实线，不填充曲线下方区域，图例用同色短线。单点序列保留圆点。
 - 管理端用户趋势与运维切换率图的刻度和图例在浅色模式下使用 `useChartTheme` 的 `colors.text`，深色使用 `#D4D4D8`。`TeamMemberUsageCharts` 成员配色与 `DailyRevenueChart` 业务配色保留在组件内。
 - 数值格式：token 格式化用 `utils/format.ts` 的 `formatTokens`（两位小数千分位）和 `formatTokensK`（一位小数）；`ProviderTodayStatsCell` 保留 K1/M2 混合精度。

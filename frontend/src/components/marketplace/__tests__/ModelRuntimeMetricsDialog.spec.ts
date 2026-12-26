@@ -238,7 +238,7 @@ describe('ModelRuntimeMetricsDialog', () => {
     await cache.trigger('click')
     expect(ttft.classes()).not.toContain('choice-card-selected')
     expect(cache.classes()).toContain('choice-card-selected')
-    expect(cache.find('.choice-sparkline').exists()).toBe(true)
+    expect(cache.get('.choice-sparkline').element.style.color).toBe('')
     expect(wrapper.get(legend).text()).toBe('Limited data')
     expect(wrapper.find(hint).exists()).toBe(false)
     expect(wrapper.get('[data-testid="chart-stub"]').attributes('data-average')).toBe('94.4')
