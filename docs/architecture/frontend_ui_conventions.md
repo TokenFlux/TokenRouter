@@ -438,7 +438,7 @@
 
 ## 合法例外
 
-- 营销页和落地页（`HomeView`、`KeyUsageView` 等公开页）的 hero 标题允许使用展示级字号。
+- 营销页和落地页（如 `HomeView`）的 hero 标题允许使用展示级字号。
 - `onboarding.css` 覆盖 driver.js 第三方样式时允许使用 `!important`。
 - `src/i18n/**` 导览文案 HTML 的内联样式属内容字符串，不参与 token 校验。
 - 测试文件里的负断言加 `check-ui-allow` 注释豁免。

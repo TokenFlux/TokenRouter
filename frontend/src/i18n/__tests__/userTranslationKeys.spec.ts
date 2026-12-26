@@ -112,7 +112,6 @@ function userSources(): string[] {
     ...[
       'views/HomeView.vue',
       'views/ModelMarketplaceView.vue',
-      'views/KeyUsageView.vue',
       'views/NotFoundView.vue',
       'components/common/LocalizedEditor.vue',
       'components/common/LocalizedFieldsEditor.vue',

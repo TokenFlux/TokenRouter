@@ -12,7 +12,6 @@ import { nodes, parseVue, variableInitializer } from '@/__tests__/helpers/source
 const entryPaths = [
   'components/layout/AppHeader.vue',
   'views/HomeView.vue',
-  'views/KeyUsageView.vue',
   'views/ModelMarketplaceView.vue',
 ]
 

@@ -11,7 +11,6 @@ import { nodes, parseVue, variableInitializer } from '@/__tests__/helpers/source
 const entries = [
   ['components/layout/AppHeader.vue', false],
   ['views/HomeView.vue', true],
-  ['views/KeyUsageView.vue', true],
   ['views/ModelMarketplaceView.vue', true],
   ['App.vue', false],
 ] as const

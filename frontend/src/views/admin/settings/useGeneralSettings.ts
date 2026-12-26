@@ -267,7 +267,6 @@ export function useGeneralSettings(form: GeneralSettingsForm) {
         title: zh ? '产品' : 'Product',
         links: [
           { label: zh ? '模型广场' : 'Models', url: '/models' },
-          { label: zh ? '用量查询' : 'Key usage', url: '/key-usage' },
           { label: zh ? '控制台' : 'Dashboard', url: '/dashboard' },
         ],
       },

@@ -848,10 +848,7 @@ const footerColumns = computed(() => {
   const quickLinks: Array<{
     label: string // Translated quick-link label.
     url: string // Internal or filtered documentation URL.
-  }> = [
-    { label: t('home.nav.models'), url: '/models' },
-    { label: t('keyUsage.title'), url: '/key-usage' },
-  ]
+  }> = [{ label: t('home.nav.models'), url: '/models' }]
   if (docUrl.value) {
     quickLinks.push({ label: t('home.docs'), url: docUrl.value })
   }

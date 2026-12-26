@@ -168,7 +168,6 @@ describe('backend mode public access', () => {
   // reaches its registered page.
   it.each([
     '/login',
-    '/key-usage',
     '/setup',
     '/models',
     '/legal/privacy',
@@ -237,7 +236,6 @@ describe('backend mode public access', () => {
     ['/admin/dashboard', true, undefined],
     ['/login', false, undefined],
     ['/register', false, undefined],
-    ['/key-usage', false, undefined],
     ['/login', true, '/admin/dashboard'],
   ])('checks signed-in %s administrator=%s', async (path, isAdmin, target) => {
     authStore.isAuthenticated = true

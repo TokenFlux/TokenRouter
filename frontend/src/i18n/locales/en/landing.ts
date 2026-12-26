@@ -1,7 +1,4 @@
-// landing.ts supplies English text for the public homepage, key usage lookup,
-// and setup wizard. Public navigation and introductory sections share this
-// dictionary with setup progress and usage details so these entry pages resolve
-// messages through the root catalog.
+// landing.ts supplies English text for the public homepage and setup wizard.
 
 export default {
   // Home Page
@@ -162,93 +159,6 @@ export default {
       quickLinks: 'Quick links',
       poweredBy: 'Powered by {name}',
     },
-  },
-  // Key Usage Query Page
-  keyUsage: {
-    title: 'API Key Usage',
-    subtitle: 'Enter your API Key to view real-time spending and usage status',
-    placeholder: 'sk-ant-mirror-xxxxxxxxxxxx',
-    query: 'Query',
-    querying: 'Querying...',
-    privacyNote: 'Your Key is processed locally in the browser and will not be stored',
-    dateRange: 'Date Range:',
-    dateRange15m: 'Last 15 Minutes',
-    dateRange30m: 'Last 30 Minutes',
-    dateRangeToday: 'Today',
-    dateRange7d: '7 Days',
-    dateRange30d: '30 Days',
-    dateRange90d: '90 Days',
-    dateRangeCustom: 'Custom',
-    apply: 'Apply',
-    used: 'Used',
-    detailInfo: 'Detail Information',
-    tokenStats: 'Token Statistics',
-    dailyDetail: 'Daily Detail',
-    modelStats: 'Model Usage Statistics',
-    // Table headers
-    date: 'Date',
-    model: 'Model',
-    requests: 'Requests',
-    inputTokens: 'Input Tokens',
-    outputTokens: 'Output Tokens',
-    cacheCreationTokens: 'Cache Creation',
-    cacheReadTokens: 'Cache Read',
-    cacheWriteTokens: 'Cache Write',
-    totalTokens: 'Total Tokens',
-    cost: 'Cost',
-    // Status
-    quotaMode: 'Key Quota Mode',
-    walletBalance: 'Wallet Balance',
-    billingMode: 'Billing mode',
-    billingUnavailable: 'Currently unavailable',
-    billingModes: {
-      auto: 'Automatic',
-      subscription: 'Selected subscription',
-      balance: 'Balance only',
-    },
-    billingSources: {
-      subscription: 'Subscription',
-      balance: 'Balance',
-    },
-    // Ring card titles
-    totalQuota: 'Total Quota',
-    limit5h: '5-Hour Limit',
-    limitDaily: 'Daily Limit',
-    limit7d: '7-Day Limit',
-    limitWeekly: 'Weekly Limit',
-    limitMonthly: 'Monthly Limit',
-    // Detail rows
-    remainingQuota: 'Remaining Quota',
-    expiresAt: 'Expires At',
-    todayExpires: '(expires today)',
-    daysLeft: '({days} days)',
-    usedQuota: 'Used Quota',
-    resetNow: 'Resetting soon',
-    subscriptionType: 'Subscription Type',
-    subscriptionExpires: 'Subscription Expires',
-    // Usage stat cells
-    todayRequests: 'Today Requests',
-    todayInputTokens: 'Today Input',
-    todayOutputTokens: 'Today Output',
-    todayTokens: 'Today Tokens',
-    todayCacheCreation: 'Today Cache Creation',
-    todayCacheRead: 'Today Cache Read',
-    todayCost: 'Today Cost',
-    rpmTpm: 'RPM / TPM',
-    totalRequests: 'Total Requests',
-    totalInputTokens: 'Total Input',
-    totalOutputTokens: 'Total Output',
-    totalTokensLabel: 'Total Tokens',
-    totalCacheCreation: 'Total Cache Creation',
-    totalCacheRead: 'Total Cache Read',
-    totalCost: 'Total Cost',
-    avgDuration: 'Avg Duration',
-    // Messages
-    enterApiKey: 'Please enter an API Key',
-    querySuccess: 'Query successful',
-    queryFailed: 'Query failed',
-    queryFailedRetry: 'Query failed, please try again later',
-    noDailyUsage: 'No daily usage data',
   },
   // Setup Wizard
   setup: {
