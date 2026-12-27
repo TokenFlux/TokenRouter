@@ -35,9 +35,10 @@ vi.mock('@/composables/useStepUp', async (importOriginal) => ({
 }))
 
 /** mountPanel opens the configuration tab around one accepted installation snapshot. */
-function mountPanel(readOnly = false) {
+function mountPanel(readOnly = false, installation = installationFixture()) {
   const wrapper = mount(PluginConfigPanel, {
-    props: { installation: installationFixture(), readOnly },
+    attachTo: document.body,
+    props: { installation, readOnly },
     global: { stubs: { Teleport: true } },
   })
   wrappers.push(wrapper)
@@ -59,6 +60,80 @@ afterEach(() => {
 })
 
 describe('plugin configuration tab', () => {
+  // Legacy declarations keep the generic card and one group uses its own
+  // localized heading. Both paths escape markup in publisher-provided titles.
+  it('keeps the legacy card and renders a single group as its own named card', async () => {
+    const legacy = mountPanel()
+    await flushPromises()
+    expect(legacy.findAll('.card')).toHaveLength(1)
+    expect(legacy.get('.card-header h2').text()).toBe('admin.plugins.detail.configTitle')
+    const installation = installationFixture()
+    installation.manifest.config!.groups = [{ key: 'main', label: { en: '<b>General</b>' } }]
+    installation.manifest.config!.fields![0]!.group = 'main'
+    const wrapper = mountPanel(false, installation)
+    await flushPromises()
+    expect(wrapper.findAll('.card')).toHaveLength(1)
+    expect(wrapper.get('.card-header h2').text()).toBe('<b>General</b>')
+    expect(wrapper.find('h2 b').exists()).toBe(false)
+  })
+
+  // All cards share a single submission. Both validation layers must focus the
+  // rejected field and leave other drafts and saved secret markers untouched.
+  it('reveals local and server errors across groups and saves one complete draft', async () => {
+    const installation = installationFixture()
+    installation.manifest.config = {
+      groups: [
+        { key: 'general', label: { en: 'General' } },
+        { key: 'orders', label: { en: 'Orders' } },
+      ],
+      fields: [
+        { key: 'name', label: { en: 'Name' }, type: 'string', group: 'general' },
+        { key: 'token', label: { en: 'Token' }, type: 'secret', group: 'general' },
+        { key: 'reward', label: { en: 'Reward' }, type: 'integer', min: 1, group: 'orders' },
+      ],
+    }
+    fixture.config.mockResolvedValueOnce({
+      values: { name: 'Farm', token: { set: true }, reward: 1 },
+    })
+    const wrapper = mountPanel(false, installation)
+    await flushPromises()
+    const cards = wrapper.findAll('.card')
+    expect(cards.map((card) => card.get('h2').text())).toEqual(['General', 'Orders'])
+    expect(wrapper.find('.card .card').exists()).toBe(false)
+    expect(wrapper.find('[role="tablist"]').exists()).toBe(false)
+    const name = cards[0]!.get('#plugin-config-name')
+    const reward = cards[1]!.get('#plugin-config-reward')
+    expect(name.isVisible() && reward.isVisible()).toBe(true)
+    await name.setValue('Valley')
+    await reward.setValue('0')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(document.activeElement).toBe(reward.element)
+    expect(fixture.saveConfig).not.toHaveBeenCalled()
+    await reward.setValue('3')
+    fixture.saveConfig.mockRejectedValueOnce({
+      message: 'Rejected',
+      metadata: {
+        fields: JSON.stringify([{ path: 'name', message: 'must match the declared pattern' }]),
+      },
+    })
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(document.activeElement).toBe(name.element)
+    expect(rewardValue(wrapper)).toBe('3')
+    await name.setValue('Bay')
+    fixture.saveConfig.mockResolvedValueOnce({
+      values: { name: 'Bay', token: { set: true }, reward: 3 },
+    })
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(fixture.saveConfig).toHaveBeenLastCalledWith(installation.plugin_id, {
+      name: 'Bay',
+      reward: 3,
+    })
+    expect(wrapper.emitted('saved')).toHaveLength(1)
+  })
+
   // The configuration endpoint rejects a changed field. The editor keeps the typed
   // reward and the save bar, and exposes the request failure for an explicit retry.
   it('preserves edits when saving fails', async () => {

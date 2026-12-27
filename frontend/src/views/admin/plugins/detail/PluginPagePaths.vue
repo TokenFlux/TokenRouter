@@ -64,7 +64,6 @@ onBeforeUnmount(() => stepUp.onCancel())
 <template>
   <section v-if="manifest.frontend?.pages?.length" class="space-y-4">
     <SettingsNotice v-if="error" tone="error">{{ error }}</SettingsNotice>
-    <p class="text-sm text-gray-500 dark:text-dark-400">{{ t('admin.plugins.paths.hint') }}</p>
     <div v-for="page in manifest.frontend.pages" :key="page.id" class="card space-y-3 p-4">
       <label class="block space-y-2">
         <span class="flex flex-wrap items-center justify-between gap-2 text-sm font-medium"

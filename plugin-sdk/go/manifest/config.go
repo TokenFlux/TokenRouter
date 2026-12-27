@@ -29,13 +29,22 @@ import (
 var fieldKeyPattern = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_]{0,63}$`)
 
 // Config defines the administrator-editable fields accepted by one plugin release.
+// Groups only affect presentation. Values and migrations always use field keys.
 type Config struct {
-	Fields []Field `json:"fields,omitempty"` // ordered configuration field declarations
+	Groups []ConfigGroup `json:"groups,omitempty"` // optional ordered sections in the configuration editor
+	Fields []Field       `json:"fields,omitempty"` // ordered configuration field declarations
+}
+
+// ConfigGroup names one optional section independently of its translated label.
+type ConfigGroup struct {
+	Key   string        `json:"key"`   // stable identifier referenced by fields
+	Label LocalizedText `json:"label"` // localized group title
 }
 
 // Field declares a typed setting, its presentation, and optional validation constraints.
 type Field struct {
 	Key         string        `json:"key"`                   // unique configuration field key
+	Group       string        `json:"group,omitempty"`       // optional reference to a declared configuration group
 	Type        string        `json:"type"`                  // configuration field type
 	Label       LocalizedText `json:"label"`                 // localized form field label
 	Description LocalizedText `json:"description,omitempty"` // optional localized field explanation
@@ -63,6 +72,15 @@ func (c Config) validate(e *ValidationError) {
 	if len(c.Fields) > 50 {
 		e.add("config.fields", "must contain at most 50 fields")
 	}
+	groups := make(map[string]bool, len(c.Groups))
+	for i, group := range c.Groups {
+		prefix := fmt.Sprintf("config.groups[%d]", i)
+		if !fieldKeyPattern.MatchString(group.Key) || groups[group.Key] {
+			e.add(prefix+".key", "must be a unique configuration group key")
+		}
+		groups[group.Key] = true
+		validateText(e, prefix+".label", group.Label, 24)
+	}
 	seen := make(map[string]bool)
 	for i, f := range c.Fields {
 		prefix := fmt.Sprintf("config.fields[%d]", i)
@@ -70,6 +88,9 @@ func (c Config) validate(e *ValidationError) {
 			e.add(prefix+".key", "must be a unique configuration key")
 		}
 		seen[f.Key] = true
+		if f.Group != "" && !groups[f.Group] {
+			e.add(prefix+".group", "must reference a declared configuration group")
+		}
 		validateText(e, prefix+".label", f.Label, 24)
 		if len(f.Description) > 0 {
 			validateText(e, prefix+".description", f.Description, 300)

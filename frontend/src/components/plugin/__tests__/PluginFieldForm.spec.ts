@@ -32,6 +32,47 @@ function declaration(type: PluginField['type']): PluginField {
 }
 
 describe('manifest field renderer', () => {
+  // The publisher's group order can differ from field order. Each visible
+  // field belongs to exactly one sibling card and shares the same draft.
+  it('renders one card per nonempty group, including unassigned fields last', async () => {
+    const wrapper = mount(PluginFieldForm, {
+      attachTo: document.body,
+      props: {
+        title: 'Configuration',
+        description: 'Save once',
+        groups: [
+          { key: 'access', label: { en: 'Access' } },
+          { key: 'unused', label: { en: 'Unused' } },
+          { key: 'rates', label: { en: 'Rates' } },
+        ],
+        fields: [
+          { ...declaration('number'), group: 'rates' },
+          { ...declaration('boolean'), group: 'access' },
+          declaration('textarea'),
+          { ...declaration('integer'), group: 'rates' },
+        ],
+        modelValue: { number: 0.5, boolean: true, textarea: 'Note', integer: 9 },
+      },
+    })
+    wrappers.push(wrapper)
+    const cards = wrapper.findAll('.card')
+    expect(cards.map((card) => card.get('h2').text())).toEqual([
+      'Access',
+      'Rates',
+      'plugins.fields.other',
+    ])
+    expect(wrapper.find('.card .card').exists()).toBe(false)
+    expect(wrapper.find('[role="tablist"]').exists()).toBe(false)
+    expect(wrapper.text().match(/Save once/g)).toHaveLength(1)
+    expect(cards[0]!.get('#plugin-config-boolean').isVisible()).toBe(true)
+    expect(cards[1]!.findAll('input').map((input) => input.attributes('id'))).toEqual([
+      'plugin-config-number',
+      'plugin-config-integer',
+    ])
+    expect(cards[2]!.get('#plugin-config-textarea').isVisible()).toBe(true)
+    await expect(wrapper.vm.validate()).resolves.toEqual(wrapper.props('modelValue'))
+  })
+
   // A declaration supplies localized help containing markup-like characters.
   // The form displays the selected explanation beneath its label as plain text,
   // and fields without a description do not acquire an empty hint element.

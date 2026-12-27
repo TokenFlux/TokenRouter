@@ -17,6 +17,25 @@ SDK 处理握手、回调连接、panic 恢复和父进程观察。后台 gorout
 
 Config 提供 String、Float、Int、Bool、Secret 等读取器。secret 在宿主数据库中加密，Init 收到已解密配置；日志、响应和前端资源不得反射 secret。新增、删除或改变字段时，考虑上一版本配置的迁移及回滚。
 
+### 给后台配置分组
+
+在 `plugin.json` 的 `config` 中声明有序的 `groups`，再给字段设置 `group`。下面的示例会显示“基础设置”和“奖励”两张独立卡片。
+
+```json
+{
+  "groups": [
+    { "key": "general", "label": { "en": "General", "zh": "基础设置" } },
+    { "key": "rewards", "label": { "en": "Rewards", "zh": "奖励" } }
+  ],
+  "fields": [
+    { "key": "open", "group": "general", "type": "boolean", "label": { "en": "Open", "zh": "开放活动" } },
+    { "key": "amount", "group": "rewards", "type": "integer", "label": { "en": "Amount", "zh": "奖励数量" } }
+  ]
+}
+```
+
+各张卡片共享同一份草稿，一次保存全部修改。代码继续用 `cfg.Int("amount")` 读取奖励数量。调整分组时保留原字段键即可。旧版严格解析器会拒绝新增的声明属性，请使用支持分组的宿主与打包工具，并在发布时据实设置 `minHostVersion`。
+
 ## 宿主能力
 
 | 客户端 | 主要方法与边界 |

@@ -8,7 +8,6 @@ export default {
     title: 'Page paths',
     custom: 'Custom path',
     redirect: 'Keep redirects from old addresses',
-    hint: 'Leave blank to use the default. The host checks for conflicts with site and plugin paths before saving.',
     aliases: 'Retained redirects',
     conflict: 'Path {path} is reserved by {owner}',
     standalone: 'Standalone app',
@@ -383,7 +382,6 @@ export default {
     otherSource:
       'This plugin is installed from another source. Enable "Force overwrite installation" in the install review to switch to this source.',
     configTitle: 'Plugin configuration',
-    configHint: 'Changes apply as soon as they are saved; the plugin does not restart.',
     noConfigurationHint: 'The publisher did not declare any settings for this plugin.',
     limitsHint:
       'Caps on what the plugin may do with funds and entitlements. Set a value to 0 to forbid that action.',

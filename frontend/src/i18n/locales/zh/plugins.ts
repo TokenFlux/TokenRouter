@@ -5,6 +5,7 @@
 
 export default {
   fields: {
+    other: '其他设置',
     secretSaved: '已保存，不修改则保留',
     secretHint: '输入新值可替换已保存的密钥。',
     secretWillClear: '保存时将清除已有密钥。',

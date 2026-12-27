@@ -1,12 +1,13 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import type { PluginField } from '@/api/plugins.types'
+import type { PluginConfigGroup, PluginField } from '@/api/plugins.types'
 import Input from '@/components/common/Input.vue'
 import TextArea from '@/components/common/TextArea.vue'
 import Select from '@/components/common/Select.vue'
 import Toggle from '@/components/common/Toggle.vue'
 import SettingRow from '@/components/common/settings/SettingRow.vue'
+import PluginFieldGroups from './PluginFieldGroups.vue'
 import { pluginText, validatePluginDraft, type PluginFieldDraft } from './configurationFields'
 
 // PluginFieldForm.vue renders the seven manifest field types with native controls.
@@ -28,6 +29,9 @@ import { pluginText, validatePluginDraft, type PluginFieldDraft } from './config
 const props = withDefaults(
   defineProps<{
     fields: PluginField[] // Ordered manifest field declarations.
+    groups?: PluginConfigGroup[] // Optional groups rendered as separate cards.
+    title?: string // Heading for an ungrouped configuration card.
+    description?: string // Save hint shared by all configuration cards.
     modelValue: PluginFieldDraft // Parent-owned editable scalar values.
     secretsSet?: Record<string, boolean> // Saved secret presence by field.
     serverErrors?: Record<string, string> // Backend constraint messages by field.
@@ -36,6 +40,7 @@ const props = withDefaults(
     idPrefix?: string // Form-local control identity prefix.
   }>(),
   {
+    groups: () => [],
     secretsSet: () => ({}),
     serverErrors: () => ({}),
     disabled: false,
@@ -51,7 +56,7 @@ const emit = defineEmits<{
   change: [key: string] // Field changed by user.
 }>()
 const { t, locale } = useI18n()
-const root = ref<HTMLElement | null>(null)
+const layout = ref<InstanceType<typeof PluginFieldGroups> | null>(null)
 const localErrors = ref<Record<string, string>>({})
 const errors = computed(() => ({ ...props.serverErrors, ...localErrors.value }))
 
@@ -89,13 +94,18 @@ async function validate(): Promise<Record<string, string | number | boolean> | n
   )
   if (Object.keys(result.errors).length === 0) return result.values
   await nextTick()
-  root.value
-    ?.querySelector<HTMLElement>(
-      '[data-invalid="true"] input, [data-invalid="true"] textarea, [data-invalid="true"] button',
-    )
-    ?.focus()
+  layout.value?.focusError()
   return null
 }
+
+// Rejected fields are focusable once the parent has released its save lock.
+watch(
+  () => props.serverErrors,
+  (issues) => {
+    if (Object.keys(issues).length) layout.value?.focusError()
+  },
+  { flush: 'post' },
+)
 
 // The editor exposes validation to its owning form; value creation stays available
 // from the shared module for callers loading a redacted configuration response.
@@ -103,8 +113,15 @@ defineExpose({ validate })
 </script>
 
 <template>
-  <div ref="root" class="space-y-4">
-    <div v-for="field in fields" :key="field.key" :data-invalid="!!errors[field.key]">
+  <PluginFieldGroups
+    ref="layout"
+    v-slot="{ items }"
+    :fields="fields"
+    :groups="groups"
+    :title="title"
+    :description="description"
+  >
+    <div v-for="field in items" :key="field.key" :data-invalid="!!errors[field.key]">
       <SettingRow
         :id="`${idPrefix}-${field.key}`"
         :label-for="`${idPrefix}-${field.key}`"
@@ -193,5 +210,5 @@ defineExpose({ validate })
         >{{ errors[field.key] }}</p
       >
     </div>
-  </div>
+  </PluginFieldGroups>
 </template>

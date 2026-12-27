@@ -11,6 +11,56 @@ import (
 // while submitted values retain explicit zero and false settings and cannot
 // acquire undeclared keys or silently bypass their configured type constraints.
 
+// TestConfigGroupsRoundTrip keeps translations and group references in the
+// declaration while normalizing the same flat settings used by older plugins.
+func TestConfigGroupsRoundTrip(t *testing.T) {
+	m := validManifest(t)
+	m.Config.Groups = []ConfigGroup{{Key: "orders", Label: LocalizedText{"en": "Orders", "zh": "收购单"}}}
+	m.Config.Fields[0].Group = "orders"
+	m.Config.Fields = append(m.Config.Fields, Field{Key: "open", Type: "boolean", Label: LocalizedText{"en": "Open"}})
+	raw, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(parsed.Config.Groups) != 1 || parsed.Config.Groups[0].Label.Localize("zh-Hans") != "收购单" || parsed.Config.Fields[0].Group != "orders" {
+		t.Fatal("localized configuration group was lost")
+	}
+	values, err := parsed.Config.Normalize(map[string]any{"open": false})
+	if err != nil || len(values) != 2 || values["open"] != false || values["reward"] != json.Number("0.1") {
+		t.Fatalf("unexpected flat settings: %v, %v", values, err)
+	}
+	if _, err := parsed.Config.Normalize(map[string]any{"orders": "value"}); err == nil {
+		t.Fatal("accepted group key as a setting")
+	}
+}
+
+// TestConfigGroupValidation identifies broken references and incomplete titles
+// before the administrator can load a form that hides any of its fields.
+func TestConfigGroupValidation(t *testing.T) {
+	group := ConfigGroup{Key: "orders", Label: LocalizedText{"en": "Orders"}}
+	for _, tc := range []struct {
+		groups []ConfigGroup
+		path   string
+	}{
+		{nil, "config.fields[0].group"},
+		{[]ConfigGroup{group, group}, "config.groups[1].key"},
+		{[]ConfigGroup{{Key: "bad key", Label: group.Label}}, "config.groups[0].key"},
+		{[]ConfigGroup{{Key: group.Key, Label: LocalizedText{"zh": "收购单"}}}, "config.groups[0].label.en"},
+		{[]ConfigGroup{{Key: group.Key, Label: LocalizedText{"en": strings.Repeat("x", 25)}}}, "config.groups[0].label.en"},
+	} {
+		m := validManifest(t)
+		m.Config.Groups = tc.groups
+		m.Config.Fields[0].Group = group.Key
+		if err := m.Validate(); err == nil || !strings.Contains(err.Error(), tc.path) {
+			t.Errorf("expected %s, got %v", tc.path, err)
+		}
+	}
+}
+
 // TestConfigDescriptionsRoundTrip preserves localized help through manifest parsing.
 // The explanation must remain metadata rather than become a submitted setting,
 // and descriptions must obey the same English fallback and Unicode bounds as labels.

@@ -5,6 +5,7 @@
 
 export default {
   fields: {
+    other: 'Other settings',
     secretSaved: 'Saved; leave unchanged to keep',
     secretHint: 'Enter a new value to replace the saved secret.',
     secretWillClear: 'The saved secret will be cleared on save.',

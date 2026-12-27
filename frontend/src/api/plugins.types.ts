@@ -13,6 +13,7 @@ export type PluginFieldType =
 /** PluginField preserves one validated manifest configuration declaration. */
 export interface PluginField {
   key: string // Unique configuration field key.
+  group?: string // Optional presentation group key.
   type: PluginFieldType // Declared configuration value type.
   label: LocalizedPluginText // Localized configuration field label.
   description?: LocalizedPluginText // Optional localized field explanation.
@@ -112,7 +113,14 @@ export interface PluginResources {
 
 /** PluginConfiguration retains the ordered fields accepted by an installed release. */
 export interface PluginConfiguration {
+  groups?: PluginConfigGroup[] // Ordered presentation groups, independent of stored values.
   fields?: PluginField[] // Ordered editable configuration declarations.
+}
+
+/** PluginConfigGroup supplies a stable group identity and its translated title. */
+export interface PluginConfigGroup {
+  key: string // Manifest-local group identifier.
+  label: LocalizedPluginText // Localized configuration card title.
 }
 
 /** PluginBackend lists native HTTP and scheduled contributions from the manifest. */

@@ -54,6 +54,9 @@ let generation = 0
 
 // fields lists the manifest declarations; dirty compares the draft with the accepted baseline.
 const fields = computed(() => props.installation.manifest.config?.fields ?? [])
+const incompleteHint = computed(() =>
+  props.installation.enabled ? undefined : t('admin.plugins.incompleteHint'),
+)
 const dirty = computed(() => !loading.value && fingerprint(draft.value) !== baseline.value)
 
 /** fingerprint compares flat scalar payloads independently of backend object-key ordering. */
@@ -120,12 +123,13 @@ async function save(): Promise<void> {
   if (props.readOnly || saving.value || loading.value || !form.value) return
   const current = generation
   const pluginId = props.installation.plugin_id
-  saving.value = true
   saveError.value = ''
   serverErrors.value = {}
+  // Keep controls focusable until the full draft passes local validation.
+  const values = await form.value.validate()
+  if (!values || current !== generation || saving.value || props.readOnly) return
+  saving.value = true
   try {
-    const values = await form.value.validate()
-    if (!values || current !== generation) return
     const saved = await stepUp.run(async () => {
       if (current !== generation) throw new StepUpCancelledError()
       try {
@@ -192,12 +196,9 @@ onBeforeUnmount(() => {
     }}</SettingsNotice>
     <SettingsNotice v-if="saveError" tone="error">{{ saveError }}</SettingsNotice>
     <SettingsCard
+      v-if="loading || readError || !fields.length"
       :title="t('admin.plugins.detail.configTitle')"
-      :description="
-        installation.enabled
-          ? t('admin.plugins.detail.configHint')
-          : t('admin.plugins.incompleteHint')
-      "
+      :description="incompleteHint"
     >
       <ContentSkeleton v-if="loading" variant="form" :rows="3" />
       <div v-else-if="readError" class="space-y-3">
@@ -206,17 +207,6 @@ onBeforeUnmount(() => {
           t('common.retry')
         }}</button>
       </div>
-      <PluginFieldForm
-        v-else-if="fields.length"
-        ref="form"
-        v-model="draft"
-        :fields="fields"
-        :secrets-set="secretsSet"
-        :server-errors="serverErrors"
-        :disabled="saving || readOnly"
-        :require-complete="installation.enabled"
-        @change="delete serverErrors[$event]"
-      />
       <EmptyState
         v-else
         :title="t('admin.plugins.noConfiguration')"
@@ -225,6 +215,20 @@ onBeforeUnmount(() => {
         <template #icon><Icon name="sliders" size="xl" class="empty-state-icon" /></template>
       </EmptyState>
     </SettingsCard>
+    <PluginFieldForm
+      v-else
+      :title="t('admin.plugins.detail.configTitle')"
+      :description="incompleteHint"
+      :groups="installation.manifest.config?.groups"
+      ref="form"
+      v-model="draft"
+      :fields="fields"
+      :secrets-set="secretsSet"
+      :server-errors="serverErrors"
+      :disabled="saving || readOnly"
+      :require-complete="installation.enabled"
+      @change="delete serverErrors[$event]"
+    />
     <SettingsSaveBar :visible="dirty && !readOnly" :message="t('admin.settings.unsavedChanges')">
       <button
         type="button"
