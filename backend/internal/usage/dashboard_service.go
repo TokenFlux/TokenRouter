@@ -262,9 +262,7 @@ func (s *DashboardService) InvalidateDashboardStats() {
 // raw retention boundary and aggregation mode. A caller crossing midnight
 // cannot receive yesterday's token counter.
 func (s *DashboardService) GetPublicDashboardStats(ctx context.Context) (*DashboardPublicStats, error) {
-	now := s.calendar.Now()
-	start := truncateToDayUTC(now.UTC().AddDate(0, 0, -s.aggUsageDays))
-	enabled := s.aggregationEnabled(ctx)
+	start, now, enabled := s.dashboardWindow(ctx)
 	cache := s.publicStats.Load()
 	if cache == nil {
 		return s.usageRepo.GetDashboardPublicStats(ctx, start, now, enabled)
@@ -408,16 +406,19 @@ func (s *DashboardService) refreshDashboardStatsAsync() {
 	})
 }
 
-// fetchDashboardStats selects the raw retention-range query when aggregation is
-// disabled, using the configured UTC retention start. Otherwise it calls the
-// base dashboard query, whose own repository policy determines its data source.
+// dashboardWindow binds the same raw retention policy to both dashboards
+// before the repository decides whether rollups are available.
+func (s *DashboardService) dashboardWindow(ctx context.Context) (rawStart, now time.Time, useAggregates bool) {
+	now = s.calendar.Now()
+	rawStart = truncateToDayUTC(now.UTC().AddDate(0, 0, -s.aggUsageDays))
+	return rawStart, now, s.aggregationEnabled(ctx)
+}
+
+// fetchDashboardStats supplies the fallback bounds even when aggregation
+// is enabled but its coverage or storage may be unavailable.
 func (s *DashboardService) fetchDashboardStats(ctx context.Context) (*DashboardStats, error) {
-	if !s.aggregationEnabled(ctx) {
-		now := time.Now().UTC()
-		start := truncateToDayUTC(now.AddDate(0, 0, -s.aggUsageDays))
-		return s.usageRepo.GetDashboardStatsWithRange(ctx, start, now)
-	}
-	return s.usageRepo.GetDashboardStats(ctx)
+	start, now, enabled := s.dashboardWindow(ctx)
+	return s.usageRepo.GetDashboardStats(ctx, start, now, enabled)
 }
 
 // saveDashboardStatsCache serializes statistics with the current insertion

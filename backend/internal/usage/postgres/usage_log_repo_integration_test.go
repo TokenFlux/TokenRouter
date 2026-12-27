@@ -734,7 +734,7 @@ func (s *UsageLogRepoSuite) TestListWithFilters() {
 func (s *UsageLogRepoSuite) TestDashboardStats_TodayTotalsAndPerformance() {
 	now := time.Now().UTC()
 	todayStart := truncateToDayUTC(now)
-	baseStats, err := s.repo.GetDashboardStats(s.ctx)
+	baseStats, err := s.repo.GetDashboardStats(s.ctx, todayStart.AddDate(0, 0, -90), now, true)
 	s.Require().NoError(err, "GetDashboardStats base")
 
 	userToday := mustCreateUser(s.T(), s.client, &identity.User{
@@ -812,7 +812,7 @@ func (s *UsageLogRepoSuite) TestDashboardStats_TodayTotalsAndPerformance() {
 	s.Require().NoError(aggRepo.AggregateUsageAnalyticsRange(s.ctx, aggStart, now))
 	s.Require().NoError(aggRepo.SaveUsageAnalyticsAggregationState(s.ctx, &usage.UsageAnalyticsAggregationState{LiveWatermark: now, CoverageStart: &aggStart, Phase: "idle"}))
 
-	stats, err := s.repo.GetDashboardStats(s.ctx)
+	stats, err := s.repo.GetDashboardStats(s.ctx, todayStart.AddDate(0, 0, -90), now, true)
 	s.Require().NoError(err, "GetDashboardStats")
 
 	s.Require().Equal(baseStats.TotalUsers+2, stats.TotalUsers, "TotalUsers mismatch")
@@ -846,10 +846,10 @@ func (s *UsageLogRepoSuite) TestDashboardStats_TodayTotalsAndPerformance() {
 	s.Require().Equal(wantTpm, stats.Tpm, "Tpm mismatch")
 }
 
-// TestDashboardStatsWithRange_Fallback records one row outside and two rows
+// TestDashboardStats_Fallback records one row outside and two rows
 // inside the requested raw span. It checks bounded totals, separate monetary
 // measures, and the all-request duration average.
-func (s *UsageLogRepoSuite) TestDashboardStatsWithRange_Fallback() {
+func (s *UsageLogRepoSuite) TestDashboardStats_Fallback() {
 	now := time.Now().UTC()
 	todayStart := truncateToDayUTC(now)
 	rangeStart := todayStart.Add(-24 * time.Hour)
@@ -910,7 +910,7 @@ func (s *UsageLogRepoSuite) TestDashboardStatsWithRange_Fallback() {
 	_, err = s.repo.Create(s.ctx, logToday)
 	s.Require().NoError(err)
 
-	stats, err := s.repo.GetDashboardStatsWithRange(s.ctx, rangeStart, rangeEnd)
+	stats, err := s.repo.GetDashboardStats(s.ctx, rangeStart, rangeEnd, false)
 	s.Require().NoError(err)
 	s.Require().Equal(int64(2), stats.TotalRequests)
 	s.Require().Equal(int64(15), stats.TotalInputTokens)

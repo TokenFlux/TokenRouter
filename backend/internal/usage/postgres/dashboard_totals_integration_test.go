@@ -50,7 +50,7 @@ func (s *UsageLogRepoSuite) TestGlobalDashboardRetainedHistory() {
 	_, err = s.tx.ExecContext(s.ctx, "DELETE FROM usage_logs WHERE created_at < $1", today.Add(-24*time.Hour))
 	s.Require().NoError(err)
 	s.Require().NoError(agg.CleanupUsageAnalytics(s.ctx, today.Add(-180*24*time.Hour), first.Add(-24*time.Hour)))
-	stats, err := s.repo.GetDashboardStats(s.ctx)
+	stats, err := s.repo.GetDashboardStats(s.ctx, now.AddDate(0, 0, -90), now, true)
 	s.Require().NoError(err)
 	s.Require().EqualValues(6, stats.TotalRequests)
 	s.Require().EqualValues(115, stats.TotalTokens)
@@ -98,7 +98,7 @@ func (s *UsageLogRepoSuite) TestGlobalDashboardQueryVolume() {
 		s.T().Logf("public totals: %d statements in %s", measured.reads, time.Since(began))
 		measured.reads = 0
 		began = time.Now()
-		stats, err := s.repo.GetDashboardStats(s.ctx)
+		stats, err := s.repo.GetDashboardStats(s.ctx, now.AddDate(0, 0, -90), now, true)
 		s.Require().NoError(err)
 		s.Require().EqualValues(requests, stats.TotalRequests)
 		s.Require().EqualValues(200, stats.ActiveUsers)
@@ -141,7 +141,7 @@ func (s *UsageLogRepoSuite) TestGlobalDashboardBackfillBoundary() {
 		loc, err := time.LoadLocation(name)
 		s.Require().NoError(err)
 		s.repo.calendar = timezone.NewCalendarWithClock(loc, func() time.Time { return now })
-		stats, err := s.repo.GetDashboardStats(s.ctx)
+		stats, err := s.repo.GetDashboardStats(s.ctx, now.AddDate(0, 0, -90), now, true)
 		s.Require().NoError(err)
 		s.Require().EqualValues(7, stats.TotalRequests)
 		s.Require().EqualValues(105, stats.TotalTokens)
@@ -149,11 +149,76 @@ func (s *UsageLogRepoSuite) TestGlobalDashboardBackfillBoundary() {
 		s.Require().EqualValues(100, stats.AverageDurationMs)
 		public, err := s.repo.GetDashboardPublicStats(s.ctx, first, now, true)
 		s.Require().NoError(err)
-		raw, err := s.repo.GetDashboardStatsWithRange(s.ctx, first, now)
+		raw, err := s.repo.GetDashboardStats(s.ctx, first, now, false)
 		s.Require().NoError(err)
 		s.Require().Equal(raw.TodayTokens, stats.TodayTokens, name)
 		s.Require().Equal(raw.TodayTokens, public.TodayTokens, name)
 		s.Require().Equal(raw.TotalTokens, public.TotalTokens, name)
 		s.Require().Equal(raw.HourlyActiveUsers, stats.HourlyActiveUsers, name)
+	}
+}
+
+// TestGlobalDashboardExpiredHours covers a UTC date straddling local midnight.
+// One request from yesterday loses its hour. Today's request shares the same
+// UTC date and must still count for activity without inflating the total.
+func (s *UsageLogRepoSuite) TestGlobalDashboardExpiredHours() {
+	loc, err := time.LoadLocation("Asia/Shanghai")
+	s.Require().NoError(err)
+	now := time.Date(2026, 12, 20, 22, 0, 0, 0, loc)
+	s.repo.calendar = timezone.NewCalendarWithClock(loc, func() time.Time { return now })
+	first := time.Date(2026, 12, 19, 2, 15, 0, 0, time.UTC)
+	coverage := first.Truncate(time.Hour)
+	agg := s.seedUsageHours(first, s.repo.calendar.Today().Add(time.Hour))
+	s.Require().NoError(agg.AggregateUsageAnalyticsRange(s.ctx, coverage, now))
+	s.Require().NoError(agg.SaveUsageAnalyticsAggregationState(s.ctx, &usage.UsageAnalyticsAggregationState{
+		Phase: "idle", LiveWatermark: now, CoverageStart: &coverage, SourceOldestAt: &first, BackfillCursor: &coverage,
+	}))
+	check := func() {
+		s.T().Helper()
+		admin, err := s.repo.GetDashboardStats(s.ctx, now.AddDate(0, 0, -90), now, true)
+		s.Require().NoError(err)
+		public, err := s.repo.GetDashboardPublicStats(s.ctx, now.AddDate(0, 0, -90), now, true)
+		s.Require().NoError(err)
+		s.Require().EqualValues(19, admin.TotalTokens)
+		s.Require().EqualValues(2, admin.TotalRequests)
+		s.Require().EqualValues(2, admin.TotalActualCost)
+		s.Require().EqualValues(7, admin.TodayTokens)
+		s.Require().EqualValues(1, admin.TodayRequests)
+		s.Require().EqualValues(1, admin.ActiveUsers)
+		s.Require().Zero(admin.HourlyActiveUsers)
+		s.Require().Equal(admin.TotalTokens, public.TotalTokens)
+		s.Require().Equal(admin.TodayTokens, public.TodayTokens)
+	}
+	check()
+	s.Require().NoError(agg.CleanupUsageAnalytics(s.ctx, now.AddDate(0, 0, -1), now.AddDate(0, 0, -730)))
+	check()
+	s.Require().NoError(agg.CleanupUsageLogs(s.ctx, now.AddDate(0, 0, -1)))
+	check()
+}
+
+// TestGlobalDashboardRawRetention compares disabled and unavailable rollups.
+// The extra record models the part of a monthly partition outside retention.
+func (s *UsageLogRepoSuite) TestGlobalDashboardRawRetention() {
+	now := time.Date(2026, 12, 20, 22, 0, 0, 0, time.UTC)
+	s.repo.calendar = timezone.NewCalendarWithClock(time.UTC, func() time.Time { return now })
+	agg := s.seedUsageHours(now.AddDate(0, 0, -95), now.Add(-3*time.Hour))
+	s.Require().NoError(agg.SaveUsageAnalyticsAggregationState(s.ctx, &usage.UsageAnalyticsAggregationState{Phase: "idle", LiveWatermark: time.Unix(0, 0)}))
+	for _, tc := range []struct {
+		enabled bool
+		days    int
+		want    int64
+	}{{true, 90, 7}, {false, 90, 7}, {true, 100, 19}, {false, 100, 19}} {
+		svc := usage.NewDashboardService(s.repo, agg, nil, &usage.Options{
+			Calendar:     s.repo.calendar,
+			DashboardAgg: usage.DashboardAggregationConfig{Enabled: tc.enabled, Retention: usage.DashboardAggregationRetentionConfig{UsageLogsDays: tc.days}},
+		})
+		admin, err := svc.GetDashboardStats(s.ctx)
+		s.Require().NoError(err)
+		public, err := svc.GetPublicDashboardStats(s.ctx)
+		s.Require().NoError(err)
+		s.Require().Equal(tc.want, admin.TotalTokens, "aggregation enabled=%t, retention=%d days", tc.enabled, tc.days)
+		s.Require().Equal(admin.TotalTokens, public.TotalTokens)
+		s.Require().EqualValues(7, admin.TodayTokens)
+		s.Require().Equal(admin.TodayTokens, public.TodayTokens)
 	}
 }

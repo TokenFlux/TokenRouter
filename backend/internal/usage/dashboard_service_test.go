@@ -25,11 +25,9 @@ import (
 type usageRepoStub struct {
 	UsageLogRepository                 // unused usage repository method slots
 	stats              *DashboardStats // configured shared base statistics
-	rangeStats         *DashboardStats // configured shared range statistics
 	err                error           // injected base query failure
-	rangeErr           error           // injected range query failure
 	calls              int32           // atomic base query invocation count
-	rangeCalls         int32           // atomic range query invocation count
+	useAggregates      bool            // aggregate eligibility at the requested cutoff
 	rangeStart         time.Time       // captured inclusive range start
 	rangeEnd           time.Time       // captured exclusive range end
 	onCall             chan struct{}   // optional query invocation signal channel
@@ -71,7 +69,8 @@ type publicStatsRepo struct {
 // GetDashboardStats counts and optionally announces a dashboard read before
 // returning its configured result. The returned statistics pointer is shared;
 // configure the fixture before dispatch and observe counters atomically.
-func (s *usageRepoStub) GetDashboardStats(ctx context.Context) (*DashboardStats, error) {
+func (s *usageRepoStub) GetDashboardStats(ctx context.Context, rawStart, now time.Time, useAggregates bool) (*DashboardStats, error) {
+	s.rangeStart, s.rangeEnd, s.useAggregates = rawStart, now, useAggregates
 	atomic.AddInt32(&s.calls, 1)
 	if s.onCall != nil {
 		select {
@@ -81,22 +80,6 @@ func (s *usageRepoStub) GetDashboardStats(ctx context.Context) (*DashboardStats,
 	}
 	if s.err != nil {
 		return nil, s.err
-	}
-	return s.stats, nil
-}
-
-// GetDashboardStatsWithRange captures supplied bounds and returns the
-// configured range result or base statistics. Captured time fields are read
-// after synchronous query completion, while the invocation counter is atomic.
-func (s *usageRepoStub) GetDashboardStatsWithRange(ctx context.Context, start, end time.Time) (*DashboardStats, error) {
-	atomic.AddInt32(&s.rangeCalls, 1)
-	s.rangeStart = start
-	s.rangeEnd = end
-	if s.rangeErr != nil {
-		return nil, s.rangeErr
-	}
-	if s.rangeStats != nil {
-		return s.rangeStats, nil
 	}
 	return s.stats, nil
 }
@@ -415,14 +398,9 @@ func TestDashboardService_StatsStaleFalseWhenFresh(t *testing.T) {
 }
 
 // TestDashboardService_AggDisabled_UsesUsageLogsFallback disables aggregation
-// with seven-day retention. It requires the range reader, no base dashboard
-// call and a UTC-midnight start derived from that captured end.
+// with seven-day retention and checks the shared UTC fallback interval.
 func TestDashboardService_AggDisabled_UsesUsageLogsFallback(t *testing.T) {
-	expected := &DashboardStats{TotalUsers: 42}
-	repo := &usageRepoStub{
-		rangeStats: expected,
-		err:        errors.New("should not call aggregated stats"),
-	}
+	repo := &usageRepoStub{stats: &DashboardStats{TotalUsers: 42}}
 	cfg := &Options{
 		Dashboard: DashboardConfig{Enabled: false},
 		DashboardAgg: DashboardAggregationConfig{
@@ -437,8 +415,8 @@ func TestDashboardService_AggDisabled_UsesUsageLogsFallback(t *testing.T) {
 	got, err := svc.GetDashboardStats(context.Background())
 	require.NoError(t, err)
 	require.Equal(t, int64(42), got.TotalUsers)
-	require.Equal(t, int32(0), atomic.LoadInt32(&repo.calls))
-	require.Equal(t, int32(1), atomic.LoadInt32(&repo.rangeCalls))
+	require.Equal(t, int32(1), atomic.LoadInt32(&repo.calls))
+	require.False(t, repo.useAggregates)
 	require.False(t, repo.rangeEnd.IsZero())
 	require.Equal(t, truncateToDayUTC(repo.rangeEnd.AddDate(0, 0, -7)), repo.rangeStart)
 }

@@ -379,3 +379,16 @@ func (s *UsageLogRepoSuite) createUsageLog(user *identity.User, apiKey *apikey.A
 	s.Require().NoError(err)
 	return log
 }
+
+// seedUsageHours records two requests from one actor in separate hours.
+// The first contributes 12 tokens and the second contributes 7.
+func (s *UsageLogRepoSuite) seedUsageHours(first, second time.Time) *AggregationStore {
+	s.T().Helper()
+	id := uuid.NewString()
+	actor := mustCreateUser(s.T(), s.client, &identity.User{Email: id + "@retention.test"})
+	key := mustCreateApiKey(s.T(), s.client, &apikey.APIKey{UserID: actor.ID, Key: id})
+	up := mustCreateProvider(s.T(), s.client, &providercore.Record{Name: id})
+	s.createUsageLog(actor, key, up, 10, 2, 1, first)
+	s.createUsageLog(actor, key, up, 4, 3, 1, second)
+	return NewAggregationStoreWithSQL(s.tx)
+}

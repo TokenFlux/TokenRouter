@@ -70,17 +70,11 @@ type UsageLogRepository interface {
 	// each monetary field retains the cost meaning defined by ProviderStats.
 	GetProviderTodayStats(ctx context.Context, providerID int64) (*ProviderStats, error)
 
-	// GetDashboardStats returns global entity counts, recorded totals, activity,
-	// and recent request rates.
-	GetDashboardStats(ctx context.Context) (*DashboardStats, error)
-	// GetDashboardStatsWithRange restricts the Total usage fields to the supplied
-	// half-open range when aggregation is disabled. Today, current-hour, and
-	// entity counters retain their repository windows.
-	GetDashboardStatsWithRange(ctx context.Context, start, end time.Time) (*DashboardStats, error)
-	// GetDashboardPublicStats returns homepage token and user counters using the
-	// requested data-source choice. Callers supply retention bounds for raw usage
-	// totals; the PostgreSQL reader uses its calendar separately for today's tokens.
-	GetDashboardPublicStats(ctx context.Context, start, end time.Time, useAggregates bool) (*DashboardPublicStats, error)
+	// GetDashboardStats and GetDashboardPublicStats share the same cutoff and
+	// fallback interval. Rollups include retained history before rawStart.
+	// Both raw paths restrict cumulative metrics to [rawStart, now).
+	GetDashboardStats(ctx context.Context, rawStart, now time.Time, useAggregates bool) (*DashboardStats, error)
+	GetDashboardPublicStats(ctx context.Context, rawStart, now time.Time, useAggregates bool) (*DashboardPublicStats, error)
 	// GetPerformanceTrend aggregates valid measurements separately over a bounded usage scope.
 	GetPerformanceTrend(ctx context.Context, query PerformanceTrendQuery) (*PerformanceTrend, error)
 	// GetUsageTrendWithFilters returns usage buckets over the supplied half-open

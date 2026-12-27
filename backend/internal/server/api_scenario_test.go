@@ -3673,7 +3673,7 @@ func (r *stubUsageLogRepo) GetProviderTodayStats(ctx context.Context, providerID
 
 // GetDashboardStats rejects dashboard aggregation with the fixture's
 // unimplemented-operation error.
-func (r *stubUsageLogRepo) GetDashboardStats(ctx context.Context) (*usagecore.DashboardStats, error) {
+func (r *stubUsageLogRepo) GetDashboardStats(ctx context.Context, rawStart, now time.Time, useAggregates bool) (*usagecore.DashboardStats, error) {
 	return nil, errors.New("not implemented")
 }
 
@@ -3996,12 +3996,6 @@ func (r *stubUsageLogRepo) GetStatsWithFilters(ctx context.Context, filters usag
 // GetAllGroupUsageSummary rejects group usage summaries with the fixture's
 // unimplemented-operation error.
 func (r *stubUsageLogRepo) GetAllGroupUsageSummary(ctx context.Context, todayStart time.Time) ([]usagecore.GroupUsageSummary, error) {
-	return nil, errors.New("not implemented")
-}
-
-// GetDashboardStatsWithRange rejects range dashboard aggregation with the
-// fixture's unimplemented-operation error.
-func (r *stubUsageLogRepo) GetDashboardStatsWithRange(ctx context.Context, start, end time.Time) (*usagecore.DashboardStats, error) {
 	return nil, errors.New("not implemented")
 }
 

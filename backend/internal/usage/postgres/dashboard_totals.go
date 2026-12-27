@@ -15,25 +15,22 @@ import (
 // after the underlying hours expire. Local-day and hour boundaries must remain
 // visible to the final projection, including when they split a UTC bucket.
 
-// dashboardWindow resolves a cumulative report ending at now. Backfill writes
-// the oldest partial day before publishing its last hour of coverage. Until
-// then a partially built day cannot replace its raw head and covered hours.
+const (
+	dashboardMetrics = `user_id, request_source, total_requests, input_tokens, output_tokens,
+		cache_creation_tokens, cache_read_tokens, total_cost, actual_cost, provider_cost, total_duration_ms`
+	dashboardRawMetrics = `user_id, request_source, 1 AS total_requests, input_tokens, output_tokens,
+		cache_creation_tokens, cache_read_tokens, total_cost, actual_cost,
+		COALESCE(provider_stats_cost, total_cost) * COALESCE(provider_rate_multiplier, 1) AS provider_cost,
+		COALESCE(duration_ms, 0) AS total_duration_ms`
+)
+
+// dashboardWindow uses closed UTC days for cumulative counters independently
+// of local midnight. Only completed backfill may use the oldest partial date.
 // @project-doc docs/operations/pre_aggregation.md#dashboard_totals
-func dashboardWindow(now, today, watermark time.Time, coverage, oldest sql.NullTime) (usageAnalyticsWindow, bool) {
-	// Whole hours cannot distinguish users on opposite sides of a fractional
-	// local midnight. Keep that hour and the rest of today in the raw tail.
-	if !today.Equal(today.Truncate(time.Hour)) || !supportsHourlyRebucketing(today, now, today.Location()) {
-		if cutoff := today.UTC().Truncate(time.Hour); watermark.After(cutoff) {
-			watermark = cutoff
-		}
-	}
+func dashboardWindow(now, watermark time.Time, coverage, oldest sql.NullTime) (usageAnalyticsWindow, bool) {
 	window, ok := resolveUsageAnalyticsWindowFromState(time.Unix(0, 0), now, watermark, coverage)
 	if !ok {
 		return window, false
-	}
-	// A closed UTC date can extend into today in the server timezone.
-	if midnight := truncateUsageAnalyticsDay(today); window.dailyEnd.After(midnight) {
-		window.dailyEnd = midnight
 	}
 	if oldest.Valid && !window.aggregateStart.After(oldest.Time.UTC().Truncate(time.Hour)) {
 		firstDay := truncateUsageAnalyticsDay(window.aggregateStart)
@@ -45,8 +42,27 @@ func dashboardWindow(now, today, watermark time.Time, coverage, oldest sql.NullT
 	return window, true
 }
 
-// dashboardRollups keeps the calendar predicates outside the shared UTC
-// source, allowing PostgreSQL to prune fields unused by the public projection.
+// dashboardTodayBoundary returns the first instant at which the cumulative
+// source can also supply local activity. When a daily row spans midnight,
+// its part belonging to today needs an independent hourly projection.
+// Fractional offsets can split an hour. A long DST day can also extend past
+// the shortest supported hourly retention. Use raw detail in those cases.
+func dashboardTodayBoundary(window usageAnalyticsWindow, today time.Time) (shared time.Time, raw bool) {
+	if !window.rawTailStart.After(today) {
+		return today, false
+	}
+	if window.end.Sub(today) >= 24*time.Hour || !supportsHourlyRebucketing(today, window.end, today.Location()) {
+		return window.rawTailStart, true
+	}
+	if window.dailyStart.Before(window.dailyEnd) && window.dailyEnd.After(today) {
+		return window.dailyEnd, false
+	}
+	return today, false
+}
+
+// dashboardRollups tags each row with the counters it contributes to. Only
+// the local prefix hidden by the cumulative buckets is read separately and
+// those rows never contribute to retained totals.
 func (r *Store) dashboardRollups(ctx context.Context, now, today, hour time.Time) (usageAnalyticsQuery, bool, error) {
 	var watermark time.Time
 	var coverage, oldest sql.NullTime
@@ -56,22 +72,41 @@ func (r *Store) dashboardRollups(ctx context.Context, now, today, hour time.Time
 	if err != nil {
 		return usageAnalyticsQuery{}, false, err
 	}
-	window, ok := dashboardWindow(now, today, watermark, coverage, oldest)
+	window, ok := dashboardWindow(now, watermark, coverage, oldest)
 	if !ok {
 		return usageAnalyticsQuery{}, false, nil
 	}
 	q := buildUsageAnalyticsQueryFromWindowWithOwnedTeam(usage.UsageLogFilters{}, window, true, 0)
+	shared, raw := dashboardTodayBoundary(window, today)
+	sharedArg, hourArg := len(q.args)+1, len(q.args)+2
+	q.args = append(q.args, shared, hour)
 	q.cte += fmt.Sprintf(`, scoped AS NOT MATERIALIZED (
-		SELECT *, TRUE AS in_total, occurred_at >= $%d AS today, occurred_at >= $%d AS this_hour
-		FROM combined)`, len(q.args)+1, len(q.args)+2)
-	q.args = append(q.args, today, hour)
+		SELECT `+dashboardMetrics+`, TRUE AS in_total, occurred_at >= $%[1]d AS today,
+		       occurred_at >= $%[1]d AND occurred_at >= $%[2]d AS this_hour
+		FROM combined`, sharedArg, hourArg)
+	if shared.After(today) {
+		todayArg := len(q.args) + 1
+		q.args = append(q.args, today)
+		if raw {
+			q.cte += fmt.Sprintf(`
+				UNION ALL
+				SELECT `+dashboardRawMetrics+`, FALSE, TRUE, created_at >= $%d
+				FROM usage_logs WHERE created_at >= $%d AND created_at < $%d`, hourArg, todayArg, sharedArg)
+		} else {
+			q.cte += fmt.Sprintf(`
+				UNION ALL
+				SELECT `+dashboardMetrics+`, FALSE, TRUE, bucket_start >= $%d
+				FROM usage_analytics_hourly WHERE bucket_start >= $%d AND bucket_start < $%d`, hourArg, todayArg, sharedArg)
+		}
+	}
+	q.cte += ")"
 	return q, true, nil
 }
 
 // queryDashboardUsage executes one projection against normalized rows. The
-// explicit start and end bound raw totals. Failed rollups never contribute
+// raw fallback uses [rawStart, now). Failed rollups never contribute
 // partial results when retrying on the raw source.
-func (r *Store) queryDashboardUsage(ctx context.Context, start, end, now time.Time, aggregate bool, scan func(usageAnalyticsQuery) error) error {
+func (r *Store) queryDashboardUsage(ctx context.Context, rawStart, now time.Time, aggregate bool, scan func(usageAnalyticsQuery) error) error {
 	today := r.calendar.StartOfDay(now)
 	hour := startOfLocalHour(now, r.calendar.Location())
 	if aggregate {
@@ -91,23 +126,18 @@ func (r *Store) queryDashboardUsage(ctx context.Context, start, end, now time.Ti
 	}
 	return scan(usageAnalyticsQuery{cte: `
 		WITH scoped AS NOT MATERIALIZED (
-			SELECT user_id, request_source, 1 AS total_requests, input_tokens, output_tokens,
-				   cache_creation_tokens, cache_read_tokens, total_cost, actual_cost,
-				   COALESCE(provider_stats_cost, total_cost) * COALESCE(provider_rate_multiplier, 1) AS provider_cost,
-				   COALESCE(duration_ms, 0) AS total_duration_ms,
-				   created_at >= $1 AND created_at < $2 AS in_total,
-				   created_at >= $3 AND created_at < $5 AS today,
-				   created_at >= $4 AND created_at < $5 AS this_hour
+			SELECT ` + dashboardRawMetrics + `,
+				   created_at >= $1 AS in_total, created_at >= $2 AS today, created_at >= $3 AS this_hour
 			FROM usage_logs
-			WHERE (created_at >= $1 AND created_at < $2) OR (created_at >= $3 AND created_at < $5)
-		)`, args: []any{start, end, today, hour, now}})
+			WHERE created_at >= LEAST($1::timestamptz, $2::timestamptz) AND created_at < $4
+		)`, args: []any{rawStart, today, hour, now}})
 }
 
 // GetDashboardPublicStats projects only customer tokens and the current number
 // of registered users. The public endpoint never loads administrative fields.
-func (r *Store) GetDashboardPublicStats(ctx context.Context, start, end time.Time, useAggregates bool) (*usage.DashboardPublicStats, error) {
+func (r *Store) GetDashboardPublicStats(ctx context.Context, rawStart, now time.Time, useAggregates bool) (*usage.DashboardPublicStats, error) {
 	stats := &usage.DashboardPublicStats{}
-	err := r.queryDashboardUsage(ctx, start, end, end, useAggregates, func(q usageAnalyticsQuery) error {
+	err := r.queryDashboardUsage(ctx, rawStart, now, useAggregates, func(q usageAnalyticsQuery) error {
 		return infrapostgres.ScanSingleRow(ctx, r.sql, q.cte+`
 			SELECT COALESCE(SUM(input_tokens + output_tokens + cache_creation_tokens + cache_read_tokens) FILTER (WHERE today), 0),
 				   COALESCE(SUM(input_tokens + output_tokens + cache_creation_tokens + cache_read_tokens) FILTER (WHERE in_total), 0),

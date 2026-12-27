@@ -87,31 +87,19 @@ func (r *Store) runDashboardQueries(ctx context.Context, queries ...func(context
 	return group.Wait()
 }
 
-// GetDashboardStats returns retained global usage, current entity counts
-// and recent rates at the server calendar's cutoff.
-func (r *Store) GetDashboardStats(ctx context.Context) (*usage.DashboardStats, error) {
-	now := r.calendar.Now()
-	return r.dashboardStats(ctx, time.Unix(0, 0), now, now, r.preAggregation == nil || r.preAggregation.UsageEnabled(ctx))
-}
-
-// GetDashboardStatsWithRange restricts raw totals to [start, end). Today's
-// activity and entity state still use the current server calendar.
-func (r *Store) GetDashboardStatsWithRange(ctx context.Context, start, end time.Time) (*usage.DashboardStats, error) {
-	if !end.After(start) {
+// GetDashboardStats publishes the counters after all independent reads
+// succeed. Only raw fallback is limited by rawStart.
+func (r *Store) GetDashboardStats(ctx context.Context, rawStart, now time.Time, useAggregates bool) (*usage.DashboardStats, error) {
+	if !now.After(rawStart) {
 		return nil, errors.New("invalid statistics time range")
 	}
-	return r.dashboardStats(ctx, start, end, r.calendar.Now(), false)
-}
-
-// dashboardStats publishes the counters only after all independent reads succeed.
-func (r *Store) dashboardStats(ctx context.Context, start, end, now time.Time, aggregate bool) (*usage.DashboardStats, error) {
 	stats := &usage.DashboardStats{}
 	err := r.runDashboardQueries(ctx,
 		func(ctx context.Context) error {
 			return r.fillDashboardEntityStats(ctx, stats, r.calendar.StartOfDay(now), now)
 		},
 		func(ctx context.Context) error {
-			return r.queryDashboardUsage(ctx, start, end, now, aggregate, func(q usageAnalyticsQuery) error {
+			return r.queryDashboardUsage(ctx, rawStart, now, useAggregates, func(q usageAnalyticsQuery) error {
 				return r.scanDashboardTotals(ctx, q, stats)
 			})
 		},

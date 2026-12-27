@@ -98,7 +98,7 @@ func TestSystemUsageRawAndAnalyticsParity(t *testing.T) {
 		require.NoError(t, err)
 		require.EqualValues(t, 12, public.TotalTokens)
 		require.EqualValues(t, 12, public.TodayTokens)
-		stats, err := repo.dashboardStats(t.Context(), start, snapshot, snapshot, useRollups)
+		stats, err := repo.GetDashboardStats(t.Context(), start, snapshot, useRollups)
 		require.NoError(t, err)
 		require.EqualValues(t, 1, stats.TotalRequests)
 		require.EqualValues(t, 1, stats.ActiveUsers)
