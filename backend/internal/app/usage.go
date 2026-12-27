@@ -146,16 +146,16 @@ func provideUsageService(store *usagepg.Store) *usage.UsageService {
 	return usage.NewUsageService(store)
 }
 
-// provideUsageAggregationRepository binds calendar aggregation, billing
+// provideUsageAggregationRepository binds UTC aggregation, billing
 // deduplication archiving, and bounded archive purging to SQL. Archived rows
 // are retained for an additional BillingDedupDays window (default 365 days)
 // past the active-table cutoff before PurgeUsageDedupArchive removes them.
-func provideUsageAggregationRepository(db *sql.DB, calendar timezone.Calendar, cfg *config.Config) usage.DashboardAggregationRepository {
+func provideUsageAggregationRepository(db *sql.DB, cfg *config.Config) usage.DashboardAggregationRepository {
 	archiveRetentionDays := 365
 	if cfg != nil && cfg.Usage.Retention.BillingDedupDays > 0 {
 		archiveRetentionDays = cfg.Usage.Retention.BillingDedupDays
 	}
-	store := usagepg.NewDashboardAggregationRepository(db, calendar, func(ctx context.Context, t time.Time) error {
+	store := usagepg.NewDashboardAggregationRepository(db, func(ctx context.Context, t time.Time) error {
 		if err := billingpg.ArchiveUsageDedup(ctx, db, t); err != nil {
 			return err
 		}
@@ -230,13 +230,14 @@ func resolveUsageExportDir(cfg *config.Config) string {
 // settings dependencies. It installs singleton acquisition using Redis and
 // optional database advisory locks; the aggregation service owns recurring
 // execution and the returned release callbacks.
-func provideUsageAggregation(repo usage.DashboardAggregationRepository, wheel *timingwheel.Wheel, cache lease.LeaderLocker, db *sql.DB, options *usage.Options, settings *preaggregation.PreAggregationSettingsService) *usage.DashboardAggregationService {
+func provideUsageAggregation(repo usage.DashboardAggregationRepository, wheel *timingwheel.Wheel, cache lease.LeaderLocker, db *sql.DB, options *usage.Options, settings *preaggregation.PreAggregationSettingsService, dashboard *usage.DashboardService) *usage.DashboardAggregationService {
 	s := usage.NewDashboardAggregationService(repo, wheel, options)
 	leaseOpts := singletonLeaseOptions(cache, db)
 	s.SetSingletonLocker(func(ctx context.Context, key, owner string, ttl time.Duration) (func(), bool) {
 		return lease.AcquireSingletonLease(ctx, key, owner, ttl, leaseOpts)
 	})
 	s.SetMaintenanceLocker(databaseHeavyMaintenanceLock(db))
+	s.SetDashboardInvalidator(dashboard.InvalidateDashboardStats)
 	s.SetPreAggregationSettings(settings)
 	return s
 }

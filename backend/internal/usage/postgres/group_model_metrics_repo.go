@@ -121,21 +121,9 @@ func (r *AggregationStore) AggregateGroupModelMetricsHourlyRange(ctx context.Con
 	if scanEnd.After(hourEnd) {
 		scanEnd = hourEnd
 	}
-	if db, ok := r.sql.(*sql.DB); ok {
-		tx, err := db.BeginTx(ctx, nil)
-		if err != nil {
-			return err
-		}
-		txRepo := NewAggregationStoreWithSQL(tx, r.calendar)
-		if err := txRepo.replaceGroupModelMetricsHourlyInTx(ctx, hourStart, hourEnd, scanEnd); err != nil {
-			// Roll back partial deletion when replacement fails; preserve the primary
-			// write error for the caller even if rollback also fails.
-			_ = tx.Rollback()
-			return err
-		}
-		return tx.Commit()
-	}
-	return r.replaceGroupModelMetricsHourlyInTx(ctx, hourStart, hourEnd, scanEnd)
+	return r.withRollupTransaction(ctx, func(store *AggregationStore) error {
+		return store.replaceGroupModelMetricsHourlyInTx(ctx, hourStart, hourEnd, scanEnd)
+	})
 }
 
 // replaceGroupModelMetricsHourlyInTx deletes and recomputes UTC hourly rows in

@@ -4,6 +4,7 @@ package billing_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
@@ -1603,10 +1604,10 @@ func mustCreateProvider(t *testing.T, client *dbent.Client, a *providercore.Reco
 }
 
 // newAggregationFixture retains q for aggregation and billing-claim archival
-// using the process-local calendar. The caller owns its executor lifetime, and
+// using the PostgreSQL pool. The caller owns its executor lifetime, and
 // the bound archival callback uses that same executor for cleanup work.
-func newAggregationFixture(q infra.Executor) *usagepg.AggregationStore {
-	return usagepg.NewAggregationStoreWithSQL(q, timezone.NewCalendar(time.Local), func(ctx context.Context, t time.Time) error {
+func newAggregationFixture(q *sql.DB) *usagepg.AggregationStore {
+	return usagepg.NewDashboardAggregationRepository(q, func(ctx context.Context, t time.Time) error {
 		return postgres.ArchiveUsageDedup(ctx, q, t)
 	})
 }

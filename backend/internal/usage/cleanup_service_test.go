@@ -38,11 +38,11 @@ type partialCleanup struct {
 	deleted                int64 // configured or recorded deletion count
 }
 
-// recomputeRecorder counts legacy repair invocations through an atomic
+// recomputeRecorder counts repair invocations through an atomic
 // counter for cancellation regression tests.
 type recomputeRecorder struct {
 	DashboardAggregationRepository              // unused aggregation repository method slots
-	calls                          atomic.Int64 // atomic legacy repair invocation count
+	calls                          atomic.Int64 // atomic repair invocation count
 }
 
 // cleanupDeleteResponse carries one queued deletion result supplied to the
@@ -93,11 +93,12 @@ type cleanupRepoStub struct {
 	markFailedErr error                        // injected failed status publication error
 }
 
-// dashboardRepoStub counts legacy aggregate repair attempts and supplies an
+// dashboardRepoStub counts aggregate repair attempts and supplies an
 // injected repair failure.
 type dashboardRepoStub struct {
-	recomputeErr   error        // injected legacy repair failure
-	recomputeCalls atomic.Int64 // atomic legacy repair attempt count
+	DashboardAggregationRepository
+	recomputeErr   error        // injected repair failure
+	recomputeCalls atomic.Int64 // atomic repair attempt count
 }
 
 // blockingCleanupClaimRepo holds one manual claim after cancellation until
@@ -133,16 +134,16 @@ func (r *partialCleanup) DeleteUsageLogsBatch(context.Context, UsageCleanupFilte
 // partial-cancellation fixture.
 func (r *partialCleanup) UpdateTaskProgress(context.Context, int64, int64) error { return nil }
 
-// RecomputeRange atomically records a legacy aggregate repair attempt and
+// RecomputeUsageAnalyticsRange atomically records an aggregate repair attempt and
 // returns success.
-func (r *recomputeRecorder) RecomputeRange(context.Context, time.Time, time.Time) error {
+func (r *recomputeRecorder) RecomputeUsageAnalyticsRange(context.Context, time.Time, time.Time) error {
 	r.calls.Add(1)
 	return nil
 }
 
 // TestRegressionCanceledCleanupRepairsAggregates deletes one full fixture
 // batch before cancellation. It requires the recorded five-thousand-row
-// deletion and at least one legacy repair invocation after runtime work
+// deletion and at least one repair invocation after runtime work
 // finishes.
 func TestRegressionCanceledCleanupRepairsAggregates(t *testing.T) {
 	r := &partialCleanup{}
@@ -153,14 +154,14 @@ func TestRegressionCanceledCleanupRepairsAggregates(t *testing.T) {
 	defer s.Stop()
 	s.executeTask(context.Background(), &UsageCleanupTask{ID: 1, Filters: UsageCleanupFilters{StartTime: time.Now().Add(-24 * time.Hour), EndTime: time.Now().Add(-time.Hour)}})
 	// Wait for dispatched repair before reading its atomic count and stopping the
-	// runtime, so the cancellation regression observes an attempted legacy recomputation.
+	// runtime, so the cancellation regression observes an attempted recomputation.
 	agg.runtimeWG.Wait()
 	agg.Stop()
 	if r.deleted != 5000 {
 		t.Fatalf("fixture failed to delete batch")
 	}
 	if ar.calls.Load() == 0 {
-		t.Error("5000 rows were deleted before cancellation, but neither legacy nor analytics recompute was requested")
+		t.Error("5000 rows were deleted before cancellation, but analytics recompute was not requested")
 	}
 }
 
@@ -168,53 +169,11 @@ func TestRegressionCanceledCleanupRepairsAggregates(t *testing.T) {
 // result.
 func NewTimingWheelService() (*timingwheel.Wheel, error) { return timingwheel.New(), nil }
 
-// AggregateRange acknowledges unused live aggregation calls in cleanup task
-// fixtures.
-func (s *dashboardRepoStub) AggregateRange(ctx context.Context, start, end time.Time) error {
-	return nil
-}
-
-// RecomputeRange atomically counts repair attempts before returning the
+// RecomputeUsageAnalyticsRange atomically counts repair attempts before returning the
 // configured repair error.
-func (s *dashboardRepoStub) RecomputeRange(ctx context.Context, start, end time.Time) error {
+func (s *dashboardRepoStub) RecomputeUsageAnalyticsRange(ctx context.Context, start, end time.Time) error {
 	s.recomputeCalls.Add(1)
 	return s.recomputeErr
-}
-
-// GetAggregationWatermark supplies absent progress for cleanup task
-// aggregation fixtures.
-func (s *dashboardRepoStub) GetAggregationWatermark(ctx context.Context) (time.Time, error) {
-	return time.Time{}, nil
-}
-
-// UpdateAggregationWatermark acknowledges unused watermark writes in cleanup
-// task fixtures.
-func (s *dashboardRepoStub) UpdateAggregationWatermark(ctx context.Context, aggregatedAt time.Time) error {
-	return nil
-}
-
-// CleanupAggregates acknowledges unused rollup retention calls in cleanup
-// task fixtures.
-func (s *dashboardRepoStub) CleanupAggregates(ctx context.Context, hourlyCutoff, dailyCutoff time.Time) error {
-	return nil
-}
-
-// CleanupUsageLogs acknowledges unused usage retention calls in cleanup task
-// fixtures.
-func (s *dashboardRepoStub) CleanupUsageLogs(ctx context.Context, cutoff time.Time) error {
-	return nil
-}
-
-// CleanupUsageBillingDedup acknowledges unused billing retention calls in
-// cleanup task fixtures.
-func (s *dashboardRepoStub) CleanupUsageBillingDedup(ctx context.Context, cutoff time.Time) error {
-	return nil
-}
-
-// EnsureUsageLogsPartitions acknowledges unused partition preparation calls
-// in cleanup task fixtures.
-func (s *dashboardRepoStub) EnsureUsageLogsPartitions(ctx context.Context, now time.Time) error {
-	return nil
 }
 
 // CreateTask assigns absent task metadata and captures a shallow task copy
@@ -760,7 +719,7 @@ func TestUsageCleanupServiceExecuteTaskMarkFailedUpdateError(t *testing.T) {
 
 // TestUsageCleanupServiceExecuteTaskDashboardRecomputeError completes an
 // empty scan and injects repair failure. It requires a succeeded-task attempt
-// and eventually one legacy repair invocation.
+// and eventually one repair invocation.
 func TestUsageCleanupServiceExecuteTaskDashboardRecomputeError(t *testing.T) {
 	dashboardRepo := &dashboardRepoStub{recomputeErr: errors.New("recompute failed")}
 	repo := &cleanupRepoStub{
@@ -794,7 +753,7 @@ func TestUsageCleanupServiceExecuteTaskDashboardRecomputeError(t *testing.T) {
 
 // TestUsageCleanupServiceExecuteTaskDashboardRecomputeSuccess completes an
 // empty scan with successful repair storage. It requires a succeeded-task
-// attempt and eventually one legacy repair invocation.
+// attempt and eventually one repair invocation.
 func TestUsageCleanupServiceExecuteTaskDashboardRecomputeSuccess(t *testing.T) {
 	dashboardRepo := &dashboardRepoStub{}
 	repo := &cleanupRepoStub{
@@ -1106,7 +1065,7 @@ func TestSanitizeUsageCleanupFiltersModelEmpty(t *testing.T) {
 
 // TestDescribeUsageCleanupFiltersAllFields supplies the displayed bounds and
 // tested optional selectors. It requires the complete formatted diagnostic
-// string, including trimmed model and legacy stream values.
+// string, including trimmed model and stream values.
 func TestDescribeUsageCleanupFiltersAllFields(t *testing.T) {
 	start := time.Date(2024, 2, 1, 10, 0, 0, 0, time.UTC)
 	end := start.Add(2 * time.Hour)

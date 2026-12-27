@@ -24,7 +24,7 @@
 ```
 
 - `usage.interval_seconds` 范围 30 到 3600 秒。
-- 部署硬上限（需重启）：`dashboard_aggregation`（`enabled`、`{interval,lookback}_seconds`、`backfill_{enabled,max_days}`、`retention`）与 `ops.{enabled,aggregation.enabled}`；`ops_monitoring_enabled` 关亦停 Ops 聚合。
+- 部署硬上限（需重启）：`usage.aggregation`（`enabled`、`{interval,lookback}_seconds`、`backfill_{enabled,max_days}`、`{hourly,daily}_retention_days`）、`usage.retention`与 `ops.{enabled,aggregation.enabled}`；`ops_monitoring_enabled` 关亦停 Ops 聚合。
 - 管理接口位于 `/api/v1/admin/settings`：
   - `GET /pre-aggregation`：返回规范化设置、部署能力及 `usage_status`、`ops_status`。
   - `PUT /pre-aggregation`：完整替换 Usage 与 Ops 运行时设置（不局部合并）。
@@ -41,7 +41,7 @@
 | `usage_group_model_metrics_hourly` | 按 `(bucket_start, group_id, model)` 汇总的模型广场运行指标小时表（仅统计已完成用户请求的 Token、TTFT、TPS 与总耗时加权中间量） |
 | `usage_analytics_aggregation_state` | 单行状态：实时水位、连续覆盖起点、原始数据起点、性能趋势覆盖起点、模型运行指标覆盖与回填游标、自动/手工回填游标及最近结果 |
 
-旧版双写边界：实时聚合、删除重算与周期清理仍在独立事务中同步维护 `usage_dashboard_{hourly,daily}{,_users}` 与 `usage_dashboard_aggregation_watermark`。单侧失败可能造成新旧套件短暂不一致，重算任务与定时任务共用同一分布式单例锁。
+实时任务、回填、删除重算与清理共用同一分布式单例锁。调度、设置页和仪表盘共用 `usage_analytics_aggregation_state`。先完成小时聚合和受影响的已闭合 UTC 日重建，再提交实时水位。状态读取或提交失败时停止本轮聚合和回填，下轮从持久化水位重试，保留期维护独立执行。
 
 维度与口径约定：
 
@@ -57,6 +57,8 @@
 - 最多每分钟启动一轮，每轮上限 24 小时块、数据库预算 10 秒。
 - 完成至少 1 小时后预算耗尽会保存游标并保持 `backfill`（不报错误）；首小时耗尽仍未完成才进入 `error`。
 - 跨过完整 UTC 日前须先成功重建对应日表；重启后从持久游标续跑，UPSERT 幂等。
+
+普通历史与独立指标回填完成后，空闲轮次从旧到新检查一个仍完整保留小时桶的 UTC 日。缺少日汇总时可用小时重建。明细仍在保留期内且有记录的小时缺失时补算后更新日表。进程重启可重复检查，普通回填游标不因此重置。
 
 手工回填使用独立目标与游标，共用同一任务锁与预算。状态行按字段所有权隔离：手工请求只改目标与游标，实时任务只改水位与结果，后台推进/清除手工游标时做 CAS 校验，避免覆盖新提交的手工请求（聚合 SQL 执行期间不持行锁）。
 
@@ -93,7 +95,15 @@
 - [管理员性能趋势](../interfaces/http_api.md#usage_export_tasks_api)按查询时区合并 UTC 小时与原始首尾。按实际保留的小时范围修正覆盖起点。总耗时使用普通覆盖，首包／首字和 TPS 仅使用同时满足普通与性能覆盖的完整小时。性能尚未覆盖的旧小时从明细补算这两项，避免重复累计总耗时。先累加各自的和与样本数，再求均值。非整点时区直接读取明细。
 - 模型广场运行指标：按 `model_metrics_coverage_start` 与 `live_watermark` 读 `usage_group_model_metrics_hourly`，并以独立 2 秒预算补查未覆盖首尾原始表（首段缺口超 24 小时跳过扫描待后台回填；本地 2 秒超时且调用方未取消时记录限频告警并降级返回已加载聚合结果）。
 - 直接走 raw（非故障）：聚合关闭、覆盖不足 1 完整小时、按提供商/request ID/非请求模型筛选、目标统计无聚合实现。聚合 SQL 报错时透明重试完整 raw 查询（同操作告警限每分钟 1 次），不混加部分聚合与 raw 结果。
-- 旧表读取边界：`GetDashboardStats` 与 `GetDashboardPublicStats` 在 Usage 聚合开启时直接读取 `usage_dashboard_daily`/`usage_dashboard_hourly`（按本地整点对齐小时桶），不校验 `usage_analytics_*` 水位或拼接原始尾部；全局无筛选趋势仅在多维聚合不可用时回退旧表，带 `request_id` 的查询强制走原始表。
+
+<a id="dashboard_totals"></a>
+### 全站仪表盘与首页累计
+
+管理端统计、快照和公开首页共用全站用量窗口。累计值包含仍保留的有效日汇总，明细保留期只约束明细回源。已补到最早来源小时且已闭合的首个 UTC 日直接使用当天的汇总，即使首日从日中开始且小时数据已过期。回填尚在首日中途时按未覆盖明细和已覆盖小时拆分，避免重计。
+
+- 日汇总只选不与本地今日相交的 UTC 日期。其余部分用覆盖内的整小时，水位所在小时及后续读明细。本地午夜切开 UTC 小时或当日出现非整点偏移时，从午夜所在 UTC 小时起读明细。今日和本小时分别按用户 ID 去重，排除系统占位 ID。
+- 请求、四类 Token 和总耗时只统计用户请求。管理员平均响应时间以全部用户请求为分母，缺失耗时计零。费用保留各来源实际记录的标准费用、实扣和提供商成本。最近五分钟 RPM、TPM 与注册用户总数独立查询。
+- 聚合不可用或查询失败时按完整明细查询降级。管理端只接受新版 Redis 快照，公开统计仅缓存公开字段，按本地日期、明细窗口与开关合并并发读取。缓存时间不超过配置的新鲜期和 15 秒。聚合完成、删除重算或设置变更后失效。
 
 ### Ops 查询路由
 
@@ -107,7 +117,7 @@
 
 - 管理员清理触发重算：Usage 清理任务一旦删过原始记录，无论成功、取消或后续失败，收尾均在聚合器独立 context 中登记异步重算（不受 `backfill_enabled` 或运行时开关限制，不推进正常水位）。
 - 周期清理：Usage 定时任务每 6 小时按 retention 清理小时/日聚合与 `usage_logs`，并归档删除 `usage_billing_dedup`（关闭部署层 Usage 聚合会连带停止周期清理）。Ops cleanup 按自身配置清理 Ops 聚合表。
-- 备份与停机：聚合表属于备份可选数据组，恢复备份后需重新核对水位、覆盖桶与 heartbeat；原始 retention 越过缺口后无法回填重建。切勿手工篡改 watermark/coverage/heartbeat 掩盖故障。停止服务时取消在途聚合 SQL 并等待完成（受应用关闭预算约束）。
+- 备份与停机：聚合表属于备份可选数据组，恢复备份后需重新核对水位、覆盖桶与 heartbeat。排除用量数据导致状态行缺失时，首次进度写入在事务内补建初始行；查询故障不得视为缺行；原始 retention 越过缺口后无法回填重建。切勿手工篡改 watermark/coverage/heartbeat 掩盖故障。停止服务时取消在途聚合 SQL 并等待完成（受应用关闭预算约束）。
 
 ## 故障定位
 

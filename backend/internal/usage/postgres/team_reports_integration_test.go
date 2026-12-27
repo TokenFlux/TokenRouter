@@ -60,7 +60,7 @@ func (s *UsageLogRepoSuite) TestTeamReportsAnalyticsParity() {
 			s.Require().NoError(err)
 		}
 	}
-	aggregation := NewAggregationStoreWithSQL(s.tx, s.repo.calendar)
+	aggregation := NewAggregationStoreWithSQL(s.tx)
 	s.Require().NoError(aggregation.AggregateUsageAnalyticsRange(s.ctx, coverage, watermark))
 	s.Require().NoError(aggregation.SaveUsageAnalyticsAggregationState(s.ctx, &usage.UsageAnalyticsAggregationState{CoverageStart: &coverage, LiveWatermark: watermark, Phase: "idle"}))
 	settings := preaggregation.NewPreAggregationSettingsService(nil, &preaggregation.Options{Usage: preaggregation.UsageOptions{Enabled: true}})

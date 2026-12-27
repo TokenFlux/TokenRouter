@@ -55,17 +55,20 @@ func testTx(t *testing.T) *sql.Tx {
 	return tx
 }
 
-// historicalTx creates a test-owned database, applies files sorted before the
-// supplied filename or prefix, and returns a transaction for the fixture. The
-// cutoff is a lexical filename boundary, including any prefix the caller
-// deliberately uses; it does not parse migration numbers.
-//
-// The migration runner commits the selected history before the returned
-// transaction begins. Cleanup rolls back that transaction, closes its pool, and
-// force-drops the database, including when subsequent setup or assertions stop
-// the test. Rollback errors are discarded, while pool-close and database
-// deletion errors fail the test.
+// historicalTx creates an isolated historical database for transactional fixtures.
 func historicalTx(t *testing.T, before string) *sql.Tx {
+	t.Helper()
+	db, _ := historicalDB(t, before)
+	tx, err := db.BeginTx(context.Background(), nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = tx.Rollback() })
+	return tx
+}
+
+// historicalDB applies the lexical prefix of migrations before the given
+// filename. It exposes its test-owned connection URL for dump and restore
+// tests that need committed state and separate client connections.
+func historicalDB(t *testing.T, before string) (*sql.DB, *url.URL) {
 	t.Helper()
 	ctx := context.Background()
 	name := fmt.Sprintf("migration_history_%d", time.Now().UnixNano())
@@ -101,15 +104,6 @@ func historicalTx(t *testing.T, before string) *sql.Tx {
 		// including nontransactional migration suffixes.
 		history[entry.Name()] = &fstest.MapFile{Data: data}
 	}
-	// ApplyMigrations establishes committed historical schema before
-	// fixture writes begin; the later rollback removes test changes while
-	// database deletion removes that committed history.
 	require.NoError(t, postgresinfra.ApplyMigrations(ctx, db, history))
-	tx, err := db.BeginTx(ctx, nil)
-	require.NoError(t, err)
-	// This final registration runs first at cleanup, attempting rollback
-	// before the pool-close and database-drop callbacks; its error is
-	// discarded after fixture work ends.
-	t.Cleanup(func() { _ = tx.Rollback() })
-	return tx
+	return db, dsn
 }

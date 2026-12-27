@@ -772,7 +772,7 @@ func (s *UsageLogRepoSuite) TestDashboardStats_TodayTotalsAndPerformance() {
 		TotalCost:           1.5,
 		ActualCost:          1.2,
 		DurationMs:          &d1,
-		CreatedAt:           testMaxTime(todayStart.Add(2*time.Minute), now.Add(-2*time.Minute)),
+		CreatedAt:           testMaxTime(todayStart, now.Add(-2*time.Minute)),
 	}
 	_, err = s.repo.Create(s.ctx, logToday)
 	s.Require().NoError(err, "Create logToday")
@@ -802,15 +802,15 @@ func (s *UsageLogRepoSuite) TestDashboardStats_TodayTotalsAndPerformance() {
 		TotalCost:    0.1,
 		ActualCost:   0.1,
 		DurationMs:   &d3,
-		CreatedAt:    now.Add(-30 * time.Second),
+		CreatedAt:    testMaxTime(todayStart, now.Add(-30*time.Second)),
 	}
 	_, err = s.repo.Create(s.ctx, logPerf)
 	s.Require().NoError(err, "Create logPerf")
 
-	aggRepo := newDashboardAggregationRepositoryWithSQL(s.tx)
+	aggRepo := NewAggregationStoreWithSQL(s.tx)
 	aggStart := todayStart.Add(-2 * time.Hour)
-	aggEnd := now.Add(2 * time.Minute)
-	s.Require().NoError(aggRepo.AggregateRange(s.ctx, aggStart, aggEnd), "AggregateRange")
+	s.Require().NoError(aggRepo.AggregateUsageAnalyticsRange(s.ctx, aggStart, now))
+	s.Require().NoError(aggRepo.SaveUsageAnalyticsAggregationState(s.ctx, &usage.UsageAnalyticsAggregationState{LiveWatermark: now, CoverageStart: &aggStart, Phase: "idle"}))
 
 	stats, err := s.repo.GetDashboardStats(s.ctx)
 	s.Require().NoError(err, "GetDashboardStats")
@@ -1080,7 +1080,7 @@ func (s *UsageLogRepoSuite) TestGetProviderTodayStats() {
 }
 
 // TestDashboardAggregationConsistency records two completed hours and builds
-// dashboard plus analytics rollups. It checks selected hourly/daily metrics,
+// multidimensional rollups. It checks selected hourly/daily metrics,
 // then adds a late row and checks recomputed hourly totals.
 func (s *UsageLogRepoSuite) TestDashboardAggregationConsistency() {
 	now := time.Now().UTC().Truncate(time.Second)
@@ -1152,92 +1152,23 @@ func (s *UsageLogRepoSuite) TestDashboardAggregationConsistency() {
 	_, err = s.repo.Create(s.ctx, log3)
 	s.Require().NoError(err)
 
-	aggRepo := newDashboardAggregationRepositoryWithSQL(s.tx)
+	aggRepo := NewAggregationStoreWithSQL(s.tx)
 	aggStart := hour1.Add(-5 * time.Minute)
 	aggEnd := hour2.Add(time.Hour) // Include the entire second hour.
-	s.Require().NoError(aggRepo.AggregateRange(s.ctx, aggStart, aggEnd))
 	s.Require().NoError(aggRepo.AggregateUsageAnalyticsRange(s.ctx, aggStart, aggEnd))
-
-	// hourlyRow holds the selected dashboard bucket metrics asserted by this
-	// fixture.
-	type hourlyRow struct {
-		totalRequests       int64   // requests in selected bucket
-		inputTokens         int64   // recorded input token sum
-		outputTokens        int64   // recorded output token sum
-		cacheCreationTokens int64   // recorded cache-creation token sum
-		cacheReadTokens     int64   // recorded cache-read token sum
-		totalCost           float64 // base costs in USD
-		actualCost          float64 // user charges in USD
-		totalDurationMs     int64   // milliseconds
-		activeUsers         int64   // distinct bucket actor count
-	}
-	fetchHourly := func(bucketStart time.Time) hourlyRow {
-		var row hourlyRow
-		err := infrapostgres.ScanSingleRow(s.ctx, s.tx, `
-			SELECT total_requests, input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens,
-			       total_cost, actual_cost, total_duration_ms, active_users
-			FROM usage_dashboard_hourly
-			WHERE bucket_start = $1
-		`, []any{bucketStart}, &row.totalRequests, &row.inputTokens, &row.outputTokens,
-			&row.cacheCreationTokens, &row.cacheReadTokens, &row.totalCost, &row.actualCost,
-			&row.totalDurationMs, &row.activeUsers,
-		)
-		s.Require().NoError(err)
-		return row
-	}
-
-	hour1Row := fetchHourly(hour1)
-	s.Require().Equal(int64(2), hour1Row.totalRequests)
-	s.Require().Equal(int64(15), hour1Row.inputTokens)
-	s.Require().Equal(int64(25), hour1Row.outputTokens)
-	s.Require().Equal(int64(2), hour1Row.cacheCreationTokens)
-	s.Require().Equal(int64(1), hour1Row.cacheReadTokens)
-	s.Require().Equal(1.5, hour1Row.totalCost)
-	s.Require().Equal(1.4, hour1Row.actualCost)
-	s.Require().Equal(int64(300), hour1Row.totalDurationMs)
-	s.Require().Equal(int64(1), hour1Row.activeUsers)
-
-	hour2Row := fetchHourly(hour2)
-	s.Require().Equal(int64(1), hour2Row.totalRequests)
-	s.Require().Equal(int64(7), hour2Row.inputTokens)
-	s.Require().Equal(int64(8), hour2Row.outputTokens)
-	s.Require().Equal(int64(0), hour2Row.cacheCreationTokens)
-	s.Require().Equal(int64(0), hour2Row.cacheReadTokens)
-	s.Require().Equal(0.7, hour2Row.totalCost)
-	s.Require().Equal(0.7, hour2Row.actualCost)
-	s.Require().Equal(int64(150), hour2Row.totalDurationMs)
-	s.Require().Equal(int64(1), hour2Row.activeUsers)
-
-	var daily struct {
-		totalRequests       int64   // requests in selected bucket
-		inputTokens         int64   // recorded input token sum
-		outputTokens        int64   // recorded output token sum
-		cacheCreationTokens int64   // recorded cache-creation token sum
-		cacheReadTokens     int64   // recorded cache-read token sum
-		totalCost           float64 // base costs in USD
-		actualCost          float64 // user charges in USD
-		totalDurationMs     int64   // milliseconds
-		activeUsers         int64   // distinct bucket actor count
-	}
+	var requests, tokens, duration, active int64
+	var charge, standard float64
 	err = infrapostgres.ScanSingleRow(s.ctx, s.tx, `
-		SELECT total_requests, input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens,
-		       total_cost, actual_cost, total_duration_ms, active_users
-		FROM usage_dashboard_daily
-		WHERE bucket_date = $1::date
-	`, []any{dayStart}, &daily.totalRequests, &daily.inputTokens, &daily.outputTokens,
-		&daily.cacheCreationTokens, &daily.cacheReadTokens, &daily.totalCost, &daily.actualCost,
-		&daily.totalDurationMs, &daily.activeUsers,
-	)
+		SELECT SUM(total_requests),SUM(input_tokens+output_tokens+cache_creation_tokens+cache_read_tokens),
+		       SUM(total_duration_ms),COUNT(DISTINCT user_id),SUM(actual_cost),SUM(total_cost)
+		FROM usage_analytics_daily WHERE bucket_date=$1::date`, []any{dayStart.Format(time.DateOnly)}, &requests, &tokens, &duration, &active, &charge, &standard)
 	s.Require().NoError(err)
-	s.Require().Equal(int64(3), daily.totalRequests)
-	s.Require().Equal(int64(22), daily.inputTokens)
-	s.Require().Equal(int64(33), daily.outputTokens)
-	s.Require().Equal(int64(2), daily.cacheCreationTokens)
-	s.Require().Equal(int64(1), daily.cacheReadTokens)
-	s.Require().Equal(2.2, daily.totalCost)
-	s.Require().Equal(2.1, daily.actualCost)
-	s.Require().Equal(int64(450), daily.totalDurationMs)
-	s.Require().Equal(int64(2), daily.activeUsers)
+	s.Require().EqualValues(3, requests)
+	s.Require().EqualValues(58, tokens)
+	s.Require().EqualValues(450, duration)
+	s.Require().EqualValues(2, active)
+	s.Require().Equal(2.1, charge)
+	s.Require().Equal(2.2, standard)
 
 	// Read the selected actor's first hourly range from analytics and compare its
 	// request, token, duration, and cost sums to the corresponding fixture inputs.
@@ -1317,7 +1248,7 @@ func (s *UsageLogRepoSuite) TestUsageAnalyticsQueriesExecuteOnPostgreSQL() {
 	})
 	s.Require().NoError(err)
 
-	aggRepo := NewAggregationStoreWithSQL(s.tx, calendar)
+	aggRepo := NewAggregationStoreWithSQL(s.tx)
 	s.Require().NoError(aggRepo.AggregateUsageAnalyticsRange(s.ctx, yesterdayStart, now))
 	// Publish fixture coverage after bucket construction completes, allowing the
 	// following analytics reads to select those known rows with matching watermark

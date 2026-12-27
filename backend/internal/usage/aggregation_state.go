@@ -150,7 +150,7 @@ func sameAnalyticsTime(a, b *time.Time) bool {
 // on a successful nonnil result. Those pointers identify the observed request
 // for a later field-specific update; repository errors propagate.
 func (s *DashboardAggregationService) readAnalyticsState(ctx context.Context) (*UsageAnalyticsAggregationState, error) {
-	state, err := s.analyticsRepo.GetUsageAnalyticsAggregationState(ctx)
+	state, err := s.repo.GetUsageAnalyticsAggregationState(ctx)
 	if err == nil && state != nil {
 		state.observedManualStart = state.ManualBackfillStart
 		state.observedManualCursor = state.ManualBackfillCursor
@@ -163,7 +163,7 @@ func (s *DashboardAggregationService) readAnalyticsState(ctx context.Context) (*
 // successful nonnil result replaces the caller's state and refreshes the
 // observed pair.
 func (s *DashboardAggregationService) updateAnalyticsState(ctx context.Context, state *UsageAnalyticsAggregationState, kind AnalyticsChangeKind) error {
-	next, err := s.analyticsRepo.ApplyUsageAnalyticsState(ctx, AnalyticsStateChange{Kind: kind, State: *state, ExpectedManualStart: state.observedManualStart, ExpectedManualCursor: state.observedManualCursor})
+	next, err := s.repo.ApplyUsageAnalyticsState(ctx, AnalyticsStateChange{Kind: kind, State: *state, ExpectedManualStart: state.observedManualStart, ExpectedManualCursor: state.observedManualCursor})
 	if err == nil && next != nil {
 		*state = *next
 		state.observedManualStart = state.ManualBackfillStart

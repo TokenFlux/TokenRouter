@@ -73,7 +73,7 @@ func TestPlatformSnapshotSurvivesProviderChanges(t *testing.T) {
 	for _, stat := range raw[user.ID].ByPlatform {
 		require.NotEqual(t, "gemini", stat.Platform)
 	}
-	agg := NewAggregationStoreWithSQL(integrationDB, calendar)
+	agg := NewAggregationStoreWithSQL(integrationDB)
 	require.NoError(t, agg.AggregateUsageAnalyticsHourlyRange(ctx, start, end))
 	var sum float64
 	require.NoError(t, integrationDB.QueryRowContext(ctx, "SELECT SUM(actual_cost) FROM usage_analytics_hourly WHERE user_id=$1 AND platform='openai'", user.ID).Scan(&sum))

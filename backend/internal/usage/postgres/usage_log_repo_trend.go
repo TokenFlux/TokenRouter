@@ -13,7 +13,7 @@ import (
 )
 
 // usage_log_repo_trend.go queries usage trends, distributions, and rankings
-// through analytics, legacy buckets, or raw records.
+// through analytics or raw records.
 // Usage distribution can group the internal request model, actual upstream
 // model, or their mapping path without splitting one internal model by a client
 // display prefix. Trends also select actor-visible scopes, while administrator
@@ -21,9 +21,8 @@ import (
 // owner.
 //
 // Multidimensional analytics combines covered UTC buckets and raw edges when
-// supported. Raw recovery keeps each method's filters and grouping SQL, while a
-// legacy global hourly/daily path uses its narrower selector set and dashboard
-// buckets. Date formatting comes from a fixed whitelist, but raw trends use the
+// supported. Raw recovery keeps each method's filters and grouping SQL.
+// Date formatting comes from a fixed whitelist, but raw trends use the
 // SQL session timezone and analytics trends bind the resolved Calendar zone.
 // Ranking totals are calculated before limiting entries, and every monetary
 // result keeps base, charged, and provider amounts distinct.
@@ -309,8 +308,7 @@ func (r *Store) GetUsageTrendWithFilters(ctx context.Context, startTime, endTime
 
 // GetUsageTrendWithUsageFilters forwards the unified selectors with its supplied
 // range and granularity. StartTime/EndTime fields inside filters do not replace
-// those explicit arguments; the helper chooses analytics, legacy buckets, or raw
-// SQL.
+// those explicit arguments. Both query paths honor the same selectors.
 func (r *Store) GetUsageTrendWithUsageFilters(ctx context.Context, startTime, endTime time.Time, granularity string, filters usage.UsageLogFilters) (results []usage.TrendDataPoint, err error) {
 	return r.getUsageTrendWithFilters(ctx, startTime, endTime, granularity, filters)
 }
@@ -320,11 +318,7 @@ func (r *Store) GetUsageTrendWithUsageFilters(ctx context.Context, startTime, en
 // compatible analytics is preferred, with failed attempts warning before later
 // query paths.
 //
-// A global legacy hour/day check considers the selectors in
-// shouldUsePreaggregatedTrend and a separate zero-team condition, excluding
-// request-ID-filtered queries so they always reach raw SQL. Raw actor/team
-// branches stay disjoint, RequestType precedes Stream, and dates use the SQL
-// session zone.
+// Request IDs and other dimensions absent from analytics go directly to raw SQL.
 func (r *Store) getUsageTrendWithFilters(ctx context.Context, startTime, endTime time.Time, granularity string, filters usage.UsageLogFilters) (results []usage.TrendDataPoint, err error) {
 	requestID := strings.TrimSpace(filters.RequestID)
 
@@ -337,17 +331,6 @@ func (r *Store) getUsageTrendWithFilters(ctx context.Context, startTime, endTime
 	} else if aggregateErr != nil {
 		r.logUsageAnalyticsFallback("usage_trend", aggregateErr)
 	}
-	// Legacy buckets only match global queries with no unrepresented selectors
-	// (including request ID) and a zero team filter.
-	if filters.TeamID == 0 && shouldUsePreaggregatedTrend(granularity, filters) {
-		// Legacy bucket errors or empty results move to raw SQL; only a nonempty
-		// successful bucket result ends this path before raw filtering.
-		aggregated, aggregatedErr := r.getUsageTrendFromAggregates(ctx, startTime, endTime, granularity)
-		if aggregatedErr == nil && len(aggregated) > 0 {
-			return aggregated, nil
-		}
-	}
-
 	dateFormat := safeDateFormat(granularity)
 	args := []any{startTime, endTime}
 	source, scopeCondition, args, scopeErr := r.buildUsageLogScopeSource(ctx, args, filters.UserID, filters.IncludeOwnedTeam, "")
@@ -427,99 +410,6 @@ func (r *Store) getUsageTrendWithFilters(ctx context.Context, startTime, endTime
 	}()
 
 	results, err = scanTrendRows(rows, filters.IncludeModelBreakdown)
-	if err != nil {
-		return nil, err
-	}
-	return results, nil
-}
-
-// shouldUsePreaggregatedTrend checks the represented selectors for legacy global
-// hour/day eligibility. It returns true only when those selectors (including
-// trimmed RequestID) are absent; the caller checks team separately.
-func shouldUsePreaggregatedTrend(granularity string, filters usage.UsageLogFilters) bool {
-	if granularity != "day" && granularity != "hour" {
-		return false
-	}
-	return strings.TrimSpace(filters.RequestID) == "" &&
-		!filters.IncludeModelBreakdown &&
-		!filters.PersonalOnly &&
-		!filters.IncludeOwnedTeam &&
-		filters.UserID == 0 &&
-		filters.APIKeyID == 0 &&
-		filters.ProviderID == 0 &&
-		filters.GroupID == 0 &&
-		filters.Model == "" &&
-		(filters.RequestSource == "" || filters.RequestSource == "all") &&
-		filters.RequestType == nil &&
-		filters.Stream == nil &&
-		filters.BillingType == nil &&
-		filters.BillingMode == "" &&
-		filters.NativeCompactionV2 == nil
-}
-
-// getUsageTrendFromAggregates returns legacy global hour/day dashboard buckets
-// in the supplied range. Bound settings disabling usage return nil; unsupported
-// granularities also return nil, and this reader performs no multidimensional
-// coverage validation.
-func (r *Store) getUsageTrendFromAggregates(ctx context.Context, startTime, endTime time.Time, granularity string) (results []usage.TrendDataPoint, err error) {
-	if r.preAggregation != nil && !r.preAggregation.UsageEnabled(ctx) {
-		return nil, nil
-	}
-	dateFormat := safeDateFormat(granularity)
-	query := ""
-	args := []any{startTime, endTime}
-
-	switch granularity {
-	case "hour":
-		query = fmt.Sprintf(`
-			SELECT
-				TO_CHAR(bucket_start, '%s') as date,
-				total_requests as requests,
-				input_tokens,
-				output_tokens,
-				cache_creation_tokens,
-				cache_read_tokens,
-				(input_tokens + output_tokens + cache_creation_tokens + cache_read_tokens) as total_tokens,
-				total_cost as cost,
-				actual_cost
-			FROM usage_dashboard_hourly
-			WHERE bucket_start >= $1 AND bucket_start < $2
-			ORDER BY bucket_start ASC
-		`, dateFormat)
-	case "day":
-		query = fmt.Sprintf(`
-			SELECT
-				TO_CHAR(bucket_date::timestamp, '%s') as date,
-				total_requests as requests,
-				input_tokens,
-				output_tokens,
-				cache_creation_tokens,
-				cache_read_tokens,
-				(input_tokens + output_tokens + cache_creation_tokens + cache_read_tokens) as total_tokens,
-				total_cost as cost,
-				actual_cost
-			FROM usage_dashboard_daily
-			WHERE bucket_date >= $1::date AND bucket_date < $2::date
-			ORDER BY bucket_date ASC
-		`, dateFormat)
-	default:
-		return nil, nil
-	}
-
-	rows, err := r.sql.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer func() {
-		// Keep an earlier query/scan error as the primary failure, while a successful
-		// scan can still be rejected when closing its result rows fails.
-		if closeErr := rows.Close(); closeErr != nil && err == nil {
-			err = closeErr
-			results = nil
-		}
-	}()
-
-	results, err = scanTrendRows(rows, false)
 	if err != nil {
 		return nil, err
 	}

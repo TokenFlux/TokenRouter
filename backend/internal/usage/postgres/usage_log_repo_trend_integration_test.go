@@ -50,7 +50,7 @@ func (s *UsageLogRepoSuite) TestTrendModelBreakdown() {
 	}, raw[0].ByModel)
 	r.Equal([]usage.TrendModelUsage{{Model: "b", Requests: 1, TotalTokens: 14, ActualCost: 0.4}}, raw[1].ByModel)
 
-	agg := NewAggregationStoreWithSQL(s.tx, s.repo.calendar)
+	agg := NewAggregationStoreWithSQL(s.tx)
 	r.NoError(agg.AggregateUsageAnalyticsRange(s.ctx, start, watermark))
 	r.NoError(agg.SaveUsageAnalyticsAggregationState(s.ctx, &usage.UsageAnalyticsAggregationState{
 		LiveWatermark: watermark, CoverageStart: &start, Phase: "idle",

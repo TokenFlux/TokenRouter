@@ -18,7 +18,7 @@ import (
 
 // dashboardStatsCacheKey identifies the serialized dashboard envelope shared
 // by cache reads, refresh writes, and invalidation within each configured prefix.
-const dashboardStatsCacheKey = "dashboard:stats:v2"
+const dashboardStatsCacheKey = "dashboard:stats:v3"
 
 // DashboardCache stores serialized dashboard snapshots through a shared Redis
 // client.

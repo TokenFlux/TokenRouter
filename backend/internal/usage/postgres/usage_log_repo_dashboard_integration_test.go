@@ -41,7 +41,7 @@ func (s *UsageLogRepoSuite) TestAPIKeyDashboardAnalyticsParity() {
 	s.Require().NoError(err)
 	start := now.Add(-72 * time.Hour).Truncate(time.Hour)
 	watermark := now.Add(-3 * time.Hour)
-	aggregation := NewAggregationStoreWithSQL(s.tx, s.repo.calendar)
+	aggregation := NewAggregationStoreWithSQL(s.tx)
 	s.Require().NoError(aggregation.AggregateUsageAnalyticsRange(s.ctx, start, watermark))
 	s.Require().NoError(aggregation.SaveUsageAnalyticsAggregationState(s.ctx, &usage.UsageAnalyticsAggregationState{
 		LiveWatermark: watermark, CoverageStart: &start, Phase: "idle",

@@ -370,11 +370,16 @@ func TestUsageLogRepositoryGetUserUsageTrendGroupsByBillingUser(t *testing.T) {
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
-// TestShouldUsePreaggregatedTrendRejectsRequestID ensures request-ID filters
-// never fall back to legacy global usage_dashboard_* buckets.
-func TestShouldUsePreaggregatedTrendRejectsRequestID(t *testing.T) {
-	require.True(t, shouldUsePreaggregatedTrend("day", usage.UsageLogFilters{}))
-	require.True(t, shouldUsePreaggregatedTrend("hour", usage.UsageLogFilters{RequestID: "   "}))
-	require.False(t, shouldUsePreaggregatedTrend("day", usage.UsageLogFilters{RequestID: "req_123"}))
-	require.False(t, shouldUsePreaggregatedTrend("hour", usage.UsageLogFilters{RequestID: " req_123 "}))
+// TestTrendRequestIDReadsRaw checks the actual query with a nonempty request
+// identifier. Global rollups cannot answer a single-request lookup.
+func TestTrendRequestIDReadsRaw(t *testing.T) {
+	db, mock := newSQLMock(t)
+	r := &Store{sql: db}
+	end := time.Now().UTC()
+	start := end.Add(-time.Hour)
+	mock.ExpectQuery("FROM usage_logs .*request_id").WithArgs(start, end, "req_123").WillReturnRows(sqlmock.NewRows([]string{"date"}))
+	rows, err := r.GetUsageTrendWithUsageFilters(t.Context(), start, end, "hour", usage.UsageLogFilters{RequestID: " req_123 "})
+	require.NoError(t, err)
+	require.Empty(t, rows)
+	require.NoError(t, mock.ExpectationsWereMet())
 }

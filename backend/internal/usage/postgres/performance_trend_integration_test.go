@@ -74,7 +74,7 @@ func (s *UsageLogRepoSuite) TestPerformanceTrend() {
 	r.Nil(raw.Points[2].AvgTTFTMs)
 	r.Equal(0.0, *raw.Points[3].AvgDurationMs)
 
-	agg := NewAggregationStoreWithSQL(s.tx, s.repo.calendar)
+	agg := NewAggregationStoreWithSQL(s.tx)
 	r.NoError(agg.AggregateUsageAnalyticsRange(s.ctx, coverage, watermark))
 	gapEnd := coverage.Add(time.Hour)
 	state := &usage.UsageAnalyticsAggregationState{

@@ -9,7 +9,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
 	"github.com/TokenFlux/TokenRouter/migrations"
 )
 
@@ -48,7 +47,7 @@ func TestUserActivityPartitionDrop(t *testing.T) {
 	// the later rollback compare restored users with the post-drop count.
 	_, err = tx.Exec(`INSERT INTO usage_logs VALUES(1,'2026-01-10'),(1,'2026-02-10'),(2,'2026-01-20'); SAVEPOINT before_drop`)
 	require.NoError(t, err)
-	repo := NewAggregationStoreWithSQL(tx, timezone.NewCalendar(time.UTC))
+	repo := NewAggregationStoreWithSQL(tx)
 	require.NoError(t, repo.CleanupUsageLogs(ctx, time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)))
 	var count int
 	require.NoError(t, tx.QueryRow("SELECT COUNT(*) FROM usage_user_activity").Scan(&count))

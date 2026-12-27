@@ -89,9 +89,8 @@ type UsageLogRepository interface {
 	GetUsageTrendWithFilters(ctx context.Context, startTime, endTime time.Time, granularity string, userID, apiKeyID, providerID, groupID int64, model string, requestType *int16, stream *bool, billingType *int8) ([]TrendDataPoint, error)
 	// GetUsageTrendWithUsageFilters accepts a half-open range and unified
 	// selectors carrying team, personal, owned-team, and request-ID fields beyond
-	// the base signature. Unknown granularities use daily formatting in
-	// PostgreSQL; when other filters allow its legacy dashboard-bucket path,
-	// PostgreSQL can return those buckets before applying RequestID.
+	// the base signature. Unsupported aggregate dimensions, including a
+	// request ID, require raw usage records.
 	GetUsageTrendWithUsageFilters(ctx context.Context, startTime, endTime time.Time, granularity string, filters UsageLogFilters) ([]TrendDataPoint, error)
 	// GetModelStatsWithFilters groups matching records by their internal
 	// request-model dimension. It reads the supplied half-open range and base scalar

@@ -35,7 +35,7 @@ func (s *UsageLogRepoSuite) TestPageAPIKeyIDsByUsageMidnightFallbackMatchesTotal
 
 	// Populate hourly buckets through 23:55 without building 2026-08-05's daily
 	// bucket, matching live aggregation before UTC midnight closes the day.
-	aggregation := NewAggregationStoreWithSQL(s.tx, s.repo.calendar)
+	aggregation := NewAggregationStoreWithSQL(s.tx)
 	s.Require().NoError(aggregation.AggregateUsageAnalyticsHourlyRange(s.ctx, coverage, watermark))
 	s.Require().NoError(aggregation.SaveUsageAnalyticsAggregationState(s.ctx, &usage.UsageAnalyticsAggregationState{
 		SourceOldestAt: &coverage,
@@ -110,7 +110,7 @@ func (s *UsageLogRepoSuite) TestAPIKeyThirtyDayTotalsAndPaginationKeepAnalyticsI
 	s.createUsageLog(user, keyHigh, prov, 10, 5, 2.0, todayStart.Add(10*time.Minute).UTC())
 	s.createUsageLog(user, keyLow, prov, 10, 5, 4.0, time.Date(2026, 8, 6, 19, 10, 0, 0, time.UTC))
 
-	aggregation := NewAggregationStoreWithSQL(s.tx, s.repo.calendar)
+	aggregation := NewAggregationStoreWithSQL(s.tx)
 	s.Require().NoError(aggregation.AggregateUsageAnalyticsRange(s.ctx, coverage, watermark))
 	s.Require().NoError(aggregation.SaveUsageAnalyticsAggregationState(s.ctx, &usage.UsageAnalyticsAggregationState{
 		SourceOldestAt: &coverage,
@@ -156,7 +156,7 @@ func (s *UsageLogRepoSuite) TestAPIKeyThirtyDayTotalsAcrossFirstBucketBoundaryLa
 	})
 	coverage := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
 	prov := mustCreateProvider(s.T(), s.client, &provider.Record{Name: "key-lag-provider"})
-	aggregation := NewAggregationStoreWithSQL(s.tx, s.repo.calendar)
+	aggregation := NewAggregationStoreWithSQL(s.tx)
 
 	for _, tc := range []struct {
 		name      string    // timezone and boundary-lag subcase label

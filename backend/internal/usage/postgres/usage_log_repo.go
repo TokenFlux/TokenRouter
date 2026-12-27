@@ -99,8 +99,7 @@ type Store struct {
 	// independently connected report queries. Nil selects direct writes, while
 	// runDashboardQueries uses its serial callback path.
 	db *sql.DB
-	// preAggregation decides multidimensional query eligibility when bound. Legacy
-	// dashboard paths retain their own behavior when this service is nil.
+	// preAggregation decides multidimensional query eligibility when bound.
 	preAggregation *preaggregation.PreAggregationSettingsService
 	calendar       timezone.Calendar // server reporting date rules
 
@@ -406,29 +405,6 @@ func buildRequestTypeFilterConditionWithAlias(startArgIndex int, requestType int
 	}
 }
 
-// GetDashboardPublicStats returns current nondeleted-user count with public
-// token totals. useAggregates reads retained dashboard days regardless of
-// start/end; raw mode applies that supplied range to TotalTokens and Calendar's
-// midnight plus twenty-four hours to TodayTokens.
-func (r *Store) GetDashboardPublicStats(ctx context.Context, start, end time.Time, useAggregates bool) (*usage.DashboardPublicStats, error) {
-	stats := &usage.DashboardPublicStats{}
-	if err := r.fillDashboardPublicUserStats(ctx, stats); err != nil {
-		return nil, err
-	}
-	if useAggregates {
-		// The caller selected retained daily buckets; propagate query failure because
-		// this public path does not retry raw token totals itself.
-		if err := r.fillDashboardPublicTokenStatsAggregated(ctx, stats, r.calendar.Today()); err != nil {
-			return nil, err
-		}
-		return stats, nil
-	}
-	if err := r.fillDashboardPublicTokenStatsFromUsageLogs(ctx, stats, start, end, r.calendar.Today()); err != nil {
-		return nil, err
-	}
-	return stats, nil
-}
-
 // usageRankingQueryParts chooses fixed eligibility and ordering SQL for public
 // rankings. Invalid metrics normalize to total tokens; each ordering uses other
 // counters as tie breakers and ends with ascending user ID.
@@ -576,64 +552,6 @@ func (r *Store) GetUsageRanking(ctx context.Context, startTime, endTime time.Tim
 		TotalTokens:     totalTokens,
 		TotalActualCost: totalActualCost,
 	}, nil
-}
-
-// fillDashboardPublicTokenStatsAggregated writes today's and retained-total
-// tokens into stats from daily dashboard buckets. todayStart is interpreted as a
-// SQL date, and empty retained buckets yield zero sums.
-func (r *Store) fillDashboardPublicTokenStatsAggregated(ctx context.Context, stats *usage.DashboardPublicStats, todayStart time.Time) error {
-	query := `
-		SELECT
-			COALESCE(SUM(input_tokens + output_tokens + cache_creation_tokens + cache_read_tokens) FILTER (WHERE bucket_date = $1::date), 0) AS today_tokens,
-			COALESCE(SUM(input_tokens + output_tokens + cache_creation_tokens + cache_read_tokens), 0) AS total_tokens
-		FROM usage_dashboard_daily
-	`
-	return infrapostgres.ScanSingleRow(ctx, r.sql, query, []any{todayStart}, &stats.TodayTokens, &stats.TotalTokens)
-}
-
-// fillDashboardPublicTokenStatsFromUsageLogs fills range and today token totals
-// from raw customer records. start/end determine TotalTokens, while todayStart determines
-// a separate fixed twenty-four-hour TodayTokens window.
-//
-// The query scans the union of both time spans and applies distinct FILTER
-// predicates to each sum. This lets today's usage remain available even when the
-// requested retained range ends elsewhere. UTC conversion keeps parameter
-// instants intact; adding twenty-four hours describes elapsed time and can
-// differ from a local calendar day's end around offset transitions.
-func (r *Store) fillDashboardPublicTokenStatsFromUsageLogs(ctx context.Context, stats *usage.DashboardPublicStats, start, end, todayStart time.Time) error {
-	startUTC := start.UTC()
-	endUTC := end.UTC()
-	todayStartUTC := todayStart.UTC()
-	// Today's raw token window uses twenty-four elapsed hours from Calendar
-	// midnight.
-	todayEndUTC := todayStartUTC.Add(24 * time.Hour)
-	query := `
-		WITH scoped AS (
-			SELECT
-				created_at,
-				input_tokens,
-				output_tokens,
-				cache_creation_tokens,
-				cache_read_tokens
-			FROM usage_logs
-			WHERE created_at >= LEAST($1::timestamptz, $3::timestamptz)
-				AND created_at < GREATEST($2::timestamptz, $4::timestamptz)
-				AND request_source = 'user'
-		)
-		SELECT
-			COALESCE(SUM(input_tokens + output_tokens + cache_creation_tokens + cache_read_tokens) FILTER (WHERE created_at >= $3::timestamptz AND created_at < $4::timestamptz), 0) AS today_tokens,
-			COALESCE(SUM(input_tokens + output_tokens + cache_creation_tokens + cache_read_tokens) FILTER (WHERE created_at >= $1::timestamptz AND created_at < $2::timestamptz), 0) AS total_tokens
-		FROM scoped
-	`
-	return infrapostgres.ScanSingleRow(ctx, r.sql, query, []any{startUTC, endUTC, todayStartUTC, todayEndUTC}, &stats.TodayTokens, &stats.TotalTokens)
-}
-
-// fillDashboardPublicUserStats fills the count of current nondeleted users in
-// stats. User status and usage activity do not restrict this count, and query
-// errors leave the caller to discard the response.
-func (r *Store) fillDashboardPublicUserStats(ctx context.Context, stats *usage.DashboardPublicStats) error {
-	query := `SELECT COUNT(*) FROM users WHERE deleted_at IS NULL`
-	return infrapostgres.ScanSingleRow(ctx, r.sql, query, nil, &stats.TotalUsers)
 }
 
 // rankingDisplayName chooses a public label from trimmed username, masked email,

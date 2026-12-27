@@ -64,33 +64,10 @@ var (
 	errDashboardAggregationRunning = errors.New("aggregation job is already running")
 )
 
-// DashboardAggregationRepository supplies dashboard rollup writes, progress
-// reads and retention operations.
+// DashboardAggregationRepository combines mandatory usage rollups with the
+// maintenance tasks sharing the aggregation lease.
 type DashboardAggregationRepository interface {
-	// AggregateRange refreshes dashboard rollups affected by the supplied range
-	// using ctx. Scheduled and historical work call it before their
-	// corresponding multidimensional analytics writes, so callers treat errors
-	// as incomplete round work.
-	AggregateRange(ctx context.Context, start, end time.Time) error
-	// RecomputeRange repairs dashboard rollups and derived active-user data
-	// affected by the supplied range. Cleanup repair calls it after original
-	// usage deletion; its implementation determines affected buckets before
-	// rebuilding from retained rows.
-	RecomputeRange(ctx context.Context, start, end time.Time) error
-	// GetAggregationWatermark returns dashboard progress used to choose the next
-	// live lookback. The scheduler treats unavailable or epoch progress as a
-	// recent-window start, leaving older retained data to budgeted historical
-	// coverage work.
-	GetAggregationWatermark(ctx context.Context) (time.Time, error)
-	// UpdateAggregationWatermark records the live or legacy-backfill end after
-	// successful aggregation. The service logs a failed watermark write and
-	// keeps the completed data work available for a later overlapping round.
-	UpdateAggregationWatermark(ctx context.Context, aggregatedAt time.Time) error
-	// CleanupAggregates removes expired dashboard hourly and daily data under
-	// their separate cutoff instants. The retention round records its
-	// last-success timestamp only after this and the other selected cleanup
-	// calls succeed.
-	CleanupAggregates(ctx context.Context, hourlyCutoff, dailyCutoff time.Time) error
+	UsageAnalyticsAggregationRepository
 	// CleanupUsageLogs removes original usage data older than the supplied
 	// cutoff under ctx. The PostgreSQL implementation drops expired partitions
 	// where available and otherwise commits bounded deletion batches until no
@@ -120,7 +97,8 @@ type metricBackfill struct {
 // DashboardAggregationService coordinates live rollups, bounded historical
 // coverage and asynchronous deletion repair.
 type DashboardAggregationService struct {
-	reporter func(string, string, ...any) // optional aggregation diagnostic reporter
+	invalidateStats func()                       // optional snapshot eviction after bucket changes
+	reporter        func(string, string, ...any) // optional aggregation diagnostic reporter
 	// runtimeMu protects runtimeStarted, runtimeStopped and background work
 	// registration. Start and StopContext change admission under this lock
 	// before dispatch or wait operations can observe those states.
@@ -137,19 +115,15 @@ type DashboardAggregationService struct {
 	// stopDone closes after timing-wheel callbacks and registered runtime tasks
 	// return. StopContext callers wait on this shared completion signal or their
 	// own context deadline.
-	stopDone chan struct{}                  // shutdown completion publication channel
-	repo     DashboardAggregationRepository // dashboard rollup and retention store
-	// analyticsRepo is discovered from repo when SetPreAggregationSettings
-	// binds, including a nil settings reader. Absent analytics capability leaves
-	// the service's range work on its dashboard repository.
-	analyticsRepo UsageAnalyticsAggregationRepository // optional multidimensional aggregation store
-	timingWheel   TimingWheel                         // recurring aggregation callback scheduler
+	stopDone    chan struct{}                  // shutdown completion publication channel
+	repo        DashboardAggregationRepository // usage rollup and retention store
+	timingWheel TimingWheel                    // recurring aggregation callback scheduler
 	// cfg and settings supply deployment and runtime schedule choices. cfg
 	// remains the enabled ceiling for scheduled work; a bound settings reader
 	// can disable usage or replace its interval.
 	cfg      DashboardAggregationConfig // deployment aggregation configuration
 	settings AggregationSettings        // optional runtime aggregation settings
-	// running admits scheduled, legacy backfill and repair work through
+	// running admits scheduled backfill and repair work through
 	// compare-and-swap. Historical chunks execute inside the admitted scheduled
 	// round rather than claiming another local slot.
 	running int32 // local aggregation execution flag
@@ -160,7 +134,8 @@ type DashboardAggregationService struct {
 	// lastBackfillAt gates reverse-history rounds to one attempt per minute.
 	// A successfully persisted manual request clears this timestamp before
 	// requesting another round.
-	lastBackfillAt atomic.Int64 // historical round admission Unix nanoseconds
+	lastBackfillAt   atomic.Int64 // historical round admission Unix nanoseconds
+	nextHistoryCheck time.Time    // next closed UTC day to check under the singleton lease
 	// The singleton scheduler alternates metric jobs when both need the same
 	// round budget. A failed hour cannot starve the other series.
 	preferModelMetrics   bool         // next metric job preference
@@ -197,19 +172,25 @@ func NewDashboardAggregationService(repo DashboardAggregationRepository, timingW
 	}
 }
 
-// SetPreAggregationSettings binds runtime settings and discovers analytics
-// capabilities from repo before concurrent use. Enabling usage or changing
-// its interval clears scheduled admission time and requests background work
-// when the runtime accepts dispatch. Nil services return immediately; nil
-// settings still permits discovery of the repository's analytics capability.
+// SetDashboardInvalidator binds snapshot eviction before the worker starts.
+func (s *DashboardAggregationService) SetDashboardInvalidator(invalidate func()) {
+	s.invalidateStats = invalidate
+}
+
+// invalidateDashboard evicts snapshots only after a write commits.
+func (s *DashboardAggregationService) invalidateDashboard() {
+	if s.invalidateStats != nil {
+		s.invalidateStats()
+	}
+}
+
+// SetPreAggregationSettings listens for runtime enable and interval changes
+// so an admitted worker can refresh immediately without waiting for a tick.
 func (s *DashboardAggregationService) SetPreAggregationSettings(settings AggregationSettings) {
 	if s == nil {
 		return
 	}
 	s.settings = settings
-	if analyticsRepo, ok := s.repo.(UsageAnalyticsAggregationRepository); ok {
-		s.analyticsRepo = analyticsRepo
-	}
 	if settings != nil {
 		settings.RegisterListener(func(previous, next preaggregation.PreAggregationSettings) {
 			if (!previous.Usage.Enabled && next.Usage.Enabled) || previous.Usage.IntervalSeconds != next.Usage.IntervalSeconds {
@@ -249,6 +230,9 @@ func (s *DashboardAggregationService) SetMaintenanceLocker(locker MaintenanceLoc
 // so StopContext can account for accepted tasks. A stopped runtime stays
 // stopped, and repeated Start calls leave its existing admission state in place.
 func (s *DashboardAggregationService) Start() {
+	if s == nil {
+		return
+	}
 	s.runtimeMu.Lock()
 	if s.runtimeStarted || s.runtimeStopped {
 		s.runtimeMu.Unlock()
@@ -259,7 +243,7 @@ func (s *DashboardAggregationService) Start() {
 	s.runtimeStarted = true
 	s.runtimeMu.Unlock()
 
-	if s == nil || s.repo == nil || s.timingWheel == nil {
+	if s.repo == nil || s.timingWheel == nil {
 		return
 	}
 	if !s.cfg.Enabled {
@@ -272,15 +256,11 @@ func (s *DashboardAggregationService) Start() {
 	})
 	s.runBackground(s.runScheduledAggregation)
 	s.logMessage("service.dashboard_aggregation", "[DashboardAggregation] Aggregation job started (scheduler_tick=%v, lookback=%ds)", dashboardAggregationSchedulerTick, s.cfg.LookbackSeconds)
-	if !s.cfg.BackfillEnabled {
-		s.logMessage("service.dashboard_aggregation", "[DashboardAggregation] Automatic backfill is disabled; manually backfill historical data outside the retention window")
-	}
 }
 
 // TriggerBackfill persists a manual target and cursor truncated to UTC hours,
 // then requests immediate work. Deployment backfill settings, increasing bounds
-// and the positive elapsed-range limit are checked first; the analytics
-// capability must already be bound.
+// and the positive elapsed-range limit are checked before publishing work.
 //
 // The field-specific request update keeps live progress under its separate
 // ownership. Successful persistence resets historical and scheduled admission
@@ -305,10 +285,6 @@ func (s *DashboardAggregationService) TriggerBackfill(start, end time.Time) erro
 			return ErrDashboardBackfillTooLarge
 		}
 	}
-	if s.analyticsRepo == nil {
-		return errors.New("analytics aggregation service is not initialized")
-	}
-
 	ctx, cancel := context.WithTimeout(s.operationContext(), defaultDashboardAggregationTimeout)
 	defer cancel()
 	state, err := s.readAnalyticsState(ctx)
@@ -379,16 +355,9 @@ func (s *DashboardAggregationService) TriggerRecomputeRange(start, end time.Time
 	return nil
 }
 
-// recomputeRange repairs dashboard and optional multidimensional rollups under
-// both the local admission slot and the configured singleton lease. A competing
-// local or distributed job returns errDashboardAggregationRunning, and every
-// admitted path releases both guards when it ends.
-//
-// Dashboard repair executes before multidimensional repair. The second error
-// can therefore follow completed dashboard work; the service returns that
-// error for the caller's retry or reporting decision. This path leaves
-// aggregation watermarks unchanged and relies on the caller's context for
-// stopping the repository operations.
+// recomputeRange replaces the affected multidimensional buckets under the
+// same local admission slot and singleton lease as scheduled work. Repair
+// never publishes live progress or extends historical coverage.
 func (s *DashboardAggregationService) recomputeRange(ctx context.Context, start, end time.Time) error {
 	// Admit one local range-writing sequence and release its flag on every exit.
 	// Competing scheduled or repair tasks leave this active sequence in control of progress.
@@ -408,17 +377,10 @@ func (s *DashboardAggregationService) recomputeRange(ctx context.Context, start,
 	}
 
 	jobStart := time.Now().UTC()
-	// Dashboard repair finishes before analytics repair begins. A later
-	// analytics error returns after that earlier work, so the two stages can
-	// have different completion outcomes.
-	if err := s.repo.RecomputeRange(ctx, start, end); err != nil {
+	if err := s.repo.RecomputeUsageAnalyticsRange(ctx, start, end); err != nil {
 		return err
 	}
-	if s.analyticsRepo != nil {
-		if err := s.analyticsRepo.RecomputeUsageAnalyticsRange(ctx, start, end); err != nil {
-			return err
-		}
-	}
+	s.invalidateDashboard()
 	s.logMessage("service.dashboard_aggregation", "[DashboardAggregation] Recalculation completed (start=%s end=%s duration=%s)",
 		start.UTC().Format(time.RFC3339),
 		end.UTC().Format(time.RFC3339),
@@ -435,11 +397,9 @@ func (s *DashboardAggregationService) recomputeRange(ctx context.Context, start,
 // cleanup continue on their own throttled cadence without writing rollups.
 //
 // When enabled, it acquires the local running flag before consuming schedule
-// time, then requires the configured singleton lease before writing rollups. An
-// unavailable or unusable watermark selects the recent lookback; older coverage
-// is handled by reverse backfill. Live range writes precede dashboard watermark
-// publication and field-specific analytics success updates, and retention runs
-// before releasing the lease even if live aggregation fails.
+// time, then takes the singleton lease. Start and progress both use the
+// analytics singleton. A failed state read or publication cannot advance
+// coverage. Maintenance still runs under the same lease.
 func (s *DashboardAggregationService) runScheduledAggregation() {
 	if s == nil || s.repo == nil || !s.cfg.Enabled {
 		return
@@ -475,16 +435,16 @@ func (s *DashboardAggregationService) runScheduledAggregation() {
 	now := time.Now().UTC()
 	// Run throttled retention before releasing the lease even when live
 	// aggregation fails, so rollup errors cannot starve raw-log or dedup cleanup.
+	defer s.invalidateDashboard()
 	defer s.maybeCleanupRetention(ctx, now)
-	s.markAnalyticsRunStarted(ctx, now)
-	last, err := s.repo.GetAggregationWatermark(ctx)
+	state, err := s.repo.ApplyUsageAnalyticsState(ctx, AnalyticsStateChange{
+		Kind: AnalyticsRunStarted, State: UsageAnalyticsAggregationState{Phase: "live", LastRunAt: timePointer(now)},
+	})
 	if err != nil {
-		s.logMessage("service.dashboard_aggregation", "[INFO] [DashboardAggregation] Failed to read watermark: %v", err)
-		// An unreadable watermark leaves its range unknown. Use the epoch marker so
-		// this round starts from recent lookback and budgeted backfill handles older history.
-		last = time.Unix(0, 0).UTC()
+		s.logMessage("service.dashboard_aggregation", "[DashboardAggregation] Failed to load live progress: %v", err)
+		return
 	}
-
+	last := state.LiveWatermark
 	lookback := time.Duration(s.cfg.LookbackSeconds) * time.Second
 	epoch := time.Unix(0, 0).UTC()
 	start := last.Add(-lookback)
@@ -506,19 +466,14 @@ func (s *DashboardAggregationService) runScheduledAggregation() {
 		return
 	}
 
-	// Publish the watermark after live range writes. A failed progress write keeps
-	// overlapping work eligible on the next round while completed rollup data remains stored.
-	updateErr := s.repo.UpdateAggregationWatermark(ctx, now)
-	if updateErr != nil {
-		s.logMessage("service.dashboard_aggregation", "[INFO] [DashboardAggregation] Failed to update watermark: %v", updateErr)
+	// Leave failed progress eligible for an overlapping retry. Never begin
+	// historical work against an unpublished live range.
+	if err := s.markAnalyticsLiveSuccess(ctx, now, start, jobStart); err != nil {
+		s.logMessage("service.dashboard_aggregation", "[DashboardAggregation] Failed to publish live progress: %v", err)
+		s.markAnalyticsRunFailed(ctx, now, jobStart, err)
+		return
 	}
-	slog.Debug("[DashboardAggregation] Aggregation completed",
-		"start", start.Format(time.RFC3339),
-		"end", now.Format(time.RFC3339),
-		"duration", time.Since(jobStart).String(),
-		"watermark_updated", updateErr == nil,
-	)
-	s.markAnalyticsLiveSuccess(ctx, now, start, jobStart)
+	slog.Debug("[DashboardAggregation] Aggregation completed", "start", start, "end", now, "duration", time.Since(jobStart))
 	s.runHistoricalBackfill(ctx, now)
 }
 
@@ -551,72 +506,28 @@ func (s *DashboardAggregationService) runScheduledMaintenance() {
 	now = time.Now().UTC()
 	s.maybeEnsureUsageLogsPartitions(ctx, now)
 	s.maybeCleanupRetention(ctx, now)
+	s.invalidateDashboard()
 }
 
-// aggregateRange writes dashboard and multidimensional rollups for an
-// increasing range. Empty or reversed bounds return successfully, and
-// partition preparation is attempted before either range write.
-//
-// Partition errors are logged while the dashboard write still determines
-// whether work can continue. A successful dashboard write precedes the
-// analytics range write when that capability is bound. Errors return from the
-// failed stage, so callers retain their prior cursor and can repeat the range
-// to finish its remaining work.
-func (s *DashboardAggregationService) aggregateRange(ctx context.Context, start, end time.Time) error {
-	if !end.After(start) {
-		return nil
-	}
-	// Partition preparation can fail while existing storage still accepts this
-	// range. Log the preparation error and let the subsequent aggregation write decide progress.
-	s.ensureUsageLogsPartitions(ctx, end)
-	// Complete dashboard writes before the analytics stage. An analytics error can
-	// leave this earlier work completed, so the caller advances its cursor only on full success.
-	if err := s.repo.AggregateRange(ctx, start, end); err != nil {
-		return err
-	}
-	if s.analyticsRepo != nil {
-		return s.analyticsRepo.AggregateUsageAnalyticsRange(ctx, start, end)
-	}
-	return nil
-}
-
-// aggregateHourlyRange writes dashboard rollups and analytics hourly data for
-// an increasing range. Empty or reversed bounds return successfully, and
-// partition preparation is attempted before either write.
-//
-// Partition errors are logged while dashboard aggregation still runs. The
-// analytics hourly write follows successful dashboard work; daily rebuilding
-// is a separate caller-owned step. Returning an hourly-stage error keeps
-// caller progress unadvanced, allowing later work to repeat the same range
-// before marking coverage complete.
+// aggregateHourlyRange prepares partitions before rebuilding UTC hours.
+// Existing partitions can still accept writes when preparation fails.
 func (s *DashboardAggregationService) aggregateHourlyRange(ctx context.Context, start, end time.Time) error {
 	if !end.After(start) {
 		return nil
 	}
-	// Partition preparation can fail while existing storage still accepts this
-	// range. Log the preparation error and let the subsequent aggregation write decide progress.
 	s.ensureUsageLogsPartitions(ctx, end)
-	// Complete dashboard writes before the analytics stage. An analytics error can
-	// leave this earlier work completed, so the caller advances its cursor only on full success.
-	if err := s.repo.AggregateRange(ctx, start, end); err != nil {
-		return err
-	}
-	if s.analyticsRepo != nil {
-		return s.analyticsRepo.AggregateUsageAnalyticsHourlyRange(ctx, start, end)
-	}
-	return nil
+	return s.repo.AggregateUsageAnalyticsHourlyRange(ctx, start, end)
 }
 
 // aggregateLiveRange refreshes hourly data before rebuilding touched closed
-// UTC dates. An hourly error ends the operation, and a missing analytics
-// capability leaves dashboard work as its complete result.
+// UTC dates. An hourly error ends the operation before any daily writes.
 //
 // The start's UTC midnight and end's UTC midnight bound the daily rebuild.
 // This refreshes yesterday repeatedly while the live lookback still crosses
 // midnight, absorbing late rows into its closed-day bucket. When the lookback
 // lies within the current UTC day, no closed date is rebuilt by this path.
 func (s *DashboardAggregationService) aggregateLiveRange(ctx context.Context, start, end time.Time) error {
-	if err := s.aggregateHourlyRange(ctx, start, end); err != nil || s.analyticsRepo == nil {
+	if err := s.aggregateHourlyRange(ctx, start, end); err != nil {
 		return err
 	}
 	// Late records can still enter yesterday while live lookback crosses midnight.
@@ -626,13 +537,11 @@ func (s *DashboardAggregationService) aggregateLiveRange(ctx context.Context, st
 	if !closedDayEnd.After(dayStart) {
 		return nil
 	}
-	return s.analyticsRepo.RebuildUsageAnalyticsDailyRange(ctx, dayStart, closedDayEnd)
+	return s.repo.RebuildUsageAnalyticsDailyRange(ctx, dayStart, closedDayEnd)
 }
 
 // aggregateAutomaticBackfillHour writes an automatic historical chunk and
-// rebuilds a day when its boundary becomes complete. Hourly errors return
-// before daily work, and missing analytics capabilities need no daily
-// rebuild.
+// rebuilds a day when its boundary becomes complete. An hourly failure skips the day rebuild.
 //
 // Reaching UTC midnight marks a fully processed date; reaching oldestHour can
 // finish a retained partial date. In either case, daily rebuilding finishes
@@ -640,7 +549,7 @@ func (s *DashboardAggregationService) aggregateLiveRange(ctx context.Context, st
 // afterward. A daily error therefore keeps that hour eligible for a later
 // retry.
 func (s *DashboardAggregationService) aggregateAutomaticBackfillHour(ctx context.Context, start, end, oldestHour time.Time) error {
-	if err := s.aggregateHourlyRange(ctx, start, end); err != nil || s.analyticsRepo == nil {
+	if err := s.aggregateHourlyRange(ctx, start, end); err != nil {
 		return err
 	}
 	// Compare completed chunk boundaries at the stored UTC-hour bucket
@@ -650,7 +559,7 @@ func (s *DashboardAggregationService) aggregateAutomaticBackfillHour(ctx context
 		return nil
 	}
 	dayStart := truncateToDayUTC(chunkStart)
-	return s.analyticsRepo.RebuildUsageAnalyticsDailyRange(ctx, dayStart, dayStart.AddDate(0, 0, 1))
+	return s.repo.RebuildUsageAnalyticsDailyRange(ctx, dayStart, dayStart.AddDate(0, 0, 1))
 }
 
 // ensureUsageLogsPartitions runs partition preparation, logs failures, and
@@ -720,18 +629,10 @@ func (s *DashboardAggregationService) maybeCleanupRetention(ctx context.Context,
 	usageCutoff := now.AddDate(0, 0, -s.cfg.Retention.UsageLogsDays)
 	dedupCutoff := now.AddDate(0, 0, -s.cfg.Retention.UsageBillingDedupDays)
 
-	// Run CleanupAggregates, optional CleanupUsageAnalytics, CleanupUsageLogs
-	// and CleanupUsageBillingDedup even after an earlier failure. Their separate
-	// outcomes jointly decide whether the shared success timestamp can advance.
-	aggErr := s.repo.CleanupAggregates(ctx, hourlyCutoff, dailyCutoff)
+	// Independent retention operations still run after a sibling fails.
+	aggErr := s.repo.CleanupUsageAnalytics(ctx, hourlyCutoff, dailyCutoff)
 	if aggErr != nil {
-		s.logMessage("service.dashboard_aggregation", "[INFO] [DashboardAggregation] Aggregation retention cleanup failed: %v", aggErr)
-	}
-	if s.analyticsRepo != nil {
-		if analyticsErr := s.analyticsRepo.CleanupUsageAnalytics(ctx, hourlyCutoff, dailyCutoff); analyticsErr != nil {
-			s.logMessage("service.dashboard_aggregation", "[INFO] [DashboardAggregation] Analytics aggregation retention cleanup failed: %v", analyticsErr)
-			aggErr = analyticsErr
-		}
+		s.logMessage("service.dashboard_aggregation", "[DashboardAggregation] Analytics retention cleanup failed: %v", aggErr)
 	}
 	usageErr := s.cleanupUsageLogsWithMaintenanceLock(ctx, usageCutoff)
 	if usageErr != nil {
@@ -769,7 +670,7 @@ func (s *DashboardAggregationService) TriggerNow() {
 // so callers treat those pointed-to timestamps as immutable.
 func (s *DashboardAggregationService) RuntimeStatus(ctx context.Context) preaggregation.PreAggregationRuntimeStatus {
 	status := preaggregation.PreAggregationRuntimeStatus{Phase: "unavailable"}
-	if s == nil || s.analyticsRepo == nil {
+	if s == nil || s.repo == nil {
 		return status
 	}
 	state, err := s.readAnalyticsState(ctx)
@@ -838,92 +739,26 @@ func (s *DashboardAggregationService) scheduledRunDue(now time.Time) bool {
 	return s.lastScheduledAt.CompareAndSwap(last, now.UnixNano())
 }
 
-// markAnalyticsRunStarted attempts a field-specific live-start update with
-// the observed progress row. Missing analytics capabilities, failed reads and
-// failed writes leave the aggregation round running with its data work as the
-// primary result.
-func (s *DashboardAggregationService) markAnalyticsRunStarted(ctx context.Context, now time.Time) {
-	if s.analyticsRepo == nil {
-		return
+// markAnalyticsLiveSuccess publishes progress only after every affected bucket
+// has committed. The locked merge initializes missing cursors without replacing
+// historical progress or a concurrent manual request.
+func (s *DashboardAggregationService) markAnalyticsLiveSuccess(ctx context.Context, now, start, jobStart time.Time) error {
+	coverage := start.UTC().Truncate(time.Hour)
+	state := UsageAnalyticsAggregationState{
+		LiveWatermark: now, CoverageStart: &coverage, BackfillCursor: &coverage,
+		PerformanceCoverageStart: &coverage, ModelMetricsCoverageStart: &coverage, ModelMetricsBackfillCursor: &coverage,
+		Phase: "idle", LastSuccessAt: &now, LastDurationMS: time.Since(jobStart).Milliseconds(),
 	}
-	state, err := s.readAnalyticsState(ctx)
-	// A failed state read leaves phase and last-run time as previously stored.
-	// The admitted live round can still attempt its rollup writes afterward.
-	if err != nil {
-		return
-	}
-	state.Phase = "live"
-	state.LastRunAt = timePointer(now)
-	// This progress annotation is best effort. Leave the caller's data-work outcome
-	// as the primary result if the state update cannot be persisted in this context.
-	_ = s.updateAnalyticsState(ctx, state, AnalyticsRunStarted)
+	return s.updateAnalyticsState(ctx, &state, AnalyticsLiveSuccess)
 }
 
-// markAnalyticsLiveSuccess attempts a live watermark and outcome update after
-// live writes. Initial coverage and automatic cursor use the lookback's UTC
-// hour, while field-specific persistence retains other flows' current manual
-// request.
-func (s *DashboardAggregationService) markAnalyticsLiveSuccess(ctx context.Context, now, start, jobStart time.Time) {
-	if s.analyticsRepo == nil {
-		return
-	}
-	state, err := s.readAnalyticsState(ctx)
-	// A state-read failure can leave completed live SQL unreflected in analytics
-	// status. Keep the data-work outcome and let a later round refresh this
-	// progress annotation.
-	if err != nil {
-		return
-	}
-	state.LiveWatermark = now
-	if state.CoverageStart == nil {
-		// Initial coverage uses the enclosing UTC hour for later aggregate routing.
-		coverage := start.UTC().Truncate(time.Hour)
-		state.CoverageStart = &coverage
-		state.BackfillCursor = &coverage
-	}
-	if state.PerformanceCoverageStart == nil {
-		state.PerformanceCoverageStart = timePointer(start.UTC().Truncate(time.Hour))
-	}
-	if state.ModelMetricsCoverageStart == nil {
-		// Initialize independent model-metrics coverage from the same enclosing UTC
-		// hour so newly upgraded deployments backfill older hours without wiping
-		// usage_analytics_hourly.
-		coverage := start.UTC().Truncate(time.Hour)
-		state.ModelMetricsCoverageStart = &coverage
-		state.ModelMetricsBackfillCursor = &coverage
-	}
-	state.Phase = "idle"
-	state.LastSuccessAt = timePointer(now)
-	state.LastError = ""
-	state.LastErrorAt = nil
-	state.LastDurationMS = time.Since(jobStart).Milliseconds()
-	// This progress annotation is best effort. Leave the caller's data-work outcome
-	// as the primary result if the state update cannot be persisted in this context.
-	_ = s.updateAnalyticsState(ctx, state, AnalyticsLiveSuccess)
-}
-
-// markAnalyticsRunFailed attempts a field-specific failed outcome with
-// diagnostic text and elapsed duration. Missing analytics capabilities and
-// state-read failures return immediately; update failure is ignored by this
-// reporting path. Callers supply a nonnil runErr for its recorded diagnostic.
+// markAnalyticsRunFailed only writes the fields owned by the failed run.
+// Reading or replacing other progress here could hide concurrent work.
 func (s *DashboardAggregationService) markAnalyticsRunFailed(ctx context.Context, now, jobStart time.Time, runErr error) {
-	if s.analyticsRepo == nil {
-		return
+	state := UsageAnalyticsAggregationState{Phase: "error", LastError: runErr.Error(), LastErrorAt: &now, LastDurationMS: time.Since(jobStart).Milliseconds()}
+	if err := s.updateAnalyticsState(ctx, &state, AnalyticsRunFailed); err != nil {
+		s.logMessage("service.dashboard_aggregation", "[DashboardAggregation] Failed to record aggregation error %v: %v", runErr, err)
 	}
-	state, err := s.readAnalyticsState(ctx)
-	// A failed state read leaves this error absent from persisted runtime
-	// status. Return from the outcome annotation while its caller retains the
-	// separate data-work failure decision.
-	if err != nil {
-		return
-	}
-	state.Phase = "error"
-	state.LastError = runErr.Error()
-	state.LastErrorAt = timePointer(now)
-	state.LastDurationMS = time.Since(jobStart).Milliseconds()
-	// This progress annotation is best effort. Leave the caller's data-work outcome
-	// as the primary result if the state update cannot be persisted in this context.
-	_ = s.updateAnalyticsState(ctx, state, AnalyticsRunFailed)
 }
 
 // runHistoricalBackfill advances automatic retained-history coverage unless a
@@ -937,7 +772,7 @@ func (s *DashboardAggregationService) markAnalyticsRunFailed(ctx context.Context
 // field-specific coverage and cursor changes, and a persistence error ends
 // the round before another hour begins.
 func (s *DashboardAggregationService) runHistoricalBackfill(ctx context.Context, now time.Time) {
-	if s.analyticsRepo == nil {
+	if s.repo == nil {
 		return
 	}
 	// Bound historical rounds independently of live scheduling. Claim this minute's
@@ -957,11 +792,11 @@ func (s *DashboardAggregationService) runHistoricalBackfill(ctx context.Context,
 		return
 	}
 	if state.ManualBackfillStart != nil && state.ManualBackfillCursor != nil {
-		s.runManualHistoricalBackfill(ctx, state)
+		s.runManualHistoricalBackfill(ctx, state, now)
 		return
 	}
 	if state.SourceOldestAt == nil {
-		oldest, oldestErr := s.analyticsRepo.GetOldestUsageLogTime(ctx)
+		oldest, oldestErr := s.repo.GetOldestUsageLogTime(ctx)
 		// An unreadable source beginning cannot anchor reverse coverage. Leave
 		// historical progress for a later round while completed live work remains
 		// available.
@@ -983,18 +818,21 @@ func (s *DashboardAggregationService) runHistoricalBackfill(ctx context.Context,
 		state.Phase = "idle"
 		state.CoverageStart = timePointer(oldestHour)
 		state.BackfillCursor = timePointer(oldestHour)
-		// Phase or completed-target publication is best effort here. If persistence
-		// fails, the stored request remains available for a later admitted round.
-		_ = s.updateAnalyticsState(ctx, state, AnalyticsAutomaticProgress)
+		if err := s.updateAnalyticsState(ctx, state, AnalyticsAutomaticProgress); err != nil {
+			return
+		}
 		if s.preferModelMetrics && s.runModelMetricsHistoricalBackfill(ctx, state, now, oldestHour) {
 			s.preferModelMetrics = false
 			return
 		}
 		if s.runPerformanceHistoricalBackfill(ctx, state, now, oldestHour) {
 			s.preferModelMetrics = true
-		} else if !s.preferModelMetrics {
-			s.runModelMetricsHistoricalBackfill(ctx, state, now, oldestHour)
+			return
 		}
+		if !s.preferModelMetrics && s.runModelMetricsHistoricalBackfill(ctx, state, now, oldestHour) {
+			return
+		}
+		s.checkRetainedHistory(ctx, now, oldestHour)
 		return
 	}
 
@@ -1061,10 +899,40 @@ func (s *DashboardAggregationService) runHistoricalBackfill(ctx context.Context,
 	}
 }
 
+// checkRetainedHistory probes one closed day per idle backfill round. The
+// cursor is only an optimization: probes are idempotent after a restart.
+// Never rebuild from a day clipped by hourly retention or from expired logs.
+func (s *DashboardAggregationService) checkRetainedHistory(ctx context.Context, now, oldest time.Time) {
+	retention := s.cfg.Retention
+	days := min(retention.HourlyDays, retention.DailyDays)
+	if days <= 0 {
+		return
+	}
+	end := truncateToDayUTC(now)
+	day := end.AddDate(0, 0, 1-days)
+	if first := truncateToDayUTC(oldest); first.After(day) {
+		day = first
+	}
+	if s.nextHistoryCheck.After(day) {
+		day = s.nextHistoryCheck
+	}
+	if !day.Before(end) {
+		return
+	}
+	repairCtx, cancel := context.WithTimeout(ctx, s.resolveBackfillBudget())
+	defer cancel()
+	rawRetained := !day.Before(now.AddDate(0, 0, -retention.UsageLogsDays))
+	if err := s.repo.RepairUsageAnalyticsDay(repairCtx, day, rawRetained); err != nil {
+		s.logMessage("service.dashboard_aggregation", "[DashboardAggregation] Failed to check UTC date %s: %v", day.Format(time.DateOnly), err)
+		return
+	}
+	s.nextHistoryCheck = day.AddDate(0, 0, 1)
+}
+
 // runPerformanceHistoricalBackfill uses an independent reverse cursor so an
 // upgrade never resets or republishes the main usage coverage.
 func (s *DashboardAggregationService) runPerformanceHistoricalBackfill(ctx context.Context, state *UsageAnalyticsAggregationState, now, oldestHour time.Time) bool {
-	repo, ok := s.analyticsRepo.(PerformanceAggregationRepository)
+	repo, ok := s.repo.(PerformanceAggregationRepository)
 	if !ok || state == nil || state.PerformanceCoverageStart == nil {
 		return false
 	}
@@ -1079,7 +947,7 @@ func (s *DashboardAggregationService) runPerformanceHistoricalBackfill(ctx conte
 // runModelMetricsHistoricalBackfill catches up marketplace metrics using their
 // own coverage and cursor after the main hourly rollups are available.
 func (s *DashboardAggregationService) runModelMetricsHistoricalBackfill(ctx context.Context, state *UsageAnalyticsAggregationState, now, oldestHour time.Time) bool {
-	repo, ok := s.analyticsRepo.(GroupModelMetricsAggregationRepository)
+	repo, ok := s.repo.(GroupModelMetricsAggregationRepository)
 	if !ok || state == nil {
 		return false
 	}
@@ -1184,13 +1052,27 @@ func (s *DashboardAggregationService) runMetricBackfill(ctx context.Context, sta
 // through updateAnalyticsState, so a replaced request ends older progress.
 // Round limits and deadline handling preserve completed chunks for later
 // resumption, with first-chunk failure recorded separately.
-func (s *DashboardAggregationService) runManualHistoricalBackfill(ctx context.Context, state *UsageAnalyticsAggregationState) {
+func (s *DashboardAggregationService) runManualHistoricalBackfill(ctx context.Context, state *UsageAnalyticsAggregationState, now time.Time) {
 	if state == nil || state.ManualBackfillStart == nil || state.ManualBackfillCursor == nil {
 		return
 	}
 	// Process persisted manual targets at the UTC-hour bucket precision.
 	target := state.ManualBackfillStart.UTC().Truncate(time.Hour)
 	cursor := state.ManualBackfillCursor.UTC().Truncate(time.Hour)
+	// A saved request may outlive its source. Do not replace healthy buckets
+	// with empty raw hours or rebuild a day clipped by hourly retention.
+	if days := s.cfg.Retention.UsageLogsDays; days > 0 {
+		floor := now.UTC().AddDate(0, 0, -days).Add(time.Hour - time.Nanosecond).Truncate(time.Hour)
+		if target.Before(floor) {
+			target = floor
+		}
+	}
+	if days := s.cfg.Retention.HourlyDays; days > 0 {
+		floor := truncateToDayUTC(now).AddDate(0, 0, 1-days)
+		if target.Before(floor) {
+			target = floor
+		}
+	}
 	if !cursor.After(target) {
 		state.ManualBackfillStart = nil
 		state.ManualBackfillCursor = nil
@@ -1223,7 +1105,8 @@ func (s *DashboardAggregationService) runManualHistoricalBackfill(ctx context.Co
 		// Give this hour the remaining round budget so context-aware SQL cannot use
 		// an independent full timeout after earlier chunks have consumed part of the allowance.
 		chunkCtx, cancel := context.WithTimeout(ctx, remaining)
-		chunkErr := s.aggregateRange(chunkCtx, chunkStart, chunkEnd)
+		s.ensureUsageLogsPartitions(chunkCtx, chunkEnd)
+		chunkErr := s.repo.AggregateUsageAnalyticsRange(chunkCtx, chunkStart, chunkEnd)
 		chunkContextErr := chunkCtx.Err()
 		cancel()
 		if chunkErr != nil {
@@ -1303,7 +1186,7 @@ func shouldStartBackfillChunk(processed int, remaining, previousIterationDuratio
 // selects manual or automatic field ownership from the state's remembered
 // manual request.
 func (s *DashboardAggregationService) pauseHistoricalBackfill(ctx context.Context, state *UsageAnalyticsAggregationState, started time.Time) {
-	if s == nil || s.analyticsRepo == nil || state == nil {
+	if s == nil || s.repo == nil || state == nil {
 		return
 	}
 	state.Phase = "backfill"

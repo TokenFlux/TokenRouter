@@ -8,8 +8,6 @@ import (
 
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/stretchr/testify/require"
-
-	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
 )
 
 // Live analytics rebuilding can replace a rounded UTC hour while scanning its
@@ -18,12 +16,7 @@ import (
 // exactly at end. SQL expectations distinguish the replacement range from the
 // raw scan range and the UTC dates rebuilt from those hours.
 //
-// Dashboard expectations separately track the Calendar's day range and the
-// hourly range feeding daily membership. Exact-midnight repair expands both
-// affected date and hour scopes, while a live range excludes those starting at
-// its exact end. State expectations verify manual target/cursor decoding and
-// their positions in full singleton replacement, independently of concurrent
-// field-merge scenarios.
+// State expectations check manual cursor decoding and persistence.
 
 // expectUsageAnalyticsRangeRebuild registers a transaction replacing hourly and
 // daily analytics rows. Callers pass UTC rounded hourStart/hourEnd and the
@@ -69,7 +62,7 @@ func expectUsageAnalyticsRangeRebuild(mock sqlmock.Sqlmock, hourStart, hourEnd, 
 // insertion expectation stops at the supplied end.
 func TestAggregateUsageAnalyticsRangeStopsAtLiveWatermark(t *testing.T) {
 	db, mock := newSQLMock(t)
-	repo := newDashboardAggregationRepositoryWithSQL(db)
+	repo := NewAggregationStoreWithSQL(db)
 	start := time.Date(2026, 8, 4, 9, 15, 0, 0, time.UTC)
 	end := time.Date(2026, 8, 4, 10, 30, 0, 0, time.UTC)
 
@@ -86,7 +79,7 @@ func TestAggregateUsageAnalyticsRangeStopsAtLiveWatermark(t *testing.T) {
 // hourly rows, then commits without any daily replacement statement.
 func TestAggregateUsageAnalyticsHourlyRangeSkipsDailyRebuild(t *testing.T) {
 	db, mock := newSQLMock(t)
-	repo := newDashboardAggregationRepositoryWithSQL(db)
+	repo := NewAggregationStoreWithSQL(db)
 	start := time.Date(2026, 8, 4, 9, 15, 0, 0, time.UTC)
 	end := time.Date(2026, 8, 4, 10, 30, 0, 0, time.UTC)
 	// Replace both touched hours while leaving the raw insert bound at end,
@@ -119,7 +112,7 @@ func TestAggregateUsageAnalyticsHourlyRangeSkipsDailyRebuild(t *testing.T) {
 // covering both dates and completes in one transaction.
 func TestRebuildUsageAnalyticsDailyRangeUsesUTCDateBounds(t *testing.T) {
 	db, mock := newSQLMock(t)
-	repo := newDashboardAggregationRepositoryWithSQL(db)
+	repo := NewAggregationStoreWithSQL(db)
 	start := time.Date(2026, 8, 3, 23, 30, 0, 0, time.UTC)
 	end := time.Date(2026, 8, 4, 0, 30, 0, 0, time.UTC)
 	dayStart := time.Date(2026, 8, 3, 0, 0, 0, 0, time.UTC)
@@ -144,7 +137,7 @@ func TestRebuildUsageAnalyticsDailyRangeUsesUTCDateBounds(t *testing.T) {
 // range.
 func TestRecomputeUsageAnalyticsRangeRebuildsPartialEndBucket(t *testing.T) {
 	db, mock := newSQLMock(t)
-	repo := newDashboardAggregationRepositoryWithSQL(db)
+	repo := NewAggregationStoreWithSQL(db)
 	start := time.Date(2026, 8, 4, 9, 15, 0, 0, time.UTC)
 	end := time.Date(2026, 8, 4, 10, 30, 0, 0, time.UTC)
 	// Floor the first affected hour and scan the complete final hour, keeping
@@ -162,7 +155,7 @@ func TestRecomputeUsageAnalyticsRangeRebuildsPartialEndBucket(t *testing.T) {
 // beginning there, as required for an inclusive endpoint.
 func TestRecomputeUsageAnalyticsRangeIncludesExactEndBucket(t *testing.T) {
 	db, mock := newSQLMock(t)
-	repo := newDashboardAggregationRepositoryWithSQL(db)
+	repo := NewAggregationStoreWithSQL(db)
 	start := time.Date(2026, 8, 4, 9, 15, 0, 0, time.UTC)
 	end := time.Date(2026, 8, 4, 10, 0, 0, 0, time.UTC)
 	// Expect the start's UTC hour floor through the complete hour beginning at
@@ -181,7 +174,7 @@ func TestRecomputeUsageAnalyticsRangeIncludesExactEndBucket(t *testing.T) {
 // argument positions.
 func TestUsageAnalyticsAggregationStatePersistsManualCursor(t *testing.T) {
 	db, mock := newSQLMock(t)
-	repo := newDashboardAggregationRepositoryWithSQL(db)
+	repo := NewAggregationStoreWithSQL(db)
 	live := time.Date(2026, 8, 4, 10, 30, 0, 0, time.UTC)
 	coverage := live.Add(-48 * time.Hour)
 	automaticCursor := live.Add(-72 * time.Hour)
@@ -215,94 +208,5 @@ func TestUsageAnalyticsAggregationStatePersistsManualCursor(t *testing.T) {
 		).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	require.NoError(t, repo.SaveUsageAnalyticsAggregationState(context.Background(), state))
-	require.NoError(t, mock.ExpectationsWereMet())
-}
-
-// expectDashboardAggregateStatements registers membership writes followed by
-// numeric dashboard writes using time.Local's timezone name. Callers
-// independently supply hourly, daily-membership and day-total ranges, then
-// register transaction begin, preceding deletions if needed, and commit
-// themselves.
-func expectDashboardAggregateStatements(
-	mock sqlmock.Sqlmock,
-	hourStart, hourEnd time.Time,
-	dailyUserStart, dailyUserEnd time.Time,
-	dayStart, dayEnd time.Time,
-) {
-	tzName := time.Local.String()
-
-	mock.ExpectExec("INSERT INTO usage_dashboard_hourly_users").
-		WithArgs(hourStart, hourEnd, tzName).
-		WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectExec("INSERT INTO usage_dashboard_daily_users").
-		WithArgs(dailyUserStart, dailyUserEnd, tzName).
-		WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectExec("INSERT INTO usage_dashboard_hourly \\(").
-		WithArgs(hourStart, hourEnd, tzName).
-		WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectExec("INSERT INTO usage_dashboard_daily \\(").
-		WithArgs(dayStart, dayEnd, dayStart, dayEnd, tzName).
-		WillReturnResult(sqlmock.NewResult(0, 1))
-}
-
-// TestDashboardAggregateRangeKeepsExactEndExclusive ends live dashboard
-// aggregation at calendar midnight. The time.Local fixture assumes that
-// midnight also falls on an absolute hour boundary; membership and totals use
-// it as the exclusive SQL endpoint.
-func TestDashboardAggregateRangeKeepsExactEndExclusive(t *testing.T) {
-	db, mock := newSQLMock(t)
-	repo := newDashboardAggregationRepositoryWithSQL(db)
-	loc := time.Local
-
-	start := time.Date(2026, 8, 4, 23, 15, 0, 0, loc)
-	end := time.Date(2026, 8, 5, 0, 0, 0, 0, loc)
-	// Distinct hour and Calendar date floors check both scopes while preserving
-	// the exact end as their shared exclusive endpoint.
-	hourStart := start.Truncate(time.Hour)
-	dayStart := truncateToDay(start, timezone.NewCalendar(time.Local))
-
-	mock.ExpectBegin()
-	expectDashboardAggregateStatements(mock, hourStart, end, hourStart, end, dayStart, end)
-	mock.ExpectCommit()
-
-	require.NoError(t, repo.AggregateRange(context.Background(), start, end))
-	require.NoError(t, mock.ExpectationsWereMet())
-}
-
-// TestDashboardRecomputeRangeIncludesExactEndBuckets ends cleanup repair at
-// calendar midnight. The time.Local fixture assumes that midnight also falls
-// on an absolute hour boundary. Delete and rebuild expectations include the
-// starting hour and date; daily membership receives complete-day bounds.
-func TestDashboardRecomputeRangeIncludesExactEndBuckets(t *testing.T) {
-	db, mock := newSQLMock(t)
-	repo := newDashboardAggregationRepositoryWithSQL(db)
-	loc := time.Local
-
-	start := time.Date(2026, 8, 4, 23, 15, 0, 0, loc)
-	end := time.Date(2026, 8, 5, 0, 0, 0, 0, loc)
-	// Expand the expected hour and date ranges independently because repair
-	// rebuilds whole-date membership beyond the narrower deleted hourly scope.
-	hourStart := start.Truncate(time.Hour)
-	hourEnd := end.Add(time.Hour)
-	dayStart := truncateToDay(start, timezone.NewCalendar(time.Local))
-	dayEnd := end.AddDate(0, 0, 1)
-
-	mock.ExpectBegin()
-	mock.ExpectExec("DELETE FROM usage_dashboard_hourly WHERE").
-		WithArgs(hourStart, hourEnd).
-		WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectExec("DELETE FROM usage_dashboard_hourly_users WHERE").
-		WithArgs(hourStart, hourEnd).
-		WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectExec("DELETE FROM usage_dashboard_daily WHERE").
-		WithArgs(dayStart, dayEnd).
-		WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectExec("DELETE FROM usage_dashboard_daily_users WHERE").
-		WithArgs(dayStart, dayEnd).
-		WillReturnResult(sqlmock.NewResult(0, 1))
-	expectDashboardAggregateStatements(mock, hourStart, hourEnd, dayStart, dayEnd, dayStart, dayEnd)
-	mock.ExpectCommit()
-
-	require.NoError(t, repo.RecomputeRange(context.Background(), start, end))
 	require.NoError(t, mock.ExpectationsWereMet())
 }

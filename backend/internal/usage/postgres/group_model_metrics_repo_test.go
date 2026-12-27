@@ -147,7 +147,7 @@ func TestGroupModelMetricAccumulatorKeepsMissingSamplesNil(t *testing.T) {
 // user-request rows, and commits atomically.
 func TestAggregateGroupModelMetricsHourlyRangeReplacesHourlyRows(t *testing.T) {
 	db, mock := newSQLMock(t)
-	repo := newDashboardAggregationRepositoryWithSQL(db)
+	repo := NewAggregationStoreWithSQL(db)
 	start := time.Date(2026, 12, 7, 9, 0, 0, 0, time.UTC)
 	end := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
 

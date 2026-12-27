@@ -122,7 +122,7 @@ func initializeApplication(ctx context.Context, cfg *config.Config, info BuildIn
 	quotaSettingsCache := provideQuotaSettings(store)
 	capacityService := provideGroupCapacity(providerStore, groupStore, concurrencyService, sessionLimitCache, rpmCache, quotaSettingsCache)
 	groupAvailabilityProbeRepository := postgres.NewGroupAvailabilityProbeRepository(db)
-	dashboardAggregationRepository := provideUsageAggregationRepository(db, calendar, cfg)
+	dashboardAggregationRepository := provideUsageAggregationRepository(db, cfg)
 	dashboardStatsCache := provideUsageDashboardCache(redisClient, cfg)
 	usageOptions := provideUsageOptions(cfg, calendar)
 	dashboardService := provideUsageDashboard(postgresStore, dashboardAggregationRepository, dashboardStatsCache, usageOptions, preAggregationSettingsService, tasks)
@@ -420,7 +420,7 @@ func initializeApplication(ctx context.Context, cfg *config.Config, info BuildIn
 		return nil, err
 	}
 	httpapiHandler := provideCompositeSettingsHTTP(compositeRuntime, settingsRegistry, opsService, configService, turnstileService, aliyunCaptchaService, totpService, userService, public)
-	dashboardAggregationService := provideUsageAggregation(dashboardAggregationRepository, wheel, leaderLock, db, usageOptions, preAggregationSettingsService)
+	dashboardAggregationService := provideUsageAggregation(dashboardAggregationRepository, wheel, leaderLock, db, usageOptions, preAggregationSettingsService, dashboardService)
 	opsAggregationService := provideOpsAggregation(opsRepository, store, db, redisClient, opsOptions, preAggregationSettingsService)
 	preAggregationHandler := providePreAggregationHTTP(preAggregationSettingsService, dashboardAggregationService, opsAggregationService)
 	settingsHandler := provideCreativeSettingsHTTP(public, creativeWorkerRuntime)

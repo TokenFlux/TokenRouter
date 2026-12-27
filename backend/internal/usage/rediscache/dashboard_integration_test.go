@@ -52,7 +52,7 @@ func TestDashboardCacheLegacyKeyAndTTL(t *testing.T) {
 	cache := NewDashboardCache(raw, "prod")
 	// Use the persisted versioned key directly so adapter reads cannot pass by
 	// consulting a different private key from the raw-client fixture.
-	const key = "prod:dashboard:stats:v2"
+	const key = "prod:dashboard:stats:v3"
 	const legacy = `{"total_requests":7,"total_actual_cost":0.125}`
 	require.NoError(t, raw.Set(ctx, key, legacy, time.Minute).Err())
 	value, err := cache.GetDashboardStats(ctx)
@@ -75,7 +75,7 @@ func TestDashboardCacheLegacyKeyAndTTL(t *testing.T) {
 	require.ErrorIs(t, err, usage.ErrDashboardStatsCacheMiss)
 	unprefixed := NewDashboardCache(raw, "")
 	require.NoError(t, unprefixed.SetDashboardStats(ctx, next, time.Minute))
-	value, err = raw.Get(ctx, "dashboard:stats:v2").Result()
+	value, err = raw.Get(ctx, "dashboard:stats:v3").Result()
 	require.NoError(t, err)
 	require.Equal(t, next, value)
 }

@@ -101,7 +101,7 @@ func (s *UsageLogRepoSuite) TestTodayWindowWatermarkAdvanceDoesNotDoubleCount() 
 	})
 	s.createUsageLog(user, key, prov, 10, 5, 1.0, eventAt)
 
-	aggregation := NewAggregationStoreWithSQL(s.tx, calendar)
+	aggregation := NewAggregationStoreWithSQL(s.tx)
 	resetToWatermarkBefore := func() {
 		_, err := s.tx.ExecContext(s.ctx, "DELETE FROM usage_analytics_hourly WHERE user_id = $1", user.ID)
 		s.Require().NoError(err)
@@ -201,7 +201,7 @@ func (s *UsageLogRepoSuite) TestTodayWindowWatermarkAdvanceAfterSecondStateReadD
 	})
 	s.createUsageLog(user, key, prov, 10, 5, 1.0, eventAt)
 
-	aggregation := NewAggregationStoreWithSQL(s.tx, calendar)
+	aggregation := NewAggregationStoreWithSQL(s.tx)
 	resetToWatermarkBefore := func() {
 		_, err := s.tx.ExecContext(s.ctx, "DELETE FROM usage_analytics_hourly WHERE user_id = $1", user.ID)
 		s.Require().NoError(err)
@@ -302,7 +302,7 @@ func (s *UsageLogRepoSuite) TestUserDashboardCrossMidnightInSingaporeUsesCallbac
 	settings := preaggregation.NewPreAggregationSettingsService(nil, &preaggregation.Options{
 		Usage: preaggregation.UsageOptions{Enabled: true, IntervalSeconds: 60},
 	})
-	aggregation := NewAggregationStoreWithSQL(s.tx, calendar)
+	aggregation := NewAggregationStoreWithSQL(s.tx)
 	s.Require().NoError(aggregation.AggregateUsageAnalyticsRange(s.ctx, coverage, watermarkBefore))
 	s.Require().NoError(aggregation.SaveUsageAnalyticsAggregationState(s.ctx, &usage.UsageAnalyticsAggregationState{
 		SourceOldestAt: &coverage,
@@ -408,7 +408,7 @@ func (s *UsageLogRepoSuite) TestGetAllGroupUsageSummaryUsesAnalyticsDuringFirstU
 	settings := preaggregation.NewPreAggregationSettingsService(nil, &preaggregation.Options{
 		Usage: preaggregation.UsageOptions{Enabled: true, IntervalSeconds: 60},
 	})
-	aggregation := NewAggregationStoreWithSQL(s.tx, calendar)
+	aggregation := NewAggregationStoreWithSQL(s.tx)
 	s.Require().NoError(aggregation.AggregateUsageAnalyticsRange(s.ctx, coverage, watermark))
 	s.Require().NoError(aggregation.SaveUsageAnalyticsAggregationState(s.ctx, &usage.UsageAnalyticsAggregationState{
 		SourceOldestAt: &coverage,
@@ -503,7 +503,7 @@ func (s *UsageLogRepoSuite) TestHalfHourAndFortyFiveMinuteTimezonesKeepAnalytics
 		settings := preaggregation.NewPreAggregationSettingsService(nil, &preaggregation.Options{
 			Usage: preaggregation.UsageOptions{Enabled: true, IntervalSeconds: 60},
 		})
-		aggregation := NewAggregationStoreWithSQL(s.tx, calendar)
+		aggregation := NewAggregationStoreWithSQL(s.tx)
 		s.Require().NoError(aggregation.AggregateUsageAnalyticsRange(s.ctx, coverage, watermark))
 		s.Require().NoError(aggregation.SaveUsageAnalyticsAggregationState(s.ctx, &usage.UsageAnalyticsAggregationState{
 			SourceOldestAt: &coverage,
@@ -620,7 +620,7 @@ func (s *UsageLogRepoSuite) TestFirstBucketBoundaryWatermarkLagAndStalledFallbac
 			s.Require().NoError(createErr, tc.name)
 		}
 
-		aggregation := NewAggregationStoreWithSQL(s.tx, calendar)
+		aggregation := NewAggregationStoreWithSQL(s.tx)
 		s.Require().NoError(aggregation.AggregateUsageAnalyticsRange(s.ctx, coverage, tc.watermark))
 		s.Require().NoError(aggregation.SaveUsageAnalyticsAggregationState(s.ctx, &usage.UsageAnalyticsAggregationState{
 			SourceOldestAt: &coverage,
@@ -710,7 +710,7 @@ func (s *UsageLogRepoSuite) TestFirstBucketBoundaryWatermarkLagAndStalledFallbac
 		s.Require().NoError(createErr)
 	}
 
-	aggregation := NewAggregationStoreWithSQL(s.tx, stalledCalendar)
+	aggregation := NewAggregationStoreWithSQL(s.tx)
 	s.Require().NoError(aggregation.AggregateUsageAnalyticsRange(s.ctx, coverage, stalledWatermark))
 	s.Require().NoError(aggregation.SaveUsageAnalyticsAggregationState(s.ctx, &usage.UsageAnalyticsAggregationState{
 		SourceOldestAt: &coverage,
@@ -796,7 +796,7 @@ func (s *UsageLogRepoSuite) TestUserDashboardCrossMidnightRolloverRefreshesTeamO
 	settings := preaggregation.NewPreAggregationSettingsService(nil, &preaggregation.Options{
 		Usage: preaggregation.UsageOptions{Enabled: true, IntervalSeconds: 60},
 	})
-	aggregation := NewAggregationStoreWithSQL(s.tx, calendar)
+	aggregation := NewAggregationStoreWithSQL(s.tx)
 
 	// Direction 1 (0 -> teamID): candidateOwner is only a member during attempt 1,
 	// then becomes owner right before local midnight rolls over into attempt 2.

@@ -55,9 +55,16 @@ type UsageAnalyticsAggregationState struct {
 	LastDurationMS       int64      // milliseconds
 }
 
+// AggregationStateReader exposes progress without granting a dashboard
+// any responsibility for running aggregation jobs.
+type AggregationStateReader interface {
+	GetUsageAnalyticsAggregationState(ctx context.Context) (*UsageAnalyticsAggregationState, error)
+}
+
 // UsageAnalyticsAggregationRepository persists multidimensional usage rollups
 // and their progress.
 type UsageAnalyticsAggregationRepository interface {
+	AggregationStateReader
 	// AggregateUsageAnalyticsRange rebuilds UTC hours touched by [start, end)
 	// and their derived dates. PostgreSQL treats an empty or reversed range as a
 	// successful no-op; the final live hour is scanned only through end so its
@@ -78,9 +85,10 @@ type UsageAnalyticsAggregationRepository interface {
 	// Rescanning through the final bucket's end keeps retained records outside
 	// the deletion represented.
 	RecomputeUsageAnalyticsRange(ctx context.Context, start, end time.Time) error
-	// GetUsageAnalyticsAggregationState reads the singleton live and historical
-	// progress row.
-	GetUsageAnalyticsAggregationState(ctx context.Context) (*UsageAnalyticsAggregationState, error)
+	// RepairUsageAnalyticsDay fills missing buckets on one closed UTC day.
+	// The caller guarantees the full day is within hourly retention and
+	// indicates whether raw history also covers it.
+	RepairUsageAnalyticsDay(ctx context.Context, day time.Time, rawRetained bool) error
 	// ApplyUsageAnalyticsState merges a field-specific change into the latest
 	// progress row and returns that row. Manual progress returns
 	// ErrAnalyticsRequestSuperseded when its expected request pair differs from

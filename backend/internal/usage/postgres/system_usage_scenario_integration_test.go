@@ -70,7 +70,7 @@ func TestSystemUsageRawAndAnalyticsParity(t *testing.T) {
 		if aggregated {
 			// Publish coverage only after both hour and day buckets are rebuilt;
 			// subsequent queries must combine those buckets without losing sources.
-			aggregation := NewAggregationStoreWithSQL(tx, calendar)
+			aggregation := NewAggregationStoreWithSQL(tx)
 			require.NoError(t, aggregation.AggregateUsageAnalyticsRange(t.Context(), start, end))
 			_, err := tx.ExecContext(t.Context(), `UPDATE usage_analytics_aggregation_state SET live_watermark=$1,coverage_start=$2,source_oldest_at=$2 WHERE id=1`, end, start)
 			require.NoError(t, err)
@@ -91,20 +91,20 @@ func TestSystemUsageRawAndAnalyticsParity(t *testing.T) {
 		require.Equal(t, user.ID, ranking[0].UserID)
 		require.EqualValues(t, 1, ranking[0].Requests)
 	}
-	public := &usage.DashboardPublicStats{}
-	require.NoError(t, repo.fillDashboardPublicTokenStatsFromUsageLogs(t.Context(), public, start, end, start))
-	require.EqualValues(t, 12, public.TotalTokens)
-	require.EqualValues(t, 12, public.TodayTokens)
-	// Legacy dashboard buckets keep customer traffic separate from total
-	// provider expense. System rows must not create nullable user memberships.
-	legacy := NewAggregationStoreWithSQL(tx, calendar)
-	require.NoError(t, legacy.AggregateRange(t.Context(), start, end))
-	var requests, activeUsers int64
-	var providerCost float64
-	require.NoError(t, tx.QueryRowContext(t.Context(), `SELECT total_requests,provider_cost,active_users FROM usage_dashboard_hourly WHERE bucket_start=$1`, start.Add(time.Hour)).Scan(&requests, &providerCost, &activeUsers))
-	require.Equal(t, int64(1), requests)
-	require.Equal(t, int64(1), activeUsers)
-	require.InDelta(t, 0.6, providerCost, 1e-9)
+	snapshot := start.Add(150 * time.Minute)
+	repo.calendar = timezone.NewCalendarWithClock(time.UTC, func() time.Time { return snapshot })
+	for _, useRollups := range []bool{false, true} {
+		public, err := repo.GetDashboardPublicStats(t.Context(), start, snapshot, useRollups)
+		require.NoError(t, err)
+		require.EqualValues(t, 12, public.TotalTokens)
+		require.EqualValues(t, 12, public.TodayTokens)
+		stats, err := repo.dashboardStats(t.Context(), start, snapshot, snapshot, useRollups)
+		require.NoError(t, err)
+		require.EqualValues(t, 1, stats.TotalRequests)
+		require.EqualValues(t, 1, stats.ActiveUsers)
+		require.EqualValues(t, 0, stats.HourlyActiveUsers)
+		require.InDelta(t, 0.6, stats.TotalProviderCost, 1e-9)
+	}
 	filters.RequestSource, filters.UserID = "all", user.ID
 	rows, _, err := repo.ListWithFilters(t.Context(), pagination.PaginationParams{Page: 1, PageSize: 20}, filters)
 	require.NoError(t, err)

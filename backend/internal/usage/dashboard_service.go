@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/TokenFlux/TokenRouter/internal/pkg/querycache"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
 	"github.com/TokenFlux/TokenRouter/internal/settings/preaggregation"
 )
@@ -76,15 +77,18 @@ type DashboardPublicStats struct {
 // DashboardService supplies administrator reports, cache refreshes and
 // aggregation freshness annotations.
 type DashboardService struct {
+	// publicStats shares concurrent homepage reads without caching private fields.
+	// Replacing the cache also isolates in-flight pre-invalidation reads.
+	publicStats atomic.Pointer[querycache.Cache]
 	calendar    timezone.Calendar            // dashboard batch date calendar
 	queryCaches *dashboardQueryCaches        // chart and batch query caches
 	reporter    func(string, string, ...any) // optional dashboard diagnostic reporter
 	// runBackground is bound before concurrent service use to the application's
 	// task owner. Its return reports admission, though
 	// refreshDashboardStatsAsync currently ignores a rejected dispatch.
-	runBackground func(string, func()) bool      // background refresh admission function
-	usageRepo     UsageLogRepository             // usage report query repository
-	aggRepo       DashboardAggregationRepository // optional aggregation watermark reader
+	runBackground func(string, func()) bool // background refresh admission function
+	usageRepo     UsageLogRepository        // usage report query repository
+	aggRepo       AggregationStateReader    // optional aggregation watermark reader
 	// cache holds the full serialized statistics snapshot. NewDashboardService
 	// disables it when Dashboard.Enabled is false; chart and batch caches are
 	// constructed separately in queryCaches.
@@ -117,7 +121,7 @@ type DashboardService struct {
 // NewDashboardService constructs an idle dashboard with repository access,
 // caches and query timing. Disabled dashboard caching clears cache, and
 // missing aggRepo disables aggregate eligibility.
-func NewDashboardService(usageRepo UsageLogRepository, aggRepo DashboardAggregationRepository, cache DashboardStatsCache, cfg *Options) *DashboardService {
+func NewDashboardService(usageRepo UsageLogRepository, aggRepo AggregationStateReader, cache DashboardStatsCache, cfg *Options) *DashboardService {
 	calendar := timezone.NewCalendar(time.Local)
 	// Direct construction dispatches callbacks in goroutines. A supplied
 	// RunBackground can reject admission, so asynchronous refresh relies on its
@@ -161,7 +165,7 @@ func NewDashboardService(usageRepo UsageLogRepository, aggRepo DashboardAggregat
 	if aggRepo == nil {
 		aggEnabled = false
 	}
-	return &DashboardService{
+	s := &DashboardService{
 		queryCaches: newDashboardQueryCaches(), reporter: usageReporter(cfg),
 		calendar:       calendar,
 		runBackground:  background,
@@ -176,6 +180,10 @@ func NewDashboardService(usageRepo UsageLogRepository, aggRepo DashboardAggregat
 		aggLookback:    aggLookback,
 		aggUsageDays:   aggUsageDays,
 	}
+	if cfg == nil || cfg.Dashboard.Enabled {
+		s.resetPublicStats()
+	}
+	return s
 }
 
 // SetPreAggregationSettings binds runtime aggregation settings before
@@ -190,7 +198,7 @@ func (s *DashboardService) SetPreAggregationSettings(settings AggregationSetting
 	if settings != nil {
 		settings.RegisterListener(func(previous, next preaggregation.PreAggregationSettings) {
 			if previous.Usage != next.Usage {
-				s.runBackground("service/dashboard_service.go:SetPreAggregationSettings", func() { s.evictDashboardStatsCache(nil) })
+				s.InvalidateDashboardStats()
 			}
 		})
 	}
@@ -233,17 +241,42 @@ func (s *DashboardService) GetDashboardStats(ctx context.Context) (*DashboardSta
 	return stats, nil
 }
 
-// GetPublicDashboardStats returns homepage counters using the configured UTC
-// retention range and current aggregation choice. The repository evaluates
-// today's token window with its own calendar separately.
+// resetPublicStats bounds homepage staleness by the shorter of the configured
+// freshness window and the ordinary dashboard freshness default.
+func (s *DashboardService) resetPublicStats() {
+	s.publicStats.Store(querycache.NewCache(min(s.cacheFreshTTL, defaultDashboardStatsFreshTTL)))
+}
+
+// InvalidateDashboardStats detaches public flights before scheduling removal
+// of the shared administrator snapshot. Call after publishing rollup changes.
+func (s *DashboardService) InvalidateDashboardStats() {
+	if s.publicStats.Load() != nil {
+		s.resetPublicStats()
+	}
+	if s.cache != nil {
+		s.runBackground("usage.InvalidateDashboardStats", func() { s.evictDashboardStatsCache(nil) })
+	}
+}
+
+// GetPublicDashboardStats shares a short-lived flight for each local date,
+// raw retention boundary and aggregation mode. A caller crossing midnight
+// cannot receive yesterday's token counter.
 func (s *DashboardService) GetPublicDashboardStats(ctx context.Context) (*DashboardPublicStats, error) {
-	now := time.Now().UTC()
-	start := truncateToDayUTC(now.AddDate(0, 0, -s.aggUsageDays))
-	stats, err := s.usageRepo.GetDashboardPublicStats(ctx, start, now, s.aggregationEnabled(ctx))
+	now := s.calendar.Now()
+	start := truncateToDayUTC(now.UTC().AddDate(0, 0, -s.aggUsageDays))
+	enabled := s.aggregationEnabled(ctx)
+	cache := s.publicStats.Load()
+	if cache == nil {
+		return s.usageRepo.GetDashboardPublicStats(ctx, start, now, enabled)
+	}
+	key := fmt.Sprintf("%s/%d/%t", now.Format(time.DateOnly), start.Unix(), enabled)
+	entry, _, err := cache.GetOrLoadContext(ctx, key, func(shared context.Context) (any, error) {
+		return s.usageRepo.GetDashboardPublicStats(shared, start, now, enabled)
+	})
 	if err != nil {
 		return nil, fmt.Errorf("get public dashboard stats: %w", err)
 	}
-	return stats, nil
+	return snapshotPayloadAs[*DashboardPublicStats](entry.Payload)
 }
 
 // GetUsageTrendWithUsageFilters queries the repository for trend buckets using
@@ -477,17 +510,17 @@ func (s *DashboardService) fetchAggregationUpdatedAt(ctx context.Context) time.T
 	if s.aggRepo == nil {
 		return time.Unix(0, 0).UTC()
 	}
-	updatedAt, err := s.aggRepo.GetAggregationWatermark(ctx)
+	state, err := s.aggRepo.GetUsageAnalyticsAggregationState(ctx)
 	// Failed watermark reads leave progress unknown. Return the same epoch marker
 	// used for absent progress so the caller reports stale statistics for this snapshot.
 	if err != nil {
 		s.logMessage("service.dashboard", "[INFO] [Dashboard] Failed to read aggregation watermark: %v", err)
 		return time.Unix(0, 0).UTC()
 	}
-	if updatedAt.IsZero() {
+	if state == nil || state.LiveWatermark.IsZero() {
 		return time.Unix(0, 0).UTC()
 	}
-	return updatedAt.UTC()
+	return state.LiveWatermark.UTC()
 }
 
 // isAggregationStale reports whether enabled aggregation has exceeded its

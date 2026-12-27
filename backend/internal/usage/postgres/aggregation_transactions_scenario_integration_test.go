@@ -125,7 +125,7 @@ func TestAuditClearTraceFailureRollsBack(t *testing.T) {
 // request survive; progress from a superseded worker is rejected.
 func TestManualBackfillPreservesConcurrentState(t *testing.T) {
 	ctx := context.Background()
-	base := NewAggregationStoreWithSQL(integrationDB, timezone.NewCalendar(time.Local))
+	base := NewAggregationStoreWithSQL(integrationDB)
 	saved, err := base.GetUsageAnalyticsAggregationState(ctx)
 	require.NoError(t, err)
 	// Restore saved progress after this interleaving because the state singleton
@@ -189,7 +189,7 @@ func TestCanceledPartialCleanupRepairsCommittedData(t *testing.T) {
 		_, e := repo.Create(ctx, &usage.UsageLog{UserID: u.ID, APIKeyID: key.ID, ProviderID: provider.ID, Model: "lifecycle-test", TotalCost: 1, ActualCost: 1, CreatedAt: now})
 		require.NoError(t, e)
 	}
-	base := NewAggregationStoreWithSQL(integrationDB, timezone.NewCalendar(time.Local))
+	base := NewAggregationStoreWithSQL(integrationDB)
 	require.NoError(t, base.AggregateUsageAnalyticsRange(ctx, now.Add(-time.Hour), now.Add(time.Hour)))
 	ar := &repairStore{AggregationStore: base, done: make(chan error, 1)}
 	agg := usage.NewDashboardAggregationService(ar, nil, nil)
