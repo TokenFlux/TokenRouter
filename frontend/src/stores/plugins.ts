@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import { getLocale } from '@/i18n'
-import { getPluginUI } from '@/api/plugins'
+import { getPluginUI, getPublicPluginUI } from '@/api/plugins'
 import type { PluginUI } from '@/api/plugins.types'
 import { useAuthStore } from './auth'
 
@@ -48,7 +48,7 @@ export const usePluginsStore = defineStore('plugins', () => {
   let interval: ReturnType<typeof setInterval> | null = null
 
   /** refreshUi replaces the current read and returns fresh visible descriptions.
-   * Unauthenticated callers receive an empty list. An administrative refresh
+   * Only explicit visitor navigation requests public contributions. An administrative refresh
    * aborts earlier reads, and stale completion cannot replace current data or flags.
    *
    * The new generation is reserved before awaiting HTTP. Every success, failure,
@@ -56,14 +56,14 @@ export const usePluginsStore = defineStore('plugins', () => {
    * races with response delivery. The global disabled reason is an ordinary empty
    * contribution state; other failures remain available for page-level recovery.
    */
-  function refreshUi(): Promise<PluginUI[]> {
-    if (!scope.value) return Promise.resolve([])
+  function refreshUi(allowGuest = false): Promise<PluginUI[]> {
+    if (!scope.value && !allowGuest) return Promise.resolve([])
     // Replace cancellation ownership before dispatch so administrative refreshes cannot
     // publish an older installation observation after their new request begins.
     controller?.abort()
     controller = new AbortController()
     const current = ++generation
-    const request = getPluginUI(controller.signal)
+    const request = (scope.value ? getPluginUI : getPublicPluginUI)(controller.signal)
       .then((response) => {
         if (current !== generation) throw new DOMException('Plugin scope changed', 'AbortError')
         plugins.value = response.plugins
@@ -104,12 +104,12 @@ export const usePluginsStore = defineStore('plugins', () => {
    * Stale data starts a fresh read. Page consumers await this promise before
    * selecting their authorized audience and path from the current description list.
    */
-  function ensureUi(): Promise<PluginUI[]> {
-    if (!scope.value) return Promise.resolve([])
+  function ensureUi(allowGuest = false): Promise<PluginUI[]> {
+    if (!scope.value && !allowGuest) return Promise.resolve([])
     if (pending) return pending
     if (loadedAt.value && Date.now() - loadedAt.value < REFRESH_INTERVAL)
       return Promise.resolve(plugins.value)
-    return refreshUi()
+    return refreshUi(allowGuest)
   }
 
   /** resetScope clears obsolete menu ownership and starts the new authenticated read.

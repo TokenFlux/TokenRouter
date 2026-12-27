@@ -51,14 +51,15 @@ type VersionSnapshot struct {
 
 // Installation combines current release state with availability, limits, and history.
 type Installation struct {
-	VersionSnapshot                  // current accepted release snapshot
-	PluginID        string           // publisher-qualified installation identity
-	Previous        *VersionSnapshot // optional complete rollback snapshot
-	Enabled         bool             // desired runtime availability flag
-	Limits          json.RawMessage  `json:"limits,omitempty"` // administrator capability quota configuration
-	InstalledAt     time.Time        // first installation creation time
-	UpdatedAt       time.Time        // latest persisted installation change
-	UpdatedBy       *int64           // administrator responsible for latest change
+	PageLocations   map[string]PageLocation // installation-level overrides, independent of rollback snapshots
+	VersionSnapshot                         // current accepted release snapshot
+	PluginID        string                  // publisher-qualified installation identity
+	Previous        *VersionSnapshot        // optional complete rollback snapshot
+	Enabled         bool                    // desired runtime availability flag
+	Limits          json.RawMessage         `json:"limits,omitempty"` // administrator capability quota configuration
+	InstalledAt     time.Time               // first installation creation time
+	UpdatedAt       time.Time               // latest persisted installation change
+	UpdatedBy       *int64                  // administrator responsible for latest change
 	// LocalDirectory is populated only by the development source and never written to installation storage or removed by package cleanup.
 	LocalDirectory string
 }

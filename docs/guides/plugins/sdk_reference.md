@@ -60,3 +60,43 @@ JSON 值最多 64 KiB，key 最多 256 字节并满足字符约束。每插件�
 使用公开 props 和宿主主题变量。主按钮填充色用 `--tr-color-brand`，链接和选中标记用 Web SDK 0.3.0 提供的 `--tr-color-accent`，兼容旧宿主时按[主题色约定](../../architecture/plugin_system.md#frontend_host)回退。TrAmount 默认显示两位小数，展示更高精度的奖励时可像模板一样保留原始十进制字符串并标明余额单位。
 
 `useMessages` 按完整语言标签、基础语言、英文依次回退。文本插值不解释 HTML；需要 Markdown 时由作者明确清洗内容，不把用户或索引提供的 HTML 直接注入页面。
+
+## 在内嵌部署中交付独立网页
+
+在 `plugin.json` 中声明独立入口。下面是 `frontend` 对象的示例。实际发布时请将 `minHostVersion` 设置为支持这些字段的宿主版本，打包 CLI 与 Go SDK 保持同一版本。
+
+```json
+{
+  "pages": [
+    {
+      "id": "garden",
+      "path": "",
+      "mount": "/garden/",
+      "audience": "user",
+      "document": "frontend/site/index.html",
+      "title": { "en": "Garden", "zh": "农场" }
+    }
+  ],
+  "menus": [
+    { "page": "garden", "label": { "en": "Garden", "zh": "农场" } }
+  ]
+}
+```
+
+1. 使用普通网页构建，Vite 设置 `base: './'`，输出到 `dist/frontend/site`。HTML 必须包含显式 `<head>`，由宿主插入 `<base>`。使用外部脚本，避免依赖内联脚本。构建目录只能放可公开的文件。
+2. 运行 `trplugin pack --manifest plugin.json --frontend dist/frontend --bin-dir dist --out release` 和 `trplugin validate release/*.tar.gz`。每个独立入口所在目录会递归打包。开发目录也要按原层级复制，例如 `cp -R dist/frontend/. dev/frontend/`。
+3. 在后台安装并启用。访问 `/garden/` 或刷新 `/garden/orders`，检查页面、字体及分块脚本。修改“页面路径”后，使用新地址复测。只有选择保留跳转时，旧地址才继续属于该页面。
+4. 内嵌组件沿用 `entry`、`styles` 与 `definePlugin`。同一清单里的页面可以同时包含组件和独立应用。每个页面 ID 在插件中唯一，相对路径在各自受众内唯一。
+
+```ts
+import { standalone } from '@tokenflux/tokenrouter-plugin-sdk/standalone'
+
+const app = standalone()
+const routerBase = app.mount
+const ordersLink = app.link('orders')
+const bannerURL = new URL('art/banner.webp', app.assetBase)
+```
+
+浏览器路由使用 `routerBase`，分享用 `ordersLink`，相对资源使用 `assetBase`。避免把站点绝对地址写入构建产物。受保护的入口可调用 `app.request('GET', '/status')`，宿主处理登录及续期。公开文档应只请求公开接口。动态接口仍需在后端单独声明权限。
+
+若需要当前用户的有效充值汇总，申请 `payment.self`。在登录接口的请求上下文中读取 `sdk.CallerFrom`，调用 `env.Host.Orders.RechargeSummary(ctx, caller, sinceUnix)`。使用 `HasRecharged` 判断历史资格，`Credited` 是按余额单位返回的十进制字符串。不要把它当作人民币实付金额或退款后的净额。

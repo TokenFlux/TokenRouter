@@ -6,7 +6,7 @@ import type {
   PluginCatalogVersion,
   PluginInstallation,
 } from '@/api/admin/plugins.types'
-import type { PluginManifest } from '@/api/plugins.types'
+import type { PluginPageDeclaration, PluginManifest } from '@/api/plugins.types'
 import Icon from '@/components/icons/Icon.vue'
 import PluginPermissionList from '@/components/plugin/PluginPermissionList.vue'
 import { pluginText } from '@/components/plugin/configurationFields'
@@ -14,7 +14,7 @@ import { useClipboard } from '@/composables/useClipboard'
 import { formatDateTime, formatRelativeTime } from '@/utils/format'
 import PluginReleaseNotes from '../PluginReleaseNotes.vue'
 import PluginStatusPill from '../PluginStatusPill.vue'
-import { hasBackend, visibleState } from '../pluginPresentation'
+import { pluginDefaultPath, hasBackend, visibleState } from '../pluginPresentation'
 
 // PluginOverviewPanel.vue summarizes one plugin on the detail page: what it runs,
 // what it contributes, and what it may access. The main column shows the process
@@ -75,10 +75,12 @@ function elapsed(since: string): string {
   return t('admin.plugins.overview.forDays', { n: Math.floor(minutes / 1440) })
 }
 
-/** pageRoute builds the host route that serves one contributed page. */
-function pageRoute(audience: string, path: string): string {
-  const base = audience === 'admin' ? '/admin/ext' : '/ext'
-  return `${base}/${props.manifest.id}${path ? `/${path}` : ''}`
+/** pageRoute includes the effective site override for installed entries. */
+function pageRoute(page: PluginPageDeclaration) {
+  return (
+    props.installation?.page_locations?.[page.id]?.path ||
+    pluginDefaultPath(props.manifest.id, page)
+  )
 }
 
 /** available reports whether the release has a usable archive for a platform.
@@ -169,15 +171,15 @@ function shortDigest(value: string): string {
             <span
               class="badge"
               :class="page.audience === 'admin' ? 'badge-purple' : 'badge-gray'"
-              >{{ t(`admin.plugins.overview.audience.${page.audience}`) }}</span
+              >{{ t(`admin.plugins.paths.${page.audience}`) }}</span
             >
             <code
               class="hidden truncate font-mono text-xs text-gray-500 dark:text-dark-400 md:block"
-              >{{ pageRoute(page.audience, page.path) }}</code
+              >{{ pageRoute(page) }}</code
             >
             <RouterLink
               v-if="pagesLive"
-              :to="pageRoute(page.audience, page.path)"
+              :to="pageRoute(page)"
               class="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-link"
               >{{ t('admin.plugins.overview.open') }}<Icon name="arrowRight" size="xs"
             /></RouterLink>

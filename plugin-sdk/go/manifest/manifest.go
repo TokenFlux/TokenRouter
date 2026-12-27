@@ -73,9 +73,9 @@ type Task struct {
 	TimeoutSeconds *int `json:"timeoutSeconds,omitempty"`
 }
 
-// Frontend declares browser assets and authenticated page and menu contributions.
+// Frontend declares browser assets and embedded and standalone page contributions.
 type Frontend struct {
-	Entry  string   `json:"entry"`            // package-relative IIFE script
+	Entry  string   `json:"entry,omitempty"`  // package-relative IIFE script
 	Styles []string `json:"styles,omitempty"` // package-relative CSS stylesheets
 	Pages  []Page   `json:"pages"`            // authenticated page declarations
 	Menus  []Menu   `json:"menus,omitempty"`  // sidebar menu declarations
@@ -83,10 +83,12 @@ type Frontend struct {
 
 // Page maps a component registration to an audience-scoped relative route.
 type Page struct {
-	ID       string        `json:"id"`       // component registration identifier
-	Path     string        `json:"path"`     // plugin-relative route path
-	Audience string        `json:"audience"` // user or admin
-	Title    LocalizedText `json:"title"`    // localized document title
+	Mount    string        `json:"mount,omitempty"`    // optional absolute site path
+	Document string        `json:"document,omitempty"` // independent HTML entry, empty for a host component
+	ID       string        `json:"id"`                 // component registration identifier
+	Path     string        `json:"path"`               // plugin-relative route path
+	Audience string        `json:"audience"`           // public, user or admin
+	Title    LocalizedText `json:"title"`              // localized document title
 }
 
 // Menu links a sidebar entry to an already declared page.

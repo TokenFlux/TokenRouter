@@ -22,6 +22,10 @@
     "./dev": {
       "types": "./dist/dev/index.d.ts",
       "import": "./dist/dev/index.js"
+    },
+    "./standalone": {
+      "types": "./dist/standalone.d.ts",
+      "import": "./dist/standalone.js"
     }
   },
   "scripts": {

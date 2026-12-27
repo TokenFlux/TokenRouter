@@ -37,28 +37,29 @@ type Handler struct {
 
 // InstallationDTO exposes accepted metadata without ciphertext or local storage paths.
 type InstallationDTO struct {
-	IgnoreHostVersion    bool                `json:"ignore_host_version"`           // gateway version bounds were explicitly waived
-	IndexName            string              `json:"index_name,omitempty"`          // registered source display name
-	IndexBuiltin         bool                `json:"index_builtin"`                 // original source is builtin
-	SignatureStatus      string              `json:"signature_status,omitempty"`    // latest source verification outcome
-	UpdateVersion        string              `json:"update_version,omitempty"`      // compatible offered newer release
-	CurrentVersionYanked bool                `json:"current_version_yanked"`        // installed release was withdrawn
-	CurrentYankReason    string              `json:"current_yank_reason,omitempty"` // published withdrawal explanation
-	Delisted             bool                `json:"delisted"`                      // original source withdrew listing
-	Tasks                []plugin.TaskStatus `json:"tasks,omitempty"`               // in-memory declared task execution observations
-	PluginID             string              `json:"plugin_id"`                     // publisher-qualified installation identity
-	Version              string              `json:"version"`                       // installed release SemVer
-	Source               plugin.Source       `json:"source"`                        // accepted package distribution source
-	IndexID              *int64              `json:"index_id"`                      // optional distribution index identifier
-	Manifest             *manifest.Manifest  `json:"manifest"`                      // installed release declaration
-	ManifestSHA256       string              `json:"manifest_sha256"`               // original declaration asset digest
-	Enabled              bool                `json:"enabled"`                       // desired runtime availability flag
-	GrantedPermissions   []string            `json:"granted_permissions"`           // administrator-confirmed capability names
-	Limits               json.RawMessage     `json:"limits"`                        // administrator capability quota configuration
-	PreviousVersion      string              `json:"previous_version,omitempty"`    // retained rollback release version
-	Status               plugin.Status       `json:"status"`                        // local process lifecycle observation
-	InstalledAt          time.Time           `json:"installed_at"`                  // first installation creation time
-	UpdatedAt            time.Time           `json:"updated_at"`                    // latest persisted modification time
+	PageLocations        map[string]plugin.PageLocation `json:"page_locations,omitempty"`      // operator overrides by stable page ID
+	IgnoreHostVersion    bool                           `json:"ignore_host_version"`           // gateway version bounds were explicitly waived
+	IndexName            string                         `json:"index_name,omitempty"`          // registered source display name
+	IndexBuiltin         bool                           `json:"index_builtin"`                 // original source is builtin
+	SignatureStatus      string                         `json:"signature_status,omitempty"`    // latest source verification outcome
+	UpdateVersion        string                         `json:"update_version,omitempty"`      // compatible offered newer release
+	CurrentVersionYanked bool                           `json:"current_version_yanked"`        // installed release was withdrawn
+	CurrentYankReason    string                         `json:"current_yank_reason,omitempty"` // published withdrawal explanation
+	Delisted             bool                           `json:"delisted"`                      // original source withdrew listing
+	Tasks                []plugin.TaskStatus            `json:"tasks,omitempty"`               // in-memory declared task execution observations
+	PluginID             string                         `json:"plugin_id"`                     // publisher-qualified installation identity
+	Version              string                         `json:"version"`                       // installed release SemVer
+	Source               plugin.Source                  `json:"source"`                        // accepted package distribution source
+	IndexID              *int64                         `json:"index_id"`                      // optional distribution index identifier
+	Manifest             *manifest.Manifest             `json:"manifest"`                      // installed release declaration
+	ManifestSHA256       string                         `json:"manifest_sha256"`               // original declaration asset digest
+	Enabled              bool                           `json:"enabled"`                       // desired runtime availability flag
+	GrantedPermissions   []string                       `json:"granted_permissions"`           // administrator-confirmed capability names
+	Limits               json.RawMessage                `json:"limits"`                        // administrator capability quota configuration
+	PreviousVersion      string                         `json:"previous_version,omitempty"`    // retained rollback release version
+	Status               plugin.Status                  `json:"status"`                        // local process lifecycle observation
+	InstalledAt          time.Time                      `json:"installed_at"`                  // first installation creation time
+	UpdatedAt            time.Time                      `json:"updated_at"`                    // latest persisted modification time
 }
 
 // ChangeDTO reports a saved installation and any remaining configuration requirement.
@@ -75,6 +76,13 @@ type UploadDTO struct {
 	Manifest       *manifest.Manifest `json:"manifest"`        // validated uploaded release declaration
 	ManifestSHA256 string             `json:"manifest_sha256"` // uploaded declaration asset digest
 	Platform       string             `json:"platform"`        // validated archive target platform
+}
+
+// PageLocationInput changes the public address without changing a page's role.
+type PageLocationInput struct {
+	Page string `json:"page"`          // stable page identity
+	Path string `json:"path"`          // empty restores the plugin default
+	Keep bool   `json:"keep_redirect"` // retain prior paths
 }
 
 // ConfigInput wraps dynamic schema values so audit and confirmation can redact them together.
@@ -263,6 +271,23 @@ func (h *Handler) SetConfig(c *gin.Context) {
 	h.Config(c)
 }
 
+// SetPageLocation changes one URL and returns the refreshed installation.
+func (h *Handler) SetPageLocation(c *gin.Context) {
+	actor, ok := actorID(c)
+	if !ok {
+		return
+	}
+	var input PageLocationInput
+	if !decodeBody(c, &input) {
+		return
+	}
+	if err := h.service.SetPageLocation(c.Request.Context(), c.Param("id"), input.Page, input.Path, input.Keep, actor); err != nil {
+		httpx.ErrorFrom(c, err)
+		return
+	}
+	h.Get(c)
+}
+
 // Limits returns the resolved administrator policy including conservative omitted defaults.
 func (h *Handler) Limits(c *gin.Context) {
 	limits, err := h.service.Limits(c.Request.Context(), c.Param("id"))
@@ -310,6 +335,7 @@ func installationDTO(item *plugin.Installation, status plugin.Status) Installati
 		limits = json.RawMessage(`{}`)
 	}
 	result := InstallationDTO{
+		PageLocations:      item.PageLocations,
 		PluginID:           item.PluginID,
 		Version:            item.Version,
 		Source:             item.Source,

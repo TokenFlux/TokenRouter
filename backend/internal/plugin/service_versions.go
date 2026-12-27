@@ -137,7 +137,8 @@ func (s *Service) replaceLocked(ctx context.Context, original *Installation, tar
 	}
 	// Persist only after target verification; retain both original generations until
 	// readiness succeeds so compensation never depends on a deleted uploaded package.
-	if err := s.manager.store.Save(ctx, &candidate); err != nil {
+	defer s.manager.retainRoutes(original)()
+	if err := s.manager.savePages(ctx, &candidate); err != nil {
 		cleanup := s.manager.prune(context.WithoutCancel(ctx), original)
 		return nil, errors.Join(err, cleanup)
 	}
@@ -200,7 +201,7 @@ func (s *Service) Rollback(ctx context.Context, id string, actor int64) (*Change
 		}
 		// Save the complete exchange before reconciliation, keeping both accepted snapshots
 		// available even when the restored package is missing or its process cannot start.
-		if err := s.manager.store.Save(ctx, item); err != nil {
+		if err := s.manager.savePages(ctx, item); err != nil {
 			return err
 		}
 		if err := s.manager.syncLocked(ctx, id); err == nil && item.Enabled {

@@ -5,6 +5,7 @@ import { useRoutePrefetch } from '@/composables/useRoutePrefetch'
 import { getSetupStatus } from '@/api/setup'
 import { resolveFeatureEnabled } from './featureFlags'
 import { resolveCompletedSetupRedirectPath } from './setupRedirect'
+import { resolvePluginPage } from './pluginPages'
 import { applyDocumentTitle } from './title'
 
 // guards.ts installs access checks, successful-navigation prefetching, and chunk-load
@@ -95,6 +96,17 @@ export function installRouteGuards(router: Router): void {
       authInitialized = true
     }
     const appStore = useAppStore()
+    if (to.name === 'NotFound' || to.name === 'PluginPage' || to.name === 'AdminPluginPage') {
+      const decision = await resolvePluginPage(to, _from.matched.length === 0)
+      if (decision === false) {
+        next(false)
+        return
+      }
+      if (decision) {
+        next(decision)
+        return
+      }
+    }
     applyDocumentTitle(to)
     const requiresAuth = to.meta.requiresAuth !== false // Default to true
     const requiresAdmin = to.meta.requiresAdmin === true

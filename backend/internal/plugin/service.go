@@ -6,7 +6,10 @@ import (
 	"errors"
 	"io"
 	"slices"
+	"strings"
 	"time"
+
+	"github.com/TokenFlux/TokenRouter/plugin-sdk/go/manifest"
 )
 
 // service.go coordinates administrator installation changes under the manager's
@@ -23,15 +26,16 @@ import (
 
 // InstallInput names one indexed or uploaded release and its explicit execution authorization.
 type InstallInput struct {
-	IndexID           int64    `json:"index_id,omitempty"`            // selected catalog registration identifier
-	PluginID          string   `json:"plugin_id,omitempty"`           // indexed plugin identity
-	Version           string   `json:"version,omitempty"`             // explicitly selected indexed version
-	Source            Source   `json:"source"`                        // requested package distribution source
-	UploadToken       string   `json:"upload_token,omitempty"`        // inspected staged archive handle
-	AcceptPermissions []string `json:"accept_permissions"`            // explicitly accepted capability names
-	Enable            bool     `json:"enable"`                        // requested initial runtime availability
-	IgnoreHostVersion bool     `json:"ignore_host_version,omitempty"` // bypass only gateway version bounds
-	Force             bool     `json:"force,omitempty"`               // replace an existing durable installation
+	PagePaths         map[string]string `json:"page_paths,omitempty"`          // optional initial site overrides by page identifier
+	IndexID           int64             `json:"index_id,omitempty"`            // selected catalog registration identifier
+	PluginID          string            `json:"plugin_id,omitempty"`           // indexed plugin identity
+	Version           string            `json:"version,omitempty"`             // explicitly selected indexed version
+	Source            Source            `json:"source"`                        // requested package distribution source
+	UploadToken       string            `json:"upload_token,omitempty"`        // inspected staged archive handle
+	AcceptPermissions []string          `json:"accept_permissions"`            // explicitly accepted capability names
+	Enable            bool              `json:"enable"`                        // requested initial runtime availability
+	IgnoreHostVersion bool              `json:"ignore_host_version,omitempty"` // bypass only gateway version bounds
+	Force             bool              `json:"force,omitempty"`               // replace an existing durable installation
 }
 
 // ChangeResult reports accepted durable state and its observed runtime outcome.
@@ -116,6 +120,20 @@ func (s *Service) Install(ctx context.Context, input InstallInput, actor int64) 
 		if !errors.Is(err, ErrPluginNotFound) {
 			return err
 		}
+		if len(input.PagePaths) > 0 {
+			item.PageLocations = make(map[string]PageLocation)
+			for _, r := range item.PageRoutes() {
+				if v, ok := input.PagePaths[r.Page.ID]; ok {
+					if !manifest.ValidMount(v) {
+						return ErrInvalidArgument
+					}
+					item.PageLocations[r.Page.ID] = PageLocation{Path: strings.TrimSuffix(v, "/")}
+				}
+			}
+			if len(item.PageLocations) != len(input.PagePaths) {
+				return ErrInvalidArgument
+			}
+		}
 		if err := s.manager.configuration.Set(&item.VersionSnapshot, nil, false); err != nil {
 			return err
 		}
@@ -125,7 +143,7 @@ func (s *Service) Install(ctx context.Context, input InstallInput, actor int64) 
 		if _, err := s.manager.packages.Ensure(ctx, packageReference(item, input.UploadToken)); err != nil {
 			return err
 		}
-		if err := s.manager.store.Save(ctx, item); err != nil {
+		if err := s.manager.savePages(ctx, item); err != nil {
 			// No installation or process exists yet, so failed persistence can remove this newly verified package without touching another generation's files.
 			cleanupErr := s.manager.packages.Remove(context.WithoutCancel(ctx), item.PluginID)
 			return errors.Join(err, cleanupErr)
@@ -171,7 +189,7 @@ func (s *Service) repairLocked(ctx context.Context, old, candidate *Installation
 	}
 	// Invalidate even an equal-version snapshot so the new marker's binary and asset identities reach process and HTTP consumers together.
 	s.manager.mu.Lock()
-	delete(s.manager.loaded, old.PluginID)
+	s.manager.setLoaded(old.PluginID, Loaded{})
 	s.manager.mu.Unlock()
 	if err := s.manager.syncLocked(ctx, old.PluginID); err == nil && old.Enabled {
 		s.waitReady(ctx, old.PluginID, 20*time.Second)
@@ -243,7 +261,7 @@ func (s *Service) Disable(ctx context.Context, id string, actor int64) (*ChangeR
 		s.manager.mu.Lock()
 		if loaded, ok := s.manager.loaded[id]; ok {
 			loaded.Installation = item
-			s.manager.loaded[id] = loaded
+			s.manager.setLoaded(id, loaded)
 		}
 		s.manager.mu.Unlock()
 		if err := s.manager.drainLocked(ctx, id); err != nil {

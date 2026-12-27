@@ -56,7 +56,7 @@ export function usePluginHost(plugin: PluginUI, page: PluginPage) {
   function ensureActive(): void {
     if (
       !active ||
-      !auth.isAuthenticated ||
+      (page.audience !== 'public' && !auth.isAuthenticated) ||
       auth.user?.id !== accountId ||
       auth.user?.role !== accountRole
     ) {
@@ -123,12 +123,15 @@ export function usePluginHost(plugin: PluginUI, page: PluginPage) {
    */
   function navigate(path: string, query?: Record<string, string>): void {
     ensureActive()
-    if (
-      !plugin.pages.some(
-        (candidate) => candidate.audience === page.audience && candidate.path === path,
-      )
-    ) {
+    const target = plugin.pages.find(
+      (candidate) => candidate.audience === page.audience && candidate.path === path,
+    )
+    if (!target) {
       throw new HostRequestError('Plugin page does not exist', 404, 'PLUGIN_PAGE_NOT_FOUND')
+    }
+    if (target.route) {
+      void router.push({ path: target.route, query })
+      return
     }
     const prefix = page.audience === 'admin' ? '/admin/ext' : '/ext'
     void router.push({ path: `${prefix}/${plugin.id}${path ? `/${path}` : ''}`, query })

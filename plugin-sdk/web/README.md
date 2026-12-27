@@ -59,3 +59,25 @@ Vue SFCs, lazy pages, and scoped output without embedding another Vue runtime.
 These fixtures are excluded from the npm package. Complete plugins are maintained
 in the [official template](https://github.com/TokenFlux/tokenrouter-plugin-template)
 and [check-in repository](https://github.com/TokenFlux/tr-plugin-checkin).
+
+## Standalone applications
+
+Declare a page with `document: "frontend/site/index.html"`, a stable page ID,
+an audience (`public`, `user` or `admin`) and an optional site `mount`.
+A component page may also declare a mount. The site operator can override it.
+For an HTML application build with the framework's normal browser preset and
+relative assets (Vite `base: './'`). Include an explicit head and leave the
+base element to the host. Package only public files under the document directory.
+
+```ts
+import { standalone } from '@tokenflux/tokenrouter-plugin-sdk/standalone'
+
+const app = standalone()
+const orders = app.link('orders')
+const image = new URL('art/cover.webp', app.assetBase)
+```
+
+Use `app.mount` for the router's history base. The versioned resource base
+is independent of the current deep link. Use `app.request` for plugin JSON
+endpoints. Public documents only have anonymous access. Authenticated pages
+receive a scoped client with the host's session renewal behavior.

@@ -75,7 +75,7 @@
 
 ## 插件页面与共享运行时
 
-- 菜单与路由：`stores/plugins.ts` 按账号、角色、语言缓存 UI 描述（5 分钟刷新）；侧栏追加经 SVG 清洗的对应 audience 菜单，标题按插件 ID、audience 与静态路径匹配。路径为 `/ext/:pluginId` 与 `/admin/ext/:pluginId`（子路径无前导斜杠，根页为空串）。
+- 菜单与路由：`stores/plugins.ts` 按账号、角色、语言缓存 UI 描述（5 分钟刷新）；侧栏追加经 SVG 清洗的对应 audience 菜单，标题按插件 ID、audience 与静态路径匹配。入口由[插件路由](plugin_system.md#page_routes)解析，原用户和管理页面默认路径为 `/ext/:pluginId` 与 `/admin/ext/:pluginId`（子路径无前导斜杠，根页为空串）。
 - 宿主加载：`pluginHost/` 首次加载前发布共享 Vue 和 SDK，按资源 URL 与完整性摘要复用加载。`views/plugin/PluginPageView.vue` 管当前选择、单次重试和错误边界，每挂载实例提供独立 HostApi 和确认弹窗，退出页面拒绝新调用并取消待确认决定。
 - 资源清理：资源保留订阅独立于页面生命周期，登出、禁用和描述变化时仍清理旧资源，详见[插件前端宿主](plugin_system.md#frontend_host)。
 - SDK 打包与 Docker 上下文：宿主按源码路径引用 Web SDK 类型，Vite 仅映射共享错误类与常量，生产插件外置 SDK 与 Vue；根与 deploy Docker 构建在装依赖/编译前分别复制 Web 与 Go SDK，`backend/Dockerfile` 同样以仓库根为上下文。

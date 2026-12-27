@@ -16,6 +16,21 @@ export async function getPluginUI(signal?: AbortSignal): Promise<PluginUIRespons
   return data
 }
 
+/** getPublicPluginUI discovers only explicitly anonymous pages. */
+export async function getPublicPluginUI(signal?: AbortSignal): Promise<PluginUIResponse> {
+  return (await apiClient.get<PluginUIResponse>('/plugins/public-ui', { signal })).data
+}
+
+/** getPluginDocument returns HTML only from the authorized host entry handler. */
+export async function getPluginDocument(id: string, page: string, guest: boolean) {
+  const endpoint = guest ? 'public-document' : 'document'
+  return (
+    await apiClient.get<{ html: string; route: string }>(
+      `/plugins/${encodeURIComponent(id)}/${endpoint}/${encodeURIComponent(page)}`,
+    )
+  ).data
+}
+
 /** requestPlugin sends JSON to a validated endpoint inside one plugin namespace.
  * The request uses the host session without exposing its token. Its timeout
  * exceeds the maximum sixty-second route budget so the server owns timeout classification.

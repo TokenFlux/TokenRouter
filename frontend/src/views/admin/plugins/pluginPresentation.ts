@@ -4,7 +4,7 @@ import type {
   PluginSignature,
   PluginState,
 } from '@/api/admin/plugins.types'
-import type { PluginManifest } from '@/api/plugins.types'
+import type { PluginManifest, PluginPageDeclaration } from '@/api/plugins.types'
 import { buildApiUrl } from '@/api/url'
 import { sanitizeUrl } from '@/utils/url'
 
@@ -71,4 +71,12 @@ export function hasBackend(manifest: PluginManifest): boolean {
 /** hasLimitedCapability reports whether granted permissions include a quota-bounded write. */
 export function hasLimitedCapability(permissions: readonly string[]): boolean {
   return permissions.some((permission) => LIMITED_PERMISSIONS.includes(permission))
+}
+
+/** pluginDefaultPath previews the manifest address before site-specific overrides. */
+export function pluginDefaultPath(id: string, page: PluginPageDeclaration) {
+  if (page.mount) return page.mount
+  if (page.document) return '/apps/' + id + '/' + page.id + '/'
+  const prefix = page.audience === 'admin' ? '/admin' : page.audience === 'public' ? '/public' : ''
+  return prefix + '/ext/' + id + (page.path ? '/' + page.path : '')
 }

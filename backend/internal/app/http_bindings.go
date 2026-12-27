@@ -20,6 +20,8 @@ import (
 	mcphttp "github.com/TokenFlux/TokenRouter/internal/mcp/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/notification"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
+	"github.com/TokenFlux/TokenRouter/internal/plugin"
+	pluginhttp "github.com/TokenFlux/TokenRouter/internal/plugin/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/requestlog"
 	routinghttpapi "github.com/TokenFlux/TokenRouter/internal/routing/httpapi"
@@ -48,7 +50,7 @@ type httpRouteMount func(*gin.Engine, httpRouteSecurity, gin.HandlerFunc, func(*
 // and retains prior values when either settings refresh fails. Embedded
 // frontend construction can return an error after hooks have been registered;
 // the application rollback owns their cleanup.
-func provideRouterRuntime(requests *requestlog.Service, public *site.PublicService, pages *sitehttp.PageHandler, backendMode *admission.BackendMode, store *settings.Store, redisClient *redis.Client, manager *lifecycle.Manager, cfg *config.Config, mount httpRouteMount, panelSettings *runtimeconfig.PanelSettings, opsService *ops.OpsService, jwtAuth identityhttp.JWTAuthMiddleware, adminAuth identityhttp.AdminAuthMiddleware, auditLog audithttp.AuditLogMiddleware, stepUpAuth identityhttp.StepUpAuthMiddleware, mcpHandler *mcphttp.Handler,
+func provideRouterRuntime(requests *requestlog.Service, public *site.PublicService, pages *sitehttp.PageHandler, backendMode *admission.BackendMode, store *settings.Store, redisClient *redis.Client, manager *lifecycle.Manager, cfg *config.Config, mount httpRouteMount, panelSettings *runtimeconfig.PanelSettings, opsService *ops.OpsService, jwtAuth identityhttp.JWTAuthMiddleware, adminAuth identityhttp.AdminAuthMiddleware, auditLog audithttp.AuditLogMiddleware, stepUpAuth identityhttp.StepUpAuthMiddleware, mcpHandler *mcphttp.Handler, pluginPages *pluginhttp.PublicHandler, pluginManager *plugin.Manager,
 ) (*server.RouterRuntime, error) {
 	// Seal update admission before waiting for HTTP handlers, then wait for
 	// accepted settings work so later settings subscribers and shared stores can close safely.
@@ -103,7 +105,7 @@ func provideRouterRuntime(requests *requestlog.Service, public *site.PublicServi
 			return nil, err
 		}
 		frontend.SetOverrideDir(filepath.Join(config.ResolveDataDir(cfg.Storage.Dir), "public"))
-		rt.Frontend = frontend.Middleware()
+		rt.Frontend = pluginPages.Frontend(frontend.Middleware(), backendMode.Enabled)
 		// One settings notification invalidates rendered public data before loading
 		// frame origins, so later HTML generation and CSP reads can consume the refreshed inputs.
 		notify = func() { frontend.InvalidateCache(); refresh() }
@@ -190,6 +192,11 @@ func provideRouterRuntime(requests *requestlog.Service, public *site.PublicServi
 				return fmt.Errorf("mount MCP routes: %w", err)
 			}
 		}
+		var reserved []string
+		for _, route := range r.Routes() {
+			reserved = append(reserved, route.Path)
+		}
+		pluginManager.ReserveSitePaths(reserved)
 		return nil
 	}}
 

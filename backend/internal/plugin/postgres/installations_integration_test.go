@@ -207,3 +207,19 @@ func TestVersionExceptionPersistence(t *testing.T) {
 	require.False(t, items[0].IgnoreHostVersion)
 	require.True(t, items[0].Previous.IgnoreHostVersion)
 }
+
+// TestPageLocationPersistence ensures a server restart and reapplying the migration preserve administrator paths.
+func TestPageLocationPersistence(t *testing.T) {
+	store, _, db := persistenceFixture(t)
+	item := storedInstallation(t)
+	require.NoError(t, store.Save(t.Context(), item))
+	item.PageLocations = map[string]plugin.PageLocation{"farm": {Path: "/orchard", Aliases: []string{"/farm", "/garden"}}}
+	require.NoError(t, store.Save(t.Context(), item))
+	script, err := migrations.FS.ReadFile("361_plugin_page_locations.sql")
+	require.NoError(t, err)
+	_, err = db.ExecContext(t.Context(), string(script))
+	require.NoError(t, err)
+	got, err := store.Get(t.Context(), item.PluginID)
+	require.NoError(t, err)
+	require.Equal(t, item.PageLocations, got.PageLocations)
+}

@@ -91,7 +91,11 @@ export function useNavigationItems(): NavigationItems {
       .flatMap((plugin) =>
         plugin.menus.map((menu, index) => ({ pluginId: plugin.id, menu, index })),
       )
-      .filter((entry) => entry.menu.audience === audience)
+      .filter(
+        (entry) =>
+          entry.menu.audience === audience ||
+          (audience === 'user' && entry.menu.audience === 'public'),
+      )
       .sort(
         (a, b) =>
           a.menu.order - b.menu.order ||

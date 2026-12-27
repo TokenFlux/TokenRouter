@@ -27,6 +27,9 @@ type PublicMiddleware struct {
 // accepts missing credentials; supplied Authorization uses the normal JWT rejection rules.
 func RegisterPublicRoutes(v1 *gin.RouterGroup, handler *PublicHandler, guards PublicMiddleware) {
 	group := v1.Group("/plugins", handler.Ready)
+	group.GET("/public-ui", guards.PublicIP, guards.BackendUser, handler.UI)
+	group.GET("/:id/public-document/:page", guards.PublicIP, guards.BackendUser, handler.Document)
+	group.GET("/:id/document/:page", guards.JWT, guards.BackendUser, guards.Panel, handler.Document)
 	group.GET("/ui", guards.JWT, guards.BackendUser, guards.Panel, handler.UI)
 	group.GET("/:id/assets/:version/*file", guards.PublicIP, handler.Asset)
 	group.Any("/:id/api/*path", handler.Resolve, publicProxyLimit(guards.PublicIP), proxyAuthentication(guards), guards.BackendUser, guards.Panel, handler.Proxy)

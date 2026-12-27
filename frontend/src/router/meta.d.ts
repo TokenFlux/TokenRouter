@@ -9,6 +9,13 @@ declare module 'vue-router' {
   // RouteMeta extends Vue Router records with application access, title, and layout
   // rules.
   interface RouteMeta {
+    openDocument?: () => void // Startup handoff to an authorized independent application.
+    pluginEntry?: {
+      id: string
+      pageId: string
+      audience: 'public' | 'user' | 'admin'
+      path: string
+    }
     // requiresAuth defaults to protected access when omitted; only an explicit false
     // value permits the public-route branch.
     requiresAuth?: boolean // Authentication requirement, defaulting to true.

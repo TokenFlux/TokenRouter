@@ -94,6 +94,17 @@ export async function saveConfig(
   ).data
 }
 
+/** setPluginPage updates an entry's address while keeping its authorization scope. */
+export async function setPluginPage(id: string, page: string, path: string, keep: boolean) {
+  return (
+    await apiClient.put<PluginInstallation>(`/admin/plugins/${encodeURIComponent(id)}/pages`, {
+      page,
+      path,
+      keep_redirect: keep,
+    })
+  ).data
+}
+
 /** limits retrieves the complete installation-level policy with backend defaults applied. */
 export async function limits(id: string): Promise<PluginLimits> {
   return (await apiClient.get<PluginLimits>(`/admin/plugins/${encodeURIComponent(id)}/limits`)).data

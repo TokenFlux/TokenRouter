@@ -15,6 +15,7 @@ import Icon from '@/components/icons/Icon.vue'
 import TotpStepUpDialog from '@/components/auth/TotpStepUpDialog.vue'
 import { isStepUpCancelled, useStepUp } from '@/composables/useStepUp'
 import { useAppStore } from '@/stores/app'
+import PluginPagePaths from './detail/PluginPagePaths.vue'
 import PluginReleaseReview from './PluginReleaseReview.vue'
 import { pluginErrorMessage } from './pluginErrors'
 
@@ -49,6 +50,7 @@ const file = shallowRef<File | null>(null)
 const preview = shallowRef<PluginUploadPreview | null>(null)
 const reading = ref(false)
 const installing = ref(false)
+const pagePaths = ref<Record<string, string>>({})
 const accepted = ref(false)
 const enable = ref(true)
 // Testing exceptions belong to one review and reset before another package is approved.
@@ -97,6 +99,7 @@ function chooseFile(selected: File | undefined): void {
   generation++
   controller?.abort()
   file.value = selected
+  pagePaths.value = {}
   preview.value = null
   accepted.value = false
   ignoreHostVersion.value = false
@@ -175,6 +178,13 @@ async function install(): Promise<void> {
             source: 'upload',
             upload_token: selected.upload_token,
             accept_permissions: selected.manifest.permissions ?? [],
+            ...(Object.values(pagePaths.value).some(Boolean)
+              ? {
+                  page_paths: Object.fromEntries(
+                    Object.entries(pagePaths.value).filter(([, path]) => path),
+                  ),
+                }
+              : {}),
             enable: enable.value,
           }),
     )
@@ -220,6 +230,7 @@ watch(
     installing.value = false
     if (show) {
       file.value = null
+      pagePaths.value = {}
       preview.value = null
       accepted.value = false
       enable.value = true
@@ -290,6 +301,7 @@ onBeforeUnmount(() => {
       <ContentSkeleton v-if="reading" variant="detail" :rows="4" />
       <template v-else-if="preview">
         <SettingsNotice tone="warning">{{ t('admin.plugins.review.trustWarning') }}</SettingsNotice>
+        <PluginPagePaths v-if="!existing" v-model="pagePaths" :manifest="preview.manifest" />
         <PluginReleaseReview
           :manifest="preview.manifest"
           icon-src=""

@@ -11,6 +11,7 @@ SDK 使用 MIT 许可证，宿主使用 LGPL-3.0-or-later 许可证。
 - [签名索引](#catalog)：来源与分发记录。
 - [安装管理接口](#administration)：上传、配置与运行控制。
 - [HTTP 贡献与公开资源](#http_contributions)：路由鉴权、响应过滤与公开资源。
+- [页面入口](#standalone_pages)：自定义路径和独立网页交付。
 - [本人充值汇总](#recharge_summary)：查询范围、时间和精度。
 - [进程协议与 SDK](#process_protocol)：宿主能力与 SDK。
 - [KV 接口](#kv_api)：版本、JSON、TTL 与分页。
@@ -22,7 +23,7 @@ SDK 使用 MIT 许可证，宿主使用 LGPL-3.0-or-later 许可证。
 `plugin.json` 由 `plugin-sdk/go/manifest` 统一解析，宿主、发布工具和索引构建复用同一套规则。原始 manifest 字节用于计算摘要，解析和配置规范化不改写发布资产。
 
 - 基础格式：拒绝未知字段；插件 ID 使用 `<publisher>.<name>`；发布版本和宿主版本范围使用完整 SemVer；本地化文本必须包含 `en`。
-- 贡献要求：至少包含后端或前端贡献之一。后端声明可执行文件、按顺序匹配的 HTTP 路由和定时任务；前端声明 IIFE 入口、样式、按用户或管理员区分的页面和菜单。
+- 贡献要求：至少包含后端或前端贡献之一。后端声明可执行文件、按顺序匹配的 HTTP 路由和定时任务；前端声明控制台组件或独立网页、访问级别及菜单。
 - 兼容性检查：同时核对 API 主版本、宿主版本上下界、已实现权限和平台包。`0.0.0-dev` 或非法宿主 SemVer 仅跳过宿主版本范围，权限与平台检查照常执行。只有无后端插件可以使用 `any` 包。
 
 配置字段支持 `string`、`textarea`、`number`、`integer`、`boolean`、`select` 和 `secret`：
@@ -42,7 +43,8 @@ SDK 使用 MIT 许可证，宿主使用 LGPL-3.0-or-later 许可证。
 | --- | --- |
 | 压缩包体积 | 64 MiB |
 | 展开文件总量 | 256 MiB |
-| 前端文件总量 | 8 MiB |
+| 前端文件总量 | 32 MiB |
+| 独立 HTML 入口 | 1 MiB |
 | 归档条目数 | 2000 |
 | 目录深度 | 10 层 |
 | 包图标 | 64 KiB |
@@ -82,6 +84,7 @@ SDK 使用 MIT 许可证，宿主使用 LGPL-3.0-or-later 许可证。
 | `GET /api/v1/admin/plugins/:id/logs` | 返回最近 500 行插件日志 |
 | `POST /api/v1/admin/plugins/:id/update` | 更新，接受 `{version, accept_permissions}` 或 `{upload_token, accept_permissions}` |
 | `POST /api/v1/admin/plugins/:id/rollback` | 交换完整版本快照 |
+| `PUT /api/v1/admin/plugins/:id/pages` | 设置页面地址 `{page, path, keep_redirect}`，需要二次验证 |
 | `GET/PUT /api/v1/admin/plugins/:id/config` | 读写配置 `{values: {...}}` |
 | `/api/v1/admin/plugins/:id/limits` | 配置 `wallet`、`redeem`、`subscription`、`email` 额度分组 |
 | `GET /api/v1/admin/plugin-catalog`、`/:indexId/:pluginId`、`POST /refresh` | 读取来源限定的目录条目、全部保留版本及兼容性，或刷新所有启用来源 |
@@ -132,7 +135,7 @@ SDK 使用 MIT 许可证，宿主使用 LGPL-3.0-or-later 许可证。
 
 `GET /api/v1/plugins/:id/assets/:version/*file` 无需登录并经过公网 IP 限流，只读取本地已有版本，不下载缺失包。
 
-- 开放范围：`frontend/` 下的 `.js`、`.css`、`.svg`、`.png`、`.jpg`、`.webp`、`.json`、`.map`，根目录 `icon.svg`/`icon.png`，以及该版本 `manifest.icon` 指定的单个 SVG/PNG（声明图标及固定根图标均限 64 KiB，其他目录不开放）。
+- 开放范围：`frontend/` 下的 JS、MJS、CSS、SVG、PNG、JPEG、WebP、AVIF、GIF、JSON、map、WOFF、WOFF2、TTF、MP3、OGG 和 WAV，根目录 `icon.svg`/`icon.png`，以及该版本 `manifest.icon` 指定的单个 SVG/PNG（声明图标及固定根图标均限 64 KiB，其他目录不开放）。
 - 完整性校验：路径越界、未登记文件、符号链接或尺寸变化返回 404；文件句柄可读范围固定在已接受尺寸。
 - 缓存与安全头：ETag 取安装时 SHA-256 前 16 字节，`Cache-Control` 为 `public, max-age=31536000, immutable`；SVG 另附 `Content-Security-Policy: sandbox` 和 `Content-Disposition: inline`。
 
@@ -141,7 +144,16 @@ SDK 使用 MIT 许可证，宿主使用 LGPL-3.0-or-later 许可证。
 `GET /api/v1/plugins/ui` 要求登录并遵循 Backend 模式门禁，使用标准 envelope，`data.plugins` 为按 ID 排序的数组。响应不缓存，不包含配置、密文或本地路径。
 
 - 收录条件：仅包含已启用且所需脚本与样式仍在本地的贡献，后端进程状态不影响页面发现。缺少必要 bundle 时省略该插件，缺少可选图标仍保留菜单。
-- 返回内容：含版本化资源 URL、SHA-384 SRI、按请求语言解析的标题，以及按角色过滤的页面和菜单（管理员可见 `user`/`admin`，菜单继承页面 audience）。用户与管理员路由分别为 `/ext/:id[/path]`、`/admin/ext/:id[/path]`，SVG 经前端消毒。
+- 返回内容：含版本化资源 URL、SHA-384 SRI、按请求语言解析的标题，以及按角色过滤的页面和菜单（管理员可见全部受众，菜单继承页面 audience）。用户与管理员的默认内嵌路由分别为 `/ext/:id[/path]`、`/admin/ext/:id[/path]`，SVG 经前端消毒。
+
+<a id="standalone_pages"></a>
+## 页面入口
+
+- `frontend.pages[]` 的 `path` 仍为插件内部相对路径。`mount` 是可选站点绝对路径，支持小写字母、数字、短横线和分段。`audience` 支持 `public`、`user` 和 `admin`。公开内嵌页面默认使用 `/public/ext/:id[/path]`。
+- 设置 `document`（如 `frontend/site/index.html`）后使用独立应用，默认地址 `/apps/:id/:page/`。纯独立应用可以省略 `frontend.entry` 和样式。打包工具递归收录 HTML 所在目录，构建产物必须使用相对资源地址并包含显式 `<head>`。HTML 不通过通用静态资源接口外发。
+- 安装可传 `page_paths`，按页面 ID 覆盖默认地址。后续修改时 `page` 为页面 ID，`path` 传空串恢复默认，`keep_redirect` 决定是否保留旧链接。冲突返回 `PLUGIN_PAGE_CONFLICT` 及 `path`、`owner`。详见[路径归属](../architecture/plugin_system.md#page_routes)。
+- `GET /api/v1/plugins/public-ui` 只返回公开贡献。页面描述中的 `route`、`aliases`、`standalone` 供浏览器解析入口。`GET /api/v1/plugins/:id/document/:page` 检查登录和页面权限，`public-document` 仅允许公开入口。页面权限不会替代动态 API 自身的校验。
+- 独立应用从 `@tokenflux/tokenrouter-plugin-sdk/standalone` 引入 `standalone()`，用 `mount` 初始化浏览器路由，`link()` 创建分享网址。`assetBase` 用于构造资源 URL。公开文档的请求按匿名处理，受保护文档通过主站会话调用本插件 API。禁止在 URL 中传递凭据。
 
 <a id="recharge_summary"></a>
 ## 本人充值汇总

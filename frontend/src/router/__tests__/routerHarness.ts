@@ -37,6 +37,7 @@ const appStore = vi.hoisted(() => ({
 // pluginsStore exposes discovered plugin UI descriptions for title resolution.
 const pluginsStore = vi.hoisted(() => ({
   plugins: [] as PluginUI[],
+  ensureUi: async (): Promise<PluginUI[]> => pluginsStore.plugins,
 }))
 
 // setupStatus controls installation status requests independently of store

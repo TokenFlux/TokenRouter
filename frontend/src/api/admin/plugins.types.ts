@@ -39,6 +39,7 @@ export interface PluginTaskStatus {
 
 /** PluginInstallation exposes persisted administrative intent without secret values or paths. */
 export interface PluginInstallation {
+  page_locations?: Record<string, { path?: string; aliases?: string[] }> // Current page overrides and retained redirects.
   plugin_id: string // Publisher-qualified plugin installation identity.
   version: string // Accepted installed release version.
   source: 'index' | 'upload' | 'dev' // Accepted package distribution source.
@@ -81,6 +82,7 @@ export interface PluginUploadPreview {
 
 /** PluginInstallInput selects one distribution source and confirms the requested capabilities. */
 export interface PluginInstallInput {
+  page_paths?: Record<string, string> // Optional initial addresses by page ID.
   source: 'upload' | 'index' // Selected package distribution source.
   upload_token?: string // Staged upload reference when uploading.
   index_id?: number // Selected distribution index identifier.

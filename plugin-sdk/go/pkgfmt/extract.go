@@ -33,7 +33,7 @@ const (
 	// Archive limits bound local disk and memory use before untrusted plugin contents reach the installer or runtime.
 	MaxArchiveBytes  = 64 << 20
 	MaxExpandedBytes = 256 << 20
-	MaxFrontendBytes = 8 << 20
+	MaxFrontendBytes = manifest.MaxFrontendBytes
 	MaxEntries       = 2000
 	MaxDepth         = 10
 

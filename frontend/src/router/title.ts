@@ -49,6 +49,7 @@ export function resolveRouteDocumentTitle(
   customMenuItems: CustomMenuItem[] = [],
   plugins: readonly PluginUI[] = [],
 ): string {
+  if (route.meta.pluginEntry) return resolveDocumentTitle(route.meta.title, siteName)
   if (route.name === 'PluginPage' || route.name === 'AdminPluginPage') {
     const plugin = plugins.find((entry) => entry.id === route.params.pluginId)
     const audience = route.name === 'AdminPluginPage' ? 'admin' : 'user'

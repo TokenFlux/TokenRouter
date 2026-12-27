@@ -34,13 +34,13 @@ import (
 // but the requested release must explicitly name that same path. Image metadata
 // uses current or retained previous snapshots before reading the matching package.
 // Those icons and the fixed root icon names retain a 64 KiB ceiling; ordinary
-// frontend files keep the package's 8 MiB asset bound.
+// frontend files keep the package's 32 MiB asset bound.
 func (h *PublicHandler) Asset(c *gin.Context) {
 	name := strings.TrimPrefix(c.Param("file"), "/")
 	contentType, allowed := assetContentType(name)
 	id, version := c.Param("id"), c.Param("version")
 	loaded, current := h.options.Runtime.Snapshot(id)
-	maximum := int64(8 << 20)
+	maximum := int64(manifest.MaxFrontendBytes)
 	if name == "icon.svg" || name == "icon.png" {
 		maximum = 64 << 10
 	}
@@ -116,7 +116,23 @@ func assetContentType(name string) (string, bool) {
 		return "", false
 	}
 	switch strings.ToLower(path.Ext(name)) {
-	case ".js":
+	case ".woff2":
+		return "font/woff2", true
+	case ".woff":
+		return "font/woff", true
+	case ".ttf":
+		return "font/ttf", true
+	case ".mp3":
+		return "audio/mpeg", true
+	case ".ogg":
+		return "audio/ogg", true
+	case ".wav":
+		return "audio/wav", true
+	case ".avif":
+		return "image/avif", true
+	case ".gif":
+		return "image/gif", true
+	case ".js", ".mjs":
 		return "text/javascript", true
 	case ".css":
 		return "text/css", true
@@ -124,7 +140,7 @@ func assetContentType(name string) (string, bool) {
 		return "image/svg+xml", true
 	case ".png":
 		return "image/png", true
-	case ".jpg":
+	case ".jpg", ".jpeg":
 		return "image/jpeg", true
 	case ".webp":
 		return "image/webp", true

@@ -33,10 +33,13 @@ type UIAsset struct {
 
 // UIPage exposes one audience-filtered static contribution route and localized title.
 type UIPage struct {
-	ID       string `json:"id"`       // plugin-defined page component identifier
-	Path     string `json:"path"`     // plugin-relative static route path
-	Audience string `json:"audience"` // authenticated user or administrator audience
-	Title    string `json:"title"`    // request-localized page display title
+	Route      string   `json:"route"`                // effective mount
+	Aliases    []string `json:"aliases,omitempty"`    // retained redirects
+	Standalone bool     `json:"standalone,omitempty"` // HTML application
+	ID         string   `json:"id"`                   // plugin-defined page component identifier
+	Path       string   `json:"path"`                 // plugin-relative static route path
+	Audience   string   `json:"audience"`             // authenticated user or administrator audience
+	Title      string   `json:"title"`                // request-localized page display title
 }
 
 // UIMenu associates a visible page with its localized sidebar presentation.
@@ -54,7 +57,7 @@ type UIPlugin struct {
 	ID      string    `json:"id"`      // publisher-qualified plugin installation identity
 	Version string    `json:"version"` // accepted installed release version
 	Name    string    `json:"name"`    // request-localized plugin display name
-	Script  UIAsset   `json:"script"`  // required IIFE script descriptor
+	Script  UIAsset   `json:"script"`  // IIFE descriptor for component pages
 	Styles  []UIAsset `json:"styles"`  // ordered declared stylesheet descriptors
 	Pages   []UIPage  `json:"pages"`   // audience-filtered page contribution list
 	Menus   []UIMenu  `json:"menus"`   // audience-filtered sidebar contribution list
@@ -96,20 +99,22 @@ func (h *PublicHandler) uiPlugin(ctx context.Context, loaded plugin.Loaded, role
 	view := UIPlugin{ID: item.PluginID, Version: item.Version, Name: item.Manifest.Name.Localize(language), Styles: make([]UIAsset, 0), Pages: make([]UIPage, 0), Menus: make([]UIMenu, 0)}
 	pages := make(map[string]manifest.Page)
 	for _, page := range frontend.Pages {
-		if page.Audience == "admin" && role != "admin" {
+		if (page.Audience == "admin" && role != "admin") || (role == "" && page.Audience != "public") {
 			continue
 		}
 		pages[page.ID] = page
-		view.Pages = append(view.Pages, UIPage{ID: page.ID, Path: page.Path, Audience: page.Audience, Title: page.Title.Localize(language)})
+		view.Pages = append(view.Pages, UIPage{Route: item.PagePath(page), Aliases: item.PageLocations[page.ID].Aliases, Standalone: page.Document != "", ID: page.ID, Path: page.Path, Audience: page.Audience, Title: page.Title.Localize(language)})
 	}
 	if len(pages) == 0 {
 		return UIPlugin{}, false
 	}
-	script, ok := h.bundle(ctx, loaded, frontend.Entry)
-	if !ok {
-		return UIPlugin{}, false
+	if frontend.Entry != "" {
+		script, ok := h.bundle(ctx, loaded, frontend.Entry)
+		if !ok {
+			return UIPlugin{}, false
+		}
+		view.Script = script
 	}
-	view.Script = script
 	for _, name := range frontend.Styles {
 		style, ok := h.bundle(ctx, loaded, name)
 		if !ok {
@@ -134,12 +139,9 @@ func (h *PublicHandler) uiPlugin(ctx context.Context, loaded plugin.Loaded, role
 				}
 			}
 		}
-		route := "/ext/" + url.PathEscape(item.PluginID)
-		if page.Audience == "admin" {
-			route = "/admin" + route
-		}
-		if page.Path != "" {
-			route += "/" + page.Path
+		route := item.PagePath(page)
+		if page.Document != "" {
+			route += "/"
 		}
 		view.Menus = append(view.Menus, UIMenu{Page: page.ID, Audience: page.Audience, Label: menu.Label.Localize(language), IconSVG: icon, Order: menu.SortOrder(), Route: route})
 	}
@@ -153,7 +155,7 @@ func (h *PublicHandler) bundle(ctx context.Context, loaded plugin.Loaded, name s
 	if _, allowed := assetContentType(name); !allowed {
 		return UIAsset{}, false
 	}
-	file, err := h.options.Files.Open(ctx, loaded.Package, name, 8<<20)
+	file, err := h.options.Files.Open(ctx, loaded.Package, name, manifest.MaxFrontendBytes)
 	if err != nil {
 		h.options.Logger.Warn("Plugin UI bundle is unavailable", "plugin_id", loaded.Installation.PluginID, "asset", name)
 		return UIAsset{}, false

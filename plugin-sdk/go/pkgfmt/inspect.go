@@ -141,6 +141,22 @@ func Inspect(directory string, opts Options) (*Package, error) {
 	if err := result.validateReferences(opts.Platform); err != nil {
 		return nil, err
 	}
+	if frontend := result.Manifest.Frontend; frontend != nil {
+		checked := make(map[string]bool)
+		for _, page := range frontend.Pages {
+			if page.Document == "" || checked[page.Document] {
+				continue
+			}
+			checked[page.Document] = true
+			doc, err := root.ReadFile(page.Document)
+			if err != nil {
+				return nil, err
+			}
+			if _, err = manifest.DocumentHead(doc); err != nil {
+				return nil, fmt.Errorf("%s: %w", page.Document, err)
+			}
+		}
+	}
 	return result, nil
 }
 
@@ -189,7 +205,17 @@ func (p *Package) validateReferences(platform string) error {
 		}
 	}
 	if m.Frontend != nil {
+		for _, page := range m.Frontend.Pages {
+			if page.Document != "" {
+				if err := p.requireFile(page.Document, manifest.MaxDocumentBytes); err != nil {
+					return err
+				}
+			}
+		}
 		for _, asset := range append([]string{m.Frontend.Entry}, m.Frontend.Styles...) {
+			if asset == "" {
+				continue
+			}
 			if err := p.requireFile(asset, MaxFrontendBytes); err != nil {
 				return err
 			}

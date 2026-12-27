@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -46,16 +47,20 @@ type Loaded struct {
 // Manager owns local reconciliation, published snapshots, and serialized installation changes.
 // @project-doc docs/architecture/plugin_system.md#installation_state
 type Manager struct {
-	options       ManagerOptions    // host plugin execution policy
-	store         InstallationStore // durable and development installation source
-	packages      Packages          // verified local archive storage
-	processes     Supervisors       // child generation lifecycle owner
-	configuration *Configuration    // schema and encrypted settings boundary
-	logger        *slog.Logger      // host diagnostic logging destination
-	tasks         *TaskScheduler    // declared task scheduling and recent outcomes
+	routesMu      sync.Mutex               // guards site routes and competing path reservations
+	siteRoots     map[string]bool          // host-owned first segments
+	restoring     map[string]*Installation // rollback addresses held during updates
+	options       ManagerOptions           // host plugin execution policy
+	store         InstallationStore        // durable and development installation source
+	packages      Packages                 // verified local archive storage
+	processes     Supervisors              // child generation lifecycle owner
+	configuration *Configuration           // schema and encrypted settings boundary
+	logger        *slog.Logger             // host diagnostic logging destination
+	tasks         *TaskScheduler           // declared task scheduling and recent outcomes
 	// mu protects locks, loaded, observations, blocked, slots, and lifecycle state. Per-plugin mutation channels serialize changes without blocking unrelated snapshot readers.
 	mu           sync.RWMutex
 	locks        map[string]chan struct{} // plugin ID to admission channel
+	pageIndex    map[string]pageOwner     // live primary addresses and aliases under mu
 	loaded       map[string]Loaded        // published immutable installation views
 	observations map[string]Status        // management failure and static states
 	blocked      map[string]bool          // request admission suspension flags
@@ -76,6 +81,8 @@ func NewManager(options ManagerOptions, store InstallationStore, packages Packag
 		logger = slog.Default()
 	}
 	manager := &Manager{
+		siteRoots:     make(map[string]bool),
+		restoring:     make(map[string]*Installation),
 		options:       options,
 		store:         store,
 		packages:      packages,
@@ -87,6 +94,10 @@ func NewManager(options ManagerOptions, store InstallationStore, packages Packag
 		observations:  make(map[string]Status),
 		blocked:       make(map[string]bool),
 		slots:         make(map[string]bool),
+	}
+	// Reserve the control panel families even when the SPA is built separately.
+	for root := range strings.FieldsSeq("admin affiliate auth creative custom dashboard email-verify ext forgot-password home keys legal login models orders payment profile purchase redeem register reset-password setup subscriptions team usage usage-ranking api v1 apps assets public health mcp") {
+		manager.siteRoots[root] = true
 	}
 	manager.tasks = NewTaskScheduler(manager, nil, logger)
 	return manager
@@ -247,7 +258,7 @@ func (m *Manager) syncLocked(ctx context.Context, id string, retain ...PackageRe
 			return err
 		}
 		m.mu.Lock()
-		delete(m.loaded, id)
+		m.setLoaded(id, Loaded{})
 		delete(m.observations, id)
 		delete(m.blocked, id)
 		m.mu.Unlock()
@@ -472,8 +483,17 @@ func (m *Manager) drainLocked(ctx context.Context, id string) error {
 // tasks while retaining recent results; unexpected registration errors propagate
 // to reconciliation's existing failure handling and close admission again.
 func (m *Manager) publish(id string, loaded Loaded, status Status) error {
+	m.routesMu.Lock()
+	defer m.routesMu.Unlock()
+	var others []Installation
+	for _, view := range m.Snapshots() {
+		others = append(others, *view.Installation)
+	}
+	if err := m.checkPageRoutes(loaded.Installation, others); err != nil {
+		return err
+	}
 	m.mu.Lock()
-	m.loaded[id] = loaded
+	m.setLoaded(id, loaded)
 	m.observations[id] = status
 	m.blocked[id] = false
 	m.mu.Unlock()
@@ -559,7 +579,7 @@ func (m *Manager) Restart(ctx context.Context, id string) error {
 			}
 		}
 		m.mu.Lock()
-		delete(m.loaded, id)
+		m.setLoaded(id, Loaded{})
 		m.mu.Unlock()
 		return m.syncLocked(ctx, id)
 	})

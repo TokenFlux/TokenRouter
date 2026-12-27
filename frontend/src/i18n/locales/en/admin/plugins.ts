@@ -4,6 +4,20 @@
 // data survives uninstalling an installed contribution.
 
 export default {
+  paths: {
+    title: 'Page paths',
+    custom: 'Custom path',
+    redirect: 'Keep redirects from old addresses',
+    hint: 'Leave blank to use the default. The host checks for conflicts with site and plugin paths before saving.',
+    aliases: 'Retained redirects',
+    conflict: 'Path {path} is reserved by {owner}',
+    standalone: 'Standalone app',
+    embedded: 'Embedded page',
+    public: 'Public',
+    user: 'Signed in',
+    admin: 'Admin',
+    save: 'Save path',
+  },
   updated: 'Plugin updated.',
   rollback: 'Roll back',
   rollbackTo: 'Roll back to v{version}',

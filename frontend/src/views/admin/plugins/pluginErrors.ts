@@ -1,3 +1,5 @@
+import { i18n } from '@/i18n'
+
 // pluginErrors.ts projects panel failures into plugin administration feedback.
 // Field metadata contains schema paths and constraint descriptions, never submitted
 // values. Malformed metadata leaves the ordinary request message available while
@@ -5,6 +7,15 @@
 
 /** pluginErrorMessage returns a server-provided message or the caller's localized fallback. */
 export function pluginErrorMessage(error: unknown, fallback: string): string {
+  if (
+    error &&
+    typeof error === 'object' &&
+    'reason' in error &&
+    error.reason === 'PLUGIN_PAGE_CONFLICT' &&
+    'metadata' in error
+  ) {
+    return i18n.global.t('admin.plugins.paths.conflict', error.metadata as Record<string, string>)
+  }
   if (error && typeof error === 'object' && 'message' in error && typeof error.message === 'string')
     return error.message
   return fallback

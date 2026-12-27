@@ -54,11 +54,16 @@ const state = shallowRef<'loading' | 'ready' | 'missing' | 'failed'>('loading')
 const errorMessage = shallowRef('')
 let generation = 0
 const mountKey = shallowRef(0)
-const pluginId = computed(() =>
-  typeof route.params.pluginId === 'string' ? route.params.pluginId : '',
+const pluginId = computed(
+  () =>
+    route.meta.pluginEntry?.id ??
+    (typeof route.params.pluginId === 'string' ? route.params.pluginId : ''),
 )
-const audience = computed(() => (route.meta.requiresAdmin ? 'admin' : 'user'))
+const audience = computed(
+  () => route.meta.pluginEntry?.audience ?? (route.meta.requiresAdmin ? 'admin' : 'user'),
+)
 const subpath = computed(() => {
+  if (route.meta.pluginEntry) return route.meta.pluginEntry.path
   const parts = route.params.subpath
   return Array.isArray(parts) ? parts.join('/') : parts || ''
 })
@@ -80,7 +85,11 @@ initializePluginRuntime()
 function findPage(plugins: readonly PluginUI[]): PageSelection | null {
   const plugin = plugins.find((entry) => entry.id === pluginId.value)
   const page = plugin?.pages.find(
-    (entry) => entry.audience === audience.value && entry.path === subpath.value,
+    (entry) =>
+      entry.audience === audience.value &&
+      entry.path === subpath.value &&
+      !entry.standalone &&
+      (!entry.route || entry.route === route.path.replace(/\/$/, '')),
   )
   return plugin && page ? { plugin, page } : null
 }
@@ -101,7 +110,7 @@ async function loadPage(): Promise<void> {
   selection.value = null
   errorMessage.value = ''
   try {
-    let selected = findPage(await store.ensureUi())
+    let selected = findPage(await store.ensureUi(audience.value === 'public'))
     if (current !== generation) return
     if (!selected) {
       state.value = 'missing'
@@ -115,7 +124,7 @@ async function loadPage(): Promise<void> {
       if (current !== generation) return
       // A release may disappear between discovery and resource fetch; refresh its
       // accepted URLs once before presenting an actionable loading failure to the user.
-      selected = findPage(await store.refreshUi())
+      selected = findPage(await store.refreshUi(audience.value === 'public'))
       if (current !== generation) return
       if (!selected) {
         state.value = 'missing'
@@ -165,7 +174,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <AppLayout :hide-page-heading="true">
+  <component :is="audience === 'public' ? 'main' : AppLayout" :hide-page-heading="true">
     <ContentSkeleton v-if="state === 'loading'" :rows="3" />
     <EmptyState
       v-else-if="state === 'missing'"
@@ -194,5 +203,5 @@ onBeforeUnmount(() => {
       :page="selection.page"
       :component="component"
     />
-  </AppLayout>
+  </component>
 </template>

@@ -210,7 +210,47 @@ func assembleArchive(m *manifest.Manifest, raw []byte, base, frontend, binDir, o
 		assets[m.Icon] = publisherAsset(base, m.Icon)
 	}
 	if m.Frontend != nil {
+		// Standalone builds can contain dynamically imported chunks and nested media.
+		// Include the declared document's output tree, not neighboring build inputs.
+		dirs := make(map[string]bool)
+		for _, page := range m.Frontend.Pages {
+			if page.Document == "" {
+				continue
+			}
+			dir := filepath.Dir(filepath.FromSlash(strings.TrimPrefix(page.Document, "frontend/")))
+			if dirs[dir] {
+				continue
+			}
+			dirs[dir] = true
+			err := filepath.WalkDir(filepath.Join(frontend, dir), func(source string, entry os.DirEntry, err error) error {
+				if err != nil {
+					return err
+				}
+				if entry.IsDir() {
+					return nil
+				}
+				if !entry.Type().IsRegular() {
+					return fmt.Errorf("invalid standalone asset %q", source)
+				}
+				rel, err := filepath.Rel(frontend, source)
+				if err != nil {
+					return err
+				}
+				name := "frontend/" + filepath.ToSlash(rel)
+				if !manifest.ValidPath(name) {
+					return fmt.Errorf("invalid standalone asset name %q", name)
+				}
+				assets[name] = source
+				return nil
+			})
+			if err != nil {
+				return nil, err
+			}
+		}
 		for _, asset := range append([]string{m.Frontend.Entry}, m.Frontend.Styles...) {
+			if asset == "" {
+				continue
+			}
 			assets[asset] = filepath.Join(frontend, strings.TrimPrefix(asset, "frontend/"))
 		}
 		for _, menu := range m.Frontend.Menus {

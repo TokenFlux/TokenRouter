@@ -48,7 +48,7 @@ export interface PluginManifest {
 }
 
 /** PluginAudience distinguishes user and administrator contribution route families. */
-export type PluginAudience = 'user' | 'admin'
+export type PluginAudience = 'public' | 'user' | 'admin'
 
 /** PluginAsset describes a public versioned bundle with its required browser integrity. */
 export interface PluginAsset {
@@ -58,6 +58,9 @@ export interface PluginAsset {
 
 /** PluginPage identifies one server-authorized page with a localized title. */
 export interface PluginPage {
+  route?: string // Effective address from the host.
+  aliases?: string[] // Retained addresses.
+  standalone?: boolean // Standalone document entry.
   id: string // Registered page component identifier.
   path: string // Plugin-relative static page path.
   audience: PluginAudience // Authorized contribution audience category.
@@ -137,7 +140,7 @@ export interface PluginTaskDeclaration {
 
 /** PluginFrontend describes public bundles and authenticated contribution navigation. */
 export interface PluginFrontend {
-  entry: string // Required package-relative IIFE entry.
+  entry?: string // Omitted for standalone-only releases.
   styles?: string[] // Ordered package-relative stylesheet paths.
   pages: PluginPageDeclaration[] // Declared authenticated contribution pages.
   menus?: PluginMenuDeclaration[] // Declared sidebar page links.
@@ -145,6 +148,8 @@ export interface PluginFrontend {
 
 /** PluginPageDeclaration binds a registered component to an audience and path. */
 export interface PluginPageDeclaration {
+  document?: string // Package-relative HTML entry.
+  mount?: string // Site path before administrator customization.
   id: string // Registered page component identifier.
   path: string // Plugin-relative static page path.
   audience: PluginAudience // Authorized page audience category.

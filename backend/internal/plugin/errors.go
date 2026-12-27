@@ -9,6 +9,7 @@ import "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 
 var (
 	// Plugin errors keep installation, distribution, and process failures distinguishable without exposing internal transport or filesystem diagnostics to clients.
+	ErrPageConflict           = apperror.Conflict("PLUGIN_PAGE_CONFLICT", "Plugin page path is already reserved")
 	ErrPluginNotFound         = apperror.NotFound("PLUGIN_NOT_FOUND", "Plugin not found")
 	ErrPluginAlreadyInstalled = apperror.Conflict("PLUGIN_ALREADY_INSTALLED", "Plugin is already installed")
 	ErrPluginIncompatible     = apperror.BadRequest("PLUGIN_INCOMPATIBLE", "Plugin is incompatible with this host")

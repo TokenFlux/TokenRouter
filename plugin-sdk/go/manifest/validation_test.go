@@ -56,7 +56,7 @@ func TestValidateRejectsEveryManifestRule(t *testing.T) {
 			p.ID = "other"
 			m.Frontend.Pages = append(m.Frontend.Pages, p)
 		}},
-		{"page-audience", "frontend.pages[0].audience", func(m *Manifest) { m.Frontend.Pages[0].Audience = "public" }},
+		{"page-audience", "frontend.pages[0].audience", func(m *Manifest) { m.Frontend.Pages[0].Audience = "staff" }},
 		{"page-title", "frontend.pages[0].title.en", func(m *Manifest) { m.Frontend.Pages[0].Title["en"] = strings.Repeat("x", 41) }},
 		{"menu-page", "frontend.menus[0].page", func(m *Manifest) { m.Frontend.Menus[0].Page = "missing" }},
 		{"menu-icon", "frontend.menus[0].icon", func(m *Manifest) { m.Frontend.Menus[0].Icon = "icon.png" }},
@@ -103,6 +103,43 @@ func TestParseScheduleRestrictsDescriptors(t *testing.T) {
 	for _, value := range []string{"@daily", "@every 59s", "@every -1m", "TZ=UTC 0 4 * * *", "* * * * * *", "80 * * * *"} {
 		if _, err := ParseSchedule(value); err == nil {
 			t.Errorf("accepted %s", value)
+		}
+	}
+}
+
+// TestStandaloneManifest covers HTML-only and mixed releases as well as unsafe paths.
+func TestStandaloneManifest(t *testing.T) {
+	m := validManifest(t)
+	page := Page{ID: "demo", Audience: "public", Document: "frontend/site/index.html", Mount: "/summary/2026/", Title: LocalizedText{"en": "Demo"}}
+	m.Frontend = &Frontend{Pages: []Page{page}}
+	if err := m.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for _, invalid := range []string{"//other", "/", "/one/../two", "no-slash", "/one?query", "/one//two"} {
+		if ValidMount(invalid) {
+			t.Fatalf("bad mount accepted: %q", invalid)
+		}
+	}
+	m.Frontend.Pages[0].Document = "private/index.html"
+	if err := m.Validate(); err == nil {
+		t.Fatal("expected an application path error")
+	}
+	m.Frontend.Pages[0].Document = ""
+	if err := m.Validate(); err == nil {
+		t.Fatal("missing component script was accepted")
+	}
+}
+
+// TestDocumentHead finds the actual opening tag, never an example inside a comment.
+func TestDocumentHead(t *testing.T) {
+	const start = "<!doctype html><!--<head>--><html><HEAD lang=\"en\">"
+	got, err := DocumentHead([]byte(start + "</HEAD></html>"))
+	if err != nil || got != len(start) {
+		t.Fatalf("invalid insertion point: %d, %v", got, err)
+	}
+	for _, invalid := range []string{"<html/>", "<head><base href='/other'>", "<head><head>"} {
+		if _, err := DocumentHead([]byte(invalid)); err == nil {
+			t.Fatalf("accepted %q", invalid)
 		}
 	}
 }

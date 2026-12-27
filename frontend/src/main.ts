@@ -75,6 +75,11 @@ async function bootstrap() {
   // Wait until initial navigation resolves so the first mount renders its destination
   // with prepared authentication, settings, and translated route metadata.
   await router.isReady()
+  const launch = router.currentRoute.value.meta.openDocument
+  if (launch) {
+    launch()
+    return
+  }
   app.mount('#app')
 }
 

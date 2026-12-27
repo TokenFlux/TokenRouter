@@ -23,7 +23,7 @@ func RegisterAdminRoutes(admin *gin.RouterGroup, handler *Handler, stepUp gin.Ha
 		"plugins.list": handler.List, "plugins.get": handler.Get, "plugins.uploads.create": handler.Upload,
 		"plugins.install": handler.Install, "plugins.enable": handler.Enable, "plugins.disable": handler.Disable,
 		"plugins.restart": handler.Restart, "plugins.delete": handler.Delete, "plugins.config.get": handler.Config,
-		"plugins.config.update": handler.SetConfig, "plugins.limits.get": handler.Limits, "plugins.limits.update": handler.SetLimits, "plugins.logs.list": handler.Logs,
+		"plugins.pages.update": handler.SetPageLocation, "plugins.config.update": handler.SetConfig, "plugins.limits.get": handler.Limits, "plugins.limits.update": handler.SetLimits, "plugins.logs.list": handler.Logs,
 	} {
 		operation := ManagementOperations[id]
 		chain := []gin.HandlerFunc{endpoint}

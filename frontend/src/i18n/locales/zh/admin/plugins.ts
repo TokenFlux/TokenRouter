@@ -4,6 +4,20 @@
 // data survives uninstalling an installed contribution.
 
 export default {
+  paths: {
+    title: '页面路径',
+    custom: '自定义路径',
+    redirect: '保留旧地址跳转',
+    hint: '留空使用默认地址。保存前会检查主站和其他插件是否已占用该路径。',
+    aliases: '已保留的旧地址',
+    conflict: '路径 {path} 已被 {owner} 占用',
+    standalone: '独立应用',
+    embedded: '内嵌页面',
+    public: '访客可见',
+    user: '登录用户',
+    admin: '管理员',
+    save: '保存路径',
+  },
   updated: '插件已更新。',
   rollback: '回滚',
   rollbackTo: '回滚到 v{version}',

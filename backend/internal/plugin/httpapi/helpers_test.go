@@ -89,6 +89,18 @@ func (f *publicRuntimeFixture) Snapshots() []plugin.Loaded {
 	return result
 }
 
+// ResolvePage matches the current fixture declarations without a persistent index.
+func (f *publicRuntimeFixture) ResolvePage(address string) (plugin.Loaded, plugin.PageRoute, bool) {
+	for _, loaded := range f.loaded {
+		for _, r := range loaded.Installation.PageRoutes() {
+			if loaded.Installation.Enabled && r.Matches(address) {
+				return loaded, r, true
+			}
+		}
+	}
+	return plugin.Loaded{}, plugin.PageRoute{}, false
+}
+
 // AssetReference selects fixture archive metadata from the accepted current or previous manifest.
 func (f *publicRuntimeFixture) AssetReference(_ context.Context, id, version string) (plugin.PackageRef, error) {
 	loaded, found := f.loaded[id]

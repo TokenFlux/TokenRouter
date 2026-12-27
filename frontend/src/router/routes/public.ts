@@ -192,7 +192,7 @@ export const publicRoutes: RouteRecordRaw[] = [
 export const notFoundRoute: RouteRecordRaw = {
   path: '/:pathMatch(.*)*',
   name: 'NotFound',
-  component: () => import('@/views/NotFoundView.vue'),
+  component: () => import('@/views/plugin/PluginRouteView.vue'),
   meta: {
     title: '404 Not Found',
   },

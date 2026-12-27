@@ -15,6 +15,7 @@ import TotpStepUpDialog from '@/components/auth/TotpStepUpDialog.vue'
 import { isStepUpCancelled, useStepUp } from '@/composables/useStepUp'
 import { useAppStore } from '@/stores/app'
 import PluginIcon from './PluginIcon.vue'
+import PluginPagePaths from './detail/PluginPagePaths.vue'
 import PluginReleaseReview from './PluginReleaseReview.vue'
 import { catalogIconURL, hasBackend } from './pluginPresentation'
 import { pluginErrorMessage, pluginUpdateFailure, type PluginUpdateFailure } from './pluginErrors'
@@ -49,6 +50,7 @@ const emit = defineEmits<{
 const { t } = useI18n()
 const app = useAppStore()
 const stepUp = useStepUp()
+const pagePaths = ref<Record<string, string>>({})
 const accepted = ref(false)
 const enable = ref(true)
 // Testing exceptions belong to one review and reset before another package is approved.
@@ -145,6 +147,13 @@ async function submit(): Promise<void> {
             version: target.version,
             ...options,
             accept_permissions: target.manifest.permissions ?? [],
+            ...(Object.values(pagePaths.value).some(Boolean)
+              ? {
+                  page_paths: Object.fromEntries(
+                    Object.entries(pagePaths.value).filter(([, path]) => path),
+                  ),
+                }
+              : {}),
             enable: enable.value,
           }),
     )
@@ -179,6 +188,7 @@ watch(
     stepUp.onCancel()
     saving.value = false
     accepted.value = false
+    pagePaths.value = {}
     enable.value = true
     ignoreHostVersion.value = false
     force.value = false
@@ -214,6 +224,7 @@ onBeforeUnmount(() => {
       <SettingsNotice v-if="release.yanked" tone="warning"
         >{{ t('admin.plugins.market.yanked') }}: {{ release.yankReason }}</SettingsNotice
       >
+      <PluginPagePaths v-if="!installation" v-model="pagePaths" :manifest="release.manifest" />
       <PluginReleaseReview
         :manifest="release.manifest"
         :icon-src="catalogIconURL(entry)"
