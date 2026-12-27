@@ -216,6 +216,10 @@ export default {
       name: '读取用量统计',
       description: '读取用户用量汇总、批量统计和排行。',
     },
+    paymentSelf: {
+      name: '读取本人充值汇总',
+      description: '查询当前用户的充值资格和指定时间以来的到账总额。',
+    },
     paymentRead: {
       name: '读取订单',
       description: '读取用户订单摘要。',

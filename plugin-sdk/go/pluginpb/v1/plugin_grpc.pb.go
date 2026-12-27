@@ -482,6 +482,7 @@ const (
 	Host_GetUsageSummary_FullMethodName       = "/tokenrouter.plugin.v1.Host/GetUsageSummary"
 	Host_GetUsageStats_FullMethodName         = "/tokenrouter.plugin.v1.Host/GetUsageStats"
 	Host_GetUsageRanking_FullMethodName       = "/tokenrouter.plugin.v1.Host/GetUsageRanking"
+	Host_GetRechargeSummary_FullMethodName    = "/tokenrouter.plugin.v1.Host/GetRechargeSummary"
 	Host_ListUserOrders_FullMethodName        = "/tokenrouter.plugin.v1.Host/ListUserOrders"
 	Host_ListModels_FullMethodName            = "/tokenrouter.plugin.v1.Host/ListModels"
 	Host_ListUserGroups_FullMethodName        = "/tokenrouter.plugin.v1.Host/ListUserGroups"
@@ -528,6 +529,8 @@ type HostClient interface {
 	GetUsageStats(ctx context.Context, in *GetUsageStatsRequest, opts ...grpc.CallOption) (*GetUsageStatsResponse, error)
 	// GetUsageRanking reads bounded rankings with the usage.read permission.
 	GetUsageRanking(ctx context.Context, in *GetUsageRankingRequest, opts ...grpc.CallOption) (*GetUsageRankingResponse, error)
+	// GetRechargeSummary uses payment.self and an authenticated caller grant.
+	GetRechargeSummary(ctx context.Context, in *GetRechargeSummaryRequest, opts ...grpc.CallOption) (*RechargeSummary, error)
 	// ListUserOrders reads sanitized account orders with the payment.read permission.
 	ListUserOrders(ctx context.Context, in *ListUserOrdersRequest, opts ...grpc.CallOption) (*ListUserOrdersResponse, error)
 	// ListModels returns the public marketplace JSON with the catalog.read permission.
@@ -698,6 +701,16 @@ func (c *hostClient) GetUsageRanking(ctx context.Context, in *GetUsageRankingReq
 	return out, nil
 }
 
+func (c *hostClient) GetRechargeSummary(ctx context.Context, in *GetRechargeSummaryRequest, opts ...grpc.CallOption) (*RechargeSummary, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RechargeSummary)
+	err := c.cc.Invoke(ctx, Host_GetRechargeSummary_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *hostClient) ListUserOrders(ctx context.Context, in *ListUserOrdersRequest, opts ...grpc.CallOption) (*ListUserOrdersResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ListUserOrdersResponse)
@@ -832,6 +845,8 @@ type HostServer interface {
 	GetUsageStats(context.Context, *GetUsageStatsRequest) (*GetUsageStatsResponse, error)
 	// GetUsageRanking reads bounded rankings with the usage.read permission.
 	GetUsageRanking(context.Context, *GetUsageRankingRequest) (*GetUsageRankingResponse, error)
+	// GetRechargeSummary uses payment.self and an authenticated caller grant.
+	GetRechargeSummary(context.Context, *GetRechargeSummaryRequest) (*RechargeSummary, error)
 	// ListUserOrders reads sanitized account orders with the payment.read permission.
 	ListUserOrders(context.Context, *ListUserOrdersRequest) (*ListUserOrdersResponse, error)
 	// ListModels returns the public marketplace JSON with the catalog.read permission.
@@ -903,6 +918,9 @@ func (UnimplementedHostServer) GetUsageStats(context.Context, *GetUsageStatsRequ
 }
 func (UnimplementedHostServer) GetUsageRanking(context.Context, *GetUsageRankingRequest) (*GetUsageRankingResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetUsageRanking not implemented")
+}
+func (UnimplementedHostServer) GetRechargeSummary(context.Context, *GetRechargeSummaryRequest) (*RechargeSummary, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetRechargeSummary not implemented")
 }
 func (UnimplementedHostServer) ListUserOrders(context.Context, *ListUserOrdersRequest) (*ListUserOrdersResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListUserOrders not implemented")
@@ -1207,6 +1225,24 @@ func _Host_GetUsageRanking_Handler(srv interface{}, ctx context.Context, dec fun
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Host_GetRechargeSummary_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetRechargeSummaryRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(HostServer).GetRechargeSummary(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Host_GetRechargeSummary_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(HostServer).GetRechargeSummary(ctx, req.(*GetRechargeSummaryRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _Host_ListUserOrders_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ListUserOrdersRequest)
 	if err := dec(in); err != nil {
@@ -1449,6 +1485,10 @@ var Host_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetUsageRanking",
 			Handler:    _Host_GetUsageRanking_Handler,
+		},
+		{
+			MethodName: "GetRechargeSummary",
+			Handler:    _Host_GetRechargeSummary_Handler,
 		},
 		{
 			MethodName: "ListUserOrders",

@@ -27,7 +27,7 @@ Config 提供 String、Float、Int、Bool、Secret 等读取器。secret 在宿�
 | Redeem | `Issue`；单次使用的余额、并发或订阅码 |
 | Subscriptions | `Plans`、`ListForUser`、`Grant`；发放受套餐白名单和天数限制 |
 | Usage | `Self`、`Summary`、`Stats`、`Ranking`；Self 必须提供本人 Caller |
-| Orders | `ListForUser`；仅返回协议声明字段 |
+| Orders | `RechargeSummary(ctx, caller, sinceUnix)` 使用 `payment.self` 查询本人累计实付充值到账数量。`ListForUser`；仅返回协议声明字段 |
 | Catalog | `Models`、`GroupsForUser`；复用宿主可见目录 |
 | Email | `Send`；持久化认领后投递，不自动重发结果未知的邮件 |
 | Captcha | `Verify(ctx, caller, token)`；使用受验证 Caller 中的客户端地址 |

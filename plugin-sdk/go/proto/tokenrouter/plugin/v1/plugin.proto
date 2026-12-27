@@ -169,6 +169,8 @@ service Host {
   rpc GetUsageStats(GetUsageStatsRequest) returns (GetUsageStatsResponse);
   // GetUsageRanking reads bounded rankings with the usage.read permission.
   rpc GetUsageRanking(GetUsageRankingRequest) returns (GetUsageRankingResponse);
+  // GetRechargeSummary uses payment.self and an authenticated caller grant.
+  rpc GetRechargeSummary(GetRechargeSummaryRequest) returns (RechargeSummary);
   // ListUserOrders reads sanitized account orders with the payment.read permission.
   rpc ListUserOrders(ListUserOrdersRequest) returns (ListUserOrdersResponse);
   // ListModels returns the public marketplace JSON with the catalog.read permission.
@@ -507,6 +509,24 @@ message UsageRankingRow {
 message GetUsageRankingResponse {
   // Ordered usage ranking records.
   repeated UsageRankingRow rows = 1;
+}
+
+// GetRechargeSummaryRequest selects an inclusive completion boundary.
+message GetRechargeSummaryRequest {
+  // Account bound to this call.
+  int64 user_id = 1;
+  // Private caller grant.
+  string grant = 2;
+  // UTC Unix seconds, zero for all retained orders.
+  int64 since_unix = 3;
+}
+
+// RechargeSummary excludes subscriptions, gifts, adjustments and plugin credits.
+message RechargeSummary {
+  // Whether the caller has ever completed a paid balance order.
+  bool has_recharged = 1;
+  // Exact total credited account units since the supplied boundary.
+  string credited = 2;
 }
 
 // ListUserOrdersRequest carries typed input for the corresponding plugin protocol operation.

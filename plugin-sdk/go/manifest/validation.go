@@ -38,7 +38,7 @@ func Permissions() []string {
 		"user.read", "user.email", "user.lookup", "user.identities",
 		"wallet.read", "wallet.credit", "wallet.debit", "redeem.issue",
 		"subscription.read", "subscription.grant", "usage.self", "usage.read",
-		"payment.read", "catalog.read", "notify.email", "captcha.verify",
+		"payment.read", "payment.self", "catalog.read", "notify.email", "captcha.verify",
 	}
 }
 

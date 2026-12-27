@@ -191,6 +191,12 @@ type UsageReader interface {
 	Ranking(context.Context, time.Time, time.Time, int, string) ([]RankingView, error)
 }
 
+// RechargeReader supplies exact credited units without exposing order history.
+type RechargeReader interface {
+	// RechargeSummary separates lifetime eligibility from a bounded amount.
+	RechargeSummary(context.Context, int64, time.Time) (bool, string, error)
+}
+
 // OrderReader retrieves only the requested account's sanitized purchase page.
 type OrderReader interface {
 	// Orders applies native ownership and exact-status filtering to the validated page.
@@ -207,6 +213,7 @@ type CatalogReader interface {
 
 // QueryReaders binds host-owned read collaborators before a query service is published.
 type QueryReaders struct {
+	Recharges     RechargeReader     // caller-only balance fulfillment
 	Site          SiteReader         // public site context reader
 	Users         UserReader         // profile and funding reader
 	Subscriptions SubscriptionReader // offered plan and entitlement reader

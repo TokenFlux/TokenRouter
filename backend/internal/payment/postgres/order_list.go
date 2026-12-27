@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"fmt"
+	"time"
 
 	dbent "github.com/TokenFlux/TokenRouter/ent"
 	"github.com/TokenFlux/TokenRouter/ent/paymentorder"
@@ -24,6 +25,33 @@ import (
 // client's own transaction context determines any stronger snapshot
 // guarantees. The repository does not apply HTTP authentication to an
 // administrator list call.
+
+// RechargeSummary reads one consistent snapshot, independent of order creation
+// order, page boundaries and the user's current multiplier. Completed credits
+// are counted once. Refunds after fulfillment do not rewind the cumulative total.
+func (s *OrderStore) RechargeSummary(ctx context.Context, id int64, since time.Time) (bool, string, error) {
+	const query = `SELECT COUNT(*) > 0, trim_scale(COALESCE(SUM(amount) FILTER (WHERE completed_at >= $2),0))::text
+FROM payment_orders WHERE user_id=$1 AND order_type='balance'
+ AND pay_amount>0 AND amount>0 AND paid_at IS NOT NULL AND completed_at IS NOT NULL
+ AND status IN ('COMPLETED','REFUND_REQUESTED','REFUNDING','REFUND_PENDING','REFUND_FAILED','PARTIALLY_REFUNDED','REFUNDED')`
+	rows, err := s.client.QueryContext(ctx, query, id, since)
+	if err != nil {
+		return false, "", err
+	}
+	defer func() { _ = rows.Close() }()
+	if !rows.Next() {
+		if err = rows.Err(); err != nil {
+			return false, "", err
+		}
+		return false, "", fmt.Errorf("missing recharge aggregate")
+	}
+	var paid bool
+	var credited string
+	if err = rows.Scan(&paid, &credited); err != nil {
+		return false, "", err
+	}
+	return paid, credited, rows.Err()
+}
 
 // GetUserOrders returns the supplied user's matching order count and
 // creation-descending page. Nonempty status, order type, and method filters

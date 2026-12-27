@@ -110,6 +110,8 @@ func methodPermissions(method string) ([]string, bool) {
 		return []string{"usage.self", "usage.read"}, true
 	case "GetUsageStats", "GetUsageRanking":
 		return []string{"usage.read"}, true
+	case "GetRechargeSummary":
+		return []string{"payment.self"}, true
 	case "ListUserOrders":
 		return []string{"payment.read"}, true
 	case "ListModels", "ListUserGroups":

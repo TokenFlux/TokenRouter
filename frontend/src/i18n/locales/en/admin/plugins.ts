@@ -237,6 +237,11 @@ export default {
       name: 'Read usage statistics',
       description: 'Read user usage summaries, batch statistics, and rankings.',
     },
+    paymentSelf: {
+      name: 'Read own recharge summary',
+      description:
+        'Check the current user’s recharge eligibility and credited total since a given time.',
+    },
     paymentRead: {
       name: 'Read orders',
       description: 'Read user order summaries.',

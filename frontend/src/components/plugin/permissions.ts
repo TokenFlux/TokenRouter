@@ -58,6 +58,7 @@ const permissions: Record<string, PluginPermissionInfo> = {
   },
   'usage.self': { icon: 'chart', key: 'usageSelf', highRisk: false, tone: 'neutral' },
   'usage.read': { icon: 'ranking', key: 'usageRead', highRisk: false, tone: 'neutral' },
+  'payment.self': { icon: 'order', key: 'paymentSelf', highRisk: false, tone: 'neutral' },
   'payment.read': { icon: 'order', key: 'paymentRead', highRisk: false, tone: 'neutral' },
   'catalog.read': { icon: 'cube', key: 'catalogRead', highRisk: false, tone: 'neutral' },
   'notify.email': { icon: 'send', key: 'notifyEmail', highRisk: false, tone: 'neutral' },

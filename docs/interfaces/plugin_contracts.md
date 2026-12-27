@@ -11,6 +11,7 @@ SDK 使用 MIT 许可证，宿主使用 LGPL-3.0-or-later 许可证。
 - [签名索引](#catalog)：来源与分发记录。
 - [安装管理接口](#administration)：上传、配置与运行控制。
 - [HTTP 贡献与公开资源](#http_contributions)：路由鉴权、响应过滤与公开资源。
+- [本人充值汇总](#recharge_summary)：查询范围、时间和精度。
 - [进程协议与 SDK](#process_protocol)：宿主能力与 SDK。
 - [KV 接口](#kv_api)：版本、JSON、TTL 与分页。
 - [Web SDK 与示例](#web_sdk)：构建预设与示例。
@@ -141,6 +142,12 @@ SDK 使用 MIT 许可证，宿主使用 LGPL-3.0-or-later 许可证。
 
 - 收录条件：仅包含已启用且所需脚本与样式仍在本地的贡献，后端进程状态不影响页面发现。缺少必要 bundle 时省略该插件，缺少可选图标仍保留菜单。
 - 返回内容：含版本化资源 URL、SHA-384 SRI、按请求语言解析的标题，以及按角色过滤的页面和菜单（管理员可见 `user`/`admin`，菜单继承页面 audience）。用户与管理员路由分别为 `/ext/:id[/path]`、`/admin/ext/:id[/path]`，SVG 经前端消毒。
+
+<a id="recharge_summary"></a>
+## 本人充值汇总
+
+- `payment.self` 授权 `Orders.RechargeSummary(ctx, caller, sinceUnix)`，调用者必须携带匹配本插件及账号的有效票据。时间为含起点的 Unix 秒，0 表示所有留存订单。`payment.read` 订单列表接口保持原义。
+- `has_recharged` 表示曾完成实付余额充值，`credited` 是从指定时间起按履约完成时间汇总的到账数量，使用精确十进制字符串。两项来自同一次数据库读取，不包含订阅、普通兑换、赠送和插件加款。已完成的历史入账不因后续退款倒退，本接口不提供退款净额。
 
 <a id="process_protocol"></a>
 ## 进程协议与 SDK

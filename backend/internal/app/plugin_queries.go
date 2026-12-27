@@ -86,6 +86,7 @@ func providePluginQueries(
 		Subscriptions: purchases,
 		Usage:         &pluginUsageQueries{service: usageService, dashboard: dashboard},
 		Orders:        purchases,
+		Recharges:     payments.OrderQueries,
 		Catalog:       &pluginCatalogQueries{marketplace: marketplace, keys: keys},
 	}, grants)
 }

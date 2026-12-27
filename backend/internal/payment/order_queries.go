@@ -58,6 +58,11 @@ func (s *OrderQueries) GetOrderByID(ctx context.Context, orderID int64) (*Order,
 	return o, nil
 }
 
+// RechargeSummary reports actual balance fulfillment without exposing individual transactions.
+func (s *OrderQueries) RechargeSummary(ctx context.Context, id int64, since time.Time) (bool, string, error) {
+	return s.store.RechargeSummary(ctx, id, since)
+}
+
 // GetUserOrders delegates listing and the total matching count for
 // the supplied user. The PostgreSQL store filters stored user ownership
 // and selected status/type fields, then applies its pagination defaults;
