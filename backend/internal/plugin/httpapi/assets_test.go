@@ -44,6 +44,60 @@ func TestPublicAssetsCacheAndSandboxRetainedVersions(t *testing.T) {
 	require.Zero(t, security.jwt)
 }
 
+// TestAssetCacheFollowsRequestedSource serves both development and installed
+// assets through the same router, including a retained managed archive.
+func TestAssetCacheFollowsRequestedSource(t *testing.T) {
+	router, _, runtime, files, _ := publicFixture(t)
+	current := runtime.loaded["test.http"]
+	current.Installation.Source = plugin.SourceDev
+	previous := current.Installation.VersionSnapshot
+	previous.Version = "0.9.0"
+	previous.Source = plugin.SourceUpload
+	current.Installation.Previous = &previous
+	managed := *current.Installation
+	managed.PluginID = "test.managed"
+	managed.Source = plugin.SourceIndex
+	managed.Previous = nil
+	runtime.loaded[managed.PluginID] = plugin.Loaded{Installation: &managed, Package: current.Package}
+
+	get := func(asset string, headers http.Header) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/plugins/"+asset, nil)
+		if headers != nil {
+			req.Header = headers
+		}
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, req)
+		return response
+	}
+	const immutable = "public, max-age=31536000, immutable"
+	for _, name := range []string{"frontend/index.js", "frontend/index.css", "frontend/menu.svg", "icon.svg"} {
+		installed := get("test.managed/assets/1.0.0/"+name, nil)
+		require.Equal(t, http.StatusOK, installed.Code)
+		require.Equal(t, immutable, installed.Header().Get("Cache-Control"))
+		require.NotEmpty(t, installed.Header().Get("ETag"))
+		require.NotEmpty(t, installed.Header().Get("Last-Modified"))
+
+		for _, headers := range []http.Header{
+			nil,
+			{"If-None-Match": {installed.Header().Get("ETag")}},
+			{"If-Modified-Since": {installed.Header().Get("Last-Modified")}},
+		} {
+			dev := get("test.http/assets/1.0.0/"+name, headers)
+			require.Equal(t, http.StatusOK, dev.Code)
+			require.Equal(t, "no-store", dev.Header().Get("Cache-Control"))
+			require.Empty(t, dev.Header().Get("ETag"))
+			require.Empty(t, dev.Header().Get("Last-Modified"))
+			require.Equal(t, installed.Body.String(), dev.Body.String())
+			require.Equal(t, "nosniff", dev.Header().Get("X-Content-Type-Options"))
+			require.Equal(t, installed.Header().Get("Content-Security-Policy"), dev.Header().Get("Content-Security-Policy"))
+		}
+		retained := get("test.http/assets/0.9.0/"+name, nil)
+		require.Equal(t, http.StatusOK, retained.Code)
+		require.Equal(t, immutable, retained.Header().Get("Cache-Control"))
+	}
+	require.Equal(t, len(files.opened), files.closed)
+}
+
 // TestPublicAssetsRejectPrivatePathsAndUnavailableVersions probes traversal, package internals, unsupported extensions, and an absent retained version.
 // Every request returns not found without exposing private package bytes, including encoded path segments that Gin decodes before route handling.
 func TestPublicAssetsRejectPrivatePathsAndUnavailableVersions(t *testing.T) {

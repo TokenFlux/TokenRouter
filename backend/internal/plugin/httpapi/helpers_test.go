@@ -108,11 +108,11 @@ func (f *publicRuntimeFixture) AssetReference(_ context.Context, id, version str
 		return plugin.PackageRef{}, plugin.ErrPluginNotFound
 	}
 	if loaded.Installation.Version == version {
-		return plugin.PackageRef{PluginID: id, Version: version, Icon: loaded.Installation.Manifest.Icon}, nil
+		return plugin.PackageRef{PluginID: id, Version: version, Icon: loaded.Installation.Manifest.Icon, Source: loaded.Installation.Source}, nil
 	}
 	previous := loaded.Installation.Previous
 	if previous != nil && previous.Version == version {
-		return plugin.PackageRef{PluginID: id, Version: version, Icon: previous.Manifest.Icon}, nil
+		return plugin.PackageRef{PluginID: id, Version: version, Icon: previous.Manifest.Icon, Source: previous.Source}, nil
 	}
 	return plugin.PackageRef{}, plugin.ErrPluginNotFound
 }

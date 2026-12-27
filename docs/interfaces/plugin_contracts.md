@@ -137,7 +137,8 @@ SDK 使用 MIT 许可证，宿主使用 LGPL-3.0-or-later 许可证。
 
 - 开放范围：`frontend/` 下的 JS、MJS、CSS、SVG、PNG、JPEG、WebP、AVIF、GIF、JSON、map、WOFF、WOFF2、TTF、MP3、OGG 和 WAV，根目录 `icon.svg`/`icon.png`，以及该版本 `manifest.icon` 指定的单个 SVG/PNG（声明图标及固定根图标均限 64 KiB，其他目录不开放）。
 - 完整性校验：路径越界、未登记文件、符号链接或尺寸变化返回 404；文件句柄可读范围固定在已接受尺寸。
-- 缓存与安全头：ETag 取安装时 SHA-256 前 16 字节，`Cache-Control` 为 `public, max-age=31536000, immutable`；SVG 另附 `Content-Security-Policy: sandbox` 和 `Content-Disposition: inline`。
+- 缓存取决于请求版本的实际来源。开发目录返回 `Cache-Control: no-store`，不发送 ETag 和 Last-Modified，避免重建后沿用旧校验值。正式安装及保留的归档版本返回 `public, max-age=31536000, immutable`，ETag 取安装时 SHA-256 前 16 字节。
+- 各来源的 SVG 均附带 `Content-Security-Policy: sandbox` 和 `Content-Disposition: inline`。
 
 ### UI 发现
 
