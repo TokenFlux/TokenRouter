@@ -60,6 +60,53 @@ afterEach(() => {
 })
 
 describe('plugin configuration tab', () => {
+  // Cross-field edits are checked before step-up and use declared defaults.
+  it('rejects invalid totals and recomputes them when another field changes', async () => {
+    const installation = installationFixture()
+    installation.manifest.config = {
+      fields: ['a', 'b', 'x', 'y'].map((key, i) => ({
+        key,
+        type: 'integer',
+        label: { en: key },
+        default: [25, 75, 4, 0][i],
+      })),
+      totals: [
+        { fields: ['a', 'b'], target: 100, message: { en: 'Check the sum' } },
+        {
+          fields: ['a', 'b'],
+          weights: ['x', 'y'],
+          target: 100,
+          message: { en: 'Check the weights' },
+        },
+        { fields: ['a'], target: 50, atMost: true, message: { en: 'Too high' } },
+      ],
+    }
+    fixture.config.mockResolvedValueOnce({ values: { a: 25, b: 75, x: 4, y: 0 } })
+    const wrapper = mountPanel(false, installation)
+    await flushPromises()
+    const change = async (key: string, value: string) =>
+      wrapper.get('#plugin-config-' + key).setValue(value)
+    await change('a', '50')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Check the sum')
+    expect(fixture.run).not.toHaveBeenCalled()
+    await change('b', '50')
+    expect(wrapper.text()).toContain('Check the weights')
+    await change('x', '2')
+    expect(wrapper.text()).not.toContain('Check the weights')
+    await change('y', '')
+    await change('x', '1')
+    await change('y', '1')
+    await change('a', '51')
+    await change('b', '49')
+    expect(wrapper.text()).toContain('Too high')
+    await change('a', '')
+    await change('b', '')
+    expect(wrapper.text()).not.toContain('Too high')
+    expect(wrapper.text()).not.toContain('Check the sum')
+  })
+
   // Legacy declarations keep the generic card and one group uses its own
   // localized heading. Both paths escape markup in publisher-provided titles.
   it('keeps the legacy card and renders a single group as its own named card', async () => {

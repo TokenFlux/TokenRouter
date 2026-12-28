@@ -25,7 +25,7 @@ import (
 // must merge omitted stored secrets before normalization, then separate and
 // encrypt those fields before persistence or administrative responses.
 
-const maxConfigFields = 128
+const maxConfigFields = 1024
 
 // Configuration keys are portable across JSON, frontend forms, and plugin language bindings without reserved punctuation or whitespace.
 var fieldKeyPattern = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_]{0,63}$`)
@@ -33,6 +33,7 @@ var fieldKeyPattern = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_]{0,63}$`)
 // Config defines the administrator-editable fields accepted by one plugin release.
 // Groups only affect presentation. Values and migrations always use field keys.
 type Config struct {
+	Totals []ConfigTotal `json:"totals,omitempty"` // exact constraints on groups of integers
 	Groups []ConfigGroup `json:"groups,omitempty"` // optional ordered sections in the configuration editor
 	Fields []Field       `json:"fields,omitempty"` // ordered configuration field declarations
 }
@@ -148,6 +149,9 @@ func (c Config) validate(e *ValidationError) {
 			}
 		}
 	}
+	if len(c.Totals) > 0 && len(e.Issues) == 0 {
+		c.validateTotals(e)
+	}
 }
 
 // Normalize validates submitted values and fills declared defaults. It returns
@@ -195,6 +199,14 @@ func (c Config) Normalize(values map[string]any) (map[string]any, error) {
 		result[f.Key] = normalized
 	}
 	if len(e.Issues) > 0 {
+		return nil, e
+	}
+	for _, total := range c.Totals {
+		if !total.matches(result) {
+			e.add(total.Fields[0], "must satisfy the declared total")
+		}
+	}
+	if len(e.Issues) != 0 {
 		return nil, e
 	}
 	return result, nil

@@ -135,7 +135,7 @@ func TestConfigNormalizePreservesExplicitValues(t *testing.T) {
 // mask a missing or off-by-one size check.
 func TestConfigFieldLimit(t *testing.T) {
 	m := validManifest(t)
-	for len(m.Config.Fields) < 128 {
+	for len(m.Config.Fields) < 1024 {
 		f := m.Config.Fields[0]
 		f.Key = "field_" + strconv.Itoa(len(m.Config.Fields))
 		m.Config.Fields = append(m.Config.Fields, f)
@@ -143,8 +143,12 @@ func TestConfigFieldLimit(t *testing.T) {
 	if err := m.Validate(); err != nil {
 		t.Fatal(err)
 	}
+	values, err := m.Config.Normalize(nil)
+	if err != nil || len(values) != 1024 || values["field_1023"] != json.Number("0.1") {
+		t.Fatalf("last field missing from normalized configuration: %v", err)
+	}
 	m.Config.Fields = append(m.Config.Fields, Field{Key: "extra", Type: "boolean", Label: LocalizedText{"en": "Extra"}})
-	if err := m.Validate(); err == nil || !strings.Contains(err.Error(), "at most 128 fields") {
+	if err := m.Validate(); err == nil || !strings.Contains(err.Error(), "at most 1024 fields") {
 		t.Fatalf("expected field limit: %v", err)
 	}
 }

@@ -220,6 +220,7 @@ onBeforeUnmount(() => {
       :title="t('admin.plugins.detail.configTitle')"
       :description="incompleteHint"
       :groups="installation.manifest.config?.groups"
+      :totals="installation.manifest.config?.totals"
       ref="form"
       v-model="draft"
       :fields="fields"
