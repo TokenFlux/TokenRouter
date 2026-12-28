@@ -85,6 +85,12 @@ type PageLocationInput struct {
 	Keep bool   `json:"keep_redirect"` // retain prior paths
 }
 
+// StorageInput distinguishes omitted or null ceilings from explicit zero.
+type StorageInput struct {
+	MaxKeys  *int64 `json:"max_keys" binding:"required"`  // Physical key count ceiling.
+	MaxBytes *int64 `json:"max_bytes" binding:"required"` // Charged storage ceiling in bytes.
+}
+
 // ConfigInput wraps dynamic schema values so audit and confirmation can redact them together.
 type ConfigInput struct {
 	Values map[string]any `json:"values" binding:"required"` // administrator-submitted configuration field values
@@ -286,6 +292,39 @@ func (h *Handler) SetPageLocation(c *gin.Context) {
 		return
 	}
 	h.Get(c)
+}
+
+// Storage returns the current KV usage and policy for an installed plugin.
+func (h *Handler) Storage(c *gin.Context) {
+	result, err := h.service.Storage(c.Request.Context(), c.Param("id"))
+	if err != nil {
+		httpx.ErrorFrom(c, err)
+		return
+	}
+	httpx.Success(c, result)
+}
+
+// SetStorage requires both ceilings and never accepts client-supplied usage.
+func (h *Handler) SetStorage(c *gin.Context) {
+	actor, ok := actorID(c)
+	if !ok {
+		return
+	}
+	var input StorageInput
+	if !decodeBody(c, &input) {
+		return
+	}
+	if input.MaxKeys == nil || input.MaxBytes == nil {
+		httpx.ErrorFrom(c, plugin.ErrLimitsInvalid)
+		return
+	}
+	q := plugin.KVQuota{MaxKeys: *input.MaxKeys, MaxBytes: *input.MaxBytes}
+	result, err := h.service.SetStorage(c.Request.Context(), c.Param("id"), q, actor)
+	if err != nil {
+		httpx.ErrorFrom(c, err)
+		return
+	}
+	httpx.Success(c, result)
 }
 
 // Limits returns the resolved administrator policy including conservative omitted defaults.

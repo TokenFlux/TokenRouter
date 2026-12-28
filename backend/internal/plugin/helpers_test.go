@@ -25,10 +25,11 @@ import (
 
 // memoryInstallations stores serialized records so tests exercise independent storage snapshots.
 type memoryInstallations struct {
-	mu      sync.Mutex        // fixture state publication lock
-	rows    map[string][]byte // serialized persisted installation records
-	deleted []string          // observed installation deletion identifiers
-	purge   []bool            // observed business data purge choices
+	storage map[string]KVStorage // retained namespace policy by plugin ID
+	mu      sync.Mutex           // fixture state publication lock
+	rows    map[string][]byte    // serialized persisted installation records
+	deleted []string             // observed installation deletion identifiers
+	purge   []bool               // observed business data purge choices
 }
 
 // processFixture models admission and drain boundaries without executing child processes.
@@ -67,7 +68,27 @@ type indexFetchFunc func(context.Context, IndexFetchRequest) (FetchedIndex, erro
 
 // newMemoryInstallations constructs an empty independently decoded installation store fixture.
 func newMemoryInstallations() *memoryInstallations {
-	return &memoryInstallations{rows: make(map[string][]byte)}
+	return &memoryInstallations{rows: make(map[string][]byte), storage: make(map[string]KVStorage)}
+}
+
+// KVStorage reads a retained policy, falling back to the host defaults.
+func (s *memoryInstallations) KVStorage(_ context.Context, id string) (KVStorage, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if v, ok := s.storage[id]; ok {
+		return v, nil
+	}
+	return KVStorage{KVQuota: KVQuota{MaxKeys: KVDefaultKeys, MaxBytes: KVDefaultBytes}}, nil
+}
+
+// SetKVQuota preserves fixture counters while replacing a policy.
+func (s *memoryInstallations) SetKVQuota(_ context.Context, id string, q KVQuota, _ int64) (KVStorage, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v := s.storage[id]
+	v.KVQuota = q
+	s.storage[id] = v
+	return v, nil
 }
 
 // List returns independent fixture records without sharing persisted configuration containers.
@@ -113,6 +134,9 @@ func (s *memoryInstallations) Delete(_ context.Context, id string, purge bool) e
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.rows, id)
+	if purge {
+		delete(s.storage, id)
+	}
 	s.deleted = append(s.deleted, id)
 	s.purge = append(s.purge, purge)
 	return nil

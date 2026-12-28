@@ -197,6 +197,18 @@ func (d *DevSource) List(ctx context.Context) ([]Installation, error) {
 	return result, nil
 }
 
+// KVStorage reads persistent storage even when the installation is in memory.
+// The owning service checks existence against this overlay first.
+func (d *DevSource) KVStorage(ctx context.Context, id string) (KVStorage, error) {
+	return d.store.KVStorage(ctx, id)
+}
+
+// SetKVQuota persists the namespace policy across development host restarts.
+// Ordinary development configuration and permissions remain memory-only.
+func (d *DevSource) SetKVQuota(ctx context.Context, id string, q KVQuota, actor int64) (KVStorage, error) {
+	return d.store.SetKVQuota(ctx, id, q, actor)
+}
+
 // Get returns a fresh development record or delegates to durable installation storage.
 // The returned containers are independent of the overlay's serialized copy. A
 // missing development identity follows the underlying store's missing-record contract.

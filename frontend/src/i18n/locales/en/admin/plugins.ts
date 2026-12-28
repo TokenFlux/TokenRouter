@@ -114,6 +114,26 @@ export default {
     'Plugins are disabled by the server. Existing installations can still be inspected or uninstalled.',
   noConfiguration: 'This plugin has no configuration fields.',
   incompleteHint: 'Required fields may be left empty while this plugin is disabled.',
+  storage: {
+    title: 'Storage usage',
+    capacity: 'Storage space',
+    keys: 'Keys',
+    remaining: '{value} remaining',
+    used: '{value} used',
+    ceiling: 'Storage quota',
+    maxKeys: 'Key limit',
+    maxKeysHint:
+      'Each record uses one key. A user can have multiple records. Updating a record does not add a key.',
+    maxBytes: 'Capacity limit',
+    maxBytesHint:
+      'All users of this plugin share this space. Each record’s JSON value is limited to 64 KiB.',
+    unit: 'Capacity unit',
+    invalid: 'Enter a whole number from 0 to {max}.',
+    hint: 'Usage counts the bytes in keys and JSON text. Expired records count until cleanup.',
+    policy:
+      'Setting either limit to zero or reaching a limit blocks new keys. Existing live records can still be edited or deleted.',
+    blocked: 'These limits block new keys. Reducing a limit keeps existing records.',
+  },
   limitsTitle: 'Plugin usage limits',
   logsEmpty: 'No recent logs.',
   logsHint:
@@ -366,6 +386,7 @@ export default {
     tabs: {
       overview: 'Overview',
       config: 'Configuration',
+      storage: 'Storage',
       limits: 'Limits',
       logs: 'Logs',
       versions: 'Versions',

@@ -13,7 +13,7 @@
 //   - grant.go, ledger.go, wallet.go, redeem.go, subscriptions.go, and capabilities.go define caller authority, financial rules, and audit collaboration.
 //   - http.go defines transport-independent HTTP contribution values.
 //   - tasks.go schedules declared jobs and retains in-memory execution results.
-//   - kv.go and kv_maintenance.go enforce isolated JSON storage and sampled quota maintenance.
+//   - kv.go and kv_maintenance.go coordinate isolated JSON storage, transactional quotas, and expiration cleanup.
 //   - email.go coordinates durable delivery claims with uncertain external outcomes.
 //   - host_queries.go and query_types.go enforce read permissions and whitelist host observations.
 //   - options.go and errors.go define runtime defaults and stable management or capability failures.

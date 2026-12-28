@@ -9,6 +9,8 @@ import type {
   PluginInstallInput,
   PluginInstallation,
   PluginLimits,
+  PluginStorage,
+  PluginStorageQuota,
   PluginLogLine,
   PluginUploadPreview,
   PluginStatus,
@@ -114,6 +116,19 @@ export async function limits(id: string): Promise<PluginLimits> {
 export async function saveLimits(id: string, values: PluginLimits): Promise<PluginLimits> {
   return (
     await apiClient.put<PluginLimits>(`/admin/plugins/${encodeURIComponent(id)}/limits`, values)
+  ).data
+}
+
+/** storage reads the current policy and usage from the same namespace. */
+export async function storage(id: string): Promise<PluginStorage> {
+  return (await apiClient.get<PluginStorage>(`/admin/plugins/${encodeURIComponent(id)}/storage`))
+    .data
+}
+
+/** saveStorage updates storage independently of wallet and issuance allowances. */
+export async function saveStorage(id: string, quota: PluginStorageQuota): Promise<PluginStorage> {
+  return (
+    await apiClient.put<PluginStorage>(`/admin/plugins/${encodeURIComponent(id)}/storage`, quota)
   ).data
 }
 

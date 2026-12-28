@@ -89,6 +89,7 @@ SDK 使用 MIT 许可证，宿主使用 LGPL-3.0-or-later 许可证。
 | `PUT /api/v1/admin/plugins/:id/pages` | 设置页面地址 `{page, path, keep_redirect}`，需要二次验证 |
 | `GET/PUT /api/v1/admin/plugins/:id/config` | 读写配置 `{values: {...}}` |
 | `/api/v1/admin/plugins/:id/limits` | 配置 `wallet`、`redeem`、`subscription`、`email` 额度分组 |
+| `GET/PUT /api/v1/admin/plugins/:id/storage` | 按插件 ID 读取用量与配额，或经二次验证更新键数量和容量上限 |
 | `GET /api/v1/admin/plugin-catalog`、`/:indexId/:pluginId`、`POST /refresh` | 读取来源限定的目录条目、全部保留版本及兼容性，或刷新所有启用来源 |
 | `GET/POST /api/v1/admin/plugin-indexes`、`PUT/DELETE /:id` | 列表、新增、修改和删除索引来源 |
 
@@ -106,6 +107,7 @@ SDK 使用 MIT 许可证，宿主使用 LGPL-3.0-or-later 许可证。
 
 - 配置提交：普通字段按提交内容替换并补默认值；`secret` 省略保留、空字符串清除，GET 返回 `{set: boolean}`。停用安装可保存未填完整的必填项，启用前须通过完整校验。
 - 额度提交：未给出的字段取默认值，显式 `0` 禁止对应操作，拒绝 `null` 和未知字段。金额额度使用精确十进制 JSON 数字，浏览器可能输出的指数形式先无损归一化，仍限制最多 7 位整数和 8 位小数；能力 RPC 的金额字符串继续要求普通十进制形式。
+- 存储提交：`/storage` 独立保存，必须同时提交整数 `max_keys`（0 至 2,147,483,647）和 `max_bytes`（0 至 9,007,199,254,740,991）。返回两项上限和只读的 `used_keys`、`used_bytes`。任一上限为 0 将禁止新增键，不删除现有数据。开发目录和持久化安装使用同一套接口。
 - 校验与分离保存：文本长度按 Unicode 字符计数；RE2 pattern 在服务端执行，字段错误经 `metadata.fields` 定位；提交前校验整数安全范围与金额小数位。`/config` 与 `/limits` 为两个独立保存接口，不存在跨接口事务。
 
 <a id="http_contributions"></a>
@@ -215,7 +217,7 @@ SDK 的 `Serve` 负责握手、日志、请求转换、配置更新、panic 恢�
 - 版本控制（`if_version`）：`0` 为无条件；`-1` 要求键不存在或已过期（删除时可用于断言不存在）；正值要求未过期且版本匹配（删除时仍要求存在）；其他负值无效。条件不满足返回 `VERSION_CONFLICT`。删除不存在的键返回 `deleted=false`。每次成功写入递增物理行版本，物理删除后重建从 1 开始。
 - TTL 与自增：`ttl_seconds=0` 永不过期，正数为相对秒数（上限与 Go `time.Duration` 整秒范围一致），负数拒绝。自增从不存在或过期的 0 值开始，接受 `1.0`、`1e2` 等数学上为整数的 JSON 数值，拒绝小数及其他 JSON 类型；数值或版本超出 int64 时整次写入回滚。
 - 列表分页：`prefix` 为字面前缀（不解释 `%`、`_`）；`cursor` 为上一页最后 key 的排他游标，按字节排序；`limit` 非正取 100，超 500 取 500。每页 key 与紧凑 JSON value 总字节最多 8 MiB（为 16 MiB RPC 上限留元数据空间），可能在达到请求条数前结束。
-- 翻页与配额：仅存在下一页时返回 `next_cursor`，调用方须按游标继续读取，不能仅按返回条数判断结束。超过采样额度后新增逻辑键返回 `KV_QUOTA_EXCEEDED`，统计和过期清理见[KV 存储与维护](../architecture/plugin_system.md#kv_storage)。
+- 翻页与配额：仅存在下一页时返回 `next_cursor`，调用方须按游标继续读取，不能仅按返回条数判断结束。新增逻辑键超过配额时返回 `KV_QUOTA_EXCEEDED`，统计和过期清理见[KV 存储与维护](../architecture/plugin_system.md#kv_storage)。
 
 <a id="web_sdk"></a>
 ## Web SDK 与示例

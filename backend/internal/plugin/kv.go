@@ -12,7 +12,7 @@ import (
 	"unicode/utf8"
 )
 
-// kv.go validates plugin-scoped JSON records and applies sampled storage limits.
+// kv.go validates plugin-scoped JSON records and coordinates storage maintenance.
 // Every storage call receives its namespace from the authenticated process
 // binding. Keys and collections are validated before reaching PostgreSQL, while
 // the store owns atomic version conditions, expiration, and integer arithmetic.
@@ -20,18 +20,15 @@ import (
 // List pages also bound combined key and value bytes, keeping legal collections
 // readable through the callback transport even when many values reach their limit.
 //
-// Quotas use the latest successful background measurement, allowing temporary
-// overshoot between samples. A blocked namespace can still change or delete
-// live keys; storage checks existence at the mutation boundary. Expired keys
-// count as absent for that admission decision, even when their physical rows
-// remain until cleanup. Lifecycle ownership and periodic measurement are defined
-// in kv_maintenance.go and share the same protected usage snapshot.
+// PostgreSQL accounts for each physical row in the mutation transaction.
+// Live records remain editable after a reduction. Expired keys count until
+// cleanup, but reusing them still requires growth admission.
 
 const (
-	// KV limits bound individual payloads and sampled namespace growth while allowing existing records to be repaired or removed.
+	// KV limits bound individual payloads and default namespace growth while allowing existing records to be repaired or removed.
 	KVMaxValueBytes = 64 << 10
-	KVMaxKeys       = 50000
-	KVMaxBytes      = 64 << 20
+	KVDefaultKeys   = 500_000
+	KVDefaultBytes  = 1 << 30
 
 	// KVMaxPageBytes bounds key and value payloads, leaving room for at most five
 	// hundred records' metadata within the sixteen-MiB callback transport.
@@ -77,10 +74,18 @@ type KVCounter struct {
 	Version int64 // committed physical row version
 }
 
-// KVUsage measures physically retained keys and their PostgreSQL storage accounting size.
-type KVUsage struct {
-	Keys  int64 // retained namespace row count
-	Bytes int64 // JSON text and key bytes
+// KVQuota is the durable growth policy for a plugin ID, independent of its
+// current installation or development directory. Zero closes new-key admission.
+type KVQuota struct {
+	MaxKeys  int64 `json:"max_keys"`  // Maximum physical keys before blocking new keys.
+	MaxBytes int64 `json:"max_bytes"` // Maximum charged key and JSONB text bytes.
+}
+
+// KVStorage combines a quota and the counters observed in the same read.
+type KVStorage struct {
+	KVQuota       // Resolved policy for this namespace.
+	Keys    int64 `json:"used_keys"`  // Retained rows, including expired keys awaiting cleanup.
+	Bytes   int64 `json:"used_bytes"` // Charged UTF-8 key and PostgreSQL JSONB text bytes.
 }
 
 // KVStore owns atomic expiration-aware operations in an authenticated plugin namespace.
@@ -91,8 +96,8 @@ type KVStore interface {
 	KVGet(context.Context, string, string, string) (*KVEntry, error)
 	// KVPut commits a conditional replacement and advances the physical row version.
 	// Expired rows satisfy absence but preserve their previous version increment.
-	// blocked prohibits new logical keys while allowing live records to change.
-	KVPut(context.Context, string, KVPutInput, bool) (int64, error)
+	// Quota admission and usage updates share the write transaction.
+	KVPut(context.Context, string, KVPutInput) (int64, error)
 	// KVDelete removes a key when its expiration-aware version condition holds.
 	// Unconditional or absent-only deletion of an absent key returns false.
 	// A positive condition on absent or expired data returns ErrVersionConflict.
@@ -103,39 +108,32 @@ type KVStore interface {
 	KVList(context.Context, string, KVListInput) ([]KVEntry, error)
 	// KVIncr atomically adds a signed delta and advances the physical row version.
 	// Absent or expired counters start at zero. Nonintegral values and overflow
-	// fail without mutation; blocked prohibits creating an absent logical key.
-	KVIncr(context.Context, string, string, string, int64, int64, bool) (KVCounter, error)
-	// KVMeasure returns detached usage for every namespace, including retained expired records.
-	// The result replaces the previous sample only after a complete successful
-	// query; no installation record is required for retained plugin data.
-	KVMeasure(context.Context) (map[string]KVUsage, error)
+	// fail without changing the counter or the charged usage.
+	KVIncr(context.Context, string, string, string, int64, int64) (KVCounter, error)
 	// KVExpire deletes at most the supplied number of expired physical records.
 	// Each call commits its own batch. Cancellation can stop a maintenance run
 	// between batches without restoring deletions already completed by earlier calls.
 	KVExpire(context.Context, int) (int64, error)
 }
 
-// KV owns input admission, sampled quotas, and one maintenance worker lifetime.
+// KV owns input admission and one maintenance worker lifetime.
 type KV struct {
 	store  KVStore      // expiration-aware namespace persistence adapter
 	logger *slog.Logger // background maintenance diagnostic destination
-	// mu protects usage and lifecycle publication. started and stopped prevent duplicate workers or late restart; cancel and done identify the owned worker.
-	mu      sync.RWMutex
-	usage   map[string]KVUsage // last complete namespace usage sample
+	// mu protects lifecycle publication. started and stopped prevent duplicate workers or late restart; cancel and done identify the owned worker.
+	mu      sync.Mutex
 	started bool               // background worker already launched
 	stopped bool               // terminal maintenance shutdown requested
 	cancel  context.CancelFunc // owned worker cancellation signal
 	done    chan struct{}      // owned worker completion signal
 }
 
-// NewKV constructs a dormant storage capability with an initially empty quota sample.
-// Start owns background sampling and expiration cleanup. Until its first successful
-// sample, new keys remain allowed under the deliberately soft quota policy.
+// NewKV constructs a dormant capability. Start schedules expiration cleanup.
 func NewKV(store KVStore, logger *slog.Logger) *KV {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &KV{store: store, logger: logger, usage: make(map[string]KVUsage)}
+	return &KV{store: store, logger: logger}
 }
 
 // Get reads a live JSON record from the bound plugin's collection.
@@ -149,15 +147,15 @@ func (s *KV) Get(ctx context.Context, binding Binding, collection, key string) (
 }
 
 // Put validates JSON, version semantics, and expiration before replacing one record.
-// The caller keeps Value stable until return. The sampled quota is passed to
-// storage so existence and mutation are decided together under its key lock.
+// The caller keeps Value stable until return. Database admission and
+// accounting are atomic with the record and its version.
 // @project-doc docs/architecture/plugin_system.md#kv_storage
 func (s *KV) Put(ctx context.Context, binding Binding, input KVPutInput) (int64, error) {
 	if !validKVIdentity(input.Collection, input.Key) || input.IfVersion < -1 ||
 		!validKVTTL(input.TTLSeconds) || len(input.Value) > KVMaxValueBytes || !utf8.Valid(input.Value) || !json.Valid(input.Value) {
 		return 0, ErrInvalidArgument
 	}
-	return s.store.KVPut(ctx, binding.PluginID, input, s.blocked(binding.PluginID))
+	return s.store.KVPut(ctx, binding.PluginID, input)
 }
 
 // Delete removes one record according to unconditional, absent-only, or matching-version semantics.
@@ -219,15 +217,7 @@ func (s *KV) Incr(ctx context.Context, binding Binding, collection, key string, 
 	if !validKVIdentity(collection, key) || !validKVTTL(ttl) {
 		return KVCounter{}, ErrInvalidArgument
 	}
-	return s.store.KVIncr(ctx, binding.PluginID, collection, key, delta, ttl, s.blocked(binding.PluginID))
-}
-
-// blocked reports whether the latest complete sample reached either namespace growth ceiling.
-func (s *KV) blocked(id string) bool {
-	s.mu.RLock()
-	usage := s.usage[id]
-	s.mu.RUnlock()
-	return usage.Keys >= KVMaxKeys || usage.Bytes >= KVMaxBytes
+	return s.store.KVIncr(ctx, binding.PluginID, collection, key, delta, ttl)
 }
 
 // validKVIdentity checks both portable collection syntax and printable bounded key bytes.

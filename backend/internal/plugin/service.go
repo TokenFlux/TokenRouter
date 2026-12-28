@@ -341,6 +341,38 @@ func (s *Service) SetConfig(ctx context.Context, id string, values map[string]an
 	})
 }
 
+// Storage returns the current counters and ceilings for a known installation.
+// Development identities are resolved through the same overlay as other reads.
+func (s *Service) Storage(ctx context.Context, id string) (KVStorage, error) {
+	if _, err := s.manager.store.Get(ctx, id); err != nil {
+		return KVStorage{}, err
+	}
+	return s.manager.store.KVStorage(ctx, id)
+}
+
+// SetStorage publishes an independent, persistent quota without restarting the
+// plugin or changing the wallet policy. The manager lock excludes uninstall.
+// Restrict bytes to exactly representable browser integers and counts to the
+// same nonnegative range as other administration ceilings.
+func (s *Service) SetStorage(ctx context.Context, id string, q KVQuota, actor int64) (KVStorage, error) {
+	if !s.manager.options.Enabled {
+		return KVStorage{}, ErrPluginsDisabled
+	}
+	if q.MaxKeys < 0 || q.MaxKeys > 2147483647 || q.MaxBytes < 0 || q.MaxBytes > 1<<53-1 {
+		return KVStorage{}, ErrLimitsInvalid
+	}
+	var stored KVStorage
+	err := s.manager.locked(ctx, id, func() error {
+		if _, err := s.manager.store.Get(ctx, id); err != nil {
+			return err
+		}
+		var err error
+		stored, err = s.manager.store.SetKVQuota(ctx, id, q, actor)
+		return err
+	})
+	return stored, err
+}
+
 // Limits returns the complete policy after applying defaults to omitted stored fields.
 func (s *Service) Limits(ctx context.Context, id string) (Limits, error) {
 	item, err := s.manager.store.Get(ctx, id)

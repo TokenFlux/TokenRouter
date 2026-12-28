@@ -74,7 +74,7 @@ afterEach(() => {
 
 describe('plugin detail page', () => {
   // An uploaded installation holds a wallet credit grant but has no native backend.
-  // The page offers configuration and limits, omits logs, and keeps the versions tab
+  // The page offers configuration, limits and storage, omits logs, and keeps the versions tab
   // for its current and previous accepted packages.
   it('derives tabs from the installation capabilities', async () => {
     fixture.list.mockResolvedValue([installationFixture()])
@@ -83,6 +83,7 @@ describe('plugin detail page', () => {
       'admin.plugins.detail.tabs.overview',
       'admin.plugins.detail.tabs.config',
       'admin.plugins.detail.tabs.limits',
+      'admin.plugins.detail.tabs.storage',
       'admin.plugins.detail.tabs.versions',
     ])
     expect(fixture.catalogEntry).not.toHaveBeenCalled()

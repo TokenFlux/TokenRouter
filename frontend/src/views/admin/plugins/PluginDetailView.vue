@@ -27,6 +27,7 @@ import PluginUploadDialog from './PluginUploadDialog.vue'
 import PluginPagePaths from './detail/PluginPagePaths.vue'
 import PluginConfigPanel from './detail/PluginConfigPanel.vue'
 import PluginLimitsPanel from './detail/PluginLimitsPanel.vue'
+import PluginStoragePanel from './detail/PluginStoragePanel.vue'
 import PluginLogsPanel from './detail/PluginLogsPanel.vue'
 import PluginOverviewPanel from './detail/PluginOverviewPanel.vue'
 import PluginVersionsPanel from './detail/PluginVersionsPanel.vue'
@@ -58,7 +59,7 @@ import { usePluginCatalogEntry } from './usePluginCatalogEntry'
 // have no catalog entry and show their accepted manifest alone.
 
 /** DetailTab names the query-persisted sections of the detail page. */
-type DetailTab = 'paths' | 'overview' | 'config' | 'limits' | 'logs' | 'versions'
+type DetailTab = 'paths' | 'overview' | 'config' | 'limits' | 'storage' | 'logs' | 'versions'
 
 // Route identity, shared stores, and observation controllers.
 const { t, locale } = useI18n()
@@ -189,6 +190,7 @@ const tabs = computed(() => {
     list.push({ key: 'config', label: t('admin.plugins.detail.tabs.config') })
     if (hasLimitedCapability(item.granted_permissions))
       list.push({ key: 'limits', label: t('admin.plugins.detail.tabs.limits') })
+    list.push({ key: 'storage', label: t('admin.plugins.detail.tabs.storage') })
     if (hasBackend(item.manifest))
       list.push({ key: 'logs', label: t('admin.plugins.detail.tabs.logs') })
   }
@@ -614,6 +616,12 @@ function uploaded(result: PluginChange): void {
             :installation="installation"
             :read-only="discovery.disabled"
             @saved="administration.refreshAfterChange"
+          />
+          <PluginStoragePanel
+            v-else-if="tab === 'storage' && installation"
+            :key="installation.plugin_id"
+            :plugin-id="installation.plugin_id"
+            :read-only="discovery.disabled"
           />
           <PluginLogsPanel
             v-else-if="tab === 'logs' && installation"

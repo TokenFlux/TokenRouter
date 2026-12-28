@@ -6,34 +6,56 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/plugin"
 )
 
-// kv_maintenance.go measures retained namespace storage and reclaims expired
-// records in bounded batches. Measurements include disabled and uninstalled
-// plugins because their retained data still occupies the database. Cleanup skips
-// rows locked by active mutations, preserving those operations' version checks.
+// kv_maintenance.go manages durable per-plugin quotas and expired row cleanup.
+// Migration 362 maintains the counters on the actual mutation path so reading
+// one plugin's usage never scans the keyspace or serializes stored JSON.
 
-// KVMeasure returns complete physical usage without requiring an installation record.
-// Expired rows count until cleanup removes them. A scan failure discards the
-// partial map, allowing the capability to preserve its previous successful sample.
-func (s *Store) KVMeasure(ctx context.Context) (map[string]plugin.KVUsage, error) {
-	rows, err := s.selectedClient(ctx).QueryContext(ctx, `SELECT plugin_id,COUNT(*),COALESCE(SUM(octet_length(value::text)+octet_length(key)),0)::bigint
-FROM plugin_kv GROUP BY plugin_id`)
+// KVStorage reads limits and charges from one row. A plugin without keys
+// or an explicit policy starts with the migration's default ceilings.
+func (s *Store) KVStorage(ctx context.Context, id string) (plugin.KVStorage, error) {
+	rows, err := s.selectedClient(ctx).QueryContext(ctx, `SELECT max_keys,max_bytes,used_keys,used_bytes
+FROM plugin_kv_storage WHERE plugin_id=$1`, id)
 	if err != nil {
-		return nil, err
+		return plugin.KVStorage{}, err
 	}
 	defer func() { _ = rows.Close() }()
-	usage := make(map[string]plugin.KVUsage)
-	for rows.Next() {
-		var id string
-		var sample plugin.KVUsage
-		if err := rows.Scan(&id, &sample.Keys, &sample.Bytes); err != nil {
-			return nil, err
+	if !rows.Next() {
+		return plugin.KVStorage{KVQuota: plugin.KVQuota{MaxKeys: plugin.KVDefaultKeys, MaxBytes: plugin.KVDefaultBytes}}, rows.Err()
+	}
+	return scanKVStorage(rows)
+}
+
+// SetKVQuota atomically updates only the two ceilings and their audit fields.
+// Concurrent first writes may create the row without replacing a saved policy.
+// Lowering either limit never removes data or prevents updating a live key.
+func (s *Store) SetKVQuota(ctx context.Context, id string, q plugin.KVQuota, actor int64) (plugin.KVStorage, error) {
+	rows, err := s.selectedClient(ctx).QueryContext(ctx, `INSERT INTO plugin_kv_storage(plugin_id,max_keys,max_bytes,updated_by)
+VALUES($1,$2,$3,$4)
+ON CONFLICT(plugin_id) DO UPDATE SET max_keys=EXCLUDED.max_keys,max_bytes=EXCLUDED.max_bytes,
+updated_by=EXCLUDED.updated_by,updated_at=statement_timestamp()
+RETURNING max_keys,max_bytes,used_keys,used_bytes`, id, q.MaxKeys, q.MaxBytes, actor)
+	if err != nil {
+		return plugin.KVStorage{}, err
+	}
+	defer func() { _ = rows.Close() }()
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return plugin.KVStorage{}, err
 		}
-		usage[id] = sample
+		return plugin.KVStorage{}, plugin.ErrPluginNotFound
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
+	value, err := scanKVStorage(rows)
+	if err != nil {
+		return plugin.KVStorage{}, err
 	}
-	return usage, nil
+	return value, rows.Close()
+}
+
+// scanKVStorage decodes the projection shared by reads and policy changes.
+func scanKVStorage(row rowScanner) (plugin.KVStorage, error) {
+	var value plugin.KVStorage
+	err := row.Scan(&value.MaxKeys, &value.MaxBytes, &value.Keys, &value.Bytes)
+	return value, err
 }
 
 // KVExpire commits one bounded batch while skipping rows owned by active writes.

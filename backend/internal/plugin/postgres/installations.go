@@ -218,7 +218,10 @@ func (s *Store) deleteInTransaction(ctx context.Context, id string, purge bool) 
 		return err
 	}
 	if purge {
-		_, err := client.ExecContext(ctx, "DELETE FROM plugin_kv WHERE plugin_id=$1", id)
+		if _, err := client.ExecContext(ctx, "DELETE FROM plugin_kv WHERE plugin_id=$1", id); err != nil {
+			return err
+		}
+		_, err := client.ExecContext(ctx, "DELETE FROM plugin_kv_storage WHERE plugin_id=$1 AND used_keys=0", id)
 		return err
 	}
 	return nil

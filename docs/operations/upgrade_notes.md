@@ -30,6 +30,11 @@
 2. 独立静态托管须在初始 HTML 中声明[图标地址](../interfaces/http_api.md#site_favicon)，将该地址和 `/favicon.ico` 转发到后端，并部署新的 `robots.txt`。内嵌部署若已有 `data/public/robots.txt`，升级后该文件会覆盖默认规则。
 3. 清除 CDN 中 `/favicon.ico`、`/robots.txt` 的旧 HTML。验证首页图标可匿名获取、换图后缓存会重新验证，确认抓取规则放行首页和图标。可通过 Search Console 请求重新抓取首页，搜索结果更新需要时间。
 
+### 迁移 362 与插件存储配额
+
+- 升级时按通用规则排空旧宿主，备份数据库。迁移在事务内锁定 `plugin_kv` 的写入，按插件一次性统计已有记录（含已过期未清理行），并安装增量计数触发器。数据量大的站点应预留回填时间。核对「存储」页显示的用量和上限，见[存储规则](../architecture/plugin_system.md#kv_storage)。
+- 旧宿主仍会执行原有的 5 万键、64 MiB 采样检查，且不能管理新配额。若回退，先核对实际用量和两套限制，避免新键写入失败。不要单独恢复计数表或移除触发器。
+
 ### 迁移 361 与插件自定义入口
 
 - `plugin_installations.page_locations` 保存每个页面的管理员覆盖与保留的旧地址。升级前备份数据库和插件目录，先更新宿主，再安装使用 `mount`、`document`、`public` 页面或 `payment.self` 的新插件。旧清单沿用默认地址。

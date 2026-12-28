@@ -107,6 +107,18 @@ export interface PluginConfig {
   values: Record<string, PluginConfigValue> // Ordinary values and secret-presence markers.
 }
 
+/** PluginStorageQuota caps retained KV keys and charged JSONB text plus key bytes. */
+export interface PluginStorageQuota {
+  max_keys: number // Key-count ceiling for this namespace.
+  max_bytes: number // Byte ceiling, in whole bytes.
+}
+
+/** PluginStorage includes current usage, which is never accepted in a write. */
+export interface PluginStorage extends PluginStorageQuota {
+  used_keys: number // Physical keys, including expired rows awaiting cleanup.
+  used_bytes: number // Charged key and JSONB text bytes.
+}
+
 /** PluginLimits contains fully resolved spending, entitlement, and email allowances. */
 export interface PluginLimits {
   wallet: PluginWalletLimits // Direct balance adjustment allowances.

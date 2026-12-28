@@ -84,6 +84,12 @@ type IndexSource struct {
 
 // InstallationStore persists desired plugin state and optional business-data removal.
 type InstallationStore interface {
+	// KVStorage returns a single namespace's durable counters and policy.
+	// Never-installed development plugins share the same ID-based storage.
+	KVStorage(context.Context, string) (KVStorage, error)
+	// SetKVQuota updates both ceilings without modifying counters or permissions.
+	// The manager serializes this operation with uninstall and replacement.
+	SetKVQuota(context.Context, string, KVQuota, int64) (KVStorage, error)
 	// List returns independently decoded installation records ordered by plugin ID.
 	List(context.Context) ([]Installation, error)
 	// Get returns one installation or ErrPluginNotFound without mutating runtime state.

@@ -49,7 +49,7 @@ WHERE plugin_id=$1 AND collection=$2 AND key=$3 AND (expires_at IS NULL OR expir
 }
 
 // KVPut atomically checks a logical version and replaces JSON, expiry, and version.
-// The caller has validated syntax. A blocked namespace may change only live
+// The caller has validated syntax. A full namespace may change only live
 // keys, and an expired physical row satisfies an absent-only condition.
 //
 // The key lock covers absent-key admission, while a row lock prevents cleanup
@@ -57,14 +57,11 @@ WHERE plugin_id=$1 AND collection=$2 AND key=$3 AND (expires_at IS NULL OR expir
 // expiration again at replacement time. Returned JSONB is compacted and bounded
 // before commit, preventing numeric normalization from producing an unreadable
 // oversized value after a small scientific-notation input was accepted.
-func (s *Store) KVPut(ctx context.Context, id string, input plugin.KVPutInput, blocked bool) (int64, error) {
+func (s *Store) KVPut(ctx context.Context, id string, input plugin.KVPutInput) (int64, error) {
 	var version int64
 	err := s.withKVKey(ctx, id, input.Collection, input.Key, func(bound context.Context, client *ent.Client, state kvState) error {
 		if err := state.condition(input.IfVersion); err != nil {
 			return err
-		}
-		if blocked && !state.live {
-			return plugin.ErrKVQuotaExceeded
 		}
 		rows, err := client.QueryContext(bound, `INSERT INTO plugin_kv(plugin_id,collection,key,value,expires_at)
 VALUES($1,$2,$3,$4::jsonb,CASE WHEN $6::bigint=0 THEN NULL ELSE statement_timestamp()+$6::bigint*INTERVAL '1 second' END)
@@ -72,8 +69,7 @@ ON CONFLICT(plugin_id,collection,key) DO UPDATE SET value=EXCLUDED.value,expires
 version=plugin_kv.version+1,updated_at=statement_timestamp()
 WHERE ($5::bigint=0 OR ($5=-1 AND plugin_kv.expires_at<=statement_timestamp()) OR
 ($5>0 AND plugin_kv.version=$5 AND (plugin_kv.expires_at IS NULL OR plugin_kv.expires_at>statement_timestamp())))
-AND (NOT $7::boolean OR plugin_kv.expires_at IS NULL OR plugin_kv.expires_at>statement_timestamp())
-RETURNING key,value,version`, id, input.Collection, input.Key, string(input.Value), input.IfVersion, input.TTLSeconds, blocked)
+RETURNING key,value,version`, id, input.Collection, input.Key, string(input.Value), input.IfVersion, input.TTLSeconds)
 		if err != nil {
 			return err
 		}
@@ -81,9 +77,6 @@ RETURNING key,value,version`, id, input.Collection, input.Key, string(input.Valu
 		if !rows.Next() {
 			if err := rows.Err(); err != nil {
 				return err
-			}
-			if blocked && input.IfVersion <= 0 {
-				return plugin.ErrKVQuotaExceeded
 			}
 			return plugin.ErrVersionConflict
 		}
@@ -160,21 +153,17 @@ AND (expires_at IS NULL OR expires_at>statement_timestamp()) ORDER BY key COLLAT
 // applies addition and advances version, so concurrent increments cannot lose
 // updates. Integer or version overflow aborts the statement and transaction;
 // the caller receives INVALID_ARGUMENT and the original record remains intact.
-func (s *Store) KVIncr(ctx context.Context, id, collection, key string, delta, ttl int64, blocked bool) (plugin.KVCounter, error) {
+func (s *Store) KVIncr(ctx context.Context, id, collection, key string, delta, ttl int64) (plugin.KVCounter, error) {
 	var result plugin.KVCounter
-	err := s.withKVKey(ctx, id, collection, key, func(bound context.Context, client *ent.Client, state kvState) error {
-		if blocked && !state.live {
-			return plugin.ErrKVQuotaExceeded
-		}
+	err := s.withKVKey(ctx, id, collection, key, func(bound context.Context, client *ent.Client, _ kvState) error {
 		rows, err := client.QueryContext(bound, `INSERT INTO plugin_kv(plugin_id,collection,key,value,expires_at)
 VALUES($1,$2,$3,to_jsonb($4::bigint),CASE WHEN $5::bigint=0 THEN NULL ELSE statement_timestamp()+$5::bigint*INTERVAL '1 second' END)
 ON CONFLICT(plugin_id,collection,key) DO UPDATE SET
 value=to_jsonb((CASE WHEN plugin_kv.expires_at<=statement_timestamp() THEN 0 ELSE (plugin_kv.value::text)::numeric::bigint END)+$4::bigint),
 version=plugin_kv.version+1,expires_at=EXCLUDED.expires_at,updated_at=statement_timestamp()
-WHERE (NOT $6::boolean OR plugin_kv.expires_at IS NULL OR plugin_kv.expires_at>statement_timestamp())
-AND CASE WHEN plugin_kv.expires_at<=statement_timestamp() THEN TRUE
+WHERE CASE WHEN plugin_kv.expires_at<=statement_timestamp() THEN TRUE
 WHEN jsonb_typeof(plugin_kv.value)='number' THEN trunc((plugin_kv.value::text)::numeric)=(plugin_kv.value::text)::numeric ELSE FALSE END
-RETURNING (value::text)::bigint,version`, id, collection, key, delta, ttl, blocked)
+RETURNING (value::text)::bigint,version`, id, collection, key, delta, ttl)
 		if err != nil {
 			return err
 		}
@@ -182,19 +171,6 @@ RETURNING (value::text)::bigint,version`, id, collection, key, delta, ttl, block
 		if !rows.Next() {
 			if err := rows.Err(); err != nil {
 				return err
-			}
-			if blocked {
-				// Expiration can pass after admission while the row remains locked; distinguish that lost growth permission from a noninteger counter value.
-				if err := rows.Close(); err != nil {
-					return err
-				}
-				current, err := lockKVState(bound, client, id, collection, key)
-				if err != nil {
-					return err
-				}
-				if !current.live {
-					return plugin.ErrKVQuotaExceeded
-				}
 			}
 			return plugin.ErrInvalidArgument
 		}
@@ -287,12 +263,14 @@ func scanKVEntry(row rowScanner) (*plugin.KVEntry, error) {
 	return entry, nil
 }
 
-// kvError hides malformed JSONB, unsupported text, and numeric overflow behind argument errors.
+// kvError maps the quota trigger and hides malformed JSONB, unsupported text, and numeric overflow behind argument errors.
 // Unrecognized database and context errors pass through unchanged. The outer host
 // mapper retains cancellation semantics and suppresses private database cause text.
 func kvError(err error) error {
 	if database, ok := errors.AsType[*pq.Error](err); ok {
 		switch string(database.Code) {
+		case "PZ001":
+			return plugin.ErrKVQuotaExceeded
 		case "22P02", "22P05", "22003", "22008":
 			return plugin.ErrInvalidArgument
 		}

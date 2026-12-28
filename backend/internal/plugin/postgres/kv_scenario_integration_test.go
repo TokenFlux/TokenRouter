@@ -4,7 +4,6 @@ package postgres
 
 import (
 	"fmt"
-	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -196,50 +195,122 @@ func TestKVLiteralPrefixPaginationAndCleanup(t *testing.T) {
 	count, err = store.KVExpire(t.Context(), 2)
 	require.NoError(t, err)
 	require.Equal(t, int64(1), count)
-	usage, err := store.KVMeasure(t.Context())
+	usage, err := store.KVStorage(t.Context(), binding.PluginID)
 	require.NoError(t, err)
-	require.Equal(t, int64(3), usage[binding.PluginID].Keys)
-	require.Equal(t, int64(len("_literal")+len("z")+len("中")+3), usage[binding.PluginID].Bytes)
+	require.Equal(t, int64(3), usage.Keys)
+	require.Equal(t, int64(len("_literal")+len("z")+len("中")+3), usage.Bytes)
 }
 
-// TestKVSampledQuotaBlocksOnlyNamespaceGrowth fills a namespace to its key ceiling and publishes the database measurement.
-// Existing records remain editable and deletable, new keys fail, and a fresh sample after deletion allows growth again without affecting another plugin.
-func TestKVSampledQuotaBlocksOnlyNamespaceGrowth(t *testing.T) {
+// TestKVQuotaTracksTransactions checks exact byte admission, failed writes,
+// expiration, counter changes and immediate recovery after shrinking a live key.
+func TestKVQuotaTracksTransactions(t *testing.T) {
 	store, _, db := persistenceFixture(t)
-	_, err := db.ExecContext(t.Context(), `INSERT INTO plugin_kv(plugin_id,collection,key,value)
-SELECT 'test.kv','quota',number::text,'1'::jsonb FROM generate_series(1,$1) AS number`, plugin.KVMaxKeys)
-	require.NoError(t, err)
-	// Individually valid values exceed the byte ceiling with far fewer rows than the separate key-count allowance permits.
-	_, err = db.ExecContext(t.Context(), `INSERT INTO plugin_kv(plugin_id,collection,key,value)
-SELECT 'bytes.kv','quota',number::text,to_jsonb(repeat('x',65000)) FROM generate_series(1,$1) AS number`, plugin.KVMaxBytes/65000+1)
-	require.NoError(t, err)
+	ctx := t.Context()
 	service := plugin.NewKV(store, nil)
-	require.NoError(t, service.RefreshUsage(t.Context()))
 	binding := plugin.Binding{PluginID: "test.kv"}
-	input := plugin.KVPutInput{Collection: "quota", Key: "new", Value: []byte("2")}
-	_, err = service.Put(t.Context(), plugin.Binding{PluginID: "bytes.kv"}, input)
-	require.ErrorIs(t, err, plugin.ErrKVQuotaExceeded)
-	_, err = service.Put(t.Context(), binding, input)
-	require.ErrorIs(t, err, plugin.ErrKVQuotaExceeded)
-	_, err = service.Incr(t.Context(), binding, "quota", "new-counter", 1, 0)
-	require.ErrorIs(t, err, plugin.ErrKVQuotaExceeded)
-	input.Key = "1"
-	_, err = service.Put(t.Context(), binding, input)
-	require.NoError(t, err)
-	_, err = service.Incr(t.Context(), binding, "quota", "1", 1, 0)
-	require.NoError(t, err)
-	_, err = service.Put(t.Context(), plugin.Binding{PluginID: "other.kv"}, input)
-	require.NoError(t, err)
-	for number := 1; number <= 2; number++ {
-		deleted, err := service.Delete(t.Context(), binding, "quota", strconv.Itoa(number), 0)
+	other := plugin.Binding{PluginID: "other.kv"}
+	id := binding.PluginID
+	check := func(keys, bytes int64) {
+		t.Helper()
+		usage, err := store.KVStorage(ctx, id)
 		require.NoError(t, err)
-		require.True(t, deleted)
+		require.Equal(t, keys, usage.Keys)
+		require.Equal(t, bytes, usage.Bytes)
 	}
-	require.NoError(t, service.RefreshUsage(t.Context()))
-	input.Key = "new"
-	_, err = service.Put(t.Context(), binding, input)
+	check(0, 0)
+	input := plugin.KVPutInput{Collection: "quota", Key: "猫", Value: []byte(`{"v":1}`)}
+	_, err := service.Put(ctx, binding, input)
 	require.NoError(t, err)
-	usage, err := store.KVMeasure(t.Context())
+	check(1, 11)
+	storage, err := store.KVStorage(ctx, id)
 	require.NoError(t, err)
-	require.Equal(t, int64(plugin.KVMaxKeys-1), usage[binding.PluginID].Keys, fmt.Sprint(usage))
+	require.Equal(t, plugin.KVQuota{MaxKeys: 500000, MaxBytes: 1 << 30}, storage.KVQuota)
+	_, err = store.SetKVQuota(ctx, id, plugin.KVQuota{MaxKeys: 4, MaxBytes: 13}, 7)
+	require.NoError(t, err)
+	_, err = service.Incr(ctx, binding, "quota", "n", 10, 0)
+	require.ErrorIs(t, err, plugin.ErrKVQuotaExceeded)
+	check(1, 11)
+	_, err = service.Incr(ctx, binding, "quota", "n", 9, 0)
+	require.NoError(t, err)
+	check(2, 13)
+	_, err = service.Incr(ctx, binding, "quota", "x", 1, 0)
+	require.ErrorIs(t, err, plugin.ErrKVQuotaExceeded)
+	_, err = service.Put(ctx, other, input)
+	require.NoError(t, err)
+	_, err = service.Incr(ctx, binding, "quota", "n", 1, 0)
+	require.NoError(t, err)
+	check(2, 14)
+	input.IfVersion = 9
+	input.Value = []byte("1")
+	_, err = service.Put(ctx, binding, input)
+	require.ErrorIs(t, err, plugin.ErrVersionConflict)
+	check(2, 14)
+	input.IfVersion = 1
+	_, err = service.Put(ctx, binding, input)
+	require.NoError(t, err)
+	check(2, 7)
+	_, err = store.SetKVQuota(ctx, id, plugin.KVQuota{MaxKeys: 2, MaxBytes: 10 << 30}, 7)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, `UPDATE plugin_kv SET expires_at=NOW()-interval '1 minute' WHERE plugin_id=$1 AND key='n'`, id)
+	require.NoError(t, err)
+	check(2, 7)
+	_, err = service.Incr(ctx, binding, "quota", "n", 1, 0)
+	require.ErrorIs(t, err, plugin.ErrKVQuotaExceeded)
+	n, err := store.KVExpire(ctx, 10)
+	require.NoError(t, err)
+	require.Equal(t, int64(1), n)
+	check(1, 4)
+	_, err = service.Incr(ctx, binding, "quota", "n", 1, 0)
+	require.NoError(t, err)
+	check(2, 6)
+	_, err = service.Delete(ctx, binding, "quota", "猫", 0)
+	require.NoError(t, err)
+	check(1, 2)
+	require.NoError(t, store.Delete(ctx, id, false))
+	check(1, 2)
+	require.NoError(t, store.Delete(ctx, id, true))
+	check(0, 0)
+	storage, err = store.KVStorage(ctx, other.PluginID)
+	require.NoError(t, err)
+	require.Equal(t, int64(11), storage.Bytes)
+}
+
+// TestKVConcurrentNamespaceGrowth races distinct keys against one last slot.
+// Key-level advisory locks cannot by themselves protect the shared quota.
+func TestKVConcurrentNamespaceGrowth(t *testing.T) {
+	store, _, db := persistenceFixture(t)
+	ctx := t.Context()
+	service := plugin.NewKV(store, nil)
+	binding := plugin.Binding{PluginID: "test.growth"}
+	_, err := store.SetKVQuota(ctx, binding.PluginID, plugin.KVQuota{MaxKeys: 1, MaxBytes: 10 << 30}, 1)
+	require.NoError(t, err)
+	results := make(chan error, 16)
+	var group sync.WaitGroup
+	for i := range cap(results) {
+		group.Go(func() {
+			_, failure := service.Incr(ctx, binding, "race", fmt.Sprintf("counter-%02d", i), 1, 0)
+			results <- failure
+		})
+	}
+	group.Wait()
+	close(results)
+	successes := 0
+	for failure := range results {
+		if failure == nil {
+			successes++
+		} else {
+			require.ErrorIs(t, failure, plugin.ErrKVQuotaExceeded)
+		}
+	}
+	require.Equal(t, 1, successes)
+	tx, err := db.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	_, err = tx.ExecContext(ctx, `DELETE FROM plugin_kv WHERE plugin_id=$1`, binding.PluginID)
+	require.NoError(t, err)
+	require.NoError(t, tx.Rollback())
+	usage, err := store.KVStorage(ctx, binding.PluginID)
+	require.NoError(t, err)
+	require.Equal(t, int64(1), usage.Keys)
+	require.Equal(t, int64(11), usage.Bytes)
+	require.Equal(t, int64(10<<30), usage.MaxBytes)
 }

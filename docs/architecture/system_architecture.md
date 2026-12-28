@@ -96,7 +96,7 @@ TokenRouter 部署为一个 Go 后端进程和一个 Vue 前端实例，前后�
 | 支付汇率同步（`PaymentExchangeRateSync`） | StartOrder `980`，StopOrder `20` | 异步检查到期币种，关停时取消并等待抓取和发布，见[自动结算汇率](../domains/payments_and_entitlements.md#automatic_exchange_rates) |
 | 订阅过期提醒 | 接入生命周期，启动后立即首轮 | 之后每分钟扫描，执行前抢占 Redis 或数据库任务锁；停止时取消并等待在途操作 |
 | `bStats` 上报服务 | StartOrder `980`，StopOrder `20` | 构造期不采集不上报，读到有效设置并持久保存实例 UUID 后启动计时器；初始化失败不阻断启动；关闭先等上报完成再释放设置和日志。综合设置提交后更新四项控制，开关串行切换，日志更新只替换快照不重置周期。见 [bStats 安装统计](../interfaces/configuration.md#bstats_reporting) |
-| 插件体系（`PluginCatalog`/`PluginKV`/`PluginRuntime`） | StartOrder `974` / `975` / `976`，均在 StopOrder `27` 停止 | Catalog 确保内置索引并管后台刷新；KV 管采样和过期清理；Runtime 异步恢复持久化安装与显式开发目录，停止时取消定时任务、排空并终止插件进程（预算 8 秒）；插件回调依赖的共享服务在之后关闭。见[插件系统](plugin_system.md#leases_and_callbacks) |
+| 插件体系（`PluginCatalog`/`PluginKV`/`PluginRuntime`） | StartOrder `974` / `975` / `976`，均在 StopOrder `27` 停止 | Catalog 确保内置索引并管后台刷新；KV 管过期清理；Runtime 异步恢复持久化安装与显式开发目录，停止时取消定时任务、排空并终止插件进程（预算 8 秒）；插件回调依赖的共享服务在之后关闭。见[插件系统](plugin_system.md#leases_and_callbacks) |
 
 ### 关闭顺序
 
