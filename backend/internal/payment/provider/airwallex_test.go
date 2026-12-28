@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -67,6 +68,33 @@ func TestNewAirwallexValidatesConfig(t *testing.T) {
 	require.Equal(t, airwallexDefaultCountry, prov.config["countryCode"])
 }
 
+// TestAirwallexFixtureTokenLifetime reuses one address across two test scopes,
+// modeling an OS reassigning a closed TLS listener's port. Each scope should
+// log in once and reuse only its own token.
+func TestAirwallexFixtureTokenLifetime(t *testing.T) {
+	var logins atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/authentication/login" {
+			http.NotFound(w, r)
+			return
+		}
+		token := strconv.Itoa(int(logins.Add(1)))
+		_, _ = io.WriteString(w, `{"token":"`+token+`","expires_at":"2099-01-01T00:00:00Z"}`)
+	}))
+	t.Cleanup(server.Close)
+	for _, want := range []string{"1", "2"} {
+		t.Run(want, func(t *testing.T) {
+			prov := mustTestAirwallexProvider(t, server)
+			for range 2 {
+				got, err := prov.accessToken(t.Context())
+				require.NoError(t, err)
+				require.Equal(t, want, got)
+			}
+		})
+	}
+	require.Equal(t, int32(2), logins.Load())
+}
+
 // TestAirwallexCreatePaymentUsesServerAmountAndStableRequestID captures one
 // loopback intent creation with numeric JSON money and authorization. It
 // checks returned checkout data and the request label calculated from that
@@ -96,9 +124,7 @@ func TestAirwallexCreatePaymentUsesServerAmountAndStableRequestID(t *testing.T) 
 			http.NotFound(w, r)
 		}
 	}))
-	// Close the loopback listener when its fixture returns, releasing test-owned
-	// HTTP resources after the channel response assertions finish.
-	defer server.Close()
+	t.Cleanup(server.Close)
 
 	prov := mustTestAirwallexProvider(t, server)
 	resp, err := prov.CreatePayment(context.Background(), payment.CreatePaymentRequest{
@@ -143,9 +169,7 @@ func TestAirwallexCreatePaymentUsesConfiguredCurrency(t *testing.T) {
 			http.NotFound(w, r)
 		}
 	}))
-	// Close the loopback listener when its fixture returns, releasing test-owned
-	// HTTP resources after the channel response assertions finish.
-	defer server.Close()
+	t.Cleanup(server.Close)
 
 	prov, err := NewAirwallex("1", map[string]string{
 		"clientId":      "cid",
@@ -156,10 +180,7 @@ func TestAirwallexCreatePaymentUsesConfiguredCurrency(t *testing.T) {
 		"countryCode":   "HK",
 	})
 	require.NoError(t, err)
-	// Replace validated endpoint and HTTP client together before requests,
-	// directing this private fixture to its trusted loopback TLS service.
-	prov.config["apiBase"] = server.URL + "/api/v1"
-	prov.httpClient = server.Client()
+	bindTestAirwallex(t, prov, server)
 
 	resp, err := prov.CreatePayment(context.Background(), payment.CreatePaymentRequest{
 		OrderID:   "sub2_order",
@@ -208,9 +229,7 @@ func TestAirwallexRequestsUseConfiguredAccountID(t *testing.T) {
 			http.NotFound(w, r)
 		}
 	}))
-	// Close the loopback listener when its fixture returns, releasing test-owned
-	// HTTP resources after the channel response assertions finish.
-	defer server.Close()
+	t.Cleanup(server.Close)
 
 	prov, err := NewAirwallex("1", map[string]string{
 		"clientId":      "cid",
@@ -220,10 +239,7 @@ func TestAirwallexRequestsUseConfiguredAccountID(t *testing.T) {
 		"accountId":     "acct_123",
 	})
 	require.NoError(t, err)
-	// Replace validated endpoint and HTTP client together before requests,
-	// directing this private fixture to its trusted loopback TLS service.
-	prov.config["apiBase"] = server.URL + "/api/v1"
-	prov.httpClient = server.Client()
+	bindTestAirwallex(t, prov, server)
 
 	_, err = prov.CreatePayment(context.Background(), payment.CreatePaymentRequest{
 		OrderID: "sub2_order",
@@ -266,9 +282,7 @@ func TestAirwallexRefundRejectsUnsettledStatus(t *testing.T) {
 					http.NotFound(w, r)
 				}
 			}))
-			// Close the loopback listener when its fixture returns, releasing
-			// test-owned HTTP resources after the channel response assertions finish.
-			defer server.Close()
+			t.Cleanup(server.Close)
 
 			prov := mustTestAirwallexProvider(t, server)
 			resp, err := prov.Refund(context.Background(), payment.RefundRequest{
@@ -323,7 +337,7 @@ func TestAirwallexRefundClassifiesSubmissionRejections(t *testing.T) {
 					http.NotFound(w, req)
 				}
 			}))
-			defer server.Close()
+			t.Cleanup(server.Close)
 			provider := mustTestAirwallexProvider(t, server)
 			resp, err := provider.Refund(t.Context(), payment.RefundRequest{TradeNo: "int_fixture", Amount: "42.60"})
 			require.Error(t, err)
@@ -347,9 +361,7 @@ func TestAirwallexAuthErrorIncludesCredentialGuidance(t *testing.T) {
 		w.WriteHeader(http.StatusUnauthorized)
 		_, _ = w.Write([]byte(`{"code":"credentials_invalid","details":["Access Denied"],"message":"UNAUTHORIZED","source":""}`))
 	}))
-	// Close the loopback listener when its fixture returns, releasing test-owned
-	// HTTP resources after the channel response assertions finish.
-	defer server.Close()
+	t.Cleanup(server.Close)
 
 	prov := mustTestAirwallexProvider(t, server)
 	_, err := prov.CreatePayment(context.Background(), payment.CreatePaymentRequest{
@@ -433,9 +445,7 @@ func TestAirwallexQueryOrderMapsSucceeded(t *testing.T) {
 			http.NotFound(w, r)
 		}
 	}))
-	// Close the loopback listener when its fixture returns, releasing test-owned
-	// HTTP resources after the channel response assertions finish.
-	defer server.Close()
+	t.Cleanup(server.Close)
 
 	prov := mustTestAirwallexProvider(t, server)
 	resp, err := prov.QueryOrder(context.Background(), "int_123")
@@ -459,11 +469,19 @@ func mustTestAirwallexProvider(t *testing.T, server *httptest.Server) *Airwallex
 		"apiBase":       airwallexDemoAPIBase,
 	})
 	require.NoError(t, err)
-	// Replace validated endpoint and HTTP client together before requests,
-	// directing this private fixture to its trusted loopback TLS service.
+	bindTestAirwallex(t, prov, server)
+	return prov
+}
+
+// bindTestAirwallex directs a validated provider to its loopback server.
+// Register server.Close first so cleanup evicts just this fixture's token
+// before another parallel test can acquire the same port.
+func bindTestAirwallex(t *testing.T, prov *Airwallex, server *httptest.Server) {
+	t.Helper()
 	prov.config["apiBase"] = server.URL + "/api/v1"
 	prov.httpClient = server.Client()
-	return prov
+	key := prov.tokenCacheKey()
+	t.Cleanup(func() { airwallexAccessTokens.Delete(key) })
 }
 
 // signedAirwallexHeaders returns a fresh timestamp/signature map using HMAC
