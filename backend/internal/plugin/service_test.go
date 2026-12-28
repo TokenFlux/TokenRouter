@@ -8,6 +8,52 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// service_test.go verifies durable policy choices and runtime transitions.
+
+// TestInstallCreditPolicy records the administrator's selection once. A package
+// preference alone cannot change limits, including on a forced replacement.
+func TestInstallCreditPolicy(t *testing.T) {
+	ctx := t.Context()
+	_, service, _, _, _ := managerFixture(t, 1)
+	input := InstallInput{Source: SourceUpload, UploadToken: "reviewed", UnlimitedCredit: true}
+	target := managerInstallation(t, "test.credit", false)
+	service.uploads = versionUploads{snapshot: target.VersionSnapshot}
+	_, err := service.Install(ctx, input, 1)
+	require.ErrorIs(t, err, ErrInvalidArgument)
+	target.Manifest.Permissions = []string{"wallet.credit"}
+	target.Manifest.UnlimitedCreditByDefault = true
+	input.AcceptPermissions = target.Manifest.Permissions
+	_, err = service.Install(ctx, input, 1)
+	require.NoError(t, err)
+	limits, err := service.Limits(ctx, target.PluginID)
+	require.NoError(t, err)
+	want := DefaultLimits()
+	want.Wallet.UnlimitedCreditPerOp = true
+	want.Wallet.UnlimitedCreditPerUserPerDay = true
+	want.Wallet.UnlimitedCreditPerDay = true
+	require.Equal(t, want, limits)
+
+	require.NoError(t, service.SetLimits(ctx, target.PluginID, []byte(`{"wallet":{"max_credit_per_op":0,"unlimited_credit_per_day":true}}`), 1))
+	input.Force = true
+	_, err = service.Install(ctx, input, 1)
+	require.NoError(t, err)
+	limits, err = service.Limits(ctx, target.PluginID)
+	require.NoError(t, err)
+	want = DefaultLimits()
+	want.Wallet.MaxCreditPerOp = "0"
+	want.Wallet.UnlimitedCreditPerDay = true
+	require.Equal(t, want, limits)
+
+	require.NoError(t, service.Uninstall(ctx, target.PluginID, false))
+	input.Force = false
+	input.UnlimitedCredit = false
+	_, err = service.Install(ctx, input, 1)
+	require.NoError(t, err)
+	limits, err = service.Limits(ctx, target.PluginID)
+	require.NoError(t, err)
+	require.Equal(t, DefaultLimits(), limits)
+}
+
 // TestDisablePublishesIntentEvenWhenDrainFails saves a disabled installation before its process reports unfinished shutdown work.
 // Both persistence and UI snapshots remain disabled, while native request admission stays blocked for a later administrative retry.
 func TestDisablePublishesIntentEvenWhenDrainFails(t *testing.T) {

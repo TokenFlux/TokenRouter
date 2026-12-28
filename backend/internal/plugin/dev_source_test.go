@@ -37,7 +37,7 @@ func TestDevSourceOverlayPreservesDurableIdentity(t *testing.T) {
 	store := newMemoryInstallations()
 	require.NoError(t, store.Save(t.Context(), &Installation{PluginID: "test.alpha", VersionSnapshot: VersionSnapshot{Version: "2.0.0", Source: SourceUpload}}))
 	reader := directoryFixture{
-		"z": {Manifest: &manifest.Manifest{ID: "test.zulu", Version: "1.0.0", APIVersion: 1, Backend: &manifest.Backend{}, Permissions: []string{"wallet.credit"}}},
+		"z": {Manifest: &manifest.Manifest{ID: "test.zulu", Version: "1.0.0", APIVersion: 1, Backend: &manifest.Backend{}, Permissions: []string{"wallet.credit"}, UnlimitedCreditByDefault: true}},
 		"a": {Manifest: &manifest.Manifest{ID: "test.alpha", Version: "1.0.0", APIVersion: 1}},
 		"s": {Manifest: &manifest.Manifest{ID: "test.static", Version: "1.0.0", APIVersion: 1}},
 	}
@@ -51,6 +51,11 @@ func TestDevSourceOverlayPreservesDurableIdentity(t *testing.T) {
 	require.Equal(t, SourceDev, items[1].Source)
 	require.True(t, items[1].Enabled)
 	require.Equal(t, []string{"wallet.credit"}, items[2].GrantedPermissions)
+	limits, err := ParseLimits(items[2].Limits)
+	require.NoError(t, err)
+	require.True(t, limits.Wallet.UnlimitedCreditPerOp)
+	require.True(t, limits.Wallet.UnlimitedCreditPerUserPerDay)
+	require.True(t, limits.Wallet.UnlimitedCreditPerDay)
 	items[2].GrantedPermissions[0] = "wallet.debit"
 	reread, err := source.Get(t.Context(), "test.zulu")
 	require.NoError(t, err)

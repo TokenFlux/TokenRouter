@@ -89,6 +89,7 @@ export interface PluginInstallInput {
   plugin_id?: string // Catalog-selected plugin installation identity.
   version?: string // Catalog-selected release semantic version.
   accept_permissions: string[] // Explicitly confirmed host capability names.
+  unlimited_credit?: boolean // Apply the reviewed unlimited credit policy on first install only.
   enable: boolean // Start after required configuration exists.
   ignore_host_version?: boolean // Skip minimum and maximum gateway versions.
   force?: boolean // Replace the same installed plugin ID.
@@ -133,6 +134,9 @@ export interface PluginWalletLimits {
   max_credit_per_user_per_day: number // Daily credit allowance per recipient.
   max_credit_per_day: number // Daily aggregate credit amount allowance.
   max_debit_per_op: number // Maximum debit amount per operation.
+  unlimited_credit_per_op?: boolean // Suspend the single-credit limit.
+  unlimited_credit_per_user_per_day?: boolean // Suspend the daily recipient limit.
+  unlimited_credit_per_day?: boolean // Suspend the aggregate daily limit.
 }
 
 /** PluginRedeemLimits caps face values, counts, plans, and frozen subscription days. */

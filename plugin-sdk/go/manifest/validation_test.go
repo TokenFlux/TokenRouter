@@ -30,6 +30,10 @@ func TestValidateRejectsEveryManifestRule(t *testing.T) {
 		{"icon-type", "icon", func(m *Manifest) { m.Icon = "icon.html" }},
 		{"permission", "permissions", func(m *Manifest) { m.Permissions = []string{"wallet.superuser"} }},
 		{"permission-duplicate", "permissions", func(m *Manifest) { m.Permissions = []string{"user.read", "user.read"} }},
+		{"credit-default", "unlimitedCreditByDefault", func(m *Manifest) {
+			m.Permissions = []string{"wallet.debit"}
+			m.UnlimitedCreditByDefault = true
+		}},
 		{"network-count", "network", func(m *Manifest) { m.Network = make([]string, 21) }},
 		{"network-host", "network", func(m *Manifest) { m.Network = []string{"https://example.com"} }},
 		{"memory", "resources.memoryMiB", func(m *Manifest) { m.Resources.MemoryMiB = &zero }},

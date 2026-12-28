@@ -12,8 +12,8 @@ import (
 )
 
 // limits.go validates the administrator's per-plugin spending and delivery
-// policy. Omitted fields inherit conservative defaults, while explicit zeroes
-// forbid the associated operation. Monetary ceilings retain decimal JSON text
+// policy. Omitted fields inherit conservative defaults. A finite zero ceiling
+// forbids the associated operation. Monetary ceilings retain decimal JSON text
 // so ledger comparisons can use exact arithmetic without float rounding.
 //
 // Limits belong to the installation and survive version updates and rollback.
@@ -37,12 +37,16 @@ type Limits struct {
 	Email        EmailLimits        `json:"email"`        // outbound notification delivery policy
 }
 
-// WalletLimits bounds each adjustment and aggregate daily credit amounts.
+// WalletLimits retains each finite ceiling while its independent unlimited
+// switch is on. Switching it off restores the amount, including an explicit zero.
 type WalletLimits struct {
-	MaxCreditPerOp         json.Number `json:"max_credit_per_op"`           // USD
-	MaxCreditPerUserPerDay json.Number `json:"max_credit_per_user_per_day"` // USD
-	MaxCreditPerDay        json.Number `json:"max_credit_per_day"`          // USD
-	MaxDebitPerOp          json.Number `json:"max_debit_per_op"`            // USD
+	MaxCreditPerOp               json.Number `json:"max_credit_per_op"`                           // USD
+	MaxCreditPerUserPerDay       json.Number `json:"max_credit_per_user_per_day"`                 // USD
+	MaxCreditPerDay              json.Number `json:"max_credit_per_day"`                          // USD
+	MaxDebitPerOp                json.Number `json:"max_debit_per_op"`                            // USD
+	UnlimitedCreditPerOp         bool        `json:"unlimited_credit_per_op,omitempty"`           // skip the single-credit ceiling
+	UnlimitedCreditPerUserPerDay bool        `json:"unlimited_credit_per_user_per_day,omitempty"` // skip the recipient's daily ceiling
+	UnlimitedCreditPerDay        bool        `json:"unlimited_credit_per_day,omitempty"`          // skip the plugin's daily ceiling
 }
 
 // RedeemLimits bounds generated code values, daily issuance, and eligible plans.
@@ -84,6 +88,28 @@ func DefaultLimits() Limits {
 		Subscription: SubscriptionLimits{AllowedPlanIDs: []int64{}, MaxDaysPerGrant: 31, MaxGrantsPerUserPerDay: 1, MaxGrantsPerDay: 50},
 		Email:        EmailLimits{MaxPerUserPerDay: 5, MaxPerDay: 500},
 	}
+}
+
+// initializeCreditLimits records a new installation's reviewed choice once.
+// Updates, repairs and rollbacks keep the installation's saved policy.
+// @project-doc docs/interfaces/plugin_contracts.md#credit_limits
+func (i *Installation) initializeCreditLimits(unlimited bool) error {
+	if !unlimited {
+		return nil
+	}
+	if !slices.Contains(i.GrantedPermissions, "wallet.credit") {
+		return ErrInvalidArgument
+	}
+	limits := DefaultLimits()
+	limits.Wallet.UnlimitedCreditPerOp = true
+	limits.Wallet.UnlimitedCreditPerUserPerDay = true
+	limits.Wallet.UnlimitedCreditPerDay = true
+	data, err := json.Marshal(limits)
+	if err != nil {
+		return err
+	}
+	i.Limits = data
+	return nil
 }
 
 // ParseLimits resolves missing fields and validates the complete capability policy.

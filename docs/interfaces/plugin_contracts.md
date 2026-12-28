@@ -10,6 +10,7 @@ SDK 使用 MIT 许可证，宿主使用 LGPL-3.0-or-later 许可证。
 - [安装包与完整性](#packages)：内容、路径与完整性。
 - [签名索引](#catalog)：来源与分发记录。
 - [安装管理接口](#administration)：上传、配置与运行控制。
+- [钱包加款额度](#credit_limits)：首次安装的默认选择、独立限额与恢复。
 - [HTTP 贡献与公开资源](#http_contributions)：路由鉴权、响应过滤与公开资源。
 - [页面入口](#standalone_pages)：自定义路径和独立网页交付。
 - [本人充值汇总](#recharge_summary)：查询范围、时间和精度。
@@ -110,9 +111,24 @@ SDK 使用 MIT 许可证，宿主使用 LGPL-3.0-or-later 许可证。
 配置与额度校验规则：
 
 - 配置提交：普通字段按提交内容替换并补默认值；`secret` 省略保留、空字符串清除，GET 返回 `{set: boolean}`。停用安装可保存未填完整的必填项，启用前须通过完整校验。
-- 额度提交：未给出的字段取默认值，显式 `0` 禁止对应操作，拒绝 `null` 和未知字段。金额额度使用精确十进制 JSON 数字，浏览器可能输出的指数形式先无损归一化，仍限制最多 7 位整数和 8 位小数；能力 RPC 的金额字符串继续要求普通十进制形式。
+- 额度提交：未给出的字段取默认值，生效中的额度为 `0` 时禁止对应操作，拒绝 `null` 和未知字段。金额额度使用精确十进制 JSON 数字，浏览器可能输出的指数形式先无损归一化，仍限制最多 7 位整数和 8 位小数；能力 RPC 的金额字符串继续要求普通十进制形式。
 - 存储提交：`/storage` 独立保存，必须同时提交整数 `max_keys`（0 至 2,147,483,647）和 `max_bytes`（0 至 9,007,199,254,740,991）。返回两项上限和只读的 `used_keys`、`used_bytes`。任一上限为 0 将禁止新增键，不删除现有数据。开发目录和持久化安装使用同一套接口。
 - 校验与分离保存：文本长度按 Unicode 字符计数；RE2 pattern 在服务端执行，字段错误经 `metadata.fields` 定位；提交前校验整数安全范围与金额小数位。`/config` 与 `/limits` 为两个独立保存接口，不存在跨接口事务。
+
+<a id="credit_limits"></a>
+### 钱包加款额度
+
+声明 `wallet.credit` 的插件可在 manifest 根级设置 `unlimitedCreditByDefault: true`。上传和市场首次安装时，这会预选「钱包加款不限额」，管理员可以取消。开发目录初次加载直接使用该偏好。使用此字段需要支持它的 SDK 和宿主（自 0.10.4 起）。
+
+首次安装请求通过 `unlimited_credit: true` 确认三项加款不限额，必须已授予 `wallet.credit`。省略或设为 `false` 使用宿主默认额度。更新、覆盖、修复和回滚保留安装记录的额度。
+
+`PUT /limits` 整体替换策略。`wallet` 内每个布尔开关默认关闭，开启后暂停对应上限，保留并校验数值以供恢复。开关不影响扣款、其他能力、金额格式或[余额台账](../architecture/plugin_system.md#write_capabilities)。
+
+| 范围 | 金额字段 | 不限制开关 |
+| --- | --- | --- |
+| 单笔 | `max_credit_per_op` | `unlimited_credit_per_op` |
+| 每人每日 | `max_credit_per_user_per_day` | `unlimited_credit_per_user_per_day` |
+| 全插件每日 | `max_credit_per_day` | `unlimited_credit_per_day` |
 
 <a id="http_contributions"></a>
 ## HTTP 贡献与公开资源

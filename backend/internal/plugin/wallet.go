@@ -176,25 +176,27 @@ func (s *WalletService) checkQuota(ctx context.Context, tx LedgerTransaction, li
 		}
 		return nil
 	}
-	if exceedsAmount("0", amount, limits.MaxCreditPerOp) {
+	if !limits.UnlimitedCreditPerOp && exceedsAmount("0", amount, limits.MaxCreditPerOp) {
 		return ErrLimitExceeded.WithMetadata(map[string]string{"limit": "wallet.max_credit_per_op"})
 	}
 	since, until := dayWindow(now, s.location)
-	query := LedgerQuery{Kind: kind, UserID: userID, Since: since, Until: until}
-	user, err := tx.Totals(ctx, query)
-	if err != nil {
-		return err
+	checkDaily := func(recipient int64, ceiling json.Number, key string) error {
+		total, err := tx.Totals(ctx, LedgerQuery{Kind: kind, UserID: recipient, Since: since, Until: until})
+		if err != nil {
+			return err
+		}
+		if exceedsAmount(total.Amount, amount, ceiling) {
+			return ErrLimitExceeded.WithMetadata(map[string]string{"limit": key})
+		}
+		return nil
 	}
-	if exceedsAmount(user.Amount, amount, limits.MaxCreditPerUserPerDay) {
-		return ErrLimitExceeded.WithMetadata(map[string]string{"limit": "wallet.max_credit_per_user_per_day"})
+	if !limits.UnlimitedCreditPerUserPerDay {
+		if err := checkDaily(userID, limits.MaxCreditPerUserPerDay, "wallet.max_credit_per_user_per_day"); err != nil {
+			return err
+		}
 	}
-	query.UserID = 0
-	all, err := tx.Totals(ctx, query)
-	if err != nil {
-		return err
-	}
-	if exceedsAmount(all.Amount, amount, limits.MaxCreditPerDay) {
-		return ErrLimitExceeded.WithMetadata(map[string]string{"limit": "wallet.max_credit_per_day"})
+	if !limits.UnlimitedCreditPerDay {
+		return checkDaily(0, limits.MaxCreditPerDay, "wallet.max_credit_per_day")
 	}
 	return nil
 }

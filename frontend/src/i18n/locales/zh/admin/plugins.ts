@@ -149,7 +149,9 @@ export default {
   },
   limits: {
     amountUnit: '金额单位：{unit}。',
-    zeroHint: '设为 0 将禁止对应操作。',
+    zeroHint: '限额设为 0 将禁止对应操作。',
+    unlimited: '不限制',
+    unlimitedFor: '{field}不限制',
     allowedPlans: '允许发放的订阅套餐',
     plansHint: '不选择任何套餐则禁止发放订阅。',
     noPlans: '暂无可选套餐。',
@@ -291,6 +293,9 @@ export default {
     platform: '安装包平台',
     manifestDigest: 'Manifest SHA-256',
     enableAfterInstall: '安装后立即启用',
+    unlimitedCredit: '钱包加款不限额',
+    unlimitedCreditHint:
+      '允许插件向用户加款，不限制单笔金额、每人每日金额和插件每日总额。安装后可在「额度」中分别设置。',
     trustWarning: '请仅安装可信发布者的安装包。插件代码可以访问宿主环境。',
     install: '安装',
     dropHint: '将 .tar.gz 安装包拖到这里，或',

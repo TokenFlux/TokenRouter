@@ -141,10 +141,10 @@
 
 1. 校验权限和参数后，进入 PostgreSQL 插件级 advisory transaction lock。
 2. 检查幂等键（同插件跨能力共享）：已存在键先比较规范化业务内容（金额按 8 位小数整数单位规范化，临时 grant 不参与比较，更新票据后可重放同一扣款），再返回原结果。幂等重放先于额度检查，后续调低额度不改变已提交结果。
-3. 新操作在同一事务内读取安装额度、计算宿主时区自然日统计（时点在取得锁后确定并同时用于记录，跨午夜不混用两天）、调用 `BalanceStore.AdjustBalance` 并写入 `plugin_ledger`；任一步失败全部回滚。加款不增加 `total_recharged`，不触发直接充值返利；余额调整沿用非负约束。
+3. 新操作在同一事务内读取安装额度、按启用的日限额查询宿主时区自然日统计（时点在取得锁后确定并同时用于记录，跨午夜不混用两天）、调用 `BalanceStore.AdjustBalance` 并写入 `plugin_ledger`；任一步失败全部回滚。加款不增加 `total_recharged`，不触发直接充值返利；余额调整沿用非负约束。
 4. 事务提交后使用独立 5 秒预算清除用户认证缓存、余额缓存，并经 `RecordAdjustment` 写入 `plugin_balance` 历史（失败仅记诊断，重放不重复写历史）。
 
-台账是资金效果的权威记录。用户及管理员余额历史显示插件来源和 `[<pluginId>] <reason>`，普通兑换码内部备注继续隐藏。
+台账是资金效果的权威记录。[加款不限额](../interfaces/plugin_contracts.md#credit_limits)期间仍记录每次加款，重新启用日限额会计入当日全部已提交加款。用户及管理员余额历史显示插件来源和 `[<pluginId>] <reason>`，普通兑换码内部备注继续隐藏。
 
 ### 直接订阅发放（`subscription.grant`）
 
@@ -193,6 +193,6 @@
 
 仅当 `plugins.enabled` 和 `plugins.dev_mode` 同时开启时才读取 `dev_dirs`。开发源将有效目录转换为内存安装记录交给普通管理器处理，纯静态包不占用进程名额。开发声明不能覆盖已有数据库安装记录；重复或无效目录分别记录错误，不阻止普通 HTTP 服务启动。
 
-开发记录默认启用、授予全部声明权限、采用默认能力额度与配置并跳过二进制摘要校验。存储配额跟随持久化的 KV 命名空间，其他配置改动仅留内存，重启重读目录并按新 schema 保留兼容项，宿主重启恢复初始开发记录；卸载仅删宿主管理目录。配置来源见[进程配置](../interfaces/configuration.md#configuration_sources)。
+开发记录默认启用、授予全部声明权限、采用[加款额度初值](../interfaces/plugin_contracts.md#credit_limits)及其他默认额度与配置并跳过二进制摘要校验。存储配额跟随持久化的 KV 命名空间，其他配置改动仅留内存，重启重读目录并按新 schema 保留兼容项，宿主重启恢复初始开发记录；卸载仅删宿主管理目录。配置来源见[进程配置](../interfaces/configuration.md#configuration_sources)。
 
 相关文档：[系统启停](system_architecture.md#startup_and_shutdown)、[后端模块地图](backend_modules.md)、[架构目录](index.md)。

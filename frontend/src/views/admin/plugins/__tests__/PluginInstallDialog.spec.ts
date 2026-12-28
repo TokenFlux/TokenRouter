@@ -82,6 +82,26 @@ afterEach(() => {
 })
 
 describe('catalog release review', () => {
+  // The preference is scoped to the reviewed release and is never applied to an update.
+  it('submits the visible unlimited credit choice only for a new installation', async () => {
+    const wrapper = await renderReview('1.0.0')
+    const entry = catalogFixture()
+    entry.versions[0]!.manifest.unlimitedCreditByDefault = true
+    await wrapper.setProps({ entry, version: '2.0.0' })
+    const toggle = '#plugin-install-unlimitedCredit'
+    expect(wrapper.get(toggle).attributes('aria-checked')).toBe('true')
+    await acceptance(wrapper).setValue(true)
+    await submitButton(wrapper).trigger('click')
+    await flushPromises()
+    expect(fixture.install).toHaveBeenCalledWith(
+      expect.objectContaining({ unlimited_credit: true }),
+    )
+    await wrapper.setProps({ version: '1.0.0' })
+    expect(wrapper.get(toggle).attributes('aria-checked')).toBe('false')
+    await wrapper.setProps({ installation: installationFixture() })
+    expect(wrapper.find(toggle).exists()).toBe(false)
+  })
+
   // The administrator accepts permissions for one release, then the page switches the
   // review to another version. Acceptance resets, and the install request carries the
   // second release's exact source, version, and permission set.

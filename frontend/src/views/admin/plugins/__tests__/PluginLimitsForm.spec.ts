@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { mount, type VueWrapper } from '@vue/test-utils'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { ref } from 'vue'
 import type { SubscriptionPlan } from '@/api/payment.types'
 import PluginLimitsForm from '../PluginLimitsForm.vue'
@@ -25,6 +25,43 @@ afterEach(() => {
 })
 
 describe('plugin quota drafts', () => {
+  // Restoring a previous zero reactivates its prohibition. Suspending one
+  // daily ceiling must preserve the other ceiling and the debit policy.
+  it('edits credit scopes independently and restores the last finite values', async () => {
+    const source = limitsFixture()
+    source.wallet.max_credit_per_op = 0
+    source.wallet.unlimited_credit_per_op = true
+    const wrapper = mount(PluginLimitsForm, {
+      props: { value: source, permissions: ['wallet.credit', 'wallet.debit'], plans: [] },
+    })
+    wrappers.push(wrapper)
+    const switches = wrapper.findAll('input[type="checkbox"]')
+    expect(switches).toHaveLength(3)
+    const perOp = wrapper.get<HTMLInputElement>('#plugin-limit-max_credit_per_op')
+    expect(perOp.element.disabled).toBe(true)
+    expect(wrapper.vm.dirty).toBe(false)
+    await switches[0]!.setValue(false)
+    expect(perOp.element.value).toBe('0')
+    await wrapper.get('#plugin-limit-max_credit_per_user_per_day').setValue('invalid')
+    await expect(wrapper.vm.validate()).resolves.toBeNull()
+    await switches[1]!.setValue(true)
+    await wrapper.get('#plugin-limit-max_credit_per_day').setValue('123.45678901')
+    expect(wrapper.vm.dirty).toBe(true)
+    const result = await wrapper.vm.validate()
+    expect(result?.wallet).toEqual({
+      max_credit_per_op: 0,
+      max_credit_per_user_per_day: 5,
+      unlimited_credit_per_user_per_day: true,
+      max_credit_per_day: 123.45678901,
+      max_debit_per_op: 100,
+    })
+    wrapper.vm.reset()
+    await flushPromises()
+    expect(wrapper.vm.dirty).toBe(false)
+    expect(perOp.element.disabled).toBe(true)
+    await expect(wrapper.vm.validate()).resolves.toEqual(source)
+  })
+
   // A wallet-only plugin edits its smallest supported decimal ceiling and an explicit zero.
   // The normalized policy keeps those values and preserves subscription and email groups that the form does not expose.
   it('preserves exact tiny values, zero prohibitions, and hidden policy groups', async () => {

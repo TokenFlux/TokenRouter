@@ -216,4 +216,32 @@ func TestPluginWalletAtomicReplayQuotasAndHistory(t *testing.T) {
 	require.Equal(t, int64(7), cache.balance.Load())
 	require.NoError(t, db.QueryRowContext(t.Context(), "SELECT count(*) FROM plugin_ledger WHERE plugin_id='test.wallet'").Scan(&ledgerCount))
 	require.Equal(t, 7, ledgerCount)
+
+	// A batch above all three defaults still posts one ledger entry. Restoring
+	// a daily ceiling counts that entry without charging for a replay.
+	limits.Wallet.UnlimitedCreditPerOp = true
+	limits.Wallet.UnlimitedCreditPerUserPerDay = true
+	limits.Wallet.UnlimitedCreditPerDay = true
+	installation.Limits, err = json.Marshal(limits)
+	require.NoError(t, err)
+	require.NoError(t, store.Save(t.Context(), installation))
+	batch := plugin.WalletInput{UserID: user.ID, Amount: "1000", Key: "batch", Reason: "Batch credit"}
+	paid, err := wallet.Credit(t.Context(), binding, batch)
+	require.NoError(t, err)
+	require.Equal(t, "1012.00000000", paid.After)
+	limits.Wallet.UnlimitedCreditPerDay = false
+	installation.Limits, err = json.Marshal(limits)
+	require.NoError(t, err)
+	require.NoError(t, store.Save(t.Context(), installation))
+	replayed, err = wallet.Credit(t.Context(), binding, batch)
+	require.NoError(t, err)
+	require.True(t, replayed.Replayed)
+	input.Key = "daily-restored"
+	_, err = wallet.Credit(t.Context(), binding, input)
+	require.ErrorIs(t, err, plugin.ErrLimitExceeded)
+	require.NoError(t, db.QueryRowContext(t.Context(), "SELECT balance, total_recharged FROM users WHERE id=$1", user.ID).Scan(&balance, &recharged))
+	require.Equal(t, 1012.0, balance)
+	require.Equal(t, 99.0, recharged)
+	require.NoError(t, db.QueryRowContext(t.Context(), "SELECT count(*) FROM plugin_ledger WHERE plugin_id='test.wallet'").Scan(&ledgerCount))
+	require.Equal(t, 8, ledgerCount)
 }

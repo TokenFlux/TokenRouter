@@ -82,6 +82,9 @@ func (m *Manifest) Validate() error {
 		}
 		seen[permission] = true
 	}
+	if m.UnlimitedCreditByDefault && !seen["wallet.credit"] {
+		e.add("unlimitedCreditByDefault", "requires wallet.credit")
+	}
 	if len(m.Network) > 20 {
 		e.add("network", "must contain at most 20 hostnames")
 	}

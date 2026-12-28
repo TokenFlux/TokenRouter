@@ -161,7 +161,9 @@ export default {
   },
   limits: {
     amountUnit: 'Amount unit: {unit}.',
-    zeroHint: 'A value of 0 prohibits the corresponding action.',
+    zeroHint: 'A limit of 0 prohibits the corresponding action.',
+    unlimited: 'Unlimited',
+    unlimitedFor: 'No limit for {field}',
     allowedPlans: 'Allowed subscription plans',
     plansHint: 'An empty selection prohibits subscription issuance.',
     noPlans: 'No plans are available for selection.',
@@ -316,6 +318,9 @@ export default {
     platform: 'Package platform',
     manifestDigest: 'Manifest SHA-256',
     enableAfterInstall: 'Enable after installation',
+    unlimitedCredit: 'Unlimited wallet credits',
+    unlimitedCreditHint:
+      'Allow credits without a per-operation, daily per-user or daily plugin limit. You can set each limit separately after installation.',
     trustWarning:
       'Install only packages from a publisher you trust. Plugin code runs with host access.',
     install: 'Install',

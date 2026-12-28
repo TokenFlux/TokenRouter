@@ -27,6 +27,7 @@ interface LimitField {
   group: keyof PluginLimits // Owning persisted policy group.
   key: string // Fixed backend field name.
   integer: boolean // Count rather than monetary amount.
+  unlimited?: Extract<keyof PluginLimits['wallet'], `unlimited_${string}`> // Independent credit switch.
 }
 
 // Props supplies the last persisted policy and the current grant and plan context.
@@ -41,9 +42,24 @@ const props = defineProps<{
 // Numeric metadata uses fixed backend keys; permission checks determine visibility,
 // while the complete source policy supplies values for groups without visible controls.
 const definitions: LimitField[] = [
-  { group: 'wallet', key: 'max_credit_per_op', integer: false },
-  { group: 'wallet', key: 'max_credit_per_user_per_day', integer: false },
-  { group: 'wallet', key: 'max_credit_per_day', integer: false },
+  {
+    group: 'wallet',
+    key: 'max_credit_per_op',
+    integer: false,
+    unlimited: 'unlimited_credit_per_op',
+  },
+  {
+    group: 'wallet',
+    key: 'max_credit_per_user_per_day',
+    integer: false,
+    unlimited: 'unlimited_credit_per_user_per_day',
+  },
+  {
+    group: 'wallet',
+    key: 'max_credit_per_day',
+    integer: false,
+    unlimited: 'unlimited_credit_per_day',
+  },
   { group: 'wallet', key: 'max_debit_per_op', integer: false },
   { group: 'redeem', key: 'max_balance_per_code', integer: false },
   { group: 'redeem', key: 'max_balance_value_per_day', integer: false },
@@ -60,6 +76,7 @@ const { t } = useI18n()
 const { balanceUnitName } = useBalanceDisplay()
 const root = ref<HTMLElement | null>(null)
 const draft = ref<Record<string, string>>({})
+const unlimited = ref<Record<string, boolean>>({})
 const errors = ref<Record<string, string>>({})
 const planIds = ref({ redeem: [] as number[], subscription: [] as number[] })
 const fields = computed(() =>
@@ -83,6 +100,9 @@ const groups = computed(() => [...new Set(fields.value.map((field) => field.grou
  * incomplete edits and their validation messages stay visible for correction.
  */
 function resetDraft(): void {
+  for (const field of definitions) {
+    if (field.unlimited) unlimited.value[field.key] = !!props.value.wallet[field.unlimited]
+  }
   draft.value = Object.fromEntries(
     definitions.map((field) => [
       field.key,
@@ -141,6 +161,13 @@ async function validate(): Promise<PluginLimits | null> {
   }
   const failures: Record<string, string> = {}
   for (const field of fields.value) {
+    if (field.unlimited) {
+      if (unlimited.value[field.key]) {
+        output.wallet[field.unlimited] = true
+        continue
+      }
+      delete output.wallet[field.unlimited]
+    }
     const text = draft.value[field.key] ?? ''
     const value = Number(text)
     const places = pluginDecimalPlaces(text)
@@ -168,11 +195,16 @@ function samePlans(left: number[], right: number[]): boolean {
 // policy, letting the owning tab show its save bar only while edits are pending.
 const dirty = computed(
   () =>
-    definitions.some(
-      (field) =>
+    definitions.some((field) => {
+      if (field.unlimited) {
+        if (unlimited.value[field.key] !== !!props.value.wallet[field.unlimited]) return true
+        if (unlimited.value[field.key]) return false
+      }
+      return (
         draft.value[field.key] !==
-        String((props.value[field.group] as unknown as Record<string, unknown>)[field.key]),
-    ) ||
+        String((props.value[field.group] as unknown as Record<string, unknown>)[field.key])
+      )
+    }) ||
     !samePlans(planIds.value.redeem, props.value.redeem.allowed_plan_ids) ||
     !samePlans(planIds.value.subscription, props.value.subscription.allowed_plan_ids),
 )
@@ -206,14 +238,33 @@ defineExpose({ validate, dirty, reset: resetDraft })
           :hint="t(`admin.plugins.limits.hints.${field.key}`)"
           field
         >
-          <Input
-            :id="`plugin-limit-${field.key}`"
-            v-model="draft[field.key]"
-            :inputmode="field.integer ? 'numeric' : 'decimal'"
-            :disabled="disabled"
-            :error="errors[field.key]"
-            @update:model-value="delete errors[field.key]"
-          />
+          <div class="flex items-center gap-3">
+            <Input
+              :id="`plugin-limit-${field.key}`"
+              :model-value="unlimited[field.key] ? '' : draft[field.key]"
+              :inputmode="field.integer ? 'numeric' : 'decimal'"
+              :disabled="disabled || unlimited[field.key]"
+              :error="errors[field.key]"
+              @update:model-value="
+                draft[field.key] = $event;
+                delete errors[field.key];
+              "
+            />
+            <label v-if="field.unlimited" class="flex shrink-0 items-center gap-2 text-sm">
+              <input
+                v-model="unlimited[field.key]"
+                type="checkbox"
+                :disabled="disabled"
+                :aria-label="
+                  t('admin.plugins.limits.unlimitedFor', {
+                    field: t(`admin.plugins.limits.fields.${field.key}`),
+                  })
+                "
+                @change="delete errors[field.key]"
+              />
+              {{ t('admin.plugins.limits.unlimited') }}
+            </label>
+          </div>
         </SettingRow>
       </div>
       <fieldset v-if="group === 'redeem' || group === 'subscription'" class="space-y-2">

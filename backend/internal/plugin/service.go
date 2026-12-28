@@ -33,6 +33,7 @@ type InstallInput struct {
 	Source            Source            `json:"source"`                        // requested package distribution source
 	UploadToken       string            `json:"upload_token,omitempty"`        // inspected staged archive handle
 	AcceptPermissions []string          `json:"accept_permissions"`            // explicitly accepted capability names
+	UnlimitedCredit   bool              `json:"unlimited_credit,omitempty"`    // reviewer's initial choice for all three credit ceilings
 	Enable            bool              `json:"enable"`                        // requested initial runtime availability
 	IgnoreHostVersion bool              `json:"ignore_host_version,omitempty"` // bypass only gateway version bounds
 	Force             bool              `json:"force,omitempty"`               // replace an existing durable installation
@@ -118,6 +119,9 @@ func (s *Service) Install(ctx context.Context, input InstallInput, actor int64) 
 			return repairErr
 		}
 		if !errors.Is(err, ErrPluginNotFound) {
+			return err
+		}
+		if err := item.initializeCreditLimits(input.UnlimitedCredit); err != nil {
 			return err
 		}
 		if len(input.PagePaths) > 0 {

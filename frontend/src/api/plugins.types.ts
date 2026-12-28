@@ -41,6 +41,7 @@ export interface PluginManifest {
   icon?: string // Declared public SVG or PNG.
   homepage?: string // Optional publisher product homepage.
   permissions?: string[] // Requested host capability permissions.
+  unlimitedCreditByDefault?: boolean // Initial credit selection during new installation review.
   network?: string[] // Declared outbound hosts without enforcement.
   resources?: PluginResources // Advisory native memory allowance.
   config?: PluginConfiguration // Ordered editable configuration schema.

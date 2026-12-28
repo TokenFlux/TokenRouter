@@ -53,6 +53,7 @@ const installing = ref(false)
 const pagePaths = ref<Record<string, string>>({})
 const accepted = ref(false)
 const enable = ref(true)
+const unlimitedCredit = ref(false)
 // Testing exceptions belong to one review and reset before another package is approved.
 const ignoreHostVersion = ref(false)
 const force = ref(false)
@@ -130,7 +131,10 @@ async function readPackage(): Promise<void> {
   force.value = false
   try {
     const result = await stepUp.run(() => pluginsAPI.upload(selected, signal))
-    if (current === generation) preview.value = result
+    if (current === generation) {
+      preview.value = result
+      unlimitedCredit.value = !!result.manifest.unlimitedCreditByDefault
+    }
   } catch (failure) {
     if (current === generation && !isStepUpCancelled(failure))
       error.value = pluginErrorMessage(failure, t('admin.plugins.review.uploadFailed'))
@@ -158,6 +162,7 @@ async function install(): Promise<void> {
   }
   const current = generation
   const update = existing.value && !sameVersion.value && !force.value
+  const grantUnlimited = !existing.value && unlimitedCredit.value
   const targetID = existing.value?.plugin_id ?? selected.manifest.id
   const options = {
     ...(ignoreHostVersion.value && { ignore_host_version: true }),
@@ -176,6 +181,7 @@ async function install(): Promise<void> {
         : pluginsAPI.install({
             ...options,
             source: 'upload',
+            ...(grantUnlimited && { unlimited_credit: true }),
             upload_token: selected.upload_token,
             accept_permissions: selected.manifest.permissions ?? [],
             ...(Object.values(pagePaths.value).some(Boolean)
@@ -311,6 +317,14 @@ onBeforeUnmount(() => {
           :new-permissions="existing ? newPermissions : undefined"
         />
         <div class="space-y-3 border-t border-gray-100 pt-4 dark:border-dark-700">
+          <SettingToggleRow
+            v-if="!existing && preview.manifest.permissions?.includes('wallet.credit')"
+            id="plugin-upload-unlimitedCredit"
+            v-model="unlimitedCredit"
+            :label="t('admin.plugins.review.unlimitedCredit')"
+            :hint="t('admin.plugins.review.unlimitedCreditHint')"
+            :disabled="installing"
+          />
           <label v-if="preview.manifest.permissions?.length" class="flex items-start gap-2 text-sm"
             ><input
               v-model="accepted"

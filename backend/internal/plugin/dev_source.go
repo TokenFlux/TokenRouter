@@ -128,6 +128,9 @@ func (d *DevSource) loadDirectory(ctx context.Context, directory string) error {
 		LocalDirectory:  absolute,
 		VersionSnapshot: VersionSnapshot{Version: local.Manifest.Version, Source: SourceDev, Manifest: local.Manifest, GrantedPermissions: slices.Clone(local.Manifest.Permissions)},
 	}
+	if err := item.initializeCreditLimits(local.Manifest.UnlimitedCreditByDefault); err != nil {
+		return err
+	}
 	if err := d.configuration.Set(&item.VersionSnapshot, nil, false); err != nil {
 		return err
 	}

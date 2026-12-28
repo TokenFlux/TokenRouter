@@ -88,6 +88,30 @@ afterEach(() => {
 })
 
 describe('reviewed package uploads', () => {
+  // Reviewers can override the initial choice before granting wallet access.
+  it.each([true, false])('honors the reviewed unlimited credit choice %s', async (allow) => {
+    const { manifest } = installationFixture()
+    fixture.upload.mockResolvedValueOnce({
+      upload_token: 'credit-preview',
+      expires_at: new Date(Date.now() + 1800000).toISOString(),
+      manifest: { ...manifest, unlimitedCreditByDefault: true },
+      manifest_sha256: 'b'.repeat(64),
+      platform: 'darwin/arm64',
+    })
+    const wrapper = mountUpload()
+    await selectPackage(wrapper)
+    await button(wrapper, 'admin.plugins.review.validate').trigger('click')
+    await flushPromises()
+    const toggle = wrapper.get('#plugin-upload-unlimitedCredit')
+    expect(toggle.attributes('aria-checked')).toBe('true')
+    if (!allow) await toggle.trigger('click')
+    await wrapper.get('input[type="checkbox"]').setValue(true)
+    await button(wrapper, 'admin.plugins.review.install').trigger('click')
+    await flushPromises()
+    expect(fixture.install).toHaveBeenCalledOnce()
+    expect(fixture.install.mock.calls[0]![0].unlimited_credit).toBe(allow || undefined)
+  })
+
   // Reading an archive returns requested grants but must not execute installation.
   // The actual install action remains disabled until explicit permission confirmation and sends the exact reviewed grant set afterward.
   it('requires permission confirmation after preview and before installation', async () => {
