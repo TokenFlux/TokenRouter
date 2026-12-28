@@ -25,6 +25,8 @@ import (
 // must merge omitted stored secrets before normalization, then separate and
 // encrypt those fields before persistence or administrative responses.
 
+const maxConfigFields = 128
+
 // Configuration keys are portable across JSON, frontend forms, and plugin language bindings without reserved punctuation or whitespace.
 var fieldKeyPattern = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_]{0,63}$`)
 
@@ -69,8 +71,8 @@ type Option struct {
 // Defaults use the same constraint checker as submitted values, ensuring an
 // omitted optional value cannot introduce an otherwise prohibited setting.
 func (c Config) validate(e *ValidationError) {
-	if len(c.Fields) > 50 {
-		e.add("config.fields", "must contain at most 50 fields")
+	if len(c.Fields) > maxConfigFields {
+		e.add("config.fields", fmt.Sprintf("must contain at most %d fields", maxConfigFields))
 	}
 	groups := make(map[string]bool, len(c.Groups))
 	for i, group := range c.Groups {

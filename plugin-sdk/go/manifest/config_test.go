@@ -2,6 +2,7 @@ package manifest
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -130,6 +131,24 @@ func TestConfigNormalizePreservesExplicitValues(t *testing.T) {
 	}
 }
 
+// TestConfigFieldLimit uses distinct keys so duplicate validation cannot
+// mask a missing or off-by-one size check.
+func TestConfigFieldLimit(t *testing.T) {
+	m := validManifest(t)
+	for len(m.Config.Fields) < 128 {
+		f := m.Config.Fields[0]
+		f.Key = "field_" + strconv.Itoa(len(m.Config.Fields))
+		m.Config.Fields = append(m.Config.Fields, f)
+	}
+	if err := m.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	m.Config.Fields = append(m.Config.Fields, Field{Key: "extra", Type: "boolean", Label: LocalizedText{"en": "Extra"}})
+	if err := m.Validate(); err == nil || !strings.Contains(err.Error(), "at most 128 fields") {
+		t.Fatalf("expected field limit: %v", err)
+	}
+}
+
 // TestConfigValidationRejectsInvalidSchemas checks field identity, type-specific
 // constraints, and defaults before administrator input is evaluated. Every
 // invalid schema must fail even when no values were supplied.
@@ -142,11 +161,6 @@ func TestConfigValidationRejectsInvalidSchemas(t *testing.T) {
 	}{
 		{"key", func(c *Config) { c.Fields[0].Key = "_invalid" }},
 		{"duplicate", func(c *Config) { c.Fields = append(c.Fields, c.Fields[0]) }},
-		{"count", func(c *Config) {
-			for len(c.Fields) < 51 {
-				c.Fields = append(c.Fields, c.Fields[0])
-			}
-		}},
 		{"type", func(c *Config) { c.Fields[0].Type = "object" }},
 		{"label", func(c *Config) { c.Fields[0].Label = LocalizedText{"zh": "名字"} }},
 		{"secret-default", func(c *Config) { c.Fields[0].Type = "secret" }},
