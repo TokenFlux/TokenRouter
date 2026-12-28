@@ -160,6 +160,14 @@ def plan(files, base, go_packages=go_test_packages):
         if test_packages:
             commands.append(('backend', ['go', 'test', *test_packages]))
 
+    # Manifest descriptors also appear in MCP responses. Exercise the DTO
+    # redaction contract even on mixed SDK and host pushes.
+    mcp_contract = ('plugin-sdk/go/manifest/', 'backend/internal/plugin/httpapi/',
+                    'backend/internal/mcp/httpapi/')
+    if (not go_deps and any(f.startswith(mcp_contract) and f.endswith('.go') for f in files)
+            and not any(f.startswith('backend/tests/integration/mcp/') for f in go_files)):
+        commands.append(('backend', ['go', 'test', './tests/integration/mcp']))
+
     if sdk_go:
         commands.append(('plugin-sdk/go', ['bash', '../../tools/golangci-lint.sh', 'run', './...']))
         commands.append(('plugin-sdk/go', ['go', 'test', './...']))

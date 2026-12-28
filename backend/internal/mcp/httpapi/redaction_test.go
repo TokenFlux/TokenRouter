@@ -204,6 +204,34 @@ func TestPluginSecretPresenceMarkersRemainVisible(t *testing.T) {
 	require.True(t, publicMCPField("plugins.get", "response/data/manifest/config/fields/*/key", "key", "password"))
 }
 
+// TestPluginManifestIdentifiersArePathBound exposes field and group references
+// only within the corresponding response DTO, never inside plugin-owned values.
+func TestPluginManifestIdentifiersArePathBound(t *testing.T) {
+	for _, descriptor := range []string{"fields", "groups"} {
+		suffix := "/manifest/config/" + descriptor + "/*/key"
+		for _, tc := range []struct {
+			operation string // management operation owning the descriptor
+			root      string // location of an installation or catalog release
+		}{
+			{"plugins.list", "response/data/*"},
+			{"plugins.get", "response/data"},
+			{"plugins.pages.update", "response/data"},
+			{"plugins.install", "response/data/installation"},
+			{"plugins.catalog.list", "response/data/*"},
+			{"plugins.catalog.list", "response/data/*/versions/*"},
+			{"plugins.catalog.get", "response/data"},
+			{"plugins.catalog.get", "response/data/versions/*"},
+		} {
+			require.True(t, publicMCPField(tc.operation, tc.root+suffix, "key", "options"))
+			require.False(t, publicMCPField(tc.operation, tc.root+suffix, "key", json.Number("1")))
+		}
+		require.False(t, publicMCPField("plugins.config.get", "response/data/values"+suffix, "key", "private"))
+		require.False(t, publicMCPField("plugins.get", "response/data/extra"+suffix, "key", "private"))
+		require.False(t, publicMCPField("plugins.install", "arguments/body"+suffix, "key", "private"))
+		require.False(t, publicMCPField("providers.get", "response/data"+suffix, "key", "private"))
+	}
+}
+
 // TestProtocolConversionLossCountsRetainReplayTokenDroppedCounter verifies that
 // MCP result redaction preserves integer replay_token_dropped counters inside
 // protocol_conversion.loss_counts while still masking string values under that key.

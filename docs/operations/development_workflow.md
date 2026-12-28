@@ -318,6 +318,7 @@ Q3、M1 与脚本化上游共用[严格请求规则](../../backend/internal/prot
 | 任意文件 | `git diff --check` |
 | `docs/**` 或应用源码/脚本 | `python3 tools/check_docs.py`（Project Doc 索引、相对链接与 `@project-doc` 代码锚点） |
 | `backend/**/*.go` | Go 格式、全量架构检查，改动包的 golangci-lint（`--new-from-rev`，带 integration 标签）和 `go test` |
+| 插件 SDK 的 `manifest`、插件或 MCP 的 `httpapi` Go 文件 | 追加 `go test ./tests/integration/mcp`，验证管理响应的字段脱敏契约 |
 | `backend/go.mod`、`backend/go.sum` | 同上，lint 和测试范围扩大到整个模块 |
 | `tools/architecture/` | 重新扫描后端源码，执行依赖、文件布局与协议场景归属检查，禁用 Go 测试结果缓存 |
 | `frontend/src`、`frontend/public` | 全量前端格式、ESLint、注释、依赖、UI token、类型和检查脚本测试；应用测试用 `vitest related`，删除源文件时运行完整 Vitest |

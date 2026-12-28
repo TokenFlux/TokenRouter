@@ -200,9 +200,6 @@ func publicMCPField(operation, path, key string, value any) bool {
 			return presence
 		}
 	}
-	if strings.HasPrefix(operation, "plugins.") && strings.HasSuffix(path, "/manifest/config/fields/*/key") && strings.HasPrefix(path, "response/data/") {
-		return metadataString.accepts(value)
-	}
 	if kind, ok := mcpMetadataFields[normalizeMCPField(key)]; ok {
 		if kind.accepts(value) {
 			return true
@@ -291,10 +288,20 @@ func publicMCPField(operation, path, key string, value any) bool {
 		return path == "response/data/*/public_key"
 	case "plugins.indexes.create", "plugins.indexes.update":
 		return path == "arguments/body/public_key" || path == "response/data/public_key"
+	case "plugins.list":
+		return pluginConfigIdentifier(path, "response/data/*")
+	case "plugins.get", "plugins.pages.update", "plugins.uploads.create":
+		return pluginConfigIdentifier(path, "response/data")
+	case "plugins.install", "plugins.enable", "plugins.disable", "plugins.update", "plugins.rollback":
+		return pluginConfigIdentifier(path, "response/data/installation")
 	case "plugins.catalog.list":
-		return path == "response/data/*/versions/*/incompatibilities/*/code"
+		return path == "response/data/*/versions/*/incompatibilities/*/code" ||
+			pluginConfigIdentifier(path, "response/data/*") ||
+			pluginConfigIdentifier(path, "response/data/*/versions/*")
 	case "plugins.catalog.get":
-		return path == "response/data/versions/*/incompatibilities/*/code"
+		return path == "response/data/versions/*/incompatibilities/*/code" ||
+			pluginConfigIdentifier(path, "response/data") ||
+			pluginConfigIdentifier(path, "response/data/versions/*")
 	case "providers.list":
 		return path == "response/data/items/*/qoder_model_catalog_status/model_details/*/key" ||
 			path == "response/data/items/*/extra/cn_usage_monitor_snapshot/last_error/code"
@@ -308,6 +315,13 @@ func publicMCPField(operation, path, key string, value any) bool {
 		return path == "response/data/by_user/*/api_keys"
 	}
 	return false
+}
+
+// pluginConfigIdentifier matches string IDs on declared manifest descriptors.
+// A plugin's arbitrary configuration values cannot opt in by mimicking a suffix.
+func pluginConfigIdentifier(path, root string) bool {
+	return path == root+"/manifest/config/fields/*/key" ||
+		path == root+"/manifest/config/groups/*/key"
 }
 
 // isSingleProviderViewOperation reports whether operation returns a single

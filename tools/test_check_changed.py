@@ -39,8 +39,21 @@ class PlanTest(unittest.TestCase):
         result = flat(['plugin-sdk/go/manifest/manifest.go'])
         self.assertIn('go test ./...', result)
         self.assertIn('go test ./internal/plugin/... ./internal/app', result)
+        self.assertIn('go test ./tests/integration/mcp', result)
         self.assertIn('bash ../../tools/golangci-lint.sh run ./...', result)
         self.assertFalse(any('pnpm' in line for line in result))
+
+    def test_plugin_response_changes_check_mcp_redaction(self):
+        """Mixed manifest and backend changes also need the MCP response checks.
+
+        Running only the directly edited packages misses a new sensitive-looking
+        field in a manifest returned through a catalog or installation DTO.
+        """
+        for files in (['plugin-sdk/go/manifest/config.go', 'backend/internal/plugin/kv.go'],
+                      ['backend/internal/plugin/httpapi/admin.go'],
+                      ['backend/internal/mcp/httpapi/redaction.go']):
+            with self.subTest(files=files):
+                self.assertIn('go test ./tests/integration/mcp', flat(files))
 
     def test_plugin_web_change_builds_sdk_and_consumer(self):
         """A frontend SDK change must compile the minimal consumer against its types.

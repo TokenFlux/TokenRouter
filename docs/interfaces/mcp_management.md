@@ -142,7 +142,8 @@ OAuth 直接复用站点的 `frontend_url`（后台非空值优先，未填用�
 | 跨协议同名结构 | 归一化大小写与分隔符，按协议分别登记合法结构（如 OpenAI `prompt_tokens_details` 对象与 Gemini `promptTokensDetails` 数组均保留，内部凭据照常遮蔽） |
 | 模型指标阈值 | 仅设置查询和更新响应的 `data.marketplace_metrics_min_input_tokens` 与更新请求体的同名数字可见；其他路径和字符串仍遮蔽 |
 | 特定保留类型 | 数字：`extra.mcp_token_id`、`replay_token_dropped`、`image_cache_read_tokens`、`cache_read_input_image_token_cost`、`ollama_max_tokens_cap`、`api_key_group_id`；布尔：`session_token_present`、`antigravity_force_token_refresh`、`openai_apikey_responses_websockets_v2_enabled`；字符串：`anthropic_apikey_auth_scheme`、`antigravity_force_token_refresh_{at,reason}`；对象：指定路径下的 Grok 配额快照 `tokens`（递归检查内部凭据） |
-| 歧义键路径限定 | `key`、`code`、`public_key`、`api_keys`、`aliyun_captcha_access_key_id`、`authorization` 须同时匹配操作与字段路径，仅放行默认价格项标识、用户属性键、运维锁名、协议授权类别、高级调度评分项键、插件索引 Ed25519 公钥钉扎与目录不兼容码、Qoder 模型目录键、上游用量批量错误码、配额重置状态码、风控关联密钥展示名、阿里云验证码 AccessKey ID、HTTP 错误码和 SSE 错误事件码 |
+| 插件配置标识 | 仅在插件安装、上传和目录响应的清单中保留配置字段与分组的字符串标识（`config.fields[].key`、`config.groups[].key`）。提交的配置值和其他对象中的同名字段仍按敏感字段规则处理。 |
+| 歧义键路径限定 | `key`、`code`、`public_key`、`api_keys`、`aliyun_captcha_access_key_id`、`authorization` 须同时匹配操作与字段路径，除上述插件配置标识外，仅放行默认价格项标识、用户属性键、运维锁名、协议授权类别、高级调度评分项键、插件索引 Ed25519 公钥钉扎与目录不兼容码、Qoder 模型目录键、上游用量批量错误码、配额重置状态码、风控关联密钥展示名、阿里云验证码 AccessKey ID、HTTP 错误码和 SSE 错误事件码 |
 
 ### 受保护文件与上传
 
