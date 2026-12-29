@@ -13,7 +13,7 @@
 
 | 资源 | 地址 |
 | --- | --- |
-| Go SDK v0.4.0 | [模块版本与说明](https://github.com/TokenFlux/TokenRouter/releases/tag/plugin-sdk/go/v0.4.0) |
+| Go SDK v0.5.0 | [模块版本与说明](https://github.com/TokenFlux/TokenRouter/releases/tag/plugin-sdk/go/v0.5.0) |
 | Web SDK 0.5.0 | [@tokenflux/tokenrouter-plugin-sdk](https://www.npmjs.com/package/@tokenflux/tokenrouter-plugin-sdk/v/0.5.0) |
 | 插件模板 | [TokenFlux/tokenrouter-plugin-template](https://github.com/TokenFlux/tokenrouter-plugin-template) |
 | 每日签到插件 | [TokenFlux/tr-plugin-checkin](https://github.com/TokenFlux/tr-plugin-checkin) |
