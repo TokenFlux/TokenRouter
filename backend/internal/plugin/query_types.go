@@ -191,10 +191,19 @@ type UsageReader interface {
 	Ranking(context.Context, time.Time, time.Time, int, string) ([]RankingView, error)
 }
 
-// RechargeReader supplies exact credited units without exposing order history.
+// RechargeView exposes only the caller's lifetime purchase flags and exact
+// totals since the requested time. No order IDs or current plan terms are included.
+type RechargeView struct {
+	HasRecharged                  bool   // completed a paid balance order
+	Credited                      string // credited balance units
+	HasSubscribed                 bool   // completed a paid subscription order
+	SubscriptionMonthlyLimitTotal string // purchased monthly quota units
+}
+
+// RechargeReader supplies exact purchase aggregates without exposing order history.
 type RechargeReader interface {
-	// RechargeSummary separates lifetime eligibility from a bounded amount.
-	RechargeSummary(context.Context, int64, time.Time) (bool, string, error)
+	// RechargeSummary separates lifetime eligibility from time-bounded amounts.
+	RechargeSummary(context.Context, int64, time.Time) (RechargeView, error)
 }
 
 // OrderReader retrieves only the requested account's sanitized purchase page.
@@ -213,7 +222,7 @@ type CatalogReader interface {
 
 // QueryReaders binds host-owned read collaborators before a query service is published.
 type QueryReaders struct {
-	Recharges     RechargeReader     // caller-only balance fulfillment
+	Recharges     RechargeReader     // caller-only fulfilled purchase totals
 	Site          SiteReader         // public site context reader
 	Users         UserReader         // profile and funding reader
 	Subscriptions SubscriptionReader // offered plan and entitlement reader

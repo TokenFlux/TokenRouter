@@ -178,7 +178,9 @@ func (s Usage) Ranking(ctx context.Context, request *pluginpb.GetUsageRankingReq
 	return hostResult(s.rpc.GetUsageRanking(ctx, request))
 }
 
-// RechargeSummary reads the caller's completed balance recharge total from an inclusive Unix timestamp.
+// RechargeSummary reads the caller's lifetime purchase flags and separate
+// balance and subscription quota totals since an inclusive Unix timestamp.
+// Hosts before 0.10.5 only return HasRecharged and Credited.
 func (s Orders) RechargeSummary(ctx context.Context, caller Caller, sinceUnix int64) (*pluginpb.RechargeSummary, error) {
 	return hostResult(s.rpc.GetRechargeSummary(ctx, &pluginpb.GetRechargeSummaryRequest{UserId: caller.UserID, Grant: caller.grant, SinceUnix: sinceUnix}))
 }

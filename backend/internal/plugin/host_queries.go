@@ -139,18 +139,18 @@ func (q *Queries) Subscriptions(ctx context.Context, binding Binding, id int64, 
 
 // RechargeSummary requires both explicit permission and a ticket for this account.
 // @project-doc docs/interfaces/plugin_contracts.md#recharge_summary
-func (q *Queries) RechargeSummary(ctx context.Context, binding Binding, id int64, grant string, since int64) (bool, string, error) {
+func (q *Queries) RechargeSummary(ctx context.Context, binding Binding, id int64, grant string, since int64) (RechargeView, error) {
 	if err := requireQueryUser(binding, "payment.self", id); err != nil {
-		return false, "", err
+		return RechargeView{}, err
 	}
 	if since < 0 || since > 253402300799 {
-		return false, "", ErrInvalidArgument
+		return RechargeView{}, ErrInvalidArgument
 	}
 	if err := q.grants.Verify(binding.PluginID, id, grant); err != nil {
-		return false, "", err
+		return RechargeView{}, err
 	}
 	if q.readers.Recharges == nil {
-		return false, "", ErrHostUnavailable
+		return RechargeView{}, ErrHostUnavailable
 	}
 	return q.readers.Recharges.RechargeSummary(ctx, id, time.Unix(since, 0).UTC())
 }

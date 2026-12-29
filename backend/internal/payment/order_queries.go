@@ -25,6 +25,15 @@ type AuditLog struct {
 	CreatedAt time.Time `json:"created_at,omitempty"` // audit creation timestamp
 }
 
+// RechargeSummary separates lifetime eligibility from units earned in the
+// requested completion window. Subscription quotas never credit the wallet.
+type RechargeSummary struct {
+	HasRecharged                  bool   // at least one fulfilled paid balance order
+	Credited                      string // exact balance units credited since the boundary
+	HasSubscribed                 bool   // at least one fulfilled paid subscription order
+	SubscriptionMonthlyLimitTotal string // sum of positive monthly limits at checkout
+}
+
 // GetOrder reads an order and checks that its recorded user matches
 // userID. Every storage error becomes not-found, including read failures;
 // a different recorded user returns forbidden, and a matching order
@@ -58,8 +67,8 @@ func (s *OrderQueries) GetOrderByID(ctx context.Context, orderID int64) (*Order,
 	return o, nil
 }
 
-// RechargeSummary reports actual balance fulfillment without exposing individual transactions.
-func (s *OrderQueries) RechargeSummary(ctx context.Context, id int64, since time.Time) (bool, string, error) {
+// RechargeSummary reports fulfilled purchases without exposing individual transactions.
+func (s *OrderQueries) RechargeSummary(ctx context.Context, id int64, since time.Time) (RechargeSummary, error) {
 	return s.store.RechargeSummary(ctx, id, since)
 }
 

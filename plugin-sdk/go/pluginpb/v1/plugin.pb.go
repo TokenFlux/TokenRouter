@@ -2879,15 +2879,21 @@ func (x *GetRechargeSummaryRequest) GetSinceUnix() int64 {
 	return 0
 }
 
-// RechargeSummary excludes subscriptions, gifts, adjustments and plugin credits.
+// RechargeSummary separates paid top-ups from paid subscription purchases.
+// Gifts, redemptions and plugin credits contribute to neither total.
 type RechargeSummary struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Whether the caller has ever completed a paid balance order.
 	HasRecharged bool `protobuf:"varint,1,opt,name=has_recharged,json=hasRecharged,proto3" json:"has_recharged,omitempty"`
 	// Exact total credited account units since the supplied boundary.
-	Credited      string `protobuf:"bytes,2,opt,name=credited,proto3" json:"credited,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Credited string `protobuf:"bytes,2,opt,name=credited,proto3" json:"credited,omitempty"`
+	// Whether the caller has ever completed a paid subscription purchase.
+	HasSubscribed bool `protobuf:"varint,3,opt,name=has_subscribed,json=hasSubscribed,proto3" json:"has_subscribed,omitempty"`
+	// Exact sum of positive monthly limits snapshotted at checkout, once per
+	// subscription order fulfilled since the boundary. Older hosts omit this field.
+	SubscriptionMonthlyLimitTotal string `protobuf:"bytes,4,opt,name=subscription_monthly_limit_total,json=subscriptionMonthlyLimitTotal,proto3" json:"subscription_monthly_limit_total,omitempty"`
+	unknownFields                 protoimpl.UnknownFields
+	sizeCache                     protoimpl.SizeCache
 }
 
 func (x *RechargeSummary) Reset() {
@@ -2930,6 +2936,20 @@ func (x *RechargeSummary) GetHasRecharged() bool {
 func (x *RechargeSummary) GetCredited() string {
 	if x != nil {
 		return x.Credited
+	}
+	return ""
+}
+
+func (x *RechargeSummary) GetHasSubscribed() bool {
+	if x != nil {
+		return x.HasSubscribed
+	}
+	return false
+}
+
+func (x *RechargeSummary) GetSubscriptionMonthlyLimitTotal() string {
+	if x != nil {
+		return x.SubscriptionMonthlyLimitTotal
 	}
 	return ""
 }
@@ -4538,10 +4558,12 @@ const file_tokenrouter_plugin_v1_plugin_proto_rawDesc = "" +
 	"\auser_id\x18\x01 \x01(\x03R\x06userId\x12\x14\n" +
 	"\x05grant\x18\x02 \x01(\tR\x05grant\x12\x1d\n" +
 	"\n" +
-	"since_unix\x18\x03 \x01(\x03R\tsinceUnix\"R\n" +
+	"since_unix\x18\x03 \x01(\x03R\tsinceUnix\"\xc2\x01\n" +
 	"\x0fRechargeSummary\x12#\n" +
 	"\rhas_recharged\x18\x01 \x01(\bR\fhasRecharged\x12\x1a\n" +
-	"\bcredited\x18\x02 \x01(\tR\bcredited\"y\n" +
+	"\bcredited\x18\x02 \x01(\tR\bcredited\x12%\n" +
+	"\x0ehas_subscribed\x18\x03 \x01(\bR\rhasSubscribed\x12G\n" +
+	" subscription_monthly_limit_total\x18\x04 \x01(\tR\x1dsubscriptionMonthlyLimitTotal\"y\n" +
 	"\x15ListUserOrdersRequest\x12\x17\n" +
 	"\auser_id\x18\x01 \x01(\x03R\x06userId\x12\x12\n" +
 	"\x04page\x18\x02 \x01(\x05R\x04page\x12\x1b\n" +

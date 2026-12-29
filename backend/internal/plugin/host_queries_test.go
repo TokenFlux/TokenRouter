@@ -137,13 +137,13 @@ func TestRechargeSummaryRequiresCallerGrant(t *testing.T) {
 	binding := Binding{PluginID: "test.queries", Permissions: []string{"payment.read"}}
 	token, err := grants.Issue(binding.PluginID, 7)
 	require.NoError(t, err)
-	_, _, err = query.RechargeSummary(t.Context(), binding, 7, token, 0)
+	_, err = query.RechargeSummary(t.Context(), binding, 7, token, 0)
 	require.ErrorIs(t, err, ErrPermissionNotGranted)
 	binding.Permissions = []string{"payment.self"}
-	_, _, err = query.RechargeSummary(t.Context(), binding, 8, token, 0)
+	_, err = query.RechargeSummary(t.Context(), binding, 8, token, 0)
 	require.ErrorIs(t, err, ErrGrantInvalid)
-	_, _, err = query.RechargeSummary(t.Context(), binding, 7, token, -1)
+	_, err = query.RechargeSummary(t.Context(), binding, 7, token, -1)
 	require.ErrorIs(t, err, ErrInvalidArgument)
-	_, _, err = query.RechargeSummary(t.Context(), binding, 7, token, 0)
+	_, err = query.RechargeSummary(t.Context(), binding, 7, token, 0)
 	require.ErrorIs(t, err, ErrHostUnavailable)
 }

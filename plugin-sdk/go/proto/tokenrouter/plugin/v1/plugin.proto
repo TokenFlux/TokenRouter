@@ -521,12 +521,18 @@ message GetRechargeSummaryRequest {
   int64 since_unix = 3;
 }
 
-// RechargeSummary excludes subscriptions, gifts, adjustments and plugin credits.
+// RechargeSummary separates paid top-ups from paid subscription purchases.
+// Gifts, redemptions and plugin credits contribute to neither total.
 message RechargeSummary {
   // Whether the caller has ever completed a paid balance order.
   bool has_recharged = 1;
   // Exact total credited account units since the supplied boundary.
   string credited = 2;
+  // Whether the caller has ever completed a paid subscription purchase.
+  bool has_subscribed = 3;
+  // Exact sum of positive monthly limits snapshotted at checkout, once per
+  // subscription order fulfilled since the boundary. Older hosts omit this field.
+  string subscription_monthly_limit_total = 4;
 }
 
 // ListUserOrdersRequest carries typed input for the corresponding plugin protocol operation.

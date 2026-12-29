@@ -86,7 +86,7 @@ func providePluginQueries(
 		Subscriptions: purchases,
 		Usage:         &pluginUsageQueries{service: usageService, dashboard: dashboard},
 		Orders:        purchases,
-		Recharges:     payments.OrderQueries,
+		Recharges:     purchases,
 		Catalog:       &pluginCatalogQueries{marketplace: marketplace, keys: keys},
 	}, grants)
 }
@@ -242,6 +242,15 @@ func (q *pluginPurchaseQueries) UserSubscriptions(ctx context.Context, id int64,
 		})
 	}
 	return result, nil
+}
+
+// RechargeSummary projects the two purchase types without converting decimal amounts.
+func (q *pluginPurchaseQueries) RechargeSummary(ctx context.Context, id int64, since time.Time) (plugin.RechargeView, error) {
+	summary, err := q.orders.RechargeSummary(ctx, id, since)
+	if err != nil {
+		return plugin.RechargeView{}, err
+	}
+	return plugin.RechargeView(summary), nil
 }
 
 // Orders copies native purchase observations without payment channels or callback fields.

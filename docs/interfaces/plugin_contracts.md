@@ -13,7 +13,7 @@ SDK 使用 MIT 许可证，宿主使用 LGPL-3.0-or-later 许可证。
 - [钱包加款额度](#credit_limits)：首次安装的默认选择、独立限额与恢复。
 - [HTTP 贡献与公开资源](#http_contributions)：路由鉴权、响应过滤与公开资源。
 - [页面入口](#standalone_pages)：自定义路径和独立网页交付。
-- [本人充值汇总](#recharge_summary)：查询范围、时间和精度。
+- [本人充值和订阅汇总](#recharge_summary)：查询范围、时间和精度。
 - [进程协议与 SDK](#process_protocol)：宿主能力与 SDK。
 - [KV 接口](#kv_api)：版本、JSON、TTL 与分页。
 - [Web SDK 与示例](#web_sdk)：构建预设与示例。
@@ -181,10 +181,13 @@ SDK 使用 MIT 许可证，宿主使用 LGPL-3.0-or-later 许可证。
 - 独立应用从 `@tokenflux/tokenrouter-plugin-sdk/standalone` 引入 `standalone()`，用 `mount` 初始化浏览器路由，`link()` 创建分享网址。`assetBase` 用于构造资源 URL。公开文档的请求按匿名处理，受保护文档通过主站会话调用本插件 API。禁止在 URL 中传递凭据。
 
 <a id="recharge_summary"></a>
-## 本人充值汇总
+## 本人充值和订阅汇总
 
 - `payment.self` 授权 `Orders.RechargeSummary(ctx, caller, sinceUnix)`，调用者必须携带匹配本插件及账号的有效票据。时间为含起点的 Unix 秒，0 表示所有留存订单。`payment.read` 订单列表接口保持原义。
-- `has_recharged` 表示曾完成实付余额充值，`credited` 是从指定时间起按履约完成时间汇总的到账数量，使用精确十进制字符串。两项来自同一次数据库读取，不包含订阅、普通兑换、赠送和插件加款。已完成的历史入账不因后续退款倒退，本接口不提供退款净额。
+- 同一次查询只统计本人实付且已履约的余额和订阅订单。两个资格字段覆盖全部留存订单，两个合计字段按履约完成时间从指定时刻起汇总，返回精确十进制字符串。普通兑换、赠送、人工分配和插件加款均不计入。后续退款不会冲减已完成的历史记录。
+- `has_recharged` 和 `credited` 保持原义，分别表示曾完成实付余额充值和区间内实际到账的余额数量。
+- `has_subscribed` 表示曾完成实付订阅购买，与当前订阅状态无关。`subscription_monthly_limit_total` 按每笔购买或续费的 [下单快照](../domains/payments_and_entitlements.md#订单与快照) 累加一次正数 `monthly_limit_usd`，不按有效期倍增，不随额度刷新重复计入。月限额缺失、非数值或非正时该笔贡献零，仍保留购买资格。
+- 依赖订阅汇总的插件须声明 `minHostVersion` 至少为 `0.10.5`。旧宿主仅返回余额字段，订阅合计为空字符串。
 
 <a id="process_protocol"></a>
 ## 进程协议与 SDK

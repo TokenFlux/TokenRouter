@@ -46,7 +46,7 @@ Config 提供 String、Float、Int、Bool、Secret 等读取器。secret 在宿�
 | Redeem | `Issue`；单次使用的余额、并发或订阅码 |
 | Subscriptions | `Plans`、`ListForUser`、`Grant`；发放受套餐白名单和天数限制 |
 | Usage | `Self`、`Summary`、`Stats`、`Ranking`；Self 必须提供本人 Caller |
-| Orders | `RechargeSummary(ctx, caller, sinceUnix)` 使用 `payment.self` 查询本人累计实付充值到账数量。`ListForUser`；仅返回协议声明字段 |
+| Orders | `RechargeSummary(ctx, caller, sinceUnix)` 使用 `payment.self` 查询本人实付余额充值及订阅月限额汇总。`ListForUser`；仅返回协议声明字段 |
 | Catalog | `Models`、`GroupsForUser`；复用宿主可见目录 |
 | Email | `Send`；持久化认领后投递，不自动重发结果未知的邮件 |
 | Captcha | `Verify(ctx, caller, token)`；使用受验证 Caller 中的客户端地址 |
@@ -118,4 +118,6 @@ const bannerURL = new URL('art/banner.webp', app.assetBase)
 
 浏览器路由使用 `routerBase`，分享用 `ordersLink`，相对资源使用 `assetBase`。避免把站点绝对地址写入构建产物。受保护的入口可调用 `app.request('GET', '/status')`，宿主处理登录及续期。公开文档应只请求公开接口。动态接口仍需在后端单独声明权限。
 
-若需要当前用户的有效充值汇总，申请 `payment.self`。在登录接口的请求上下文中读取 `sdk.CallerFrom`，调用 `env.Host.Orders.RechargeSummary(ctx, caller, sinceUnix)`。使用 `HasRecharged` 判断历史资格，`Credited` 是按余额单位返回的十进制字符串。不要把它当作人民币实付金额或退款后的净额。
+申请 `payment.self`，从登录请求的 `sdk.CallerFrom` 获取调用者，再调用 `env.Host.Orders.RechargeSummary(ctx, caller, sinceUnix)`。用 `HasRecharged` 判断是否曾完成实付余额充值，用 `HasSubscribed` 判断是否曾购买实付订阅。两者均包含起点之前的订单。
+
+`Credited` 是起点以来的余额充值到账数量，`SubscriptionMonthlyLimitTotal` 是同期按订单快照累计的订阅月限额。两者都是十进制字符串，分别按业务需要使用，不能当作现金实付额或退款净额。订阅字段要求宿主至少为 0.10.5。详见[本人充值和订阅汇总](../../interfaces/plugin_contracts.md#recharge_summary)。

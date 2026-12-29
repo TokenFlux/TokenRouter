@@ -7,6 +7,7 @@ import (
 
 	dbent "github.com/TokenFlux/TokenRouter/ent"
 	"github.com/TokenFlux/TokenRouter/ent/paymentorder"
+	infrapostgres "github.com/TokenFlux/TokenRouter/internal/infra/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/payment"
 )
 
@@ -26,31 +27,33 @@ import (
 // guarantees. The repository does not apply HTTP authentication to an
 // administrator list call.
 
-// RechargeSummary reads one consistent snapshot, independent of order creation
-// order, page boundaries and the user's current multiplier. Completed credits
-// are counted once. Refunds after fulfillment do not rewind the cumulative total.
-func (s *OrderStore) RechargeSummary(ctx context.Context, id int64, since time.Time) (bool, string, error) {
-	const query = `SELECT COUNT(*) > 0, trim_scale(COALESCE(SUM(amount) FILTER (WHERE completed_at >= $2),0))::text
-FROM payment_orders WHERE user_id=$1 AND order_type='balance'
- AND pay_amount>0 AND amount>0 AND paid_at IS NOT NULL AND completed_at IS NOT NULL
- AND status IN ('COMPLETED','REFUND_REQUESTED','REFUNDING','REFUND_PENDING','REFUND_FAILED','PARTIALLY_REFUNDED','REFUNDED')`
-	rows, err := s.client.QueryContext(ctx, query, id, since)
+// RechargeSummary reads both kinds of purchase in one snapshot. Each paid
+// subscription qualifies even without a finite quota. Only a positive monthly
+// limit from that order contributes units, once, regardless of plan changes,
+// subscription activation or renewal dates. Later refunds never rewind totals.
+// @project-doc docs/interfaces/plugin_contracts.md#recharge_summary
+func (s *OrderStore) RechargeSummary(ctx context.Context, id int64, since time.Time) (payment.RechargeSummary, error) {
+	const query = `
+SELECT count(*) FILTER (WHERE order_type = 'balance') > 0,
+       trim_scale(coalesce(sum(amount) FILTER (
+           WHERE order_type = 'balance' AND completed_at >= $2
+       ), 0))::text,
+       count(*) FILTER (WHERE order_type = 'subscription') > 0,
+       trim_scale(coalesce(sum(greatest((plan_snapshot->'monthly_limit_usd')::numeric, 0)) FILTER (
+           WHERE order_type = 'subscription' AND completed_at >= $2
+             AND jsonb_typeof(plan_snapshot->'monthly_limit_usd') = 'number'
+       ), 0))::text
+FROM payment_orders
+WHERE user_id = $1 AND order_type IN ('balance', 'subscription')
+  AND pay_amount > 0 AND amount > 0 AND paid_at IS NOT NULL AND completed_at IS NOT NULL
+  AND status IN ('COMPLETED','REFUND_REQUESTED','REFUNDING','REFUND_PENDING','REFUND_FAILED','PARTIALLY_REFUNDED','REFUNDED')`
+	var summary payment.RechargeSummary
+	err := infrapostgres.ScanSingleRow(ctx, s.client, query, []any{id, since},
+		&summary.HasRecharged, &summary.Credited, &summary.HasSubscribed, &summary.SubscriptionMonthlyLimitTotal)
 	if err != nil {
-		return false, "", err
+		return payment.RechargeSummary{}, err
 	}
-	defer func() { _ = rows.Close() }()
-	if !rows.Next() {
-		if err = rows.Err(); err != nil {
-			return false, "", err
-		}
-		return false, "", fmt.Errorf("missing recharge aggregate")
-	}
-	var paid bool
-	var credited string
-	if err = rows.Scan(&paid, &credited); err != nil {
-		return false, "", err
-	}
-	return paid, credited, rows.Err()
+	return summary, nil
 }
 
 // GetUserOrders returns the supplied user's matching order count and

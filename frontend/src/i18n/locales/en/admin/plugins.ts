@@ -273,9 +273,9 @@ export default {
       description: 'Read user usage summaries, batch statistics, and rankings.',
     },
     paymentSelf: {
-      name: 'Read own recharge summary',
+      name: 'Read own top-up and subscription summary',
       description:
-        'Check the current user’s recharge eligibility and credited total since a given time.',
+        'Check the current user’s paid top-up and subscription history flags, credits added and monthly limits purchased since a given time.',
     },
     paymentRead: {
       name: 'Read orders',
