@@ -275,7 +275,7 @@
         </article>
       </section>
 
-      <section class="mx-auto mt-20 max-w-7xl">
+      <section v-if="homeFeaturedModelIds.length > 0" class="mx-auto mt-20 max-w-7xl">
         <div class="mb-6 flex items-center justify-between gap-4">
           <div class="min-w-0">
             <h2 class="text-base font-medium leading-[1.35] text-gray-950 dark:text-white">
@@ -901,8 +901,8 @@ const totalModelCount = computed(() =>
   marketplaceGroups.value.reduce((total, group) => total + group.models.length, 0),
 )
 
-// homeFeaturedModelIds reads the configured display order from public settings;
-// an absent or non-array value leaves the page using provider-category cards.
+// @project-doc docs/interfaces/configuration.md#home_featured_models
+// homeFeaturedModelIds controls section visibility and card order independently of catalog loading.
 const homeFeaturedModelIds = computed<string[]>(() => {
   const configured = appStore.cachedPublicSettings?.home_featured_models
   return Array.isArray(configured) ? configured : []

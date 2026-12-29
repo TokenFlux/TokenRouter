@@ -1637,7 +1637,7 @@ export default {
     homeFeaturedModels: {
       title: 'Home featured models',
       description:
-        'Configure the individual model cards shown in the "Supported AI Models" section of the homepage, displayed in this order, up to 12. When empty, the homepage keeps the default provider-category cards.',
+        'Choose up to 12 models for the "Supported AI Models" section of the homepage. Cards appear in the order shown here. Leave the list empty to hide the section.',
       clear: 'Clear',
       add: 'Add model',
       remove: 'Remove model',
