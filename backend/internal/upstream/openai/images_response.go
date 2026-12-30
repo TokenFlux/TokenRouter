@@ -1,9 +1,7 @@
 package openai
 
 import (
-	"bufio"
 	"bytes"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -25,7 +23,7 @@ import (
 // OAuth image generation arrives as Responses lifecycle, partial-image,
 // completed-item, and terminal events. Partial images can be sent before a
 // final result exists, while completed items are retained for a later terminal
-// merge. Exact encoded result and format keys prevent a completed item and its
+// merge. Stable IDs and payloads prevent a completed item and its
 // terminal copy from producing duplicate client events.
 //
 // Usage is observed before error presentation, and downstream failure stops
@@ -225,13 +223,12 @@ func ReadImagesOAuthNonStreaming(
 		if options.OnInterrupted != nil {
 			options.OnInterrupted()
 		}
-		body = completeImageFrames(body)
 		if len(body) == 0 || int64(len(body)) > budget.ResponseLimitBytes {
 			return wire.ForwardUsage{}, 0, nil, options.classify(err)
 		}
 	}
 	var usage wire.ForwardUsage
-	out, _, decodeErr := collectHostedImages(body, func(data []byte) {
+	out, _, decodeErr := collectHostedImages(body, err != nil, func(data []byte) {
 		if ParseOpenAIImagesSSEUsageBytes(data, &usage) {
 			budget.HasUsage = true
 		}
@@ -240,7 +237,7 @@ func ReadImagesOAuthNonStreaming(
 	budget.Generated = len(results) > 0
 	// Only a task consumer may salvage a framed output after interruption.
 	// For HTTP the receipt suppresses retry but never fabricates a success.
-	if err != nil && options.OnInterrupted == nil {
+	if err != nil && (options.OnInterrupted == nil || !budget.Generated) {
 		return usage, 0, nil, options.classify(err)
 	}
 	if decodeErr != nil {
@@ -378,6 +375,8 @@ func ReadImagesOAuthStreaming(
 	var eventBytes, retained, emittedBytes int64
 	var sseData wire.SSEDataAccumulator
 	var processDataErr error
+	var emptySummary string
+
 	processDataDone := false
 	// Compare the same heartbeat-adjusted measure before and after reading, so
 	// comments from either the header wait or body wait cannot block safe recovery.
@@ -421,12 +420,10 @@ func ReadImagesOAuthStreaming(
 		if processDataDone || processDataErr != nil {
 			return
 		}
-		// Record data arrival before validating JSON; lifecycle and malformed
-		// payloads therefore contribute to this reader-specific latency measurement.
-
 		if ParseOpenAIImagesSSEUsageBytes(dataBytes, &usage) {
 			budget.HasUsage = true
 		}
+		awaitingImage := stream.Terminal()
 		preview, pending, decodeErr := stream.Consume(dataBytes)
 		if decodeErr != nil {
 			processDataErr = upstream.InvalidImageResponse("Upstream image stream contains invalid JSON")
@@ -448,32 +445,29 @@ func ReadImagesOAuthStreaming(
 			}
 			return
 		}
+		if awaitingImage && len(stream.Output.Parts) == 0 {
+			return
+		}
 		switch gjson.GetBytes(dataBytes, "type").String() {
 		case "response.output_text.delta":
 			appendFallbackText(gjson.GetBytes(dataBytes, "delta").String())
 		case "response.completed":
 			if len(stream.Output.Parts) == 0 {
-				textFallbackErr := OpenAIImagesTextFallbackErrorForText(fallbackText.String())
-				if textFallbackErr == nil {
-					textFallbackErr = OpenAIImagesTextFallbackError(dataBytes)
+				// Keep explicit text responses on their original error path.
+				// A genuinely empty terminal can still be followed by image items.
+				textErr := OpenAIImagesTextFallbackErrorForText(fallbackText.String())
+				if textErr == nil {
+					textErr = OpenAIImagesTextFallbackError(dataBytes)
 				}
-				if textFallbackErr != nil {
-					retryable := IsOpenAIImagesRetryableUpstreamError(textFallbackErr)
-					options.ObserveError(textFallbackErr.ClientStatusCode(), textFallbackErr.ClientMessage(), SummarizeOpenAIImagesNoOutputBody(dataBytes))
-					if !retryable && !clientDisconnected {
-						TryWriteImagesStreamEvent(c, options, flusher, &clientDisconnected, &lastDownstreamWriteAt, "error", BuildOpenAIImagesStreamErrorBodyFromUpstream(textFallbackErr))
-					}
-					processDataErr = textFallbackErr
-					processDataDone = true
+				if textErr == nil {
+					emptySummary = options.Summary(dataBytes)
 					return
 				}
-				outputErr := fmt.Errorf("upstream did not return image output")
-				// The terminal contains no recognized image or classifiable model text;
-				// record the empty-generation outcome before writing its client error.
-				options.ObserveError(http.StatusBadGateway, "upstream did not return image output", options.Summary(dataBytes))
-				TryWriteImagesStreamEvent(c, options, flusher, &clientDisconnected, &lastDownstreamWriteAt, "error", BuildOpenAIImagesStreamErrorBody(outputErr.Error()))
-				processDataErr = outputErr
-				processDataDone = true
+				options.ObserveError(textErr.ClientStatusCode(), textErr.ClientMessage(), SummarizeOpenAIImagesNoOutputBody(dataBytes))
+				if !IsOpenAIImagesRetryableUpstreamError(textErr) && !clientDisconnected {
+					TryWriteImagesStreamEvent(c, options, flusher, &clientDisconnected, &lastDownstreamWriteAt, "error", BuildOpenAIImagesStreamErrorBodyFromUpstream(textErr))
+				}
+				processDataErr = textErr
 				return
 			}
 			processDataErr = emitImages(&stream.Output)
@@ -494,6 +488,25 @@ func ReadImagesOAuthStreaming(
 		}
 	}
 
+	finalizePending := func() error {
+		if imageCount > 0 {
+			return nil
+		}
+		// EOF can end after completed items but before response.completed; use those
+		// retained results with accumulated metadata as final image events.
+		if stream.Generated() {
+			stream.Finish()
+			return emitImages(&stream.Output)
+		}
+		streamErr := fmt.Errorf("stream disconnected before image generation completed")
+		if stream.Terminal() {
+			streamErr = fmt.Errorf("upstream did not return image output")
+			options.ObserveError(http.StatusBadGateway, streamErr.Error(), emptySummary)
+		}
+		TryWriteImagesStreamEvent(c, options, flusher, &clientDisconnected, &lastDownstreamWriteAt, "error", BuildOpenAIImagesStreamErrorBody(streamErr.Error()))
+		return streamErr
+	}
+
 	processLine := func(line []byte) (bool, error) {
 		if len(line) == 0 {
 			return false, nil
@@ -502,6 +515,9 @@ func ReadImagesOAuthStreaming(
 		if len(bytes.TrimSpace(line)) == 0 {
 			eventBytes = 0
 		} else if data, ok := wire.SSEDataBytes(bytes.TrimRight(line, "\r\n")); ok {
+			if stream.Terminal() && eventBytes == 0 && bytes.Equal(bytes.TrimSpace(data), []byte("[DONE]")) {
+				return true, finalizePending()
+			}
 			if eventBytes != 0 {
 				eventBytes++
 			}
@@ -525,30 +541,15 @@ func ReadImagesOAuthStreaming(
 		return processDataDone, nil
 	}
 
-	finalizePending := func() error {
-		if imageCount > 0 {
-			return nil
-		}
-		// EOF can end after completed items but before response.completed; use those
-		// retained results with accumulated metadata as final image events.
-		if stream.Generated() {
-			stream.Finish()
-			return emitImages(&stream.Output)
-		}
-		streamErr := fmt.Errorf("stream disconnected before image generation completed")
-		TryWriteImagesStreamEvent(c, options, flusher, &clientDisconnected, &lastDownstreamWriteAt, "error", BuildOpenAIImagesStreamErrorBody(streamErr.Error()))
-		return streamErr
-	}
-
 	streamInterval := options.StreamInterval()
 	keepaliveInterval := options.KeepaliveInterval()
 	if streamInterval <= 0 && keepaliveInterval <= 0 {
-		reader := bufio.NewReader(resp.Body)
+		reader := newImageLineReader(resp.Body)
 		for {
-			line, err := readImageLine(reader, budget.ResponseLimitBytes)
-			if failure, ok := errors.AsType[*upstream.ImageFailure](err); ok {
+			line, err := reader.readLine(budget.ResponseLimitBytes)
+			if err != nil && err != io.EOF {
 				budget.BytesRead += int64(len(line))
-				return usage, imageCount, imageOutputSizes, failure
+				return usage, imageCount, imageOutputSizes, options.classify(err)
 			}
 			done, processErr := processLine(line)
 			if processErr != nil {
@@ -559,11 +560,6 @@ func ReadImagesOAuthStreaming(
 			}
 			if err == io.EOF {
 				break
-			}
-			if err != nil {
-				// An interrupted final event is not a complete receipt.
-				err = options.classify(err)
-				return usage, imageCount, imageOutputSizes, err
 			}
 		}
 		if done, processErr := flushData(); processErr != nil {
@@ -600,13 +596,13 @@ func ReadImagesOAuthStreaming(
 	// from causing a false upstream-idle decision in the consumer.
 	go func() {
 		defer close(events)
-		reader := bufio.NewReader(resp.Body)
+		reader := newImageLineReader(resp.Body)
 		for {
-			line, err := readImageLine(reader, budget.ResponseLimitBytes)
+			line, err := reader.readLine(budget.ResponseLimitBytes)
 			if len(line) > 0 {
 				atomic.StoreInt64(&lastReadAt, time.Now().UnixNano())
 			}
-			if _, ok := errors.AsType[*upstream.ImageFailure](err); ok {
+			if err != nil && err != io.EOF {
 				_ = sendEvent(readEvent{line: line, err: err})
 				return
 			}
@@ -616,13 +612,9 @@ func ReadImagesOAuthStreaming(
 			if err == io.EOF {
 				return
 			}
-			if err != nil {
-				_ = sendEvent(readEvent{err: err})
-				return
-			}
 		}
 	}()
-	// Release sends on every return; a producer blocked inside ReadSlice still
+	// Release sends on every return; a producer blocked on a read still
 	// depends on the executor closing the response body.
 	defer close(done)
 
@@ -660,13 +652,9 @@ func ReadImagesOAuthStreaming(
 				}
 				return usage, imageCount, imageOutputSizes, nil
 			}
-			if failure, ok := errors.AsType[*upstream.ImageFailure](ev.err); ok {
-				budget.BytesRead += int64(len(ev.line))
-				return usage, imageCount, imageOutputSizes, failure
-			}
 			if ev.err != nil {
-				ev.err = options.classify(ev.err)
-				return usage, imageCount, imageOutputSizes, ev.err
+				budget.BytesRead += int64(len(ev.line))
+				return usage, imageCount, imageOutputSizes, options.classify(ev.err)
 			}
 			done, processErr := processLine(ev.line)
 			if processErr != nil {
@@ -707,16 +695,4 @@ func ReadImagesOAuthStreaming(
 			lastDownstreamWriteAt = time.Now()
 		}
 	}
-}
-
-// completeImageFrames excludes an unterminated final event after a read
-// failure. Both LF and CRLF delimiters occur in hosted tool streams.
-func completeImageFrames(body []byte) []byte {
-	end := 0
-	for _, sep := range []string{"\n\n", "\r\n\r\n"} {
-		if i := bytes.LastIndex(body, []byte(sep)); i >= 0 {
-			end = max(end, i+len(sep))
-		}
-	}
-	return body[:end]
 }

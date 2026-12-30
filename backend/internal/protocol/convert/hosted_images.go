@@ -2,7 +2,6 @@ package convert
 
 import (
 	"cmp"
-	"slices"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol/codec/responses"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
@@ -21,11 +20,43 @@ type HostedImages struct {
 	Output        ir.ImageOutput
 	size, quality string
 	pending       []ir.Part
-	seen          map[imageIdentity]struct{}
+	seen          imageIndex
 	terminal      bool
 }
 
-type imageIdentity struct{ mime, data string }
+// imageIndex tracks stable item identifiers and the encoded payload itself.
+// A format or quality update never makes a second billable image.
+type imageIndex struct {
+	byID   map[string]int
+	byData map[string]int
+}
+
+// remember returns the position of the first matching receipt. Explicit
+// buffered output arrays may contain separate identical files, so they
+// use only the item ID. Event streams also need the content fallback.
+func (seen *imageIndex) remember(p ir.Part, next int, matchData bool) (int, bool) {
+	if p.ID != "" {
+		if i, ok := seen.byID[p.ID]; ok {
+			return i, true
+		}
+	}
+	if matchData {
+		if i, ok := seen.byData[p.Media.Data]; ok {
+			return i, true
+		}
+		if seen.byData == nil {
+			seen.byData = make(map[string]int)
+		}
+		seen.byData[p.Media.Data] = next
+	}
+	if p.ID != "" {
+		if seen.byID == nil {
+			seen.byID = make(map[string]int)
+		}
+		seen.byID[p.ID] = next
+	}
+	return next, false
+}
 
 // Generated is upstream evidence, separate from client output and charges.
 func (h *HostedImages) Generated() bool { return len(h.pending) > 0 || len(h.Output.Parts) > 0 }
@@ -36,10 +67,15 @@ func (h *HostedImages) Terminal() bool { return h.terminal }
 // Consume returns a preview immediately. A new pending item is reported
 // separately so the reader can enforce its retained-byte budget.
 func (h *HostedImages) Consume(data []byte) (preview *ir.ImageOutput, retained *ir.Media, err error) {
-	if h.terminal {
+	if h.terminal && len(h.Output.Parts) > 0 {
 		return nil, nil, nil
 	}
 	e, err := responses.DecodeImageEvent(data)
+	// Some relays flush an empty terminal before the completed image items.
+	// Keep only late image evidence, ignoring previews and malformed trailers.
+	if h.terminal && (err != nil || len(e.Parts) == 0 || e.Parts[0].Media.Stage != "") {
+		return nil, nil, nil
+	}
 	if err != nil {
 		return nil, nil, err
 	}
@@ -67,14 +103,19 @@ func (h *HostedImages) Consume(data []byte) (preview *ir.ImageOutput, retained *
 			h.quality = cmp.Or(m.Quality, h.quality)
 		}
 		h.apply(m)
-		if h.seen == nil {
-			h.seen = make(map[imageIdentity]struct{})
-		}
-		id := imageIdentity{cmp.Or(m.MIME, ir.ImageMIME(e.Format)), m.Data}
-		if _, exists := h.seen[id]; exists {
+		if i, duplicate := h.seen.remember(e.Parts[0], len(h.pending), true); duplicate {
+			prior := &h.pending[i]
+			if prior.ID == "" {
+				prior.ID = e.Parts[0].ID
+			}
+			if prior.Media.Data == m.Data && m.MIME != "" {
+				prior.Media.MIME = m.MIME
+				if i == 0 {
+					out.Format = e.Format
+				}
+			}
 			return nil, nil, nil
 		}
-		h.seen[id] = struct{}{}
 		h.pending = append(h.pending, e.Parts[0])
 		retained = m
 		if !h.Progressive && len(h.pending) > 1 {
@@ -87,9 +128,13 @@ func (h *HostedImages) Consume(data []byte) (preview *ir.ImageOutput, retained *
 		return nil, retained, nil
 	}
 	h.terminal = true
-	out.ToolUsage = e.ToolUsage
+	if len(e.ToolUsage) > 0 {
+		out.ToolUsage = e.ToolUsage
+	}
 	out.Parts = e.Parts
-	h.Finish()
+	if h.Generated() {
+		h.Finish()
+	}
 	return nil, nil, nil
 }
 
@@ -101,7 +146,7 @@ func (h *HostedImages) Finish() {
 		out.Parts = append(out.Parts, h.pending...)
 	}
 	h.pending = nil
-	h.seen = nil
+	h.seen = imageIndex{}
 	if len(out.Parts) > 0 && h.Progressive {
 		h.size = cmp.Or(out.Parts[0].Media.Size, h.size)
 		h.quality = cmp.Or(out.Parts[0].Media.Quality, h.quality)
@@ -112,17 +157,18 @@ func (h *HostedImages) Finish() {
 			part.Media.MIME = ir.ImageMIME(out.Format)
 		}
 	}
-	// Only a progressive reply joins two sources of completions. In a
-	// buffered reply the terminal array itself determines cardinality, even
-	// when two independently requested outputs happen to have identical bytes.
-	if h.Progressive && len(out.Parts) > 1 {
-		seen := make(map[imageIdentity]struct{}, len(out.Parts))
-		out.Parts = slices.DeleteFunc(out.Parts, func(p ir.Part) bool {
-			id := imageIdentity{p.Media.MIME, p.Media.Data}
-			_, exists := seen[id]
-			seen[id] = struct{}{}
-			return exists
-		})
+	// Terminal entries precede pending items. A terminal correction wins
+	// over its provisional copy even if the format or the payload changed.
+	if len(out.Parts) > 1 {
+		var seen imageIndex
+		kept := out.Parts[:0]
+		for _, p := range out.Parts {
+			if _, duplicate := seen.remember(p, len(kept), h.Progressive); !duplicate {
+				kept = append(kept, p)
+			}
+		}
+		clear(out.Parts[len(kept):])
+		out.Parts = kept
 	}
 	out.Finish.Reason = ir.FinishStop
 }

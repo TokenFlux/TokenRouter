@@ -1,8 +1,10 @@
 package responses
 
 import (
+	"bytes"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"strconv"
 	"strings"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
@@ -15,7 +17,10 @@ import (
 // a second copy of each large image string.
 type imageResult string
 
+type imageSeconds int64
+
 type imageItem struct {
+	ID         string      `json:"id"`
 	Type       string      `json:"type"`
 	Model      string      `json:"model"`
 	Format     string      `json:"output_format"`
@@ -34,9 +39,9 @@ type imageEvent struct {
 	Background string    `json:"background"`
 	Item       imageItem `json:"item"`
 	Response   struct {
-		Created int64       `json:"created_at"`
-		Tools   []imageItem `json:"tools"`
-		Output  []imageItem `json:"output"`
+		Created imageSeconds `json:"created_at"`
+		Tools   []imageItem  `json:"tools"`
+		Output  []imageItem  `json:"output"`
 		Usage   struct {
 			Images jsontext.Value `json:"image_gen"`
 		} `json:"tool_usage"`
@@ -67,6 +72,41 @@ func (r *imageResult) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	return nil
 }
 
+// UnmarshalJSONFrom projects a Responses number to whole Images seconds.
+// Truncate ordinary decimals before parsing so a near-second fraction does
+// not round up through float64. Exponent notation requires a scaled value.
+func (s *imageSeconds) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	raw, err := dec.ReadValue()
+	if err != nil {
+		return err
+	}
+	if raw.Kind() == 'n' {
+		*s = 0
+		return nil
+	}
+	if raw.Kind() != '0' {
+		return strconv.ErrSyntax
+	}
+	if bytes.ContainsAny(raw, "eE") {
+		value, err := strconv.ParseFloat(string(raw), 64)
+		if err != nil {
+			return err
+		}
+		if value >= 1<<63 || value < -(1<<63) {
+			return strconv.ErrRange
+		}
+		*s = imageSeconds(value)
+		return nil
+	}
+	whole, _, _ := bytes.Cut(raw, []byte("."))
+	value, err := strconv.ParseInt(string(whole), 10, 64)
+	if err != nil {
+		return err
+	}
+	*s = imageSeconds(value)
+	return nil
+}
+
 // DecodeImageEvent reads a single complete data payload. Non-image tool
 // results may have arbitrary shapes and do not count as completed images.
 func DecodeImageEvent(data []byte) (ImageEvent, error) {
@@ -86,7 +126,7 @@ func DecodeImageEvent(data []byte) (ImageEvent, error) {
 	case "response.output_item.done":
 		e.add(raw.Item)
 	case "response.created", "response.in_progress", "response.completed":
-		e.CreatedAt = raw.Response.Created
+		e.CreatedAt = int64(raw.Response.Created)
 		if len(raw.Response.Tools) > 0 {
 			tool := raw.Response.Tools[0]
 			e.Model = strings.TrimSpace(tool.Model)
@@ -125,5 +165,5 @@ func (e *ImageEvent) add(item imageItem) {
 	if format != "" {
 		m.MIME = ir.ImageMIME(format)
 	}
-	e.Parts = append(e.Parts, ir.Part{Kind: ir.PartMedia, Media: m})
+	e.Parts = append(e.Parts, ir.Part{Kind: ir.PartMedia, ID: strings.TrimSpace(item.ID), Media: m})
 }

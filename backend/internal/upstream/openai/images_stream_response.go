@@ -36,6 +36,13 @@ import (
 // Errors and truncated streams retain observed completions for settlement,
 // while callers choose whether their own output has been committed.
 
+// imageLineReader owns physical lines until the reader hands them to the
+// consumer. A CR ends its line immediately, even at a network boundary.
+type imageLineReader struct {
+	reader *bufio.Reader
+	skipLF bool
+}
+
 // ImagesStreamResult retains the validated native stream for JSON delivery.
 type ImagesStreamResult struct{ images.StreamDecoder }
 
@@ -115,9 +122,9 @@ func ReadImagesSSE(ctx context.Context, resp *http.Response, options ImageRespon
 	// releases queued sends; the response owner closes Body to interrupt scanning.
 	go func() {
 		defer close(lines)
-		reader := bufio.NewReader(resp.Body)
+		reader := newImageLineReader(resp.Body)
 		for {
-			line, err := readImageLine(reader, limit)
+			line, err := reader.readLine(limit)
 			if len(line) > 0 || err != nil && err != io.EOF {
 				lastRead.Store(time.Now().UnixNano())
 				select {
@@ -426,30 +433,81 @@ func imageResponseReadLimit(options ImageResponseOptions) int64 {
 	return options.response().ResponseLimitBytes
 }
 
-// readImageLine bounds allocation even when the upstream never terminates
-// a line. The data prefix and CRLF are framing, outside the JSON byte budget.
-func readImageLine(reader *bufio.Reader, limit int64) ([]byte, error) {
-	// The first ReadSlice result belongs to the reader and cannot escape
-	// the next read. Reserve headroom before growing a long Base64 event.
+func newImageLineReader(r io.Reader) *imageLineReader {
+	return &imageLineReader{reader: bufio.NewReader(r)}
+}
+
+// imageLineEnd reports the byte after one LF, CR or CRLF delimiter.
+// Zero means the current fragment contains no complete physical line.
+func imageLineEnd(data []byte) int {
+	// Search in bounded blocks so bare CR streams remain linear even
+	// when there is no LF in the remaining input.
+	const blockSize = 4 << 10
+	for start := 0; start < len(data); {
+		end := start + min(len(data)-start, blockSize)
+		chunk := data[start:end]
+		lf := bytes.IndexByte(chunk, '\n')
+		if lf >= 0 {
+			chunk = chunk[:lf]
+		}
+		if cr := bytes.IndexByte(chunk, '\r'); cr >= 0 {
+			next := start + cr + 1
+			if next < len(data) && data[next] == '\n' {
+				return next + 1
+			}
+			return next
+		}
+		if lf >= 0 {
+			return start + lf + 1
+		}
+		start = end
+	}
+	return 0
+}
+
+// readLine bounds allocation even when the upstream never terminates
+// a line. The data prefix and line endings are outside the JSON budget.
+func (r *imageLineReader) readLine(limit int64) ([]byte, error) {
 	var storage bytes.Buffer
+	var readErr error
 	for {
-		fragment, err := reader.ReadSlice('\n')
-		if storage.Len() == 0 && err == bufio.ErrBufferFull {
-			// Include JSON and SSE framing when a file is an exact power of two.
+		if r.reader.Buffered() == 0 {
+			if _, err := r.reader.Peek(1); err != nil {
+				readErr = err
+				break
+			}
+		}
+		fragment, _ := r.reader.Peek(r.reader.Buffered())
+		if r.skipLF {
+			r.skipLF = false
+			if fragment[0] == '\n' {
+				_, _ = r.reader.Discard(1)
+				continue
+			}
+		}
+		end := imageLineEnd(fragment)
+		if end > 0 {
+			r.skipLF = end == len(fragment) && fragment[end-1] == '\r'
+			fragment = fragment[:end]
+		} else if storage.Len() == 0 {
+			// Include framing when the file is an exact power of two.
 			const framingBytes = 128
-			storage.Grow(len(fragment) + framingBytes)
+			storage.Grow(r.reader.Size() + framingBytes)
 		}
 		_, _ = storage.Write(fragment)
-		line := storage.Bytes()
-		payload := bytes.TrimSuffix(bytes.TrimSuffix(line, []byte("\n")), []byte("\r"))
-		if rest, ok := bytes.CutPrefix(payload, []byte("data:")); ok {
-			payload = bytes.TrimPrefix(rest, []byte(" "))
-		}
-		if int64(len(payload)) > limit {
-			return line, upstream.ImageOverflow("event")
-		}
-		if err != bufio.ErrBufferFull {
-			return line, err
+		_, _ = r.reader.Discard(len(fragment))
+		// A split prefix such as "data" is not chargeable payload yet.
+		if end > 0 || int64(storage.Len()-len("data: ")) > limit {
+			break
 		}
 	}
+	line := storage.Bytes()
+	payload := bytes.TrimRight(line, "\r\n")
+	if rest, ok := bytes.CutPrefix(payload, []byte("data:")); ok {
+		payload = bytes.TrimPrefix(rest, []byte(" "))
+	}
+	if int64(len(payload)) > limit {
+		return line, upstream.ImageOverflow("event")
+	}
+	return line, readErr
 }

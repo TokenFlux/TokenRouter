@@ -1,7 +1,6 @@
 package openai
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"net/http"
@@ -334,10 +333,10 @@ func ShouldPassOpenAIImagesNForMedia(model string, n int, media *modelcatalog.Me
 // both HTTP clients and provider probes. The returned terminal flag distinguishes
 // a clean completed-item fallback from an explicit response.completed.
 func CollectOpenAIImagesFromResponsesBody(body []byte) (ir.ImageOutput, bool, error) {
-	return collectHostedImages(body, nil)
+	return collectHostedImages(body, false, nil)
 }
 
-func collectHostedImages(body []byte, observe func([]byte)) (ir.ImageOutput, bool, error) {
+func collectHostedImages(body []byte, interrupted bool, observe func([]byte)) (ir.ImageOutput, bool, error) {
 	var stream convert.HostedImages
 	var failure error
 	observeFrame := func(data []byte) {
@@ -349,11 +348,23 @@ func collectHostedImages(body []byte, observe func([]byte)) (ir.ImageOutput, boo
 		}
 	}
 	var events wire.SSEDataAccumulator
-	for line := range bytes.SplitSeq(body, []byte("\n")) {
-		events.AddBytes(line, observeFrame)
+	for len(body) > 0 {
+		end := imageLineEnd(body)
+		if end == 0 {
+			break
+		}
+		events.AddBytes(body[:end], observeFrame)
+		body = body[end:]
 	}
-	events.Flush(observeFrame)
-	if !stream.Terminal() {
+	// A transport error never flushes a partial frame, even if the JSON
+	// fragment already parses. Clean EOF keeps the compatibility fallback.
+	if !interrupted {
+		if len(body) > 0 {
+			events.AddBytes(body, observeFrame)
+		}
+		events.Flush(observeFrame)
+	}
+	if len(stream.Output.Parts) == 0 {
 		stream.Finish()
 	}
 	reconcileImageSizes(stream.Output.Parts)

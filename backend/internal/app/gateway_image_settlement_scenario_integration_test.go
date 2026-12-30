@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"image"
+	"image/jpeg"
 	"image/png"
 	"io"
 	"net/http"
@@ -61,7 +62,6 @@ func TestGatewayImageSettlement(t *testing.T) {
 	logs := usagepg.NewUsageLogRepository(f.client, f.db, nil, calendar)
 	t.Cleanup(logs.StopUsageBatchers)
 	funds := billingpg.NewSettlementStore(f.db, calendar, nil)
-	recording := gatewaytestkit.NewRecording(logs, funds, nil, false)
 	const (
 		openAI     = "gpt-image-2"
 		google     = "gemini-3.1-flash-image"
@@ -76,7 +76,6 @@ func TestGatewayImageSettlement(t *testing.T) {
 			"medium": {"1K": 0.06, "1.5K": 0.07, "2K": 0.08},
 		}}},
 	}
-	recording.Dependencies.Calculator = billing.NewCalculator(catalog, billing.CalculatorOptions{})
 	const usage = `"usage":{"input_tokens":10,"output_tokens":100,"output_tokens_details":{"image_tokens":100}}`
 	png1K := settlementPNG(t, 1024)
 	png4K := settlementPNG(t, 4096)
@@ -88,6 +87,11 @@ func TestGatewayImageSettlement(t *testing.T) {
 	event := fmt.Sprintf(`data: {"type":"image_generation.completed","id":"img","b64_json":"%s","size":"1024x1024",%s}`+"\n\n", png1K, usage)
 	sse := event + event + "data: [DONE]\n\n"
 	hosted := fmt.Sprintf(`data: {"type":"response.completed","response":{"output":[{"type":"image_generation_call","result":"%s","size":"1024x1024"}],%s}}`+"\n\n", png1K, usage)
+	// The same file arrives with provisional format and final JPEG metadata.
+	var jpg bytes.Buffer
+	require.NoError(t, jpeg.Encode(&jpg, image.NewGray(image.Rect(0, 0, 1024, 1024)), nil))
+	jpeg64 := base64.StdEncoding.EncodeToString(jpg.Bytes())
+	repeated := fmt.Sprintf(`data: {"type":"response.output_item.done","item":{"type":"image_generation_call","id":"ig_1","result":"%s","output_format":"auto"}}`+"\n\n"+`data: {"type":"response.completed","response":{"output":[{"type":"image_generation_call","id":"ig_1","result":"%s","output_format":"jpeg"}],%s}}`+"\n\n", jpeg64, jpeg64, usage)
 	const (
 		askTwo    = `{"model":"gpt-image-2","prompt":"draw","n":2}`
 		streamTwo = `{"model":"gpt-image-2","prompt":"draw","n":2,"stream":true}`
@@ -107,6 +111,7 @@ func TestGatewayImageSettlement(t *testing.T) {
 		status                  int
 		streamError             bool
 		disconnect              bool
+		perImage                bool
 	}{
 		{
 			name: "gemini_to_images", provider: imagesProvider, path: "/v1beta/models/" + openAI + ":generateContent",
@@ -160,6 +165,10 @@ func TestGatewayImageSettlement(t *testing.T) {
 			wireField: "tools.0.n", wireValue: "2", tier: "1K", source: "output", cost: 0.00305, status: 502,
 		},
 		{
+			name: "oauth_refined_format", provider: oauthProvider, path: imagesPath, request: streamTwo, response: repeated,
+			wireField: "tools.0.n", wireValue: "2", tier: "1K", source: "output", cost: 0.067, status: 200, streamError: true, perImage: true,
+		},
+		{
 			name: "partial_oauth_sse", provider: oauthProvider, path: imagesPath, request: streamTwo, response: hosted,
 			wireField: "tools.0.n", wireValue: "2", tier: "1K", source: "output", cost: 0.00305, status: 200, streamError: true,
 		},
@@ -181,6 +190,12 @@ func TestGatewayImageSettlement(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			prices := catalog
+			if tc.perImage {
+				prices = imageSettlementCatalog{openAI: {CatalogRules: pricing.CatalogRules{ImagePrices: pricing.MediaPrices{"1K": 0.067}}}}
+			}
+			recording := gatewaytestkit.NewRecording(logs, funds, nil, false)
+			recording.Dependencies.Calculator = billing.NewCalculator(prices, billing.CalculatorOptions{})
 			var calls, emptyCalls atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				calls.Add(1)
@@ -236,6 +251,9 @@ func TestGatewayImageSettlement(t *testing.T) {
 			if tc.streamError {
 				require.Equal(t, 1, strings.Count(rec.Body.String(), "event: error"))
 				require.Equal(t, 1, strings.Count(rec.Body.String(), "event: image_generation.completed"))
+				if tc.perImage {
+					require.Contains(t, rec.Body.String(), `"output_format":"jpeg"`)
+				}
 			} else if tc.status == 502 {
 				require.Equal(t, "invalid_upstream_response", gjson.Get(rec.Body.String(), "error.code").String())
 				require.NotContains(t, rec.Body.String(), "b64_json")

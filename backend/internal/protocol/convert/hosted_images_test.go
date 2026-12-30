@@ -96,3 +96,38 @@ func BenchmarkHostedImage(b *testing.B) {
 		}
 	}
 }
+
+// TestHostedImageIdentity checks both waves of completion evidence. The
+// final item supplies the actual format and payload used for delivery.
+func TestHostedImageIdentity(t *testing.T) {
+	const terminal = `{"type":"response.completed","response":{"output":[{"type":"image_generation_call","id":"ig_1","result":"YQ==","output_format":"jpeg"}]}}`
+	for _, done := range []string{
+		`{"type":"image_generation_call","id":"ig_1","result":"YQ==","output_format":"auto"}`,
+		`{"type":"image_generation_call","id":"ig_1","result":"Yg==","output_format":"png"}`,
+		`{"type":"image_generation_call","result":"YQ==","output_format":"auto"}`,
+	} {
+		stream := HostedImages{Progressive: true}
+		_, _, err := stream.Consume([]byte(`{"type":"response.output_item.done","item":` + done + `}`))
+		require.NoError(t, err)
+		_, _, err = stream.Consume([]byte(terminal))
+		require.NoError(t, err)
+		require.Len(t, stream.Output.Parts, 1)
+		p := stream.Output.Parts[0]
+		require.Equal(t, "ig_1", p.ID)
+		require.Equal(t, "image/jpeg", p.Media.MIME)
+		require.Equal(t, "YQ==", p.Media.Data)
+	}
+}
+
+func TestHostedImagePendingDeduplication(t *testing.T) {
+	for _, progressive := range []bool{false, true} {
+		stream := HostedImages{Progressive: progressive}
+		for _, format := range []string{"auto", "jpeg"} {
+			_, _, err := stream.Consume([]byte(`{"type":"response.output_item.done","item":{"type":"image_generation_call","id":"ig","result":"YQ==","output_format":"` + format + `"}}`))
+			require.NoError(t, err)
+		}
+		stream.Finish()
+		require.Len(t, stream.Output.Parts, 1)
+		require.Equal(t, "image/jpeg", stream.Output.Parts[0].Media.MIME)
+	}
+}

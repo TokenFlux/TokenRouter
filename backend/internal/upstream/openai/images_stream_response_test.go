@@ -182,3 +182,34 @@ func TestImageEventFailureLabel(t *testing.T) {
 	require.Equal(t, "bad_image", failure.Code)
 	require.Equal(t, "receipt", failure.UpstreamRequestID)
 }
+
+// TestImageLineEndings splits every CRLF across separate reads. A lone
+// CR already ends a line and the LF of a pair cannot create a blank line.
+func TestImageLineEndings(t *testing.T) {
+	for _, size := range []int{4095, 4096, 4097, 8191} {
+		payload := strings.Repeat("x", size)
+		require.Equal(t, size+2, imageLineEnd([]byte(payload+"\r\nnext")))
+		require.Equal(t, size+1, imageLineEnd([]byte(payload+"\rnext\n")))
+		require.Zero(t, imageLineEnd([]byte(payload)))
+	}
+	for _, first := range []string{"\n", "\r", "\r\n"} {
+		for _, second := range []string{"\n", "\r", "\r\n"} {
+			input := "data: one" + first + second + "data: two\n\n"
+			r := newImageLineReader(iotest.OneByteReader(strings.NewReader(input)))
+			var lines []string
+			for {
+				line, err := r.readLine(3)
+				if err == io.EOF {
+					break
+				}
+				require.NoError(t, err)
+				lines = append(lines, strings.TrimRight(string(line), "\r\n"))
+			}
+			want := []string{"data: one", "", "data: two", ""}
+			if first == "\r" && second == "\n" {
+				want = []string{"data: one", "data: two", ""}
+			}
+			require.Equal(t, want, lines, "%q", input)
+		}
+	}
+}

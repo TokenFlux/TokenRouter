@@ -548,17 +548,29 @@ func TestProtocolLabGrokImageQuality(t *testing.T) {
 // even if the connection ends before any client-visible bytes.
 func TestProtocolLabHostedImageInterrupted(t *testing.T) {
 	for _, stream := range []bool{false, true} {
-		for _, complete := range []bool{false, true} {
-			t.Run(fmt.Sprintf("stream=%t/complete=%t", stream, complete), func(t *testing.T) {
+		for _, tc := range []struct {
+			name, ending      string
+			late, interrupted bool
+		}{
+			{"unframed", "", false, true},
+			{"framed", "\n\n", false, true},
+			{"mixed_delimiter", "\n\r\n", false, true},
+			{"late_after_empty", "\n\n", true, false},
+			{"late_after_empty_cr", "\r", true, false},
+			{"late_then_interrupted", "\n\r\n", true, true},
+		} {
+			t.Run(fmt.Sprintf("stream=%t/%s", stream, tc.name), func(t *testing.T) {
 				var first, second atomic.Int32
 				primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 					first.Add(1)
 					w.Header().Set("Content-Type", "text/event-stream")
-					w.Header().Set("Content-Length", "65536")
-					_, _ = fmt.Fprintf(w, `data: {"type":"response.output_item.done","item":{"type":"image_generation_call","result":"%s"}}`, labImagePNG)
-					if complete {
-						_, _ = io.WriteString(w, "\n\n")
+					if tc.interrupted {
+						w.Header().Set("Content-Length", "65536")
 					}
+					if tc.late {
+						_, _ = io.WriteString(w, "data: "+`{"type":"response.completed","response":{"output":[],"created_at":1750000000.25,"usage":{"input_tokens":2,"output_tokens":5}}}`+"\n\n")
+					}
+					_, _ = fmt.Fprintf(w, `data: {"type":"response.output_item.done","item":{"type":"image_generation_call","result":"%s"}}%s`, labImagePNG, tc.ending)
 				}))
 				defer primary.Close()
 				backup := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -578,9 +590,18 @@ func TestProtocolLabHostedImageInterrupted(t *testing.T) {
 				rec := httptest.NewRecorder()
 				lab.ServeHTTP(rec, req)
 				require.Positive(t, first.Load(), rec.Body.String())
-				if complete {
+				if tc.ending != "" {
 					require.EqualValues(t, 1, first.Load())
 					require.Zero(t, second.Load())
+					if !tc.interrupted {
+						require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+						require.Contains(t, rec.Body.String(), labImagePNG)
+						require.Contains(t, rec.Body.String(), "1750000000")
+						require.Len(t, lab.UsageLogs(), 1)
+						require.Equal(t, 1, lab.UsageLogs()[0].ImageCount)
+						require.Equal(t, 5, lab.UsageLogs()[0].OutputTokens)
+						return
+					}
 					require.Empty(t, lab.UsageLogs())
 					require.NotContains(t, rec.Body.String(), labImagePNG)
 					require.Contains(t, rec.Body.String(), "error")

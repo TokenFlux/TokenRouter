@@ -38,3 +38,19 @@ func FuzzDecodeImageEvent(f *testing.F) {
 		}
 	})
 }
+
+// TestImageEventCreationSeconds accepts fractional Responses timestamps
+// while keeping the Images client timestamp in whole Unix seconds.
+func TestImageEventCreationSeconds(t *testing.T) {
+	for _, ts := range []string{"1750000000", "1750000000.25", "1750000000.999999999", "1.75000000025e9"} {
+		for _, typ := range []string{"response.created", "response.in_progress", "response.completed"} {
+			e, err := DecodeImageEvent([]byte(`{"type":"` + typ + `","response":{"created_at":` + ts + `}}`))
+			require.NoError(t, err, ts)
+			require.EqualValues(t, 1750000000, e.CreatedAt, ts)
+		}
+	}
+	for _, ts := range []string{`"now"`, `true`, `1e100`} {
+		_, err := DecodeImageEvent([]byte(`{"type":"response.completed","response":{"created_at":` + ts + `}}`))
+		require.Error(t, err, ts)
+	}
+}

@@ -849,6 +849,12 @@ func TestHostedImageRecoveryBoundary(t *testing.T) {
 		retry      bool
 	}{
 		{"complete", done + "\n\n", false},
+		{"mixed", done + "\n\r\n", false},
+		{"mixed with partial tail", done + "\n\r\ndata: {", false},
+		{"CR", done + "\r\r", false},
+		{"LF then CR", done + "\n\r", false},
+		{"single CRLF", done + "\r\n", true},
+		{"single CR", done + "\r", true},
 		{"complete then partial", done + "\r\n\r\ndata: {", false},
 		{"unframed", done, true},
 		{"usage only", "data: " + `{"type":"response.in_progress","response":{"usage":{"input_tokens":3}}}` + "\n\n", true},
