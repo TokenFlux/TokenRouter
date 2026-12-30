@@ -415,10 +415,10 @@ func (s *ModelAttributeSession) resolveModelRoutes(ctx context.Context, groupID 
 }
 
 // validateRules checks the same selectors and source identities for preview and write.
-func (config *ModelAttributeConfig) validateRules() error {
+func (c *ModelAttributeConfig) validateRules() error {
 	seenModels := map[string]bool{}
-	for i := range config.Rules {
-		rule := &config.Rules[i]
+	for i := range c.Rules {
+		rule := &c.Rules[i]
 		if rule.Match != nil && *rule.Match == (ModelAttributeMatch{}) {
 			rule.Match = nil
 		}
@@ -446,7 +446,7 @@ func (config *ModelAttributeConfig) validateRules() error {
 			return apperror.BadRequest("INVALID_MODEL_ATTRIBUTES", err.Error())
 		}
 	}
-	return config.ValidateReferences()
+	return c.ValidateReferences()
 }
 
 // matchRule prefers the most specific source on an eligible route, then
