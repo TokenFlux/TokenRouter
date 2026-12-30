@@ -8,7 +8,6 @@ import { useTheme } from '@/composables/useTheme'
 import { availableLocales } from '@/i18n/catalog'
 import { setLocale } from '@/i18n'
 import { useAppStore } from '@/stores/app'
-import { hasAdminAccess } from '@/utils/adminAccess'
 import { useAuthStore } from '@/stores/auth'
 import { bestMatch, type FieldMatch } from '@/utils/fuzzyMatch'
 import type { ModelSearchEntry } from '@/utils/marketplaceCatalog'
@@ -91,8 +90,11 @@ const PAGE_KEYWORDS: Record<string, readonly string[]> = {
   '/admin/ops': ['monitor', '运维', '监控'],
   '/admin/users': ['user', '用户'],
   '/admin/groups': ['group', '分组'],
-  '/admin/pricing': ['price', '价格', '定价'],
-  '/admin/model-attributes': ['attribute', '属性'],
+  '/admin/pricing': ['price', '价格管理', '定价', '模型管理', 'model setup'],
+  '/admin/model-attributes': ['attribute', '属性管理', '模型管理', 'model setup'],
+  '/admin/subscriptions': ['订阅管理'],
+  '/admin/orders/plans': ['订阅管理'],
+  '/admin/orders/dashboard': ['订单管理', 'orders'],
   '/admin/providers': ['channel', 'upstream', '渠道', '提供商', '上游'],
   '/admin/announcements': ['notice', '公告'],
   '/admin/proxies': ['proxy', 'ip', '代理'],
@@ -172,40 +174,27 @@ export function useSearchCatalog(modelEntries: Ref<readonly ModelSearchEntry[]>)
   const authStore = useAuthStore()
   const { isDark, toggleTheme } = useTheme()
   const { copyToClipboard } = useClipboard()
-  const { accountNavItems, adminNavItems } = useNavigationItems()
+  const { areas, creative } = useNavigationItems()
 
-  // Account visibility mirrors AppSidebar: backend mode hides the personal console from
-  // ordinary users but not from administrators.
   const isAuthenticated = computed(() => authStore.isAuthenticated)
   const hasAccountPages = computed(
-    () => isAuthenticated.value && (authStore.isAdmin || !appStore.backendModeEnabled),
+    () => isAuthenticated.value && areas.value.some((area) => area.id === 'account'),
   )
   const docUrl = computed(() => sanitizeUrl(appStore.docUrl))
 
-  // pageItem converts one navigation entry into a page item. Group children are
-  // titled "Parent › Child" so identically named children stay distinguishable.
-  function pageItem(item: NavItem, area: string, parent?: NavItem): PageSearchItem {
+  // Include section names in searches without repeating them in page titles.
+  function pageItem(item: NavItem, area: string, section?: string): PageSearchItem {
     return {
       kind: 'page',
       key: `page:${item.path}`,
-      title: parent ? `${parent.label} › ${item.label}` : item.label,
-      keywords: [item.path, ...(PAGE_KEYWORDS[item.path] ?? [])],
+      title: item.label,
+      keywords: [item.path, ...(PAGE_KEYWORDS[item.path] ?? []), ...(section ? [section] : [])],
       to: item.path,
       external: false,
       area,
       icon: item.icon,
       iconSvg: item.iconSvg,
     }
-  }
-
-  // flattenNav expands groups into their child destinations; a group key is not itself
-  // a page, so only children become items.
-  function flattenNav(items: readonly NavItem[], area: string): PageSearchItem[] {
-    return items.flatMap((item) =>
-      item.children?.length
-        ? item.children.map((child) => pageItem(child, area, item))
-        : [pageItem(item, area)],
-    )
   }
 
   // guestPages lists the destinations a signed-out visitor can open from the headers.
@@ -241,11 +230,21 @@ export function useSearchCatalog(modelEntries: Ref<readonly ModelSearchEntry[]>)
     const items: PageSearchItem[] = []
     if (!isAuthenticated.value) {
       items.push(...guestPages())
-    } else if (authStore.isAdmin || hasAdminAccess(authStore.user)) {
-      items.push(...flattenNav(adminNavItems.value, t('globalSearch.areas.admin')))
-      items.push(...flattenNav(accountNavItems.value, t('nav.myAccount')))
-    } else if (hasAccountPages.value) {
-      items.push(...flattenNav(accountNavItems.value, ''))
+    } else {
+      for (const area of areas.value) {
+        const label =
+          area.id === 'admin'
+            ? t('globalSearch.areas.admin')
+            : areas.value.length > 1
+              ? area.label
+              : ''
+        if (area.id === 'account' && creative.value) {
+          items.push(pageItem(creative.value, label))
+        }
+        for (const section of area.sections) {
+          items.push(...section.items.map((item) => pageItem(item, label, section.label)))
+        }
+      }
     }
     if (docUrl.value) {
       items.push({

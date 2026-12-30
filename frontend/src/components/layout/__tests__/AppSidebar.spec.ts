@@ -1,6 +1,6 @@
 import { shallowMount, enableAutoUnmount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { nextTick } from 'vue'
+import { nextTick, reactive } from 'vue'
 import postcss from 'postcss'
 import ts from 'typescript'
 import {
@@ -29,37 +29,59 @@ const state = vi.hoisted(() => ({
   plugins: [] as PluginUI[], // Accepted plugin contribution fixtures.
   isAdmin: false, // Administrator navigation fixture switch.
   collapsed: false, // Sidebar width fixture switch.
-  scrollTop: 0, // Remembered navigation scroll offset.
+  scrollTop: 0,
+  permissions: [] as string[],
+  backendMode: false,
+  paymentEnabled: false,
+  adminLinks: [] as { id: string; label: string; sort_order: number; visibility: string }[],
   settings: {} as Record<string, boolean>, // Public navigation feature flags.
   publicSettingsLoaded: true, // Whether public settings snapshot is loaded.
   closeMobile: vi.fn(), // Shared mobile-drawer close observation.
 }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
-vi.mock('vue-router', () => ({ useRoute: () => ({ path: '/dashboard', fullPath: '/dashboard' }) }))
+const route = reactive({ path: '/dashboard', fullPath: '/dashboard' })
+const sidebarState = reactive({ adminNavOpen: false })
+
+function navigate(path: string) {
+  route.path = path
+  route.fullPath = path
+}
+vi.mock('vue-router', () => ({ useRoute: () => route }))
 vi.mock('@/stores/plugins', () => ({ usePluginsStore: () => ({ plugins: state.plugins }) }))
 vi.mock('@/stores/app', () => ({
   useAppStore: () => ({
     sidebarCollapsed: state.collapsed,
+    get adminNavOpen() {
+      return sidebarState.adminNavOpen
+    },
+    set adminNavOpen(value: boolean) {
+      sidebarState.adminNavOpen = value
+    },
     mobileOpen: true,
     cachedPublicSettings: state.settings,
     // publicSettingsLoaded reports whether the fixture public settings have finished loading.
     get publicSettingsLoaded() {
       return state.publicSettingsLoaded
     },
-    // sidebarScrollTop reads the remembered offset from the current navigation fixture.
     get sidebarScrollTop() {
       return state.scrollTop
     },
-    // sidebarScrollTop records the component's saved offset for later fixture assertions.
     set sidebarScrollTop(value: number) {
       state.scrollTop = value
     },
+    backendModeEnabled: state.backendMode,
     setMobileOpen: state.closeMobile,
   }),
 }))
 
 vi.mock('@/stores/auth', () => ({
-  useAuthStore: () => ({ isAdmin: state.isAdmin }),
+  useAuthStore: () => ({
+    isAdmin: state.isAdmin,
+    user: {
+      role: state.isAdmin ? 'admin' : 'user',
+      admin_access: { permissions: state.permissions },
+    },
+  }),
 }))
 
 vi.mock('@/stores/onboarding', () => ({
@@ -68,8 +90,8 @@ vi.mock('@/stores/onboarding', () => ({
 
 vi.mock('@/stores/adminSettings', () => ({
   useAdminSettingsStore: () => ({
-    customMenuItems: [],
-    paymentEnabled: false,
+    customMenuItems: state.adminLinks,
+    paymentEnabled: state.paymentEnabled,
     opsMonitoringEnabled: false,
     fetch: vi.fn(),
   }),
@@ -79,7 +101,13 @@ beforeEach(() => {
   state.plugins = []
   state.isAdmin = false
   state.collapsed = false
+  sidebarState.adminNavOpen = false
   state.scrollTop = 0
+  state.permissions = []
+  state.backendMode = false
+  state.paymentEnabled = false
+  state.adminLinks = []
+  navigate('/dashboard')
   state.settings = {}
   state.publicSettingsLoaded = true
   state.closeMobile.mockClear()
@@ -90,10 +118,14 @@ const sidebar = parseVue('components/layout/AppSidebar.vue')
 const layout = parseVue('components/layout/AppLayout.vue')
 const styles = postcss.parse(readSource('style.css'))
 
-// mountSidebar keeps navigation slot contents visible and replaces routing with inert link stubs.
+// Keep the real disclosure and its retained slot to exercise visibility and inert state.
 function mountSidebar() {
   return shallowMount(AppSidebar, {
-    global: { renderStubDefaultSlot: true, stubs: { RouterLink: true } },
+    attachTo: document.body,
+    global: {
+      renderStubDefaultSlot: true,
+      stubs: { RouterLink: true, Collapse: false, RetainedContent: false, transition: false },
+    },
   })
 }
 
@@ -102,8 +134,10 @@ describe('AppSidebar layout controls', () => {
   // its route watcher runs. The click must close shared mobile state immediately.
   it('closes the mobile drawer when selecting the MCP management route', async () => {
     state.isAdmin = true
+    navigate('/admin/dashboard')
     const wrapper = mountSidebar()
-    await nextTick()
+    await wrapper.get('[aria-controls="sidebar-admin"]').trigger('click')
+    expect(state.closeMobile).not.toHaveBeenCalled()
     await wrapper.get('[to="/admin/mcp"]').trigger('click')
     expect(state.closeMobile).toHaveBeenCalledWith(false)
   })
@@ -248,6 +282,158 @@ describe('AppSidebar styling', () => {
 })
 
 describe('AppSidebar navigation', () => {
+  it.each([false, true])(
+    'places a single studio shortcut above all groups for admin=%s',
+    async (isAdmin) => {
+      state.isAdmin = isAdmin
+      const wrapper = mountSidebar()
+      const nav = wrapper.get('nav')
+      expect(nav.element.firstElementChild?.getAttribute('to')).toBe('/creative')
+      expect(nav.findAll('[to="/creative"]')).toHaveLength(1)
+      const studio = nav.get('[to="/creative"]')
+      expect(studio.get('icon-stub').attributes('name')).toBe('creative')
+      await studio.trigger('click')
+      expect(state.closeMobile).toHaveBeenCalledWith(false)
+    },
+  )
+
+  it('starts with the first available group when the studio is disabled', () => {
+    state.settings.creative_enabled = false
+    const wrapper = mountSidebar()
+    expect(wrapper.find('[to="/creative"]').exists()).toBe(false)
+    expect(wrapper.get('nav').element.firstElementChild?.getAttribute('role')).toBe('group')
+  })
+
+  it('starts with all management sections behind one disclosure and personal links visible', async () => {
+    state.isAdmin = true
+    state.paymentEnabled = true
+    state.settings.affiliate_enabled = true
+    navigate('/admin/dashboard')
+    const wrapper = mountSidebar()
+    const toggle = wrapper.get('[aria-controls="sidebar-admin"]')
+    expect(wrapper.findAll('button')).toHaveLength(1)
+    expect(toggle.attributes('aria-expanded')).toBe('false')
+    expect(toggle.classes()).toContain('sidebar-link-active')
+    expect(wrapper.get('#sidebar-admin').isVisible()).toBe(false)
+    expect(wrapper.get('#sidebar-admin').attributes('aria-hidden')).toBe('true')
+    expect(wrapper.get('[to="/creative"]').isVisible()).toBe(true)
+    expect(wrapper.get('[to="/keys"]').isVisible()).toBe(true)
+    await toggle.trigger('click')
+    expect(toggle.attributes('aria-expanded')).toBe('true')
+    expect(toggle.classes()).not.toContain('sidebar-link-active')
+    expect(wrapper.get('[to="/admin/dashboard"]').classes()).toContain('sidebar-link-active')
+    expect(wrapper.findAll('h2').map((heading) => heading.text())).toEqual([
+      'nav.sections.overview',
+      'nav.sections.gateway',
+      'nav.sections.access',
+      'nav.sections.payments',
+      'nav.sections.marketing',
+      'nav.affiliateManagement',
+      'nav.sections.system',
+      'nav.sections.workspace',
+      'nav.sections.billing',
+      'nav.sections.personal',
+    ])
+    for (const link of wrapper.findAll('router-link-stub')) expect(link.isVisible()).toBe(true)
+    const links = wrapper.findAll('[to]').map((link) => link.attributes('to'))
+    expect(links).toContain('/admin/settings')
+    expect(links.indexOf('/keys')).toBeGreaterThan(links.indexOf('/admin/settings'))
+    await toggle.trigger('click')
+    expect(wrapper.get('[to="/admin/settings"]').isVisible()).toBe(false)
+    expect(wrapper.get('[to="/keys"]').isVisible()).toBe(true)
+  })
+
+  it('keeps the chosen management visibility when navigating between layouts', async () => {
+    state.isAdmin = true
+    const first = mountSidebar()
+    await first.get('[aria-controls="sidebar-admin"]').trigger('click')
+    first.unmount()
+    navigate('/admin/providers')
+    const second = mountSidebar()
+    expect(second.get('[to="/admin/providers"]').isVisible()).toBe(true)
+    await second.get('[aria-controls="sidebar-admin"]').trigger('click')
+    second.unmount()
+    navigate('/dashboard')
+    expect(mountSidebar().get('#sidebar-admin').isVisible()).toBe(false)
+  })
+
+  it('reveals a hidden admin onboarding target without folding personal links', async () => {
+    state.isAdmin = true
+    const wrapper = mountSidebar()
+    const groups = wrapper.get('#sidebar-group-manage')
+    expect(groups.isVisible()).toBe(false)
+    await groups.trigger('onboarding-reveal')
+    expect(groups.isVisible()).toBe(true)
+    expect(wrapper.get('[data-tour="sidebar-my-keys"]').isVisible()).toBe(true)
+  })
+
+  it('highlights only the most specific destination when several paths match', async () => {
+    state.isAdmin = true
+    state.paymentEnabled = true
+    navigate('/admin/orders/plans')
+    const wrapper = mountSidebar()
+    await wrapper.get('[aria-controls="sidebar-admin"]').trigger('click')
+    expect(wrapper.findAll('.sidebar-link-active').map((link) => link.attributes('to'))).toEqual([
+      '/admin/orders/plans',
+    ])
+    navigate('/admin/plugins/sources')
+    await nextTick()
+    expect(wrapper.get('.sidebar-link-active').attributes('to')).toBe('/admin/plugins')
+    navigate('/dashboard')
+    await nextTick()
+    expect(wrapper.get('.sidebar-link-active').attributes('to')).toBe('/dashboard')
+  })
+
+  it('removes empty sections and inaccessible siblings in backend mode for staff', async () => {
+    state.permissions = ['payment.plans.list', 'providers.list']
+    state.backendMode = true
+    state.settings.payment_enabled = true
+    const wrapper = mountSidebar()
+    expect(wrapper.get('#sidebar-admin').isVisible()).toBe(false)
+    await wrapper.get('[aria-controls="sidebar-admin"]').trigger('click')
+    expect(wrapper.get('[to="/admin/orders/plans"]').isVisible()).toBe(true)
+    expect(wrapper.findAll('section').map((section) => section.attributes('aria-label'))).toEqual([
+      'nav.sections.gateway',
+      'nav.sections.payments',
+    ])
+    expect(wrapper.findAll('[to]').map((link) => link.attributes('to'))).toEqual([
+      '/admin/providers',
+      '/admin/orders/plans',
+    ])
+  })
+
+  it('keeps custom pages in their own area and orders extensions by configuration', async () => {
+    state.isAdmin = true
+    state.adminLinks = [
+      { id: 'b', label: 'B', sort_order: 2, visibility: 'admin' },
+      { id: 'a', label: 'A', sort_order: 1, visibility: 'admin' },
+    ]
+    navigate('/custom/b')
+    const wrapper = mountSidebar()
+    expect(wrapper.get('[to="/custom/b"]').isVisible()).toBe(false)
+    await wrapper.get('[aria-controls="sidebar-admin"]').trigger('click')
+    expect(
+      wrapper
+        .get('[aria-label="nav.admin"] [aria-label="common.more"] [to="/custom/b"]')
+        .isVisible(),
+    ).toBe(true)
+    expect(wrapper.findAll('[to^="/custom/"]').map((link) => link.attributes('to'))).toEqual([
+      '/custom/a',
+      '/custom/b',
+    ])
+    expect(wrapper.get('.sidebar-link-active').attributes('to')).toBe('/custom/b')
+  })
+
+  it('keeps personal links directly accessible and omits empty extensions', () => {
+    const wrapper = mountSidebar()
+    expect(wrapper.find('button').exists()).toBe(false)
+    expect(wrapper.findAll('section').map((section) => section.attributes('aria-label'))).toEqual([
+      'nav.sections.workspace',
+      'nav.sections.billing',
+      'nav.sections.personal',
+    ])
+  })
+
   // Admin personal navigation keeps the dashboard before model browsing. Its
   // ordering is checked on rendered links after the separate administrator section.
   it('places the personal dashboard before models for administrators', () => {
@@ -364,6 +550,7 @@ it('filters and orders accepted plugin menu contributions', () => {
     ],
   }))
   const wrapper = mountSidebar()
+  expect(wrapper.get('[aria-label="common.more"] h2').text()).toBe('common.more')
   const links = wrapper.findAll('[to]').map((link) => link.attributes('to'))
   expect(links.indexOf('/ext/test.alpha')).toBeLessThan(links.indexOf('/ext/test.zeta'))
   expect(links).not.toContain('/admin/ext/test.alpha')

@@ -27,6 +27,7 @@ export const useAppStore = defineStore('app', () => {
   // Layout refs belong to the application shell and retain shared sidebar and
   // notification state across route component changes.
   const sidebarCollapsed = ref<boolean>(false)
+  const adminNavOpen = ref<boolean>(false)
   const mobileOpen = ref<boolean>(false)
   const sidebarScrollTop = ref<number>(0)
   const toasts = ref<Toast[]>([])
@@ -314,6 +315,7 @@ export const useAppStore = defineStore('app', () => {
 
   return {
     sidebarCollapsed,
+    adminNavOpen,
     mobileOpen,
     sidebarScrollTop,
     toasts,

@@ -1711,13 +1711,8 @@
     @apply hover:bg-primary-100 dark:hover:bg-primary-500/8;
   }
 
-  .sidebar-section {
-    @apply mb-6;
-  }
-
   .sidebar-section-title {
-    @apply mb-2 px-3;
-    @apply text-xs font-semibold tracking-wider;
+    @apply px-4 text-xs font-semibold;
     @apply text-ink-secondary;
   }
 

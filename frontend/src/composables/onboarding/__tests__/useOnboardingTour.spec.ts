@@ -127,6 +127,19 @@ describe('useOnboardingTour team flow', () => {
     expect(reveal).toHaveBeenCalledOnce()
     expect(driverInstance.refresh).toHaveBeenCalledOnce()
 
+    // The next target starts in a closed region and requires a reveal event
+    // before the driver can measure it and advance.
+    let visible = false
+    target.addEventListener(
+      'onboarding-reveal',
+      () => {
+        visible = true
+      },
+      { once: true },
+    )
+    vi.mocked(target.getBoundingClientRect).mockImplementation(
+      () => ({ height: visible ? 40 : 0 }) as DOMRect,
+    )
     for (let index = 0; index < 5; index += 1) {
       await config.onNextClick(null, config.steps[index], {
         config,
@@ -134,6 +147,7 @@ describe('useOnboardingTour team flow', () => {
       })
     }
 
+    expect(visible).toBe(true)
     expect(routerPush).toHaveBeenCalledWith({ path: '/keys', query: { scope: 'team' } })
     expect(driverInstance.moveTo).toHaveBeenLastCalledWith(5)
 

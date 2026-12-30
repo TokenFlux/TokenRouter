@@ -130,10 +130,17 @@ export function useOnboardingTour(options: OnboardingOptions) {
   // target never appears.
   const ensureElement = async (selector: string, timeout = 5000): Promise<boolean> => {
     const startTime = Date.now()
+    let revealed: Element | null = null
     while (Date.now() - startTime < timeout) {
       const element = document.querySelector(selector)
-      if (element && element.getBoundingClientRect().height > 0) {
-        return true
+      if (element && element.getBoundingClientRect().height > 0) return true
+      // A mounted target can be inside the closed admin menu. Ask its owner
+      // to reveal it before waiting for the driver to measure the next step.
+      if (element && element !== revealed) {
+        revealed = element
+        element.dispatchEvent(new Event('onboarding-reveal', { bubbles: true }))
+        await nextTick()
+        continue
       }
       // Poll briefly so asynchronously mounted or revealed targets can become
       // visible before the tour timeout expires.

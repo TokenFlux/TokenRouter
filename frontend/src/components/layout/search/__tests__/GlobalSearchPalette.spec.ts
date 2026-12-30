@@ -52,6 +52,7 @@ vi.mock('@/stores/app', () => ({
       return settings
     },
     backendModeEnabled: false,
+    publicSettingsLoaded: true,
     docUrl: '',
   }),
 }))
@@ -310,6 +311,28 @@ describe('GlobalSearchPalette scopes by role', () => {
     expect(optionKeys()).not.toContain('action:logout')
     expect(state.getPublic).toHaveBeenCalled()
     expect(state.getAvailable).not.toHaveBeenCalled()
+  })
+
+  it('keeps the studio searchable as a personal page while enabled', async () => {
+    auth.isAdmin = true
+    await mountPalette()
+    await type('creative')
+    expect(wrapper!.get('[data-result-key="page:/creative"]').text()).toContain('nav.myAccount')
+    settings.creative_enabled = false
+    await nextTick()
+    expect(optionKeys()).not.toContain('page:/creative')
+  })
+
+  it('finds authorized destinations by section and previous menu names', async () => {
+    auth.isAdmin = true
+    await mountPalette()
+    await type('nav.sections.payments')
+    expect(optionKeys()).toContain('page:/admin/subscriptions')
+    expect(optionKeys()).not.toContain('page:/admin/orders/plans')
+    await type('模型管理')
+    expect(optionKeys()).toEqual(
+      expect.arrayContaining(['page:/admin/pricing', 'page:/admin/model-attributes']),
+    )
   })
 
   // Administrators see management and personal pages; the area label tells the two
