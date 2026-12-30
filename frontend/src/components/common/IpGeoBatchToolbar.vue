@@ -18,7 +18,7 @@
       :title="loading ? t('usage.ipGeo.batchFetching') : t('usage.ipGeo.batchFetch')"
       @click="run"
     >
-      <Icon name="refresh" size="sm" :class="{ 'animate-spin': loading }" />
+      <Icon :name="loading ? 'loader' : 'globe'" size="sm" :class="{ 'animate-spin': loading }" />
       <span v-if="!inline">{{
         loading ? t('usage.ipGeo.batchFetching') : t('usage.ipGeo.batchFetch')
       }}</span>
