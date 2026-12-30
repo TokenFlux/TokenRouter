@@ -64,7 +64,7 @@ type streamEvalContext struct {
 
 // TestNoDirectExtraMembersIndexingAndForbiddenLibs enforces section 3.4 rule 1
 // and section 3.12 across all handwritten production Go files in convert,
-// codec/{chat,messages,responses,generatecontent,qoderchat}, and qoder.
+// all codec packages, and qoder.
 // Production code must never index Extra.Members directly by key or import
 // gjson or sjson packages.
 func TestNoDirectExtraMembersIndexingAndForbiddenLibs(t *testing.T) {

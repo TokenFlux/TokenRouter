@@ -156,43 +156,6 @@ func TestResolveOpenAIWSClientFirstMessageTimeout(t *testing.T) {
 	require.Equal(t, 120*time.Second, ResolveOpenAIWSClientFirstMessageTimeout(wsFixtureRuntimeOptions(options)))
 }
 
-// TestPrepareOpenAIWSHTTPBridgeBodyStripsWSFields converts a WS request
-// carrying transport controls and a large integer. Conversion removes type,
-// generate and continuation, forces streaming, retains model/input and exact
-// integer bytes, and rejects trailing JSON.
-func TestPrepareOpenAIWSHTTPBridgeBodyStripsWSFields(t *testing.T) {
-	body, err := prepareOpenAIWSHTTPBridgeBody(nil, []byte(`{"type":"response.create","generate":true,"model":"gpt-5","stream":false,"previous_response_id":"resp_prev","input":"hi","sequence":900719925474099312345}`))
-	require.NoError(t, err)
-	require.False(t, gjson.GetBytes(body, "type").Exists())
-	require.False(t, gjson.GetBytes(body, "generate").Exists())
-	require.False(t, gjson.GetBytes(body, "previous_response_id").Exists())
-	require.Equal(t, "gpt-5", gjson.GetBytes(body, "model").String())
-	require.True(t, gjson.GetBytes(body, "stream").Bool())
-	require.Equal(t, "hi", gjson.GetBytes(body, "input").String())
-	require.Equal(t, "900719925474099312345", gjson.GetBytes(body, "sequence").Raw)
-	_, err = prepareOpenAIWSHTTPBridgeBody(nil, []byte(`{"type":"response.create"}{"trailing":true}`))
-	require.Error(t, err)
-}
-
-// TestPrepareOpenAIWSHTTPBridgeBodyPreservesUnknownModelReasoning supplies
-// explicit none effort for an unknown model to custom and official API Key
-// providers. Both bridge-body conversions retain none, limiting this test to
-// conversion before later model preparation.
-func TestPrepareOpenAIWSHTTPBridgeBodyPreservesUnknownModelReasoning(t *testing.T) {
-	payload := []byte(`{"type":"response.create","model":"company-coding-model","reasoning":{"effort":"none"},"input":"hi"}`)
-	compatible := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey, Credentials: map[string]any{
-		"base_url": "https://compat.example/v1",
-	}}}
-
-	body, err := prepareOpenAIWSHTTPBridgeBody(compatible, payload)
-	require.NoError(t, err)
-	require.Equal(t, "none", gjson.GetBytes(body, "reasoning.effort").String())
-
-	officialBody, err := prepareOpenAIWSHTTPBridgeBody(&gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey}}, payload)
-	require.NoError(t, err)
-	require.Equal(t, "none", gjson.GetBytes(officialBody, "reasoning.effort").String())
-}
-
 // TestWSHTTPBridgeResponsesZstd records outbound encoding on the bridge turn
 // while keeping WebSocket frames and the completion usage independent.
 func TestWSHTTPBridgeResponsesZstd(t *testing.T) {

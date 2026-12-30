@@ -175,6 +175,15 @@ func ExchangeConversion(ex *convert.Exchange) *telemetry.ProtocolConversion {
 	)
 }
 
+// ObserveResponsesOperation records a specialized IR conversion to the
+// Responses endpoint. Additional observations describe only new losses in
+// this dispatch (for example, a field omitted from an image stream).
+func ObserveResponsesOperation(ctx context.Context, client protocol.ProtocolID, dialect string, losses []ir.Loss) {
+	telemetry.ObserveProtocolConversion(ctx, telemetry.NewProtocolConversion(
+		telemetry.ConversionModeIRConverted, string(client), string(protocol.ProtocolOpenAIResponses), dialect, "", CountLosses(losses),
+	))
+}
+
 // ObserveExchangeConversion records ex's initial request-side ir_converted
 // snapshot on ctx so failed pre-response HTTP exchanges retain route and loss
 // diagnostics in request_records.

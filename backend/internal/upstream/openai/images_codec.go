@@ -1,6 +1,7 @@
 package openai
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"net/http"
@@ -41,18 +42,6 @@ const (
 	OpenAIImagesOAuthUnavailableDefaultCooldown = 30 * time.Minute
 	OpenAIImagesOAuthUnavailableReason          = "openai_images_oauth_tool_unavailable"
 )
-
-// OpenAIResponsesImageResult retains encoded image output and metadata across
-// Responses event representations.
-type OpenAIResponsesImageResult struct {
-	Result        string // encoded image result
-	RevisedPrompt string // upstream revised image prompt
-	OutputFormat  string // upstream image encoding format
-	Size          string // reported image dimension label
-	Background    string // reported image background option
-	Quality       string // reported image quality option
-	Model         string // reported image tool model
-}
 
 // OpenAIImagesUpstreamError holds image failure evidence for client
 // presentation and provider retry decisions.
@@ -223,253 +212,6 @@ func OpenAIImagesUpstreamErrorResponseBody(err *OpenAIImagesUpstreamError) []byt
 	return body
 }
 
-// OpenAIResponsesImageResultKey identifies an image by trimmed output format
-// and full encoded result when a result is present. Otherwise it returns an
-// item-prefixed key using trimmed itemID. The key does not validate or decode
-// image data.
-//
-// This preference lets completed-item and response-terminal copies match
-// despite differing item IDs. Empty IDs still produce the literal item: key, so
-// callers using key-only deduplication also collapse empty-result records with
-// missing IDs.
-func OpenAIResponsesImageResultKey(itemID string, result OpenAIResponsesImageResult) string {
-	if strings.TrimSpace(result.Result) != "" {
-		return strings.TrimSpace(result.OutputFormat) + "|" + strings.TrimSpace(result.Result)
-	}
-	return "item:" + strings.TrimSpace(itemID)
-}
-
-// AppendOpenAIResponsesImageResultDedup appends one result unless its image key
-// has already been recorded. Supply initialized seen storage and serialize
-// access to both collections; a nil results pointer returns false. The result
-// value is appended after its key is recorded.
-//
-// Keys use full encoded image data and format before item identity, allowing
-// the collector to join completed-item and terminal copies. This operation
-// checks identity alone; a nonblank encoded result is not proof that its bytes
-// contain a valid image.
-func AppendOpenAIResponsesImageResultDedup(results *[]OpenAIResponsesImageResult, seen map[string]struct{}, itemID string, result OpenAIResponsesImageResult) bool {
-	if results == nil {
-		return false
-	}
-	// Remember an accepted key before publishing its entry, so later copies
-	// arriving through another event shape are excluded from the same result list.
-	key := OpenAIResponsesImageResultKey(itemID, result)
-	if key != "" {
-		if _, exists := seen[key]; exists {
-			return false
-		}
-		seen[key] = struct{}{}
-	}
-	*results = append(*results, result)
-	return true
-}
-
-// MergeOpenAIResponsesImageMeta overwrites destination format, size,
-// background, quality, and model with nonblank trimmed source values. Nil
-// destinations are ignored. Result and RevisedPrompt remain owned by the image
-// entry rather than lifecycle metadata.
-func MergeOpenAIResponsesImageMeta(dst *OpenAIResponsesImageResult, src OpenAIResponsesImageResult) {
-	if dst == nil {
-		return
-	}
-	// Apply format, size, background, quality, and model as one metadata phase;
-	// blank later observations leave previously known values available to image builders.
-	if trimmed := strings.TrimSpace(src.OutputFormat); trimmed != "" {
-		dst.OutputFormat = trimmed
-	}
-	if trimmed := strings.TrimSpace(src.Size); trimmed != "" {
-		dst.Size = trimmed
-	}
-	if trimmed := strings.TrimSpace(src.Background); trimmed != "" {
-		dst.Background = trimmed
-	}
-	if trimmed := strings.TrimSpace(src.Quality); trimmed != "" {
-		dst.Quality = trimmed
-	}
-	if trimmed := strings.TrimSpace(src.Model); trimmed != "" {
-		dst.Model = trimmed
-	}
-}
-
-// OpenAIResponsesImageResultSizes returns trimmed nonblank sizes in result
-// order, or nil when none are known. Missing sizes are omitted, so indexes in
-// this slice need not match indexes in the image-result slice.
-func OpenAIResponsesImageResultSizes(results []OpenAIResponsesImageResult) []string {
-	if len(results) == 0 {
-		return nil
-	}
-	sizes := make([]string, 0, len(results))
-	for _, result := range results {
-		if size := strings.TrimSpace(result.Size); size != "" {
-			sizes = append(sizes, size)
-		}
-	}
-	if len(sizes) == 0 {
-		return nil
-	}
-	return sizes
-}
-
-// ExtractOpenAIResponsesImageMetaFromLifecycleEvent reads the first tool's
-// metadata and response creation time from created, in-progress, or completed
-// events. Missing response data and other event types return false. Later
-// callers decide how blank metadata combines with prior observations.
-func ExtractOpenAIResponsesImageMetaFromLifecycleEvent(payload []byte) (OpenAIResponsesImageResult, int64, bool) {
-	switch gjson.GetBytes(payload, "type").String() {
-	case "response.created", "response.in_progress", "response.completed":
-	default:
-		return OpenAIResponsesImageResult{}, 0, false
-	}
-
-	response := gjson.GetBytes(payload, "response")
-	if !response.Exists() {
-		return OpenAIResponsesImageResult{}, 0, false
-	}
-
-	meta := OpenAIResponsesImageResult{
-		OutputFormat: strings.TrimSpace(response.Get("tools.0.output_format").String()),
-		Size:         strings.TrimSpace(response.Get("tools.0.size").String()),
-		Background:   strings.TrimSpace(response.Get("tools.0.background").String()),
-		Quality:      strings.TrimSpace(response.Get("tools.0.quality").String()),
-		Model:        strings.TrimSpace(response.Get("tools.0.model").String()),
-	}
-	return meta, response.Get("created_at").Int(), true
-}
-
-// BuildOpenAIImagesStreamPartialPayload builds a partial-image event with its
-// index, timestamp, Base64 result, and supplied metadata. A nonpositive
-// timestamp uses the required now callback. Fixed-path template writes are best
-// effort.
-//
-// URL output adds a data URL while retaining b64_json in the same stream
-// payload. The MIME type follows output-format metadata and its PNG default;
-// the supplied Base64 text is not decoded. This lets stream clients retain the
-// partial representation independently of the eventual completed-image result.
-func BuildOpenAIImagesStreamPartialPayload(
-	eventType string,
-	b64 string,
-	partialImageIndex int64,
-	responseFormat string,
-	createdAt int64,
-	meta OpenAIResponsesImageResult,
-	now func() time.Time,
-) []byte {
-	// Images creation times use Unix seconds, including the caller clock value
-	// selected when an event carries no positive creation timestamp.
-	if createdAt <= 0 {
-		createdAt = now().Unix()
-	}
-
-	// Known template paths accept scalar metadata and validated raw usage;
-	// patch errors are discarded because this builder returns payload bytes directly.
-	payload := []byte(`{"type":"","created_at":0,"partial_image_index":0,"b64_json":""}`)
-	payload, _ = sjson.SetBytes(payload, "type", eventType)
-	payload, _ = sjson.SetBytes(payload, "created_at", createdAt)
-	payload, _ = sjson.SetBytes(payload, "partial_image_index", partialImageIndex)
-	payload, _ = sjson.SetBytes(payload, "b64_json", b64)
-	// Stream URL representation adds a data URI alongside b64_json, so clients
-	// can consume either field while partial/completed event identity stays unchanged.
-	if strings.EqualFold(strings.TrimSpace(responseFormat), "url") {
-		payload, _ = sjson.SetBytes(payload, "url", "data:"+OpenAIImageOutputMIMEType(meta.OutputFormat)+";base64,"+b64)
-	}
-	if meta.Background != "" {
-		payload, _ = sjson.SetBytes(payload, "background", meta.Background)
-	}
-	if meta.OutputFormat != "" {
-		payload, _ = sjson.SetBytes(payload, "output_format", meta.OutputFormat)
-	}
-	if meta.Quality != "" {
-		payload, _ = sjson.SetBytes(payload, "quality", meta.Quality)
-	}
-	if meta.Size != "" {
-		payload, _ = sjson.SetBytes(payload, "size", meta.Size)
-	}
-	if meta.Model != "" {
-		payload, _ = sjson.SetBytes(payload, "model", meta.Model)
-	}
-	return payload
-}
-
-// BuildOpenAIImagesStreamCompletedPayload builds a completed-image event using
-// encoded image output, timestamp, and nonblank metadata. A nonpositive
-// creation time calls now, and valid usageRaw is inserted as JSON. Fixed-path
-// template writes are best effort.
-//
-// URL output adds a data URL alongside b64_json, unlike the nonstream
-// response's per-item format selection. Usage bytes can describe the whole tool
-// run and are attached to each completed payload by the caller; this builder
-// performs no division or image validation.
-func BuildOpenAIImagesStreamCompletedPayload(
-	eventType string,
-	img OpenAIResponsesImageResult,
-	responseFormat string,
-	createdAt int64,
-	usageRaw []byte,
-	now func() time.Time,
-) []byte {
-	// Images creation times use Unix seconds, including the caller clock value
-	// selected when an event carries no positive creation timestamp.
-	if createdAt <= 0 {
-		createdAt = now().Unix()
-	}
-
-	// Known template paths accept scalar metadata and validated raw usage;
-	// patch errors are discarded because this builder returns payload bytes directly.
-	payload := []byte(`{"type":"","created_at":0,"b64_json":""}`)
-	payload, _ = sjson.SetBytes(payload, "type", eventType)
-	payload, _ = sjson.SetBytes(payload, "created_at", createdAt)
-	payload, _ = sjson.SetBytes(payload, "b64_json", img.Result)
-	// Stream URL representation adds a data URI alongside b64_json, so clients
-	// can consume either field while partial/completed event identity stays unchanged.
-	if strings.EqualFold(strings.TrimSpace(responseFormat), "url") {
-		payload, _ = sjson.SetBytes(payload, "url", "data:"+OpenAIImageOutputMIMEType(img.OutputFormat)+";base64,"+img.Result)
-	}
-	if img.Background != "" {
-		payload, _ = sjson.SetBytes(payload, "background", img.Background)
-	}
-	if img.OutputFormat != "" {
-		payload, _ = sjson.SetBytes(payload, "output_format", img.OutputFormat)
-	}
-	if img.Quality != "" {
-		payload, _ = sjson.SetBytes(payload, "quality", img.Quality)
-	}
-	if img.Size != "" {
-		payload, _ = sjson.SetBytes(payload, "size", img.Size)
-	}
-	if img.Model != "" {
-		payload, _ = sjson.SetBytes(payload, "model", img.Model)
-	}
-	if len(usageRaw) > 0 && gjson.ValidBytes(usageRaw) {
-		payload, _ = sjson.SetRawBytes(payload, "usage", usageRaw)
-	}
-	return payload
-}
-
-// OpenAIImageOutputMIMEType maps PNG, JPEG, WebP, and GIF format names to image MIME
-// types and defaults unknown names to PNG. A supplied value containing a slash
-// passes through unchanged, allowing callers to provide an existing MIME label.
-func OpenAIImageOutputMIMEType(outputFormat string) string {
-	if outputFormat == "" {
-		return "image/png"
-	}
-	if strings.Contains(outputFormat, "/") {
-		return outputFormat
-	}
-	switch strings.ToLower(strings.TrimSpace(outputFormat)) {
-	case "png":
-		return "image/png"
-	case "jpg", "jpeg":
-		return "image/jpeg"
-	case "gif":
-		return "image/gif"
-	case "webp":
-		return "image/webp"
-	default:
-		return "image/png"
-	}
-}
-
 // WithOpenAIImagesSelfBuiltRequest marks a context as carrying a gateway-built
 // Images Responses request. Nil selects context.Background. The marker records
 // request provenance for compatibility policy; the builder's controlled tool
@@ -508,9 +250,9 @@ func BuildOpenAIImagesResponsesRequest(
 	parsed *ir.Request,
 	toolModel, mainModel string,
 	media ...*modelcatalog.MediaCapabilities,
-) ([]byte, error) {
+) ([]byte, []ir.Loss, error) {
 	if parsed == nil || parsed.Image == nil {
-		return nil, fmt.Errorf("parsed images request is required")
+		return nil, nil, fmt.Errorf("parsed images request is required")
 	}
 	var resolvedMedia *modelcatalog.MediaCapabilities
 	if len(media) > 0 {
@@ -524,14 +266,14 @@ func BuildOpenAIImagesResponsesRequest(
 	req := *parsed
 	req.Model = toolModel
 	req.Stream = true
-	body, _, _, err := convert.EncodeImageRequest(&req, convert.Route{
+	body, _, losses, err := convert.EncodeImageRequest(&req, convert.Route{
 		Client: client, Upstream: protocol.ProtocolOpenAIResponses,
 		Dialect: ir.Dialect{Image: ir.ImageDialect{
 			OAuth: true, MainModel: mainModel,
 			PassN: ShouldPassOpenAIImagesNForMedia(toolModel, parsed.Image.N, resolvedMedia),
 		}},
 	})
-	return body, err
+	return body, losses, err
 }
 
 // OpenAIImagesMainModelError identifies a Codex rejection of the image request's
@@ -588,189 +330,34 @@ func ShouldPassOpenAIImagesNForMedia(model string, n int, media *modelcatalog.Me
 	return ShouldPassOpenAIImagesN(model, n)
 }
 
-// ExtractOpenAIImagesFromResponsesCompleted reads image_generation_call results
-// and raw image-tool usage from a response.completed event. Other types return
-// an error; a missing positive creation time calls now. Blank results are
-// skipped.
-//
-// The returned firstMeta comes from the first recognized image entry and does
-// not acquire lifecycle tool-model metadata here. Duplicate output entries
-// remain in result order for later collector policy. Base64 text is retained as
-// supplied, and image_gen usage is returned only when it is an object.
-func ExtractOpenAIImagesFromResponsesCompleted(payload []byte, now func() time.Time) ([]OpenAIResponsesImageResult, int64, []byte, OpenAIResponsesImageResult, error) {
-	if gjson.GetBytes(payload, "type").String() != "response.completed" {
-		return nil, 0, nil, OpenAIResponsesImageResult{}, fmt.Errorf("unexpected event type")
-	}
-
-	createdAt := gjson.GetBytes(payload, "response.created_at").Int()
-	// Images creation times use Unix seconds, including the caller clock value
-	// selected when an event carries no positive creation timestamp.
-	if createdAt <= 0 {
-		createdAt = now().Unix()
-	}
-
-	var (
-		results   []OpenAIResponsesImageResult
-		firstMeta OpenAIResponsesImageResult
-	)
-	output := gjson.GetBytes(payload, "response.output")
-	if output.IsArray() {
-		for _, item := range output.Array() {
-			if item.Get("type").String() != "image_generation_call" {
-				continue
-			}
-			result := strings.TrimSpace(item.Get("result").String())
-			if result == "" {
-				continue
-			}
-			entry := OpenAIResponsesImageResult{
-				Result:        result,
-				RevisedPrompt: strings.TrimSpace(item.Get("revised_prompt").String()),
-				OutputFormat:  strings.TrimSpace(item.Get("output_format").String()),
-				Size:          strings.TrimSpace(item.Get("size").String()),
-				Background:    strings.TrimSpace(item.Get("background").String()),
-				Quality:       strings.TrimSpace(item.Get("quality").String()),
-			}
-			if len(results) == 0 {
-				firstMeta = entry
-			}
-			results = append(results, entry)
-		}
-	}
-
-	var usageRaw []byte
-	if usage := gjson.GetBytes(payload, "response.tool_usage.image_gen"); usage.Exists() && usage.IsObject() {
-		usageRaw = []byte(usage.Raw)
-	}
-	return results, createdAt, usageRaw, firstMeta, nil
+// CollectOpenAIImagesFromResponsesBody decodes a buffered tool exchange for
+// both HTTP clients and provider probes. The returned terminal flag distinguishes
+// a clean completed-item fallback from an explicit response.completed.
+func CollectOpenAIImagesFromResponsesBody(body []byte) (ir.ImageOutput, bool, error) {
+	return collectHostedImages(body, nil)
 }
 
-// ExtractOpenAIImageFromResponsesOutputItemDone reads one nonblank result and
-// item ID from an output-item completion event. Wrong event types return an
-// error; other item types or blank results return ok=false. Consumers decide
-// how to inspect or deliver the retained result text.
-func ExtractOpenAIImageFromResponsesOutputItemDone(payload []byte) (OpenAIResponsesImageResult, string, bool, error) {
-	if gjson.GetBytes(payload, "type").String() != "response.output_item.done" {
-		return OpenAIResponsesImageResult{}, "", false, fmt.Errorf("unexpected event type")
-	}
-
-	item := gjson.GetBytes(payload, "item")
-	if !item.Exists() || item.Get("type").String() != "image_generation_call" {
-		return OpenAIResponsesImageResult{}, "", false, nil
-	}
-
-	result := strings.TrimSpace(item.Get("result").String())
-	if result == "" {
-		return OpenAIResponsesImageResult{}, "", false, nil
-	}
-
-	entry := OpenAIResponsesImageResult{
-		Result:        result,
-		RevisedPrompt: strings.TrimSpace(item.Get("revised_prompt").String()),
-		OutputFormat:  strings.TrimSpace(item.Get("output_format").String()),
-		Size:          strings.TrimSpace(item.Get("size").String()),
-		Background:    strings.TrimSpace(item.Get("background").String()),
-		Quality:       strings.TrimSpace(item.Get("quality").String()),
-	}
-	return entry, strings.TrimSpace(item.Get("id").String()), true, nil
-}
-
-// CollectOpenAIImagesFromResponsesBody gathers Images results from SSE,
-// returning creation time, raw tool usage, merged metadata, and whether a
-// completed terminal was recognized. The now callback supplies absent terminal
-// timestamps. Invalid JSON payloads are skipped.
-//
-// Completed-item events are deduplicated and retained until a terminal supplies
-// results or confirms an empty output list. Once usable final results exist,
-// later payloads do not replace them. With completed items alone, the collector
-// returns those images while foundFinal can remain false. Dimensions are
-// reconciled before return, and structured error events are classified
-// separately by the image reader.
-func CollectOpenAIImagesFromResponsesBody(body []byte, now func() time.Time) ([]OpenAIResponsesImageResult, int64, []byte, OpenAIResponsesImageResult, bool, error) {
-	var (
-		fallbackResults []OpenAIResponsesImageResult
-		fallbackSeen    = make(map[string]struct{})
-		finalResults    []OpenAIResponsesImageResult
-		finalMeta       OpenAIResponsesImageResult
-		collectErr      error
-		createdAt       int64
-		usageRaw        []byte
-		foundFinal      bool
-		responseMeta    OpenAIResponsesImageResult
-	)
-
-	wire.ForEachSSEDataPayload(string(body), func(payload []byte) {
-		// Once image-bearing final results are selected, later payloads cannot
-		// replace their metadata, timestamp, or tool usage observation.
-		if collectErr != nil || len(finalResults) > 0 {
-			return
+func collectHostedImages(body []byte, observe func([]byte)) (ir.ImageOutput, bool, error) {
+	var stream convert.HostedImages
+	var failure error
+	observeFrame := func(data []byte) {
+		if observe != nil {
+			observe(data)
 		}
-		if !gjson.ValidBytes(payload) {
-			return
+		if _, _, err := stream.Consume(data); err != nil {
+			failure = upstream.InvalidImageResponse("Upstream image stream contains invalid JSON")
 		}
-		if meta, eventCreatedAt, ok := ExtractOpenAIResponsesImageMetaFromLifecycleEvent(payload); ok {
-			MergeOpenAIResponsesImageMeta(&responseMeta, meta)
-			if eventCreatedAt > 0 {
-				createdAt = eventCreatedAt
-			}
-		}
-
-		switch gjson.GetBytes(payload, "type").String() {
-		case "response.output_item.done":
-			result, itemID, ok, err := ExtractOpenAIImageFromResponsesOutputItemDone(payload)
-			if err != nil {
-				collectErr = err
-				return
-			}
-			if ok {
-				MergeOpenAIResponsesImageMeta(&result, responseMeta)
-				AppendOpenAIResponsesImageResultDedup(&fallbackResults, fallbackSeen, itemID, result)
-			}
-		case "response.completed":
-			results, completedAt, completedUsageRaw, firstMeta, err := ExtractOpenAIImagesFromResponsesCompleted(payload, now)
-			if err != nil {
-				collectErr = err
-				return
-			}
-			foundFinal = true
-			if completedAt > 0 {
-				createdAt = completedAt
-			}
-			if len(completedUsageRaw) > 0 {
-				usageRaw = completedUsageRaw
-			}
-			if len(results) > 0 {
-				MergeOpenAIResponsesImageMeta(&firstMeta, responseMeta)
-				finalResults = results
-				finalMeta = firstMeta
-				return
-			}
-			// Empty terminal output can still follow valid completed-item images; reuse
-			// those entries while retaining the terminal usage and timestamp.
-			if len(fallbackResults) > 0 {
-				firstMeta = fallbackResults[0]
-				MergeOpenAIResponsesImageMeta(&firstMeta, responseMeta)
-				finalResults = fallbackResults
-				finalMeta = firstMeta
-				return
-			}
-		}
-	})
-	if collectErr != nil {
-		return nil, 0, nil, OpenAIResponsesImageResult{}, false, collectErr
 	}
-	if len(finalResults) > 0 {
-		ReconcileOpenAIResponsesImageResultSizes(finalResults, &finalMeta)
-		return finalResults, createdAt, usageRaw, finalMeta, true, nil
+	var events wire.SSEDataAccumulator
+	for line := range bytes.SplitSeq(body, []byte("\n")) {
+		events.AddBytes(line, observeFrame)
 	}
-
-	if len(fallbackResults) > 0 {
-		firstMeta := fallbackResults[0]
-		MergeOpenAIResponsesImageMeta(&firstMeta, responseMeta)
-		ReconcileOpenAIResponsesImageResultSizes(fallbackResults, &firstMeta)
-		return fallbackResults, createdAt, usageRaw, firstMeta, foundFinal, nil
+	events.Flush(observeFrame)
+	if !stream.Terminal() {
+		stream.Finish()
 	}
-	return nil, createdAt, usageRaw, OpenAIResponsesImageResult{}, foundFinal, nil
+	reconcileImageSizes(stream.Output.Parts)
+	return stream.Output, stream.Terminal(), failure
 }
 
 // ExtractOpenAIImagesUpstreamError returns the first recognized error, failed,
@@ -1119,81 +706,6 @@ func OpenAIImagesUpstreamErrorFromHTTP(statusCode int, header http.Header, body 
 		Param:             param,
 		UpstreamRequestID: requestID,
 	}
-}
-
-// BuildOpenAIImagesAPIResponse builds a nonstream Images envelope with creation
-// time, image entries, optional first-image metadata, and valid raw usage. A
-// nonpositive timestamp calls now; blank responseFormat selects b64_json.
-// Fixed-path writes into known templates are best effort.
-//
-// URL format emits per-image data URLs using each image's output format, while
-// other formats emit b64_json. Revised prompts remain per-image and firstMeta
-// supplies top-level metadata. Result strings are not decoded or validated
-// here, and tool usage is inserted as supplied rather than recomputed from the
-// number of entries.
-func BuildOpenAIImagesAPIResponse(
-	results []OpenAIResponsesImageResult,
-	createdAt int64,
-	usageRaw []byte,
-	firstMeta OpenAIResponsesImageResult,
-	responseFormat string,
-	now func() time.Time,
-) ([]byte, error) {
-	// Images creation times use Unix seconds, including the caller clock value
-	// selected when an event carries no positive creation timestamp.
-	if createdAt <= 0 {
-		createdAt = now().Unix()
-	}
-	// Known template paths accept scalar image fields and validated raw usage;
-	// errors are discarded, and this builder reports a nil error to its reader.
-	out := []byte(`{"created":0,"data":[]}`)
-	out, _ = sjson.SetBytes(out, "created", createdAt)
-
-	format := strings.ToLower(strings.TrimSpace(responseFormat))
-	if format == "" {
-		format = "b64_json"
-	}
-	if len(results) > 0 && strings.HasPrefix(results[0].Result, "R0lGOD") {
-		firstMeta.OutputFormat = "gif"
-	}
-	for _, img := range results {
-		// GIF output needs its own data-URL MIME even when a compatible provider
-		// omits the format metadata; full container validation follows before delivery.
-		if strings.HasPrefix(img.Result, "R0lGOD") {
-			img.OutputFormat = "gif"
-		}
-		item := []byte(`{}`)
-		// Nonstream entries select one image representation; encode URL output as
-		// a data URI using this entry's format even when top-level metadata differs.
-		if format == "url" {
-			item, _ = sjson.SetBytes(item, "url", "data:"+OpenAIImageOutputMIMEType(img.OutputFormat)+";base64,"+img.Result)
-		} else {
-			item, _ = sjson.SetBytes(item, "b64_json", img.Result)
-		}
-		if img.RevisedPrompt != "" {
-			item, _ = sjson.SetBytes(item, "revised_prompt", img.RevisedPrompt)
-		}
-		out, _ = sjson.SetRawBytes(out, "data.-1", item)
-	}
-	if firstMeta.Background != "" {
-		out, _ = sjson.SetBytes(out, "background", firstMeta.Background)
-	}
-	if firstMeta.OutputFormat != "" {
-		out, _ = sjson.SetBytes(out, "output_format", firstMeta.OutputFormat)
-	}
-	if firstMeta.Quality != "" {
-		out, _ = sjson.SetBytes(out, "quality", firstMeta.Quality)
-	}
-	if firstMeta.Size != "" {
-		out, _ = sjson.SetBytes(out, "size", firstMeta.Size)
-	}
-	if firstMeta.Model != "" {
-		out, _ = sjson.SetBytes(out, "model", firstMeta.Model)
-	}
-	if len(usageRaw) > 0 && gjson.ValidBytes(usageRaw) {
-		out, _ = sjson.SetRawBytes(out, "usage", usageRaw)
-	}
-	return out, nil
 }
 
 // OpenAIImagesStreamPrefix selects image_edit for parsed edits and

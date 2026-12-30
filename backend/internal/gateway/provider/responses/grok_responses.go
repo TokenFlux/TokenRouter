@@ -128,6 +128,7 @@ func Forward(ctx context.Context, p Ports, o Options, in Input) (*gatewayexecuti
 	p.ClientToolMap(clientToolMap)
 	// Emulate Compact with a Responses summary turn and wrap the result as a compaction item.
 	if in.Compact {
+		upstream.ObserveResponsesOperation(ctx, protocol.ProtocolResponsesCompact, in.Platform, nil)
 		patchedBody, err = o.Codec.BuildGrokCompactRequestBody(patchedBody)
 		if err != nil {
 			return nil, err
@@ -186,6 +187,9 @@ func Forward(ctx context.Context, p Ports, o Options, in Input) (*gatewayexecuti
 				return nil
 			},
 			OnReplay: func() {
+				if in.Compact {
+					upstream.ObserveResponsesOperation(ctx, protocol.ProtocolResponsesCompact, in.Platform, grok.CompactRetryLosses(patchedBody))
+				}
 				p.ReplayNotice(cacheIdentity != "")
 			},
 		},
@@ -278,6 +282,7 @@ func Forward(ctx context.Context, p Ports, o Options, in Input) (*gatewayexecuti
 	reasoningEffort := p.Effort(patchedBody, originalModel)
 	result := &gatewayexecution.Observation{
 		RequestID:          nativeResult.RequestID,
+		ProtocolConversion: nativeResult.ProtocolConversion,
 		ModelIdentity:      gatewayexecution.ModelIdentity{UpstreamResponseModel: nativeResult.UpstreamResponseModel, Model: originalModel, BillingModel: billingModel, UpstreamModel: upstreamModel},
 		UpstreamHeaders:    nativeResult.UpstreamHeaders,
 		ResponseID:         responseID,

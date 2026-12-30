@@ -17,6 +17,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/codec/images"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 )
 
 // image_bytes.go decodes base64 image payloads, detects supported image
@@ -59,13 +60,15 @@ type ImageFailure struct {
 // ImageResponse holds numeric diagnostics for one exchange. It never retains
 // user text, credentials, a response body or an image URL.
 type ImageResponse struct {
-	HTTPStatus         int    `json:"upstream_status_code,omitempty"`
-	ContentLength      *int64 `json:"content_length,omitempty"`
-	BytesRead          int64  `json:"bytes_read"`
-	ResponseLimitBytes int64  `json:"response_limit_bytes"`
-	DecodedBytes       int64  `json:"decoded_bytes"`
-	OutputLimitBytes   int64  `json:"output_limit_bytes"`
-	HasUsage           bool   `json:"-"` // includes an explicitly reported zero snapshot
+	HTTPStatus         int       `json:"upstream_status_code,omitempty"`
+	ContentLength      *int64    `json:"content_length,omitempty"`
+	BytesRead          int64     `json:"bytes_read"`
+	ResponseLimitBytes int64     `json:"response_limit_bytes"`
+	DecodedBytes       int64     `json:"decoded_bytes"`
+	OutputLimitBytes   int64     `json:"output_limit_bytes"`
+	Losses             []ir.Loss `json:"-"` // response-side omissions, without payloads
+	Generated          bool      `json:"-"` // a complete hosted result has closed recovery, independent of delivery
+	HasUsage           bool      `json:"-"` // includes an explicitly reported zero snapshot
 }
 
 // ReadLimitedBody reads at most limit bytes from a nonnil reader into new

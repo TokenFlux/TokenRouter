@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"encoding/json/jsontext"
 	"fmt"
 	"io"
 	"net/http"
@@ -624,22 +623,18 @@ func TestCursorMixedShape_StripsUnsupportedFields(t *testing.T) {
 		"input": [{"role":"user","content":"hi"}]
 	}`)
 
-	for _, field := range CursorResponsesUnsupportedFields {
+	for _, field := range convert.CursorUnsupportedFields() {
 		require.True(t, gjson.GetBytes(cursorBody, field).Exists(),
 			"test fixture must contain %s", field)
 	}
 
-	result := cursorBody
-	// Optional deletion failures retain the prior bytes, matching the production
-	// removal loop; final assertions detect any fixture extension that remained
-	// present.
-	for _, field := range CursorResponsesUnsupportedFields {
-		if stripped, err := sjson.DeleteBytes(result, field); err == nil {
-			result = stripped
-		}
-	}
-
-	for _, field := range CursorResponsesUnsupportedFields {
+	ex, err := convert.NewExchange(cursorBody, convert.Options{Route: convert.Route{Client: protocol.ProtocolOpenAIChatCompletions, Upstream: protocol.ProtocolOpenAIResponses}, PreserveResponsesInput: true})
+	require.NoError(t, err)
+	result, err := ex.UpstreamRequest()
+	require.NoError(t, err)
+	require.True(t, ex.Info().IncludeUsage)
+	require.Equal(t, map[string]int{"extra_dropped": 3}, ex.LossCounts())
+	for _, field := range convert.CursorUnsupportedFields() {
 		assert.False(t, gjson.GetBytes(result, field).Exists(),
 			"%s must be stripped", field)
 	}
@@ -903,27 +898,21 @@ func TestRunConvertedResponses_GeminiOutOfBandModelAndStream(t *testing.T) {
 	require.Equal(t, "hello gemini", gjson.GetBytes(ports.sinkBuf.Bytes(), "candidates.0.content.parts.0.text").String())
 }
 
-// BenchmarkPatchConvertedResponsesBodyCursorNoDeletedFields measures patching
+// BenchmarkPatchConvertedResponsesBodyCursorNoDeletedFields measures preparing
 // a 1 MiB Cursor Responses-shaped body without unsupported extension fields
-// while collecting deletion losses in the same top-level parse.
+// and collecting the actual request losses.
 func BenchmarkPatchConvertedResponsesBodyCursorNoDeletedFields(b *testing.B) {
 	largeText := strings.Repeat("a", 1<<20)
 	body := []byte(`{"model":"gpt-5.4","stream":false,"input":[{"type":"message","role":"user","content":"` + largeText + `"}]}`)
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
-		var losses []ir.Loss
-		out, _, err := patchConvertedResponsesBody(body, convertedResponsesBodyPatch{
-			Model:                "gpt-5.4",
-			ForceStream:          true,
-			DeleteFields:         CursorResponsesUnsupportedFields,
-			NormalizeServiceTier: true,
-			OnDeleteField: func(key string, rawVal jsontext.Value) {
-				if loss, ok := cursorDeletedFieldLoss(key, rawVal); ok {
-					losses = append(losses, loss)
-				}
-			},
-		})
+		ex, err := convert.NewExchange(body, convert.Options{Route: convert.Route{Client: protocol.ProtocolOpenAIChatCompletions, Upstream: protocol.ProtocolOpenAIResponses}, PreserveResponsesInput: true})
+		if err != nil {
+			b.Fatal(err)
+		}
+		out, err := ex.UpstreamRequest()
+		losses := ex.Losses()
 		if err != nil || len(out) == 0 || len(losses) != 0 {
 			b.Fatalf("unexpected patch result: err=%v len=%d losses=%d", err, len(out), len(losses))
 		}

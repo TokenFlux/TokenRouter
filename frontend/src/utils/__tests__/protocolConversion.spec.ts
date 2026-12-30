@@ -14,7 +14,7 @@ import type { ProtocolConversion } from '@/api/usage.types'
 // protocolConversion.spec.ts verifies administrator protocol-conversion badge
 // labels, wire-protocol route formatting, deterministic LossKind sorting,
 // structural equality checks, and bilingual locale key symmetry across all
-// twenty-four canonical IR LossKind values.
+// canonical IR LossKind values.
 
 // CANONICAL_LOSS_KINDS lists every LossKind emitted by backend/internal/protocol/ir/loss.go.
 const CANONICAL_LOSS_KINDS = [
@@ -25,6 +25,10 @@ const CANONICAL_LOSS_KINDS = [
   'extra_dropped',
   'hosted_tool_dropped',
   'id_rewritten',
+  'image_history_merged',
+  'image_option_dropped',
+  'image_size_approximated',
+  'search_input_truncated',
   'media_relocated',
   'media_unsupported',
   'opaque_item_dropped',
@@ -145,7 +149,7 @@ describe('protocolConversion utilities', () => {
   })
 
   // English and Simplified Chinese request dictionaries must define identical
-  // protocolConversion keys and cover all twenty-three backend LossKind values.
+  // protocolConversion keys and cover all backend LossKind values.
   // Missing translations would expose raw snake_case keys in administrator views.
   it('keeps English and Chinese protocolConversion locale trees symmetric across all LossKinds', () => {
     expect(Object.keys(enRequests.protocolConversion).sort()).toEqual(

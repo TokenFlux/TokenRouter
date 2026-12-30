@@ -397,15 +397,15 @@ func TestCollectOpenAIImagesFromResponsesBody_FallsBackToOutputItemDone(t *testi
 			"data: [DONE]\n\n",
 	)
 
-	results, createdAt, usageRaw, firstMeta, foundFinal, err := upstreamopenai.CollectOpenAIImagesFromResponsesBody(body, time.Now)
+	out, foundFinal, err := upstreamopenai.CollectOpenAIImagesFromResponsesBody(body)
 	require.NoError(t, err)
 	require.True(t, foundFinal)
-	require.Equal(t, int64(1710000004), createdAt)
-	require.Len(t, results, 1)
-	require.Equal(t, "aGVsbG8=", results[0].Result)
-	require.Equal(t, "draw a cat", results[0].RevisedPrompt)
-	require.Equal(t, "png", firstMeta.OutputFormat)
-	require.JSONEq(t, `{"images":1}`, string(usageRaw))
+	require.Equal(t, int64(1710000004), out.CreatedAt)
+	require.Len(t, out.Parts, 1)
+	require.Equal(t, "aGVsbG8=", out.Parts[0].Media.Data)
+	require.Equal(t, "draw a cat", out.Parts[0].Media.RevisedPrompt)
+	require.Equal(t, "png", out.Format)
+	require.JSONEq(t, `{"images":1}`, string(out.ToolUsage))
 }
 
 // TestCollectOpenAIImagesFromResponsesBody_MultilineSSE splits one completed
@@ -418,12 +418,12 @@ func TestCollectOpenAIImagesFromResponsesBody_MultilineSSE(t *testing.T) {
 			"data: [DONE]\n\n",
 	)
 
-	results, createdAt, usageRaw, firstMeta, foundFinal, err := upstreamopenai.CollectOpenAIImagesFromResponsesBody(body, time.Now)
+	out, foundFinal, err := upstreamopenai.CollectOpenAIImagesFromResponsesBody(body)
 	require.NoError(t, err)
 	require.True(t, foundFinal)
-	require.Equal(t, int64(1710000010), createdAt)
-	require.Len(t, results, 1)
-	require.Equal(t, "ZmluYWw=", results[0].Result)
-	require.Equal(t, "png", firstMeta.OutputFormat)
-	require.JSONEq(t, `{"images":1}`, string(usageRaw))
+	require.Equal(t, int64(1710000010), out.CreatedAt)
+	require.Len(t, out.Parts, 1)
+	require.Equal(t, "ZmluYWw=", out.Parts[0].Media.Data)
+	require.Equal(t, "png", out.Format)
+	require.JSONEq(t, `{"images":1}`, string(out.ToolUsage))
 }

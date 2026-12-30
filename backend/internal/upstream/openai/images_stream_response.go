@@ -15,6 +15,7 @@ import (
 	"github.com/tidwall/sjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol/codec/images"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/sse"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
@@ -65,7 +66,7 @@ func (r ImagesStreamResult) JSON(responseFormat string) ([]byte, error) {
 			}
 		}
 		if strings.EqualFold(responseFormat, "url") && len(item["url"]) == 0 {
-			item["url"], _ = json.Marshal("data:" + OpenAIImageOutputMIMEType(file.Format) + ";base64," + string(file.Encoded))
+			item["url"], _ = json.Marshal("data:" + ir.ImageMIME(file.Format) + ";base64," + string(file.Encoded))
 			delete(item, "b64_json")
 		}
 		data = append(data, item)
@@ -428,10 +429,18 @@ func imageResponseReadLimit(options ImageResponseOptions) int64 {
 // readImageLine bounds allocation even when the upstream never terminates
 // a line. The data prefix and CRLF are framing, outside the JSON byte budget.
 func readImageLine(reader *bufio.Reader, limit int64) ([]byte, error) {
-	var line []byte
+	// The first ReadSlice result belongs to the reader and cannot escape
+	// the next read. Reserve headroom before growing a long Base64 event.
+	var storage bytes.Buffer
 	for {
 		fragment, err := reader.ReadSlice('\n')
-		line = append(line, fragment...)
+		if storage.Len() == 0 && err == bufio.ErrBufferFull {
+			// Include JSON and SSE framing when a file is an exact power of two.
+			const framingBytes = 128
+			storage.Grow(len(fragment) + framingBytes)
+		}
+		_, _ = storage.Write(fragment)
+		line := storage.Bytes()
 		payload := bytes.TrimSuffix(bytes.TrimSuffix(line, []byte("\n")), []byte("\r"))
 		if rest, ok := bytes.CutPrefix(payload, []byte("data:")); ok {
 			payload = bytes.TrimPrefix(rest, []byte(" "))

@@ -174,6 +174,8 @@ func (ImagesExecutor) Execute(ctx context.Context, input upstream.AttemptInput, 
 	}
 	t.Options.Response = t.Options.response()
 	t.Options.Response.HasUsage = false
+	t.Options.Response.Generated = false
+	t.Options.Response.Losses = nil
 	t.Options.Response.Observe(resp)
 	mediaType, _, mediaErr := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	streamJSON := input.Stream && (mediaErr != nil || mediaType != "text/event-stream")
@@ -195,7 +197,7 @@ func (ImagesExecutor) Execute(ctx context.Context, input upstream.AttemptInput, 
 	sink = observed
 	defer func() {
 		result.HTTPCommitted = observed.committed
-		result.RetryCommitted = observed.retryCommitted
+		result.RetryCommitted = observed.retryCommitted || t.Options.Response.Generated
 		result.Served = result.Served || observed.semantic
 		result.ClientDisconnect = observed.failed
 	}()
@@ -285,7 +287,10 @@ func (ImagesExecutor) Execute(ctx context.Context, input upstream.AttemptInput, 
 	}
 	// Responses failure policy may retry before image output. Images JSON failures
 	// remain terminal because a successful HTTP exchange may already have generated images.
-	if !localFailure && err != nil && !streamJSON && t.OAuth && result.ObservedImages <= 0 {
+	if t.OAuth && len(t.Options.Response.Losses) > 0 {
+		upstream.ObserveResponsesOperation(ctx, input.Protocol, "openai", t.Options.Response.Losses)
+	}
+	if !localFailure && err != nil && !streamJSON && t.OAuth && !t.Options.Response.Generated && result.ObservedImages <= 0 {
 		err = t.ResponseError(resp, before, err)
 	}
 	return result, err

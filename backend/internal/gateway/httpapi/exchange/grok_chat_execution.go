@@ -26,7 +26,6 @@ import (
 	gatewaygrok "github.com/TokenFlux/TokenRouter/internal/gateway/provider/grok"
 	gatewayhealth "github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
-	gatewayresponses "github.com/TokenFlux/TokenRouter/internal/gateway/provider/responses"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/transport"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/tierpolicy"
@@ -238,7 +237,7 @@ func (s *GrokExecutor) ConvertedResponses(
 
 	var deleteFields []string
 	if isResponsesShape {
-		deleteFields = gatewayresponses.CursorResponsesUnsupportedFields
+		deleteFields = convert.CursorUnsupportedFields()
 	}
 	injectInstructions := ""
 	if !isResponsesShape {

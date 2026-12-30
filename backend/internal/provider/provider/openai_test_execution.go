@@ -964,7 +964,7 @@ func (s *OpenAIProviderTest) ExecuteImageOAuth(c *TestRun, ctx context.Context, 
 		Image:    &ir.ImageOptions{Operation: "generate", N: 1},
 		Messages: []ir.Message{{Role: ir.RoleUser, Parts: []ir.Part{{Kind: ir.PartText, Text: prompt}}}},
 	}
-	responsesBody, err := openai.BuildOpenAIImagesResponsesRequest(parsed, parsed.Model, mainModel)
+	responsesBody, _, err := openai.BuildOpenAIImagesResponsesRequest(parsed, parsed.Model, mainModel)
 	if err != nil {
 		return (TestStreamOutput{}).Error(c, fmt.Sprintf("Failed to build image request: %s", err.Error()))
 	}
@@ -1039,22 +1039,23 @@ func (s *OpenAIProviderTest) ExecuteImageOAuth(c *TestRun, ctx context.Context, 
 	}
 	body = RedactAgentIdentityBody(value, body)
 
-	results, _, _, _, _, err := openai.CollectOpenAIImagesFromResponsesBody(body, time.Now)
+	images, _, err := openai.CollectOpenAIImagesFromResponsesBody(body)
 	if err != nil {
 		return (TestStreamOutput{}).Error(c, fmt.Sprintf("Failed to parse image response: %s", err.Error()))
 	}
-	if len(results) == 0 {
+	if len(images.Parts) == 0 {
 		return (TestStreamOutput{}).Error(c, "No images returned from responses API")
 	}
 
-	for _, item := range results {
+	for _, part := range images.Parts {
+		item := part.Media
 		if item.RevisedPrompt != "" {
 			(TestStreamOutput{}).SendEvent(c, providercore.TestEvent{Type: "content", Text: item.RevisedPrompt})
 		}
-		mimeType := openai.OpenAIImageOutputMIMEType(item.OutputFormat)
+		mimeType := item.MIME
 		(TestStreamOutput{}).SendEvent(c, providercore.TestEvent{
 			Type:     "image",
-			ImageURL: "data:" + mimeType + ";base64," + item.Result,
+			ImageURL: "data:" + mimeType + ";base64," + item.Data,
 			MimeType: mimeType,
 		})
 	}

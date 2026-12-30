@@ -186,7 +186,7 @@ func (m BodyCodec) IsGrokCompactionReplayDecodeError(statusCode int, body []byte
 // Re-encoding uses Number-valued decoded input, and failures stop recovery
 // before a retry body is published.
 func (m BodyCodec) SanitizeGrokCompactionReplayBody(body []byte) ([]byte, bool, error) {
-	converted, err := m.ConvertOpenAICompactInputsForGrok(body)
+	converted, err := convert.CompactReplay(body)
 	if err != nil {
 		return nil, false, fmt.Errorf("convert Grok compaction replay: %w", err)
 	}
@@ -442,7 +442,7 @@ func (m BodyCodec) PatchGrokResponsesBodyBase(body []byte, upstreamModel string)
 	if err != nil {
 		return nil, err
 	}
-	out, err = m.ConvertOpenAICompactInputsForGrok(out)
+	out, err = convert.CompactReplay(out)
 	if err != nil {
 		return nil, err
 	}
@@ -904,7 +904,7 @@ func (m BodyCodec) StripExplicitNullsFromGrokInput(value any) (any, bool) {
 			}
 			// Compaction input items carry replay state whose fields need their own
 			// conversion; leave those objects intact at this input dispatcher.
-			if protocolopenai.IsCompactionItemType(m.GrokCompactStringValue(itemMap["type"])) {
+			if typ, _ := itemMap["type"].(string); protocolopenai.IsCompactionItemType(typ) {
 				continue
 			}
 			next, childChanged := m.StripExplicitNullsFromGrokObject(itemMap)
@@ -917,7 +917,7 @@ func (m BodyCodec) StripExplicitNullsFromGrokInput(value any) (any, bool) {
 	case map[string]any:
 		// The object-form input can itself be compaction state, so skip generic
 		// null-field deletion until Compact conversion owns its representation.
-		if protocolopenai.IsCompactionItemType(m.GrokCompactStringValue(node["type"])) {
+		if typ, _ := node["type"].(string); protocolopenai.IsCompactionItemType(typ) {
 			return node, false
 		}
 		return m.StripExplicitNullsFromGrokObject(node)

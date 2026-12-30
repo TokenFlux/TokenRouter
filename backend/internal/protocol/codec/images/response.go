@@ -92,19 +92,7 @@ func projectImages(resp *ir.Response, view ir.ClientView) (imageResponse, []ir.L
 			losses = append(losses, ir.Loss{Kind: ir.LossMediaUnsupported, Path: fmt.Sprintf("parts[%d]", i)})
 			continue
 		}
-		f := imageFile{Size: m.Size, Quality: m.Quality, Revised: m.RevisedPrompt, Format: strings.TrimPrefix(m.MIME, "image/")}
-		switch m.Source {
-		case ir.MediaSourceBytes:
-			f.B64.Bytes = m.Bytes
-		case ir.MediaSourceBase64:
-			f.B64.Encoded = m.Data
-		case ir.MediaSourceURL:
-			f.URL = m.Data
-		}
-		if url && !f.B64.IsZero() {
-			f.URL = f.B64.DataURL(m.MIME)
-			f.B64 = protocol.ImageData{}
-		}
+		f := projectFile(m, url, false)
 		if f.B64.IsZero() && f.URL == "" {
 			return raw, losses, errors.New("empty image result")
 		}
@@ -124,4 +112,25 @@ func (Codec) EncodeResponse(resp *ir.Response, view ir.ClientView) ([]byte, []ir
 	}
 	data, err := json.Marshal(raw, json.Deterministic(true))
 	return data, losses, err
+}
+
+// projectFile preserves the original encoded form when present. Hosted
+// URL previews and completions also carry the Base64 field.
+func projectFile(m *ir.Media, url, keepBase64 bool) imageFile {
+	f := imageFile{Size: m.Size, Quality: m.Quality, Revised: m.RevisedPrompt, Format: strings.TrimPrefix(m.MIME, "image/")}
+	switch m.Source {
+	case ir.MediaSourceBytes:
+		f.B64.Bytes = m.Bytes
+	case ir.MediaSourceBase64:
+		f.B64.Encoded = m.Data
+	case ir.MediaSourceURL:
+		f.URL = m.Data
+	}
+	if url && !f.B64.IsZero() {
+		f.URL = f.B64.DataURL(m.MIME)
+		if !keepBase64 {
+			f.B64 = protocol.ImageData{}
+		}
+	}
+	return f
 }

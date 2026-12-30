@@ -79,6 +79,13 @@ func assertMatrixTextExchange(t *testing.T, lab *protocolLabRouter, mock *mockup
 	logs := lab.UsageLogs()
 	require.Len(t, logs, 1)
 	require.EqualValues(t, 701, logs[0].ProviderID)
+	if row.ClientProtocol != row.UpstreamProtocol {
+		snap := logs[0].ProtocolConversion
+		require.NotNil(t, snap)
+		require.Equal(t, "ir_converted", snap.Mode)
+		require.Equal(t, string(row.ClientProtocol), snap.ClientProtocol)
+		require.Equal(t, string(row.UpstreamProtocol), snap.UpstreamProtocol)
+	}
 	require.Equal(t, 24, logs[0].InputTokens)
 	require.Equal(t, 12, logs[0].OutputTokens)
 }

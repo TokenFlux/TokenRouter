@@ -2580,3 +2580,31 @@ func TestExchange_GeminiClientOutOfBandModelAndStream(t *testing.T) {
 	require.Contains(t, string(reencoded), `"model":"gemini-2.5-pro"`)
 	require.Contains(t, string(reencoded), `"max_completion_tokens":256`)
 }
+
+// TestExchangePreservesNativeCursorTools checks that lazy response setup
+// does not synthesize an unexecuted request or a reverse mapping.
+func TestExchangePreservesNativeCursorTools(t *testing.T) {
+	body := []byte(`{"model":"m","input":"hello","tools":[{"type":"custom","name":"write"}],"future":9007199254740993,"metadata":{"trace":1},"stream_options":{"include_usage":true,"x":false}}`)
+	opts := Options{Route: Route{Client: protocol.ProtocolOpenAIChatCompletions, Upstream: protocol.ProtocolOpenAIResponses, Dialect: ir.Dialect{Tools: ir.ToolSupportFunction}}, PreserveResponsesInput: true}
+	x, err := NewExchange(body, opts)
+	require.NoError(t, err)
+	require.True(t, x.Info().IncludeUsage)
+	require.Equal(t, map[string]int{"extra_dropped": 2}, x.LossCounts())
+	raw, err := x.UpstreamRequest()
+	require.NoError(t, err)
+	require.Equal(t, `{"model":"m","input":"hello","tools":[{"type":"custom","name":"write"}],"future":9007199254740993}`, string(raw))
+	require.NotNil(t, x.Stream())
+	require.NotNil(t, x.Buffer())
+	require.Nil(t, x.toolMap)
+	raw[0] = '!'
+	again, err := x.UpstreamRequest()
+	require.NoError(t, err)
+	require.Equal(t, byte('{'), again[0])
+	for _, bad := range []string{`{"input":"hi","previous_response_id":"resp_1"}`, `{"model":"m","messages":[],"input":"hi"}`} {
+		_, err := NewExchange([]byte(bad), opts)
+		require.Error(t, err)
+	}
+	opts.Route.Upstream = protocol.ProtocolAnthropicMessages
+	_, err = NewExchange(body, opts)
+	require.Error(t, err)
+}

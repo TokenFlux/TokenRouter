@@ -254,10 +254,11 @@ func (s *OpenAIImagesExecutor) forwardOpenAIImagesOAuth(
 		resolvedMedia = provider.Capabilities.Attributes.Media
 	}
 	mainModel := gatewayprovider.ExecutionProtocolRecord(provider).CodexImageResponsesModel()
-	responsesBody, err := openai.BuildOpenAIImagesResponsesRequest(parsed.Request, upstreamModel, mainModel, resolvedMedia)
+	responsesBody, losses, err := openai.BuildOpenAIImagesResponsesRequest(parsed.Request, upstreamModel, mainModel, resolvedMedia)
 	if err != nil {
 		return nil, err
 	}
+	upstream.ObserveResponsesOperation(upstreamCtx, route.ClientProtocol, provider.Record.Platform, losses)
 	// Mark the already-built image request before generic Responses preparation,
 	// retaining its dedicated image-tool construction choices through shared request building.
 	upstreamCtx = openai.WithOpenAIImagesSelfBuiltRequest(upstreamCtx)
@@ -381,7 +382,7 @@ func (s *OpenAIImagesExecutor) forwardOpenAIImagesOAuth(
 	// Native cleanup has finished before rebuilding after matched identity recovery.
 	// Mark the source context so another invalid task cannot recurse through recovery.
 	if retryAgent {
-		return s.forwardOpenAIImagesOAuth(requeststate.WithAgentTaskRecovery(ctx), c, provider, parsed, route, tlsRouterMatch...)
+		return s.forwardOpenAIImagesOAuth(telemetry.WithProtocolConversionScope(requeststate.WithAgentTaskRecovery(ctx)), c, provider, parsed, route, tlsRouterMatch...)
 	}
 	if httpFailure {
 		return legacyHTTPResult, err

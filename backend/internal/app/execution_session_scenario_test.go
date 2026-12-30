@@ -218,6 +218,8 @@ func (r executionRoute) socketExchange(t *testing.T, scenario string) {
 		require.Eventually(t, func() bool { return len(lab.UsageLogs()) == 1 }, 2*time.Second, time.Millisecond*10)
 		require.Equal(t, 7, lab.UsageLogs()[0].InputTokens)
 		require.Equal(t, 3, lab.UsageLogs()[0].OutputTokens)
+		// A pure transport switch must not fabricate a semantic conversion.
+		require.Nil(t, lab.UsageLogs()[0].ProtocolConversion)
 	}
 	require.EqualValues(t, 1, calls.Load())
 }

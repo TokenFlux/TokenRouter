@@ -40,8 +40,11 @@ type Route struct {
 // overrides, deterministic runtime callbacks, stateful CallMemory bindings,
 // WebSocket inherited tool maps, and upstream tool-name reverse mapping for NewExchange.
 type Options struct {
-	Route       Route  // client protocol, upstream protocol, and target dialect
-	ClientModel string // model name presented back to the client; empty uses request model
+	// PreserveResponsesInput keeps the native request for input-shaped Chat
+	// clients on Responses targets. Only the downstream view becomes Chat.
+	PreserveResponsesInput bool
+	Route                  Route  // client protocol, upstream protocol, and target dialect
+	ClientModel            string // model name presented back to the client; empty uses request model
 	// ClientStream overrides the decoded client request's Stream boolean when
 	// non-nil so URL-dispatched protocols such as gemini_generate_content supply
 	// stream intent without mutating raw client JSON bytes.
@@ -114,6 +117,7 @@ type ReencodePartSource struct {
 // cursorChatControls holds Chat Completions top-level controls extracted from
 // an input-shaped Cursor request before delegating to the Responses decoder.
 type cursorChatControls struct {
+	original        wirejson.OrderedObject
 	includeUsage    *bool    // extracted stream_options.include_usage toggle
 	reasoningEffort string   // extracted top-level reasoning_effort value
 	stop            []string // extracted scalar or array stop sequences
@@ -224,7 +228,22 @@ func NewExchange(clientBody []byte, opts Options) (*Exchange, error) {
 	if cursorChatInput {
 		applyCursorChatControls(decoded, cursorControls)
 	}
-	return newDecodedExchange(decoded, opts, cCodec, uCodec, cursorChatInput)
+	x, err := newDecodedExchange(decoded, opts, cCodec, uCodec, cursorChatInput)
+	if err != nil || !opts.PreserveResponsesInput {
+		return x, err
+	}
+	if !cursorChatInput || opts.Route.Upstream != protocol.ProtocolOpenAIResponses || cursorControls.original == nil {
+		return nil, errors.New("convert: preserving input requires Responses-shaped Chat targeting Responses")
+	}
+	// No tools were lowered. Initializing the cached request now prevents a
+	// later LossCounts, Stream or Buffer from creating a fictitious ToolMap.
+	x.reqOnce.Do(func() {
+		x.upstreamBytes, x.requestLosses, x.upstreamErr = prepareCursorInput(cursorControls.original)
+	})
+	if x.upstreamErr != nil {
+		return nil, x.upstreamErr
+	}
+	return x, nil
 }
 
 // newDecodedExchange validates a freshly decoded request and binds its response view.
@@ -671,7 +690,7 @@ func extractAndStripCursorChatControls(clientBody []byte) ([]byte, cursorChatCon
 		return clientBody, cursorChatControls{}, nil
 	}
 
-	var out cursorChatControls
+	out := cursorChatControls{original: members}
 	changed := false
 
 	if rawSO, ok := members.Find("stream_options"); ok {

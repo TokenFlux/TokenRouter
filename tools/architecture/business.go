@@ -77,7 +77,7 @@ var (
 	// APIs is scoped to the source role. Test-only access never flows back.
 	packageImports = map[string]dependencySet{
 		"gateway/systemone/httpapi":     {Production: "apikey apikey/httpapi billing egress egress/provider infra/httpclient moderation ops protocol protocol/openai protocol/systemone provider provider/provider routing upstream upstream/jev", Tests: "billing/testkit identity scheduler"},
-		"gateway/searchtools/httpapi":   {Production: "apikey apikey/httpapi billing moderation protocol/wirejson provider scheduler upstream/grok", Tests: "identity modelcatalog/provider routing"},
+		"gateway/searchtools/httpapi":   {Production: "apikey apikey/httpapi billing moderation protocol/wirejson provider scheduler", Tests: "identity modelcatalog/provider routing"},
 		"gateway/realtime/httpapi":      {Production: "apikey apikey/httpapi egress provider upstream upstream/grok", Tests: "billing routing scheduler"},
 		"gateway/inference/httpapi":     {Production: "apikey apikey/httpapi billing egress protocol/wirejson provider routing", Tests: "identity scheduler"},
 		"gateway/generation/httpapi":    {Production: "apikey apikey/httpapi billing egress moderation protocol protocol/ir provider routing scheduler upstream upstream/grok upstream/openai", Tests: "billing/testkit"},
@@ -245,7 +245,7 @@ var (
 				upstream upstream/grok upstream/openai`,
 		},
 		"gateway/provider/search": {
-			Production: "provider provider/provider routing search upstream/grok",
+			Production: "protocol protocol/convert protocol/ir provider provider/provider routing search upstream upstream/grok",
 			Tests:      "billing egress routing/testkit search/provider",
 		},
 		"gateway/provider/selection": {

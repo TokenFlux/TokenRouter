@@ -26,7 +26,7 @@ func TestBuildOpenAIImagesResponsesRequestExplicitDriver(t *testing.T) {
 		parsed, err := upstream.ParseImageRequest(endpoint, "application/json", []byte(`{"model":"client","prompt":"draw a cat","n":2`+extra+`}`))
 		require.NoError(t, err)
 		seed := parsed.StickySessionSeed()
-		body, err := BuildOpenAIImagesResponsesRequest(parsed.Request, "gpt-image-2", "gpt-6-luna")
+		body, _, err := BuildOpenAIImagesResponsesRequest(parsed.Request, "gpt-image-2", "gpt-6-luna")
 		require.NoError(t, err)
 		require.Equal(t, "gpt-6-luna", gjson.GetBytes(body, "model").String())
 		require.Equal(t, "gpt-image-2", gjson.GetBytes(body, "tools.0.model").String())
@@ -41,7 +41,7 @@ func TestBuildOpenAIImagesResponsesRequestExplicitDriver(t *testing.T) {
 		} else {
 			require.False(t, gjson.GetBytes(body, "tools.0.input_image_mask").Exists())
 		}
-		_, err = BuildOpenAIImagesResponsesRequest(parsed.Request, "gpt-image-2", "")
+		_, _, err = BuildOpenAIImagesResponsesRequest(parsed.Request, "gpt-image-2", "")
 		require.ErrorContains(t, err, "main model is required")
 	}
 }
@@ -67,7 +67,7 @@ func TestOpenAIImagesMainModelError(t *testing.T) {
 func TestBuildOpenAIImagesResponsesRequestGIF(t *testing.T) {
 	parsed, err := upstream.ParseImageRequest("/v1/images/generations", "application/json", []byte(`{"model":"gpt-image-2.6-flare","prompt":"A looping light","complexity":"low","output_format":"gif","frame_count":4,"frame_duration_ms":255}`))
 	require.NoError(t, err)
-	body, err := BuildOpenAIImagesResponsesRequest(parsed.Request, parsed.Model, "gpt-6-luna")
+	body, _, err := BuildOpenAIImagesResponsesRequest(parsed.Request, parsed.Model, "gpt-6-luna")
 	require.NoError(t, err)
 	require.True(t, gjson.GetBytes(body, "stream").Bool())
 	require.Equal(t, "low", gjson.GetBytes(body, "tools.0.complexity").String())
@@ -84,7 +84,7 @@ func TestBuildOpenAIImagesResponsesRequestHonorsMediaMaxOutputCount(t *testing.T
 	parsed, err := upstream.ParseImageRequest(upstream.OpenAIImagesGenerationsEndpoint, "application/json", []byte(`{"model":"custom-single-image-alias","prompt":"poster","n":3}`))
 	require.NoError(t, err)
 	singleMedia := &modelcatalog.MediaCapabilities{MaxOutputCount: new(1)}
-	body, err := BuildOpenAIImagesResponsesRequest(parsed.Request, parsed.Model, "gpt-6-luna", singleMedia)
+	body, _, err := BuildOpenAIImagesResponsesRequest(parsed.Request, parsed.Model, "gpt-6-luna", singleMedia)
 	require.NoError(t, err)
 	require.False(t, gjson.GetBytes(body, "tools.0.n").Exists())
 	require.False(t, ShouldPassOpenAIImagesNForMedia("custom-single-image-alias", 3, singleMedia))

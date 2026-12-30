@@ -1,17 +1,23 @@
 package search
 
 import (
+	"context"
+	"strings"
+
 	"github.com/TokenFlux/TokenRouter/internal/gateway/searchtools"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/search/contract"
+	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	xai "github.com/TokenFlux/TokenRouter/internal/upstream/grok"
 )
 
 // standalone_search.go builds Grok Web and X search bodies and converts
 // extracted sources into search results.
-// Standalone Grok Web and X search build Responses requests through distinct
-// upstream encoders. The gateway adapter transfers the search API's filters
-// and media-understanding options, then converts extracted sources to search
-// results with the original query retained for the caller.
+
+// NormalizeMaxResults applies the same boundary to prompts and results.
+func NormalizeMaxResults(n int) int { return convert.NormalizeGrokWebSearchMaxResults(n) }
 
 // GrokStandaloneSearchModel resolves the current runtime default through Grok
 // text-model rules.
@@ -19,15 +25,31 @@ func GrokStandaloneSearchModel() string {
 	return xai.ResolveDefaultTextModel(xai.RuntimeDefaultTextModel())
 }
 
-// GrokStandaloneSearchBody encodes X search with request filters or web search
-// with maxResults. X search uses request.MaxResults and can return validation
-// errors; the web encoder uses the separate maxResults argument and returns
-// its body with nil error.
-func GrokStandaloneSearchBody(request searchtools.StandaloneRequest, model string, maxResults int, isX bool) ([]byte, error) {
+// GrokStandaloneSearchBody encodes the selected search operation and
+// attaches the actual protocol pair to this attempt before transport.
+func GrokStandaloneSearchBody(ctx context.Context, request searchtools.StandaloneRequest, model string, maxResults int, isX bool) ([]byte, error) {
+	req := ir.SearchRequest{Client: protocol.ProtocolWebSearch, Model: xai.ResolveDefaultTextModel(model), Query: request.Query, Limit: maxResults}
 	if isX {
-		return xai.BuildGrokXSearchResponsesBody(projectNativeStandaloneSearch(request), model)
+		req.Client = protocol.ProtocolXSearch
+		req.Query = strings.TrimSpace(req.Query)
+		if req.Query == "" {
+			req.Query = strings.TrimSpace(request.Input)
+		}
+		if request.MaxResults != nil {
+			req.Limit = *request.MaxResults
+		}
+		req.AllowedHandles = request.AllowedXHandles
+		req.ExcludedHandles = request.ExcludedXHandles
+		req.FromDate = request.FromDate
+		req.ToDate = request.ToDate
+		req.UnderstandImages = request.EnableImageUnderstanding
+		req.UnderstandVideo = request.EnableVideoUnderstanding
 	}
-	return xai.BuildGrokWebSearchResponsesBody(request.Query, maxResults, model), nil
+	body, err := convert.EncodeSearch(req)
+	if err == nil {
+		upstream.ObserveResponsesOperation(ctx, req.Client, "grok", nil)
+	}
+	return body, err
 }
 
 // GrokStandaloneSearchResponse combines query with extracted upstream sources
@@ -35,31 +57,13 @@ func GrokStandaloneSearchBody(request searchtools.StandaloneRequest, model strin
 // extraction, which controls accepted sources and their truncation before this
 // adapter copies them.
 func GrokStandaloneSearchResponse(query string, response []byte, maxResults int) *contract.SearchResponse {
-	return &contract.SearchResponse{Query: query, Results: projectStandaloneSearchResults(xai.ExtractGrokWebSearchSources(response, maxResults))}
-}
-
-// projectNativeStandaloneSearch transfers query, input alias, handle filters,
-// dates, and media-understanding options to the Grok request. Slice and
-// pointer values are borrowed, so callers keep the request stable while the
-// encoder reads.
-func projectNativeStandaloneSearch(v searchtools.StandaloneRequest) xai.StandaloneSearchRequest {
-	return xai.StandaloneSearchRequest{
-		Query:                    v.Query,
-		Input:                    v.Input,
-		MaxResults:               v.MaxResults,
-		AllowedXHandles:          v.AllowedXHandles,
-		ExcludedXHandles:         v.ExcludedXHandles,
-		FromDate:                 v.FromDate,
-		ToDate:                   v.ToDate,
-		EnableImageUnderstanding: v.EnableImageUnderstanding,
-		EnableVideoUnderstanding: v.EnableVideoUnderstanding,
-	}
+	return &contract.SearchResponse{Query: query, Results: projectStandaloneSearchResults(convert.ExtractGrokWebSearchSources(response, maxResults))}
 }
 
 // projectStandaloneSearchResults converts source records to public URL, title,
 // snippet, and age values. Nil input returns nil; other inputs receive a new
 // result slice with scalar strings copied.
-func projectStandaloneSearchResults(in []xai.StandaloneSearchResult) []contract.SearchResult {
+func projectStandaloneSearchResults(in []ir.SearchSource) []contract.SearchResult {
 	if in == nil {
 		return nil
 	}

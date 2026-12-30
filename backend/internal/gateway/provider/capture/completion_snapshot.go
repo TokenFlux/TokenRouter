@@ -309,8 +309,9 @@ func ImagesForwardResult(result upstream.AttemptResult, parsed *upstream.ImageRe
 	}
 	return &gatewayexecution.Observation{
 		RequestAttempt: result.RequestAttempt, UsageState: result.TokenState(),
-		RequestID:       result.RequestID,
-		UpstreamHeaders: result.UpstreamHeaders,
+		ProtocolConversion: result.ProtocolConversion,
+		RequestID:          result.RequestID,
+		UpstreamHeaders:    result.UpstreamHeaders,
 		Usage: protocolopenai.ForwardUsage{
 			InputTokens:              result.Usage.InputTokens,
 			OutputTokens:             result.Usage.OutputTokens,

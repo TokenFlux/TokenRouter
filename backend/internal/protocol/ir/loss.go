@@ -11,6 +11,7 @@ import "fmt"
 const (
 	// LossKind constants enumerate every permitted category of encoder or
 	// transformation loss across request and response conversion pipelines.
+	LossSearchInputTruncated     LossKind = "search_input_truncated"     // hosted prompt section exceeded its byte limit
 	LossImageOptionDropped       LossKind = "image_option_dropped"       // unsupported image control
 	LossImageSizeApproximated    LossKind = "image_size_approximated"    // size or ratio projected onto target
 	LossImageHistoryMerged       LossKind = "image_history_merged"       // multiple turns flattened for Images
@@ -54,7 +55,7 @@ type Loss struct {
 // IsValid reports whether k is one of the canonical LossKind values.
 func (k LossKind) IsValid() bool {
 	switch k {
-	case LossImageOptionDropped, LossImageSizeApproximated, LossImageHistoryMerged, LossExtraDropped, LossOpaqueItemDropped, LossReplayTokenDropped,
+	case LossSearchInputTruncated, LossImageOptionDropped, LossImageSizeApproximated, LossImageHistoryMerged, LossExtraDropped, LossOpaqueItemDropped, LossReplayTokenDropped,
 		LossReasoningTextDropped, LossReasoningTextInlined, LossRefusalInlined,
 		LossCacheMarkDropped, LossMediaUnsupported, LossMediaRelocated,
 		LossToolLowered, LossToolHistoryInlined, LossToolChoiceApproximated,

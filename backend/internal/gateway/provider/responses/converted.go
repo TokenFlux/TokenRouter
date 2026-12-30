@@ -1,7 +1,6 @@
 package responses
 
 import (
-	"bytes"
 	"context"
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
@@ -41,21 +40,15 @@ import (
 // level input without messages preserve native Responses payloads on Responses
 // upstreams and convert through convert.NewExchange when routed elsewhere.
 
-// CursorResponsesUnsupportedFields identifies extension fields removed from raw
-// Responses-shaped Chat input before tier and OAuth compatibility preparation.
-var CursorResponsesUnsupportedFields = []string{"prompt_cache_retention", "safety_identifier", "metadata", "stream_options"}
-
 // convertedResponsesBodyPatch specifies lossless top-level JSON edits applied
 // after convert.Exchange.UpstreamRequest or on raw Cursor Responses bodies.
 type convertedResponsesBodyPatch struct {
-	Model                string                                  // target upstream model when non-empty
-	ForceStream          bool                                    // sets top-level stream=true when enabled
-	DeleteFields         []string                                // top-level member names to remove
-	OnDeleteField        func(key string, rawVal jsontext.Value) // optional observer invoked before removing an existing DeleteFields member
-	SetServiceTier       string                                  // explicit service_tier value to set when non-empty
-	NormalizeServiceTier bool                                    // canonicalizes existing service_tier via ServiceTierValue
-	InjectPromptCacheKey string                                  // prompt_cache_key injected when absent or blank
-	ReconcileEffort      func(converted string) string           // optional callback rewriting reasoning.effort
+	Model                string                        // target upstream model when non-empty
+	ForceStream          bool                          // sets top-level stream=true when enabled
+	SetServiceTier       string                        // explicit service_tier value to set when non-empty
+	NormalizeServiceTier bool                          // canonicalizes existing service_tier via ServiceTierValue
+	InjectPromptCacheKey string                        // prompt_cache_key injected when absent or blank
+	ReconcileEffort      func(converted string) string // optional callback rewriting reasoning.effort
 }
 
 // RunConvertedResponses runs a prepared Responses exchange. Native Messages,
@@ -295,54 +288,24 @@ func runConvertedChatToResponses(ctx context.Context, in compat.ResponsesInput, 
 			Upstream: protocol.ProtocolOpenAIResponses,
 			Dialect:  dialect,
 		},
-		ClientModel:  originalModel,
-		ClientStream: clientStreamPtr,
-		Runtime:      ir.DefaultRuntime(),
+		ClientModel:            originalModel,
+		ClientStream:           clientStreamPtr,
+		PreserveResponsesInput: isResponsesShape,
+		Runtime:                ir.DefaultRuntime(),
 	})
 	if err != nil {
 		p.SourceError(source, http.StatusBadRequest, "invalid_request_error", err.Error())
 		return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", err.Error()).WithCause(fmt.Errorf("convert %s to responses: %w", source, err))
 	}
 
-	var responsesBody []byte
-	if isResponsesShape {
-		// Cursor input-shaped requests targeting Responses upstream preserve raw
-		// Responses fields, force stream=true for SSE response readers, strip
-		// incompatible Cursor extensions, normalize service_tier via jsontext, and
-		// collect deleted-field losses during the same single top-level parse.
-		var cursorLosses []ir.Loss
-		responsesBody, _, err = patchConvertedResponsesBody(body, convertedResponsesBodyPatch{
-			Model:                upstreamModel,
-			ForceStream:          true,
-			DeleteFields:         CursorResponsesUnsupportedFields,
-			NormalizeServiceTier: true,
-			OnDeleteField: func(key string, rawVal jsontext.Value) {
-				if loss, ok := cursorDeletedFieldLoss(key, rawVal); ok {
-					cursorLosses = append(cursorLosses, loss)
-				}
-			},
-		})
-		if err != nil {
-			p.SourceError(source, http.StatusBadRequest, "invalid_request_error", err.Error())
-			return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", err.Error()).WithCause(fmt.Errorf("patch responses-shape chat body: %w", err))
-		}
-		// Replace Exchange's unused re-encoded request losses with losses from the
-		// raw Cursor body actually sent upstream while preserving response losses.
-		exchange.ReplaceRequestLosses(cursorLosses)
-	} else {
-		responsesBody, err = exchange.UpstreamRequest()
-		if err != nil {
-			p.SourceError(source, http.StatusBadRequest, "invalid_request_error", err.Error())
-			return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", err.Error()).WithCause(fmt.Errorf("encode converted responses request: %w", err))
-		}
-		responsesBody, _, err = patchConvertedResponsesBody(responsesBody, convertedResponsesBodyPatch{
-			Model:                upstreamModel,
-			ForceStream:          true,
-			NormalizeServiceTier: true,
-		})
-		if err != nil {
-			return nil, fmt.Errorf("patch converted responses request: %w", err)
-		}
+	responsesBody, err := exchange.UpstreamRequest()
+	if err != nil {
+		p.SourceError(source, http.StatusBadRequest, "invalid_request_error", err.Error())
+		return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", err.Error()).WithCause(fmt.Errorf("encode converted responses request: %w", err))
+	}
+	responsesBody, _, err = patchConvertedResponsesBody(responsesBody, convertedResponsesBodyPatch{Model: upstreamModel, ForceStream: true, NormalizeServiceTier: true})
+	if err != nil {
+		return nil, fmt.Errorf("patch converted responses request: %w", err)
 	}
 	upstream.ObserveExchangeConversion(ctx, exchange)
 
@@ -411,73 +374,13 @@ func runConvertedChatToResponses(ctx context.Context, in compat.ResponsesInput, 
 	}.run(ctx, p)
 }
 
-// cursorDeletedFieldLoss classifies one stripped Cursor extension member into
-// an extra_dropped ir.Loss record. Consumed stream_options.include_usage
-// toggles and null stream_options values return false because Exchange applies
-// include_usage during response encoding without losing request semantics.
-func cursorDeletedFieldLoss(key string, rawVal jsontext.Value) (ir.Loss, bool) {
-	if key == "stream_options" && !cursorStreamOptionsHasDroppedKeys(rawVal) {
-		return ir.Loss{}, false
-	}
-	return ir.Loss{
-		Kind:   ir.LossExtraDropped,
-		Path:   key,
-		Detail: key,
-	}, true
-}
-
-// cursorStreamOptionsHasDroppedKeys reports whether rawVal carries any
-// stream_options content other than null or the consumed include_usage toggle
-// without copying nested values.
-func cursorStreamOptionsHasDroppedKeys(rawVal jsontext.Value) bool {
-	trimmed := bytes.TrimSpace(rawVal)
-	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-		return false
-	}
-	if trimmed[0] != '{' {
-		return true
-	}
-	dec := jsontext.NewDecoder(bytes.NewReader(trimmed), jsontext.AllowInvalidUTF8(true))
-	tok, err := dec.ReadToken()
-	if err != nil || tok.Kind() != '{' {
-		return true
-	}
-	for dec.PeekKind() != '}' {
-		kTok, err := dec.ReadToken()
-		if err != nil || kTok.Kind() != '"' {
-			return true
-		}
-		if kTok.String() != "include_usage" {
-			return true
-		}
-		if err := dec.SkipValue(); err != nil {
-			return true
-		}
-	}
-	return false
-}
-
 // patchConvertedResponsesBody applies model, stream, service_tier, effort, and
 // prompt_cache_key edits onto ordered raw JSON object members without decoding
-// unmodeled fields or rounding large integers. When patch.OnDeleteField is set,
-// it observes each matched DeleteFields member before removal during the same
-// parse. It returns the updated JSON bytes alongside any resolved canonical
-// service_tier string, or an error when body is not a valid JSON object.
+// unmodeled fields or rounding large integers.
 func patchConvertedResponsesBody(body []byte, patch convertedResponsesBodyPatch) ([]byte, string, error) {
 	members, err := requeststate.ReadConvertedObjectMembers(body)
 	if err != nil {
 		return nil, "", err
-	}
-
-	for _, delKey := range patch.DeleteFields {
-		rawVal, ok := requeststate.FindConvertedMember(members, delKey)
-		if !ok {
-			continue
-		}
-		if patch.OnDeleteField != nil {
-			patch.OnDeleteField(delKey, rawVal)
-		}
-		members = requeststate.DeleteConvertedMember(members, delKey)
 	}
 
 	if patch.Model != "" {

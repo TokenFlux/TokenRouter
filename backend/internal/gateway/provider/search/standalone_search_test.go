@@ -1,6 +1,7 @@
 package search
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -75,5 +76,28 @@ func TestResolveGrokStandaloneSearchModelUsesRuntimeDefault(t *testing.T) {
 // buildStandaloneXSearchForTest delegates a standalone request to the X-search
 // body encoder.
 func buildStandaloneXSearchForTest(r searchtools.StandaloneRequest, m string) ([]byte, error) {
-	return GrokStandaloneSearchBody(r, m, 0, true)
+	return GrokStandaloneSearchBody(context.Background(), r, m, 0, true)
+}
+
+// TestStandaloneNativeBodiesRetainToolOptions builds X-search and web-search
+// requests with selected filters and defaults. It asserts handle/date
+// options, an explicit false media flag, required X-tool choice, normalized
+// limits, and source inclusion survive encoding.
+func TestStandaloneNativeBodiesRetainToolOptions(t *testing.T) {
+	disabled := false
+	limit := 3
+	body, err := GrokStandaloneSearchBody(t.Context(), searchtools.StandaloneRequest{Input: "query", MaxResults: &limit, AllowedXHandles: []string{"xai"}, FromDate: " 2026-01-01 ", EnableImageUnderstanding: &disabled}, xai.DefaultTextModel, 0, true)
+	require.NoError(t, err)
+	require.Equal(t, "x_search", gjson.GetBytes(body, "tools.0.type").String())
+	require.Equal(t, "xai", gjson.GetBytes(body, "tools.0.allowed_x_handles.0").String())
+	require.Equal(t, "2026-01-01", gjson.GetBytes(body, "tools.0.from_date").String())
+	require.True(t, gjson.GetBytes(body, "tools.0.enable_image_understanding").Exists())
+	require.False(t, gjson.GetBytes(body, "tools.0.enable_image_understanding").Bool())
+	require.Equal(t, "required", gjson.GetBytes(body, "tool_choice").String())
+	require.Contains(t, gjson.GetBytes(body, "input").String(), "at most 3")
+	web, err := GrokStandaloneSearchBody(t.Context(), searchtools.StandaloneRequest{Query: "query"}, xai.DefaultTextModel, 0, false)
+	require.NoError(t, err)
+	require.Equal(t, "web_search", gjson.GetBytes(web, "tools.0.type").String())
+	require.False(t, gjson.GetBytes(web, "stream").Bool())
+	require.Equal(t, "web_search_call.action.sources", gjson.GetBytes(web, "include.0").String())
 }

@@ -58,7 +58,7 @@ func allResponsesRequestFixtures(t *testing.T) []testkit.Fixture {
 func TestNoDirectExtraMembersIndexing(t *testing.T) {
 	sources, err := testkit.ReadGoProductionSources(".")
 	require.NoError(t, err)
-	require.Len(t, sources, 9, "expected all 9 codec/responses production Go files")
+	require.Len(t, sources, 12, "expected all 12 codec/responses production Go files")
 
 	for _, src := range sources {
 		if strings.Contains(string(src.Data), ".Members[") {

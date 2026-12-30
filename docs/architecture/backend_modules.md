@@ -153,7 +153,8 @@ backend/
 │   │   │   ├── images/                                  Images 生成、编辑、Grok JSON 方言与托管图片工具编解码
 │   │   │   ├── messages/                                Anthropic Messages 请求、响应与流编解码
 │   │   │   ├── qoderchat/                               Qoder 上游请求编码与包裹式 SSE 流解码
-│   │   │   └── responses/                               OpenAI Responses 请求、响应与流编解码
+│   │   │   ├── responses/                               OpenAI Responses 请求、响应、图片工具、搜索与压缩编解码
+│   │   │   └── search/                                  Alpha Search 命令、设置与引用结果的客户端编解码
 │   │   ├── convert/                                     跨协议转换引擎、连续性信封、工具降级与原生重放
 │   │   ├── gemini/                                      Gemini/Code Assist 报文、图片及签名处理
 │   │   ├── google/                                      Google 错误、OAuth、服务账号和共享报文

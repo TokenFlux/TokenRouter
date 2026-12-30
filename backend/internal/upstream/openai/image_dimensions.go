@@ -11,6 +11,8 @@ import (
 	_ "image/png"
 	"io"
 	"strings"
+
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 )
 
 // image_dimensions.go detects image dimensions from encoded headers and
@@ -107,22 +109,17 @@ func DetectOpenAIWebPDimensions(header []byte) (int, int, bool) {
 	}
 }
 
-// ReconcileOpenAIResponsesImageResultSizes updates caller-owned image result
-// sizes from readable final bytes. Failed probes retain existing values, and a
-// nonnil firstMeta receives the first result size only when that value is
-// nonblank.
-func ReconcileOpenAIResponsesImageResultSizes(results []OpenAIResponsesImageResult, firstMeta *OpenAIResponsesImageResult) {
-	for i := range results {
-		// Final image bytes can resolve an upstream auto size. Update metadata from
-		// that evidence so billing dimensions describe the produced image when header parsing succeeds.
-		if actualSize := DetectOpenAIImageResultSize(results[i].Result); actualSize != "" {
-			results[i].Size = actualSize
+// reconcileImageSizes prefers actual file dimensions over upstream hints.
+func reconcileImageSizes(parts []ir.Part) []string {
+	var sizes []string
+	for _, p := range parts {
+		m := p.Media
+		if size := DetectOpenAIImageResultSize(m.Data); size != "" {
+			m.Size = size
+		}
+		if m.Size != "" {
+			sizes = append(sizes, m.Size)
 		}
 	}
-	if firstMeta == nil || len(results) == 0 {
-		return
-	}
-	if size := strings.TrimSpace(results[0].Size); size != "" {
-		firstMeta.Size = size
-	}
+	return sizes
 }

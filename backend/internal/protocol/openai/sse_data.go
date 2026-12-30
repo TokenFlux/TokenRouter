@@ -1,6 +1,7 @@
 package openai
 
 import (
+	"bytes"
 	"strings"
 
 	"github.com/tidwall/gjson"
@@ -22,8 +23,9 @@ import (
 
 // SSEDataAccumulator retains data-line fragments until one frame can be emitted.
 type SSEDataAccumulator struct {
-	// lines holds accepted data fields until a blank line or Flush processes
-	// them. A nil callback leaves this pending state unchanged.
+	// A single borrowed fragment stays outside lines until a second field
+	// requires a compatibility join. Neither representation owns the source.
+	first []byte // borrowed single data line, released when the event ends
 	lines []string
 }
 
@@ -36,6 +38,10 @@ func (a *SSEDataAccumulator) AddLine(line string, fn func([]byte)) {
 	}
 	trimmedLine := strings.TrimRight(line, "\r\n")
 	if data, ok := ExtractSSEDataLine(trimmedLine); ok {
+		if a.first != nil {
+			a.lines = append(a.lines, string(a.first))
+			a.first = nil
+		}
 		a.lines = append(a.lines, data)
 		return
 	}
@@ -44,16 +50,55 @@ func (a *SSEDataAccumulator) AddLine(line string, fn func([]byte)) {
 	}
 }
 
+// AddBytes borrows line until the next event boundary or Flush. Callers
+// supply immutable lines. Only multiline events need the compatibility join.
+func (a *SSEDataAccumulator) AddBytes(line []byte, fn func([]byte)) {
+	if fn == nil {
+		return
+	}
+	line = bytes.TrimRight(line, "\r\n")
+	if data, ok := SSEDataBytes(line); ok {
+		if a.first == nil && len(a.lines) == 0 {
+			a.first = data
+			return
+		}
+		a.AddLine(string(line), fn)
+	} else if len(bytes.TrimSpace(line)) == 0 {
+		a.Flush(fn)
+	}
+}
+
+// SSEDataBytes returns a read-only view of a data field without its prefix.
+func SSEDataBytes(line []byte) ([]byte, bool) {
+	data, ok := bytes.CutPrefix(line, []byte("data:"))
+	if !ok {
+		return nil, false
+	}
+	return bytes.TrimLeft(data, " \t"), true
+}
+
 // Flush synchronously emits pending data and then clears its retained line
 // count for the next frame. Nil callbacks and empty state leave the accumulator
 // unchanged; callers avoid callback reentry and serialize use of this mutable state.
 func (a *SSEDataAccumulator) Flush(fn func([]byte)) {
-	if fn == nil || len(a.lines) == 0 {
+	if fn == nil {
+		return
+	}
+	if a.first != nil {
+		data := bytes.TrimSpace(a.first)
+		a.first = nil
+		if len(data) > 0 && !bytes.Equal(data, []byte("[DONE]")) {
+			fn(data)
+		}
+		return
+	}
+	if len(a.lines) == 0 {
 		return
 	}
 	// Callbacks run while this frame is pending. Reentering Flush from a
 	// callback would emit the same frame again before the outer flush clears it.
 	EmitSSEDataPayloads(a.lines, fn)
+	clear(a.lines)
 	a.lines = a.lines[:0]
 }
 

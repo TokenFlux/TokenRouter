@@ -12,7 +12,7 @@ import (
 // omits empty Detail strings when marshaled and preserves non-empty Detail on round-trip.
 func TestLossKindsAndJSONSerialization(t *testing.T) {
 	kinds := []LossKind{
-		LossImageOptionDropped, LossImageSizeApproximated, LossImageHistoryMerged, LossExtraDropped,
+		LossSearchInputTruncated, LossImageOptionDropped, LossImageSizeApproximated, LossImageHistoryMerged, LossExtraDropped,
 		LossOpaqueItemDropped,
 		LossReplayTokenDropped,
 		LossReasoningTextDropped,
@@ -37,11 +37,12 @@ func TestLossKindsAndJSONSerialization(t *testing.T) {
 		LossCandidateCountIgnored,
 		LossIDRewritten,
 	}
-	require.Len(t, kinds, 27)
+	require.Len(t, kinds, 28)
 
 	seen := make(map[LossKind]bool, len(kinds))
 	for _, kind := range kinds {
 		require.NotEmpty(t, kind)
+		require.True(t, kind.IsValid())
 		require.False(t, seen[kind], "duplicate LossKind %q", kind)
 		seen[kind] = true
 	}

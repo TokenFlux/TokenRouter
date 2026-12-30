@@ -16,6 +16,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	billingtestkit "github.com/TokenFlux/TokenRouter/internal/billing/testkit"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
+	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	catalogprovider "github.com/TokenFlux/TokenRouter/internal/modelcatalog/provider"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/systemone"
@@ -33,6 +34,21 @@ type matrixHTTP struct {
 
 func (r executionRoute) executeHTTP(t *testing.T) {
 	spec := r.httpSpec(t)
+	r.checkHTTP(t, spec)
+	if r.Operation.IsImage() && r.ClientProtocol != r.UpstreamProtocol {
+		t.Run("stream", func(t *testing.T) {
+			if r.ClientProtocol == protocol.ProtocolGeminiGenerateContent {
+				spec.path = strings.Replace(spec.path, ":generateContent", ":streamGenerateContent?alt=sse", 1)
+			} else {
+				spec.body = strings.Replace(spec.body, "{", `{"stream":true,`, 1)
+			}
+			r.checkHTTP(t, spec)
+		})
+	}
+}
+
+func (r executionRoute) checkHTTP(t *testing.T, spec matrixHTTP) {
+	t.Helper()
 	var n atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		n.Add(1)
@@ -54,7 +70,8 @@ func (r executionRoute) executeHTTP(t *testing.T) {
 	}))
 	defer server.Close()
 	p := r.httpProvider(t, spec, server.URL)
-	lab := newProtocolLabRouter(t, labOptions{Providers: []labProvider{p}, LocalTarget: server.URL, AllowedProtocols: []protocol.ProtocolID{r.ClientProtocol, protocol.ProtocolImagesGenerations, protocol.ProtocolImagesEdits}})
+	var record atomic.Pointer[telemetry.RequestRecord]
+	lab := newProtocolLabRouter(t, labOptions{OnTelemetry: func(v telemetry.RequestRecord) { record.Store(&v) }, Providers: []labProvider{p}, LocalTarget: server.URL, AllowedProtocols: []protocol.ProtocolID{r.ClientProtocol, protocol.ProtocolImagesGenerations, protocol.ProtocolImagesEdits}})
 	req := httptest.NewRequestWithContext(t.Context(), spec.method, spec.path, strings.NewReader(spec.body))
 	req.Header.Set("Authorization", "Bearer "+lab.APIKey)
 	req.Header.Set("Content-Type", spec.contentType)
@@ -68,6 +85,27 @@ func (r executionRoute) executeHTTP(t *testing.T) {
 	} else {
 		require.Len(t, lab.UsageLogs(), 1)
 		require.EqualValues(t, 701, lab.UsageLogs()[0].ProviderID)
+		if r.ClientProtocol != r.UpstreamProtocol {
+			snap := lab.UsageLogs()[0].ProtocolConversion
+			require.NotNil(t, snap)
+			require.Equal(t, telemetry.ConversionModeIRConverted, snap.Mode)
+			require.Equal(t, string(r.ClientProtocol), snap.ClientProtocol)
+			require.Equal(t, string(r.UpstreamProtocol), snap.UpstreamProtocol)
+			latest := record.Load()
+			require.NotNil(t, latest)
+			require.NotEmpty(t, latest.Attempts)
+			require.Equal(t, snap, latest.Attempts[len(latest.Attempts)-1].ProtocolConversion)
+			if r.UpstreamProtocol == protocol.ProtocolOpenAIResponses && (r.ClientProtocol == protocol.ProtocolImagesGenerations || r.ClientProtocol == protocol.ProtocolImagesEdits) {
+				count := 0
+				if r.ClientProtocol == protocol.ProtocolImagesEdits {
+					count++
+				}
+				if strings.Contains(spec.body, `"stream":true`) {
+					count++
+				}
+				require.Equal(t, count, snap.LossCounts["image_option_dropped"])
+			}
+		}
 		if r.Operation.IsImage() {
 			require.Equal(t, 1, lab.UsageLogs()[0].ImageCount)
 		}
@@ -187,6 +225,9 @@ func (r executionRoute) imageSpec(spec *matrixHTTP) {
 		spec.path = "/v1/images/edits"
 		refs = fmt.Sprintf(`,"images":[{"image_url":"data:image/png;base64,%s"}]`, labImagePNG)
 	}
+	if edit && r.UpstreamProtocol == protocol.ProtocolOpenAIResponses {
+		refs += `,"input_fidelity":"high"`
+	}
 	spec.body = fmt.Sprintf(`{"model":%q,"prompt":"draw","size":"1024x1024"%s}`, spec.model, refs)
 	if r.ClientProtocol == protocol.ProtocolGeminiGenerateContent {
 		spec.path = "/v1beta/models/" + spec.model + ":generateContent"
@@ -208,7 +249,7 @@ func (r executionRoute) imageSpec(spec *matrixHTTP) {
 	case protocol.ProtocolOpenAIResponses:
 		spec.target = "/responses"
 		spec.replyType = "text/event-stream"
-		spec.reply = fmt.Sprintf("data: "+`{"type":"response.completed","response":{"output":[{"type":"image_generation_call","result":"%s"}],"usage":{"input_tokens":7,"output_tokens":42}}}`+"\n\n", labImagePNG)
+		spec.reply = fmt.Sprintf("data: "+`{"type":"response.completed","response":{"output":[{"type":"image_generation_call","revised_prompt":"draw again","result":"%s"}],"usage":{"input_tokens":7,"output_tokens":42}}}`+"\n\n", labImagePNG)
 	default:
 		spec.target = "/images/generations"
 		if edit {

@@ -11,6 +11,9 @@
 - [中间表示与不变量](#ir_model)：核对消息结构、用量分桶或流事件顺序时读取。
 - [文本协议映射](#text_protocol_mapping)：核对各协议的消息边界、工具配对与流式增量时读取。
 - [图像生成与编辑](#image_conversion)：生图意图、IR 载荷、跨协议损失与交付边界。
+- [托管图片工具](#hosted_images)：核对 OAuth 图片回执、恢复窗口与部分结算。
+- [独立搜索与压缩](#special_operations)：核对搜索来源和 Grok 摘要重放。
+- [Responses 兼容输入](#responses_bridge)：核对 Cursor 原文和 WebSocket 传输适配。
 - [扩展机制与防滥用规则](#extension_mechanisms)：处理协议特有条目、未知字段或普查快照时读取。
 - [信息丢失上报](#loss_accounting)：增改编码器取舍规则或语义摘要校验时读取。
 - [上游方言能力](#dialect_capabilities)：按端点能力裁剪工具、推理预算或采样参数时读取。
@@ -83,14 +86,44 @@
 | 结果 | 图片结果沿用 `ir.Response`、`PartMedia` 与 `Usage`。任务直接消费已解码文件，HTTP 客户端使用自身的 JSON 或 SSE 编码器 |
 
 - Gemini 准入只读取输出配置、角色与媒体元数据，跳过文本和内联数据。准入与完整解码共用[输出判定](../interfaces/protocol_capabilities.md#group_protocol_routes)和 IR 参考图选择规则。原生请求保留原文，跨协议执行才解码完整对话。
-- 生图使用 `convert` 的同步请求编码与最终结果输出。输入校验、协议方言、`Loss` 和客户端编码共用 IR。每次尝试只复制可变参数，编码直接返回字节与 Content-Type，HTTP 读取器独立管理流、容量与交付。
+- 生图使用 `convert` 同步编码请求。单图转换使用最终结果输出，OAuth Images 使用[托管图片工具](#hosted_images)的渐进输出。输入校验、协议方言、`Loss` 和客户端编码共用 IR。每次尝试只复制可变参数，编码直接返回字节与 Content-Type，HTTP 读取器独立管理流、容量与交付。
 - Images JSON 与 SSE 由 `protocol/codec/images` 解码为可借用原文的结果。完成事件按 ID 或内容去重，重复事件仍可更新用量。原生调用按客户端模式透传或改写，单图消费者验证文件后只交付一份 `ir.Response`。
 - Gemini 多轮转 Images 按角色合并可见文本。当轮有图时按顺序保留全部参考图，否则继承最近一张模型成图。合并、未选历史图、尺寸近似及无法表达的可选参数按原始位置计入 `Loss`。图片输入数量只计算最终提交的参考图。
 - 跨协议参考图支持上传文件、内联 data URL 与 `inlineData`。远程 URL、厂商文件 ID、蒙版、动画、指定多张和预览均须有兼容路线。转换不主动下载用户输入。上游输出 URL 走[隔离下载](../interfaces/openai_upstream.md#images_url_backfill)。
-- 跨协议生图按最终图片交付。过滤预览、思考图和重复完成事件，保留真实 MIME、尺寸、质量及用量。Images 返回 Base64 或 data URL，Gemini 返回内联媒体。文本目标才将图片降级为 Markdown。
+- Gemini 与 Images 之间的生图转换按最终图片交付。过滤预览、思考图和重复完成事件，保留真实 MIME、尺寸、质量及用量。Images 返回 Base64 或 data URL，Gemini 返回内联媒体。文本目标才将图片降级为 Markdown。
 - 单图转换与创作台按文件实际格式检查尺寸和容器边界。Gemini 从首候选末尾选取有效非思考图，OpenAI 和 Grok 优先使用有效内联图片，缺失时可安全回填输出 URL。单图最多计一张，损坏文件不作为有效成图。
-- 取得成图后，传输、解码、容量或交付失败均不得重新生图。网关保留已观察用量和完成张数。即使上游未报告 token 用量，已确认的成图也只提交一次结算。模型估算张数不能单独证明成图。
+- 取得成图后，传输、解码、容量或交付失败均不得重新生图。网关将生成证据与交付、结算资格分别判断。单图转换取得有效结果后，即使上游未报告 token 用量也只提交一次结算。模型估算张数不能单独证明成图。
 - 缓存读取仅在归一化时从包含缓存的输入中扣除一次，图片缓存为缓存读取的子集。创作台资金行为见[任务生命周期](../domains/creative_studio.md#creative_task_lifecycle)。
+
+<a id="hosted_images"></a>
+### 托管图片工具
+
+OpenAI OAuth 的 Images 生成和编辑由 Responses 工具承载。请求沿用 `EncodeImageRequest`，由 Responses 编解码器识别预览、已完成条目和终态。`convert.HostedImages` 按一次尝试保留 `ir.ImageOutput`，由 Images 编解码器按客户端模式交付。HTTP 读取器管理容量、取消、保活和断连排水。
+
+| 证据 | 对客户端和恢复的影响 |
+| --- | --- |
+| 心跳、未收齐的 SSE 事件、单独的 token 用量 | 不证明成图。是否重试仍取决于原错误分类和交付状态 |
+| 预览图 | SSE 立即发送并保留原始索引。已开始交付就不能切号，预览不计成图 |
+| 完整的 `response.output_item.done` 或 `response.completed` 含非空成图 | 即使尚在等待终态，也立即关闭同号和换号重试。异常中断只认完整帧，暂存证据本身不触发扣费 |
+| 要求多图但只完成部分 | 按已完成张数提交一次，向客户端返回少图错误。已计数的流式部分失败保留完成结果，OAuth 的其他非流式失败不新增结算 |
+
+- JSON 优先使用非空终态图片列表，缺图时从已完成条目回退。SSE 按终态在前的顺序合并未重复的已完成条目，正常 EOF 可交付暂存结果。只有创作台等显式启用中断恢复的消费者能从异常中断中接收完整帧。
+- URL 模式的 JSON 每项只写 URL，SSE 同时提供 Base64 和 URL。每个 OAuth 完成事件可带同一份工具用量，整轮只计一次。客户端工具回执与归一化用量独立，完整合法的工具计数整体优先于普通 Responses 用量。
+- GIF 校验、下载与主控模型规则见[图片与 GIF](../interfaces/openai_upstream.md#images_url_backfill)。请求和响应的取舍按[实际派发](#loss_accounting)记录。
+
+<a id="special_operations"></a>
+## 独立搜索与压缩
+
+- 独立搜索用 `ir.SearchRequest` 表达查询和工具选项，`ir.SearchOutput` 分开保存回答与来源。Grok Web 和 X 搜索只允许工具来源或引用中出现的 URL，回答中的结构化结果只能补充已验证来源。X 搜索保留账号、时间与显式关闭的媒体理解选项。
+- PAT Alpha Search 将命令、设置和近期输入按各自的上限编入提示，发生截断时分别记录 `search_input_truncated`。优先拼接 SSE 文本增量，缺失时取终态正文。引用在全流去重。独立搜索的计次规则由入口保留。
+- Grok Compact 在已适配工具的历史后增加摘要消息。上游使用非流式 Responses 请求，禁用存储和工具调用，要求返回加密推理。响应经 IR 取最后一段有效密文，按顺序拼接可见摘要。缺密文时返回失败。
+- 下一轮将压缩条目转换为推理密文和可选摘要上下文，保留其他历史与用量原文。失效密文沿用[同号恢复](../interfaces/grok_upstream.md#协议与转发规则)。原生 OpenAI 压缩仍按[远程压缩协议](../interfaces/openai_upstream.md#远程压缩协议)处理。
+
+<a id="responses_bridge"></a>
+## Responses 兼容输入
+
+- Cursor 在 Chat 入口只提交 `input` 且目标接受原生 Responses 时，用 Responses 解码并校验历史，按原文删除不兼容字段。保留原生工具身份，不为未发送的降级请求建立反向映射。响应仍按 Chat 编码，`include_usage` 只影响客户端输出。Grok 和其他要求完整转换的目标沿用目标方言。
+- Responses WebSocket 转 HTTP 在重建续接历史后删除传输字段并强制流式。保留其他成员和数字精度。连接层负责预热和提交时机，`convert` 管理工具声明及还原映射。单纯传输变化不标记 `ir_converted`，详见[同协议工具适配](#tool_adaptation)。
 
 <a id="extension_mechanisms"></a>
 ## 扩展机制与防滥用规则
@@ -128,7 +161,7 @@ Antigravity 恢复重试把工具历史转为文本时记录 `tool_history_inlin
 
 | `mode` | 触发条件 | 记录内容 |
 | --- | --- | --- |
-| `ir_converted` | 跨协议 `convert.Exchange` 请求与流式、缓冲或非流式响应转换 | `client_protocol`、`upstream_protocol`、`dialect`、`replay_scheme` 及请求加响应合并的 `loss_counts` |
+| `ir_converted` | 跨协议对话、生图、独立搜索与 Grok Compact 的语义转换 | `client_protocol`、`upstream_protocol`、`dialect`、`replay_scheme` 及请求加响应合并的 `loss_counts` |
 | `tool_adapted` | 同协议 Responses 实际降级了 `custom`、`namespace` 或 `tool_search` 客户端工具（排除 WS 桥普通函数跨轮继承） | 同协议对、方言与实际改写的计数。OpenAI OAuth 展平命名空间时，原样保留的命名空间不计入损失 |
 | `native_replay` | 原生 Messages、Responses（HTTP 与 WS）或 Gemini GenerateContent 在协议令牌路径实际解封或剥离了 `trc1:` 信封（正文字面量不触发） | 原生协议对、方言、`replay_scheme` 及异源剥离时的 `loss_counts` |
 
@@ -176,7 +209,7 @@ flowchart LR
     encStream --> clientSSE["客户端 SSE 帧 (Semantic / Terminal)"]
 ```
 
-单次上游尝试的请求管线由 `Exchange.UpstreamRequest` 执行一次并缓存克隆副本：
+完整文本转换由 `Exchange.UpstreamRequest` 执行一次并缓存请求副本。[保留原文的兼容输入](#responses_bridge)在创建交换时准备请求，后续读取诊断或编码响应不再重复转换。
 
 1. 调用客户端 `DecodeRequest`（Gemini 缺省模型由 `Options.ClientModel` 回填），校验 `ir.Validate` 并快照剥离前的 `RequestInfo`：
    - `/v1/chat/completions` 上无 `messages` 但带顶层 `input` 的 Cursor 请求先提取 Chat 控制项再交 Responses 解码器，响应视图保持 Chat。

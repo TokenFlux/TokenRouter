@@ -14,6 +14,7 @@ import (
 	"github.com/tidwall/gjson"
 
 	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
@@ -24,6 +25,8 @@ import (
 // stubGrokPorts records request patching, ToolMap publication, and stream
 // output while satisfying Ports for Grok Responses unit tests.
 type stubGrokPorts struct {
+	rejectReplay      bool
+	dispatches        int
 	sentBody          []byte           // request body captured at Build
 	upstreamSSE       string           // scripted SSE response payload
 	streamedOut       string           // bytes read by ReadStream after body wrapping
@@ -79,6 +82,10 @@ func (s *stubGrokPorts) Build(ctx context.Context, body []byte, _ string, _ bool
 
 // Do returns a synthetic HTTP 200 event-stream response backed by s.upstreamSSE without network I/O.
 func (s *stubGrokPorts) Do(*http.Request) (*http.Response, error) {
+	s.dispatches++
+	if s.rejectReplay && s.dispatches == 1 {
+		return &http.Response{StatusCode: http.StatusBadRequest, Body: io.NopCloser(strings.NewReader(`{"error":{"code":"invalid_encrypted_content"}}`))}, nil
+	}
 	return &http.Response{
 		StatusCode: http.StatusOK,
 		Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
@@ -216,4 +223,21 @@ func TestForward_ClientToolLoweringAndStreamRestorer(t *testing.T) {
 	require.Equal(t, "function", gjson.GetBytes(ports.sentBody, "tools.0.type").String())
 	require.Contains(t, ports.streamedOut, `"type":"custom_tool_call"`)
 	require.Contains(t, ports.streamedOut, `"input":"ls"`)
+}
+
+// TestCompactRecoveryLosses only charges a loss to the accepted cleanup,
+// with visible summary context retained for the second request.
+func TestCompactRecoveryLosses(t *testing.T) {
+	p := &stubGrokPorts{rejectReplay: true}
+	body := []byte(`{"model":"grok-4.5","input":[{"type":"compaction","encrypted_content":"cipher","summary":[{"type":"summary_text","text":"retained"}]}]}`)
+	ctx := telemetry.WithProtocolConversionScope(t.Context())
+	out, err := Forward(ctx, p, Options{Codec: grok.BodyCodec{NewID: uuid.NewString}}, Input{Platform: "grok", ProviderID: 5, ProviderType: "apikey", OriginalModel: "grok-4.5", Body: body, Compact: true, StartedAt: time.Now()})
+	require.NoError(t, err)
+	require.Equal(t, 2, p.dispatches)
+	require.NotNil(t, out)
+	require.NotNil(t, out.ProtocolConversion)
+	require.Equal(t, "openai_responses_compact", out.ProtocolConversion.ClientProtocol)
+	require.Equal(t, map[string]int{"replay_token_dropped": 1}, out.ProtocolConversion.LossCounts)
+	require.NotContains(t, string(p.sentBody), "cipher")
+	require.Contains(t, string(p.sentBody), "retained")
 }

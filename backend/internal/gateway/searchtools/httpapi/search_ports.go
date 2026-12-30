@@ -20,13 +20,13 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/search"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/searchtools"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
+	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/moderation"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/search/contract"
 	"github.com/TokenFlux/TokenRouter/internal/server/clientip"
-	"github.com/TokenFlux/TokenRouter/internal/upstream/grok"
 )
 
 // search_ports.go connects standalone search admission, selected-provider
@@ -113,7 +113,8 @@ type gatewayStandaloneSearchRun struct {
 	// target changes only after selection reports found without an error.
 	// Execute and Complete read this target rather than callback provider-ID or
 	// result arguments; invoke the run methods serially.
-	target StandaloneSearchTarget
+	target     StandaloneSearchTarget
+	conversion *telemetry.ProtocolConversion
 }
 
 // DefaultModel reads the runtime Grok text model for each standalone search.
@@ -126,7 +127,7 @@ func (p SearchPorts) DefaultModel() string { return search.GrokStandaloneSearchM
 // twenty, and WebSearch keeps the optional original request field for native
 // builders.
 func (p SearchPorts) NormalizeMaxResults(n int) int {
-	return grok.NormalizeGrokWebSearchMaxResults(n)
+	return search.NormalizeMaxResults(n)
 }
 
 // Access reads the authenticated Key and supplies standalone group
@@ -218,11 +219,13 @@ func (r *gatewayStandaloneSearchRun) CanSwitch(err error) bool {
 // normalized limit; X construction reads native options retained in request.
 // Response extraction applies the resolved limit and returns the grok-native
 // vendor label.
-func (r *gatewayStandaloneSearchRun) Execute(ctx context.Context, _ int64, request searchtools.StandaloneRequest, model string, maxResults int) (*contract.SearchResponse, string, error) {
-	body, err := search.GrokStandaloneSearchBody(request, model, maxResults, r.isX)
+func (r *gatewayStandaloneSearchRun) Execute(ctx context.Context, providerID int64, request searchtools.StandaloneRequest, model string, maxResults int) (*contract.SearchResponse, string, error) {
+	ctx = telemetry.WithRequestProvider(ctx, providerID, telemetry.RequestProvider(ctx).Header)
+	body, err := search.GrokStandaloneSearchBody(ctx, request, model, maxResults, r.isX)
 	if err != nil {
 		return nil, "", err
 	}
+	r.conversion = telemetry.ProtocolConversionFromContext(ctx)
 	response, err := r.target.Execute(ctx, body)
 	if err != nil {
 		return nil, "", err
@@ -306,9 +309,10 @@ func (r *gatewayStandaloneSearchRun) Complete(c *gin.Context, req searchtools.St
 	// request cleanup cannot replace its recording identities.
 	completionInput := capture.CaptureMessages(gatewayhttp.CompletionContext(c), &capture.MessagesCapture{
 		Result: &gatewayexecution.NativeResult{
-			Model:       "grok-" + strings.ReplaceAll(searchLabel, "_", "-"),
-			SearchCount: 1,
-			Duration:    0,
+			Model:              "grok-" + strings.ReplaceAll(searchLabel, "_", "-"),
+			SearchCount:        1,
+			ProtocolConversion: r.conversion,
+			Duration:           0,
 		},
 		APIKey:             apiKey,
 		User:               apiKey.User,

@@ -14,8 +14,10 @@ import (
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	responseprotocol "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
+	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/grok"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
@@ -96,9 +98,15 @@ func (p *OpenAIResponseOutput) NonStreamOptions(ctx context.Context, c *gin.Cont
 		ReadBody: func(reader io.Reader) ([]byte, error) {
 			return gatewayhttp.ReadUpstreamResponseBody(reader, p.Options.ReadLimit, c, gatewayhttp.OpenAIResponseTooLarge)
 		},
-		ObserveTier:        func(body []byte) { gatewayhttp.ObserveOpenAIServiceTierInContext(c, body, "response.completed") },
-		ObserveSSE:         func(body string) { gatewayhttp.ObserveOpenAISSEBody(c, body) },
-		ConvertCompact:     (grok.BodyCodec{NewID: uuid.NewString}).ConvertGrokResponseToOpenAICompact,
+		ObserveTier: func(body []byte) { gatewayhttp.ObserveOpenAIServiceTierInContext(c, body, "response.completed") },
+		ObserveSSE:  func(body string) { gatewayhttp.ObserveOpenAISSEBody(c, body) },
+		ConvertCompact: func(body []byte) ([]byte, error) {
+			encoded, losses, err := (grok.BodyCodec{NewID: uuid.NewString}).ConvertGrokResponseToOpenAICompact(body)
+			if len(losses) > 0 {
+				upstream.ObserveResponsesOperation(ctx, protocol.ProtocolResponsesCompact, capability.PlatformGrok, losses)
+			}
+			return encoded, err
+		},
 		RestoreClientTools: func(body []byte) ([]byte, error) { return gatewayhttp.RestoreGrokResponsesClientToolPayload(c, body) },
 		RestoreOpenAITools: func(body []byte) ([]byte, error) { return gatewayhttp.RestoreOpenAIResponsesClientToolPayload(c, body) },
 		RestoreNamespace:   func(body []byte) ([]byte, error) { return gatewayhttp.RestoreOpenAIResponsesNamespacePayload(c, body) },

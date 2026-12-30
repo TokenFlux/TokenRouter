@@ -2,10 +2,8 @@ package httpapi
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
-	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"io"
@@ -44,7 +42,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
-	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
@@ -346,28 +343,6 @@ func skipOpenAIWSJSONValue(payload []byte, i int) int {
 	return len(payload)
 }
 
-// prepareOpenAIWSHTTPBridgeBody converts a root response.create object into
-// streaming HTTP Responses JSON. DecodeUseNumber retains numeric precision;
-// null or nonobject input fails, transport fields type and generate are
-// removed, and previous_response_id is removed after ingress has prepared
-// replay input. Provider is unused by this conversion.
-func prepareOpenAIWSHTTPBridgeBody(provider *gatewayprovider.ExecutionProvider, payload []byte) ([]byte, error) {
-	var body map[string]any
-	if err := wirejson.DecodeUseNumber(payload, &body); err != nil {
-		return nil, err
-	}
-	if body == nil {
-		return nil, errors.New("response.create payload must be a JSON object")
-	}
-	// Ingress supplies reconstructed input, and the caller retains the WS payload
-	// for warmup detection; remove transport controls and its anchor for streaming HTTP.
-	delete(body, "type")
-	delete(body, "generate")
-	delete(body, "previous_response_id")
-	body["stream"] = true
-	return json.Marshal(body)
-}
-
 // AddEvent observes completed output objects and populates both replay
 // collections for one turn. It accepts response.output_item.done and completed,
 // incomplete or done response output arrays; other events leave collections unchanged.
@@ -631,7 +606,7 @@ func (s *OpenAIWebSocketExecutor) proxyOpenAIWSHTTPBridgeTurn(
 	turn := in.Turn
 	writeClientMessage := in.WriteClient
 	routerMatch := in.RouterMatch
-	body, err := prepareOpenAIWSHTTPBridgeBody(provider, payload)
+	body, err := convert.ResponsesHTTPBody(payload)
 	if err != nil {
 		return nil, fmt.Errorf("prepare http bridge body: %w", err)
 	}
@@ -689,7 +664,7 @@ func (s *OpenAIWebSocketExecutor) proxyOpenAIWSHTTPBridgeTurn(
 		// Snapshot this turn's session ToolMap before Grok companion-tool
 		// injection, deferring context publication until warmup or output commits
 		// so pre-output provider failover keeps the prior turn's session state.
-		sessionToolMap = buildWSHTTPBridgeSessionToolMap(body, clientToolMap)
+		sessionToolMap = convert.ResponsesSessionTools(body, clientToolMap)
 		commitSessionToolMap = true
 	}
 	// Retain warmup declarations and reverse mapping before returning local events,
@@ -1386,7 +1361,7 @@ func (s *OpenAIWebSocketExecutor) bridgeBareErrorPolicy(ctx context.Context, pro
 // passing request context, prepared body and model to the shared identity
 // helper; conversion or preparation errors stop identity selection.
 func (s *OpenAIWebSocketExecutor) resolveGrokWSCacheIdentity(ctx context.Context, c *gin.Context, provider *gatewayprovider.ExecutionProvider, payload []byte, routingModel string) (string, error) {
-	body, err := prepareOpenAIWSHTTPBridgeBody(provider, payload)
+	body, err := convert.ResponsesHTTPBody(payload)
 	if err != nil {
 		return "", err
 	}
@@ -1547,62 +1522,4 @@ func (s *OpenAIWebSocketExecutor) resolveWSHTTPBridgeDialect(
 		}
 	}
 	return modelinput.ConversionDialect(ctx, provider, res, protocolcore.ProtocolOpenAIResponses)
-}
-
-// buildWSHTTPBridgeSessionToolMap derives the session ToolMap stored for
-// subsequent WebSocket bridge turns. Non-nil clientToolMap values carry their
-// own LoweredTools; when all active tools are plain functions, raw tools[]
-// elements are captured losslessly via jsontext, and empty or null tools reset to nil.
-func buildWSHTTPBridgeSessionToolMap(body []byte, clientToolMap *convert.ToolMap) *convert.ToolMap {
-	if clientToolMap != nil {
-		return clientToolMap
-	}
-	elems := extractWSHTTPBridgeToolElements(body)
-	if len(elems) == 0 {
-		return nil
-	}
-	return &convert.ToolMap{LoweredTools: elems}
-}
-
-// extractWSHTTPBridgeToolElements extracts top-level tools array elements from
-// body via jsontext without decoding unrelated fields through float64. Missing,
-// null, empty, or syntactically invalid tools fields return nil so callers omit
-// session LoweredTools cleanly.
-func extractWSHTTPBridgeToolElements(body []byte) []jsontext.Value {
-	// Convert malformed JSON or non-array tools values to nil because upstream
-	// request decoding already validated syntax and non-array tools carry no
-	// inheritable session declarations.
-	dec := jsontext.NewDecoder(bytes.NewReader(body), jsontext.AllowInvalidUTF8(true))
-	tok, err := dec.ReadToken()
-	if err != nil || tok.Kind() != '{' {
-		return nil
-	}
-	for dec.PeekKind() != '}' {
-		kTok, kErr := dec.ReadToken()
-		if kErr != nil {
-			return nil
-		}
-		if kTok.String() != "tools" {
-			if dec.SkipValue() != nil {
-				return nil
-			}
-			continue
-		}
-		if dec.PeekKind() != '[' {
-			return nil
-		}
-		if _, aErr := dec.ReadToken(); aErr != nil {
-			return nil
-		}
-		var elems []jsontext.Value
-		for dec.PeekKind() != ']' {
-			val, vErr := dec.ReadValue()
-			if vErr != nil {
-				return nil
-			}
-			elems = append(elems, bytes.Clone(val))
-		}
-		return elems
-	}
-	return nil
 }

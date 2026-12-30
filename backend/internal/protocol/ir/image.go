@@ -1,6 +1,7 @@
 package ir
 
 import (
+	"encoding/json/jsontext"
 	"fmt"
 	"slices"
 	"strings"
@@ -25,6 +26,17 @@ type ImageDialect struct {
 	PassN     bool   // tool accepts multiple outputs
 	DallE     bool   // legacy Images request fields
 	MainModel string // text model carrying the hosted tool
+}
+
+// ImageOutput accompanies normalized image parts with presentation fields
+// shared by the image tool and Images clients. ToolUsage is a client-visible
+// receipt only. Billing consumes validated counters independently.
+type ImageOutput struct {
+	Response
+	Background   string
+	Format       string
+	PreviewIndex int64
+	ToolUsage    jsontext.Value
 }
 
 // ImageOptions describes the requested output and operation. Reference images
@@ -196,4 +208,28 @@ func ImageReference(raw string) *Media {
 		return &Media{Type: MediaImage, Source: MediaSourceBase64, MIME: strings.TrimSuffix(header[5:], ";base64"), Data: data}
 	}
 	return &Media{Type: MediaImage, Source: MediaSourceURL, Data: raw}
+}
+
+// ImageMIME maps PNG, JPEG, WebP, and GIF format names to image MIME
+// types and defaults unknown names to PNG. A supplied value containing a slash
+// passes through unchanged, allowing callers to provide an existing MIME label.
+func ImageMIME(outputFormat string) string {
+	if outputFormat == "" {
+		return "image/png"
+	}
+	if strings.Contains(outputFormat, "/") {
+		return outputFormat
+	}
+	switch strings.ToLower(strings.TrimSpace(outputFormat)) {
+	case "png":
+		return "image/png"
+	case "jpg", "jpeg":
+		return "image/jpeg"
+	case "gif":
+		return "image/gif"
+	case "webp":
+		return "image/webp"
+	default:
+		return "image/png"
+	}
 }

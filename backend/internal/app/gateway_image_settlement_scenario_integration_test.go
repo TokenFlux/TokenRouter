@@ -248,13 +248,20 @@ func TestGatewayImageSettlement(t *testing.T) {
 				var charged, actual float64
 				var count int
 				var providerID int64
-				var tier, source, breakdown, resolution string
+				var tier, source, breakdown, resolution, conversion string
 				err := f.db.QueryRowContext(ctx, `SELECT $1::numeric-u.balance,l.actual_cost,l.image_count,l.provider_id,l.image_size,l.image_size_source,
-                l.image_size_breakdown,COALESCE(l.image_pricing->>'resolution','')
+                l.image_size_breakdown,COALESCE(l.image_pricing->>'resolution',''), COALESCE(l.protocol_conversion::text,'')
                 FROM usage_logs l JOIN users u ON u.id=l.user_id
                 JOIN usage_billing_dedup d ON d.request_id=l.billing_key AND d.api_key_id=l.api_key_id
-                WHERE l.request_id=$2 AND l.api_key_id=$3`, before, id, labKeyID).Scan(&charged, &actual, &count, &providerID, &tier, &source, &breakdown, &resolution)
+                WHERE l.request_id=$2 AND l.api_key_id=$3`, before, id, labKeyID).Scan(&charged, &actual, &count, &providerID, &tier, &source, &breakdown, &resolution, &conversion)
 				require.NoError(c, err)
+				if tc.provider.Type == "oauth" && tc.path == imagesPath {
+					require.Equal(c, "ir_converted", gjson.Get(conversion, "mode").String())
+					require.Equal(c, string(protocol.ProtocolImagesGenerations), gjson.Get(conversion, "client_protocol").String())
+					require.Equal(c, string(protocol.ProtocolOpenAIResponses), gjson.Get(conversion, "upstream_protocol").String())
+				} else if tc.provider.Platform == "openai" && tc.path == imagesPath {
+					require.Empty(c, conversion)
+				}
 				require.InDelta(c, tc.cost, charged, 1e-9)
 				require.InDelta(c, tc.cost, actual, 1e-11)
 				require.Equal(c, 1, count)

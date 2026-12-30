@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
@@ -151,7 +152,7 @@ func (AlphaSearchExecutor) Execute(ctx context.Context, input upstream.AttemptIn
 	}
 	output := upstream.NewDeferredOutputContext(sink)
 	if t.ResponsesFallback && success {
-		converted, err := OpenAIAlphaSearchResponseFromResponsesSSE(body)
+		converted, err := convert.AlphaSearchResponse(body)
 		if err != nil {
 			return result, err
 		}

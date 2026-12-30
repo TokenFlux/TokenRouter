@@ -187,9 +187,10 @@ internal/protocol/ir internal/protocol/sse internal/protocol/wirejson`, Tests: "
 internal/protocol/qoder internal/protocol/sse internal/protocol/wirejson`, Tests: "internal/protocol/testkit"},
 		"internal/protocol/codec/responses": {Production: `internal/protocol internal/protocol/codec/responses internal/protocol/ir
 internal/protocol/openai internal/protocol/sse internal/protocol/wirejson`, Tests: "internal/protocol/testkit"},
+		"internal/protocol/codec/search": {Production: "internal/protocol internal/protocol/codec/search internal/protocol/ir", Tests: "internal/protocol/testkit"},
 		"internal/protocol/convert": {Production: `internal/protocol internal/protocol/codec/chat internal/protocol/codec/generatecontent
 internal/protocol/codec/images internal/protocol/codec/messages internal/protocol/codec/qoderchat internal/protocol/codec/responses
-internal/protocol/convert internal/protocol/ir internal/protocol/qoder internal/protocol/sse internal/protocol/wirejson`, Tests: "internal/protocol/testkit"},
+internal/protocol/codec/search internal/protocol/convert internal/protocol/ir internal/protocol/qoder internal/protocol/sse internal/protocol/wirejson`, Tests: "internal/protocol/testkit"},
 		"internal/protocol/systemone":            {Production: "internal/protocol internal/protocol/systemone internal/protocol/wirejson"},
 		"internal/protocol/gemini":               {Production: "internal/protocol internal/protocol/gemini"},
 		"internal/protocol/google":               {Production: "internal/protocol/google"},

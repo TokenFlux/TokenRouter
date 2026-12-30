@@ -839,3 +839,43 @@ func TestImagesExecuteDirectAnimation(t *testing.T) {
 		}
 	}
 }
+
+// TestHostedImageRecoveryBoundary distinguishes an irreversible upstream
+// generation from a billable output or a client-visible write.
+func TestHostedImageRecoveryBoundary(t *testing.T) {
+	const done = "data: " + `{"type":"response.output_item.done","item":{"type":"image_generation_call","result":"aW1n"}}`
+	for _, tc := range []struct {
+		name, data string
+		retry      bool
+	}{
+		{"complete", done + "\n\n", false},
+		{"complete then partial", done + "\r\n\r\ndata: {", false},
+		{"unframed", done, true},
+		{"usage only", "data: " + `{"type":"response.in_progress","response":{"usage":{"input_tokens":3}}}` + "\n\n", true},
+		{"empty result", "data: " + `{"type":"response.output_item.done","item":{"type":"image_generation_call","result":""}}` + "\n\n", true},
+	} {
+		for _, mode := range []string{"buffered", "stream", "timed"} {
+			t.Run(tc.name+"/"+mode, func(t *testing.T) {
+				options := imagesTestResponseOptions()
+				options.ReadBody = nil
+				if mode == "timed" {
+					options.StreamInterval = func() time.Duration { return time.Minute }
+				}
+				var recovered bool
+				target := &ImagesTarget{
+					Request: httptest.NewRequest(http.MethodPost, "/responses", nil), OAuth: true, Options: options,
+					Do: func(*http.Request) (*http.Response, error) {
+						return &http.Response{StatusCode: 200, ContentLength: -1, Header: http.Header{"Content-Type": {"text/event-stream"}}, Body: io.NopCloser(io.MultiReader(strings.NewReader(tc.data), iotest.ErrReader(io.ErrUnexpectedEOF)))}, nil
+					},
+					ResponseError: func(_ *http.Response, _ int, err error) error { recovered = true; return err },
+				}
+				out, err := (ImagesExecutor{}).Execute(t.Context(), upstream.AttemptInput{Protocol: protocol.ProtocolImagesGenerations, Stream: mode != "buffered", Target: target}, &imagesContractSink{})
+				require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+				require.Equal(t, tc.retry, recovered)
+				require.Equal(t, !tc.retry, out.RetryCommitted)
+				require.Zero(t, out.ObservedImages)
+				require.False(t, out.Served)
+			})
+		}
+	}
+}
