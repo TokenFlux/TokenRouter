@@ -80,7 +80,7 @@ export interface ModelMappingRuleOptions {
    * value disables the length comparison for both fields.
    */
   maxLength?: number // maximum Unicode code points
-  sourceWildcard?: 'trailing' // trailing wildcard policy
+  sourceWildcard?: 'single' // single-star source policy
   forbidTargetWildcard?: boolean // reject target asterisks
   forbidSelfMapping?: boolean // reject identical names
   uniqueSource?: boolean // reject repeated sources
@@ -93,7 +93,7 @@ export interface ModelMappingRuleOptions {
 export const KEY_REDIRECT_RULES: ModelMappingRuleOptions = {
   required: true,
   maxLength: 100,
-  sourceWildcard: 'trailing',
+  sourceWildcard: 'single',
   forbidTargetWildcard: true,
   forbidSelfMapping: true,
   uniqueSource: true,
@@ -104,19 +104,79 @@ export const KEY_REDIRECT_RULES: ModelMappingRuleOptions = {
  * while leaving other validation options disabled for its callers.
  */
 export const WILDCARD_ONLY_RULES: ModelMappingRuleOptions = {
-  sourceWildcard: 'trailing',
+  sourceWildcard: 'single',
   forbidTargetWildcard: true,
 }
 
-/**
- * isValidWildcardPattern accepts names with no asterisk or one trailing asterisk. Empty
- * text passes this structural check, so callers use the required-field option when
- * blank names are disallowed.
- */
+// normalizeModelSource mirrors Go's simple per-code-point lowercase conversion.
+// Whole-string lowercasing can expand dotted I or produce a contextual final sigma.
+export function normalizeModelSource(source: string): string {
+  return Array.from(source.trim(), (char) =>
+    String.fromCodePoint(char.toLowerCase().codePointAt(0)!),
+  ).join('')
+}
+
+// ModelPattern stores folded ends for matching and code-point counts for ordering.
+interface ModelPattern {
+  prefix: string
+  suffix: string
+  wildcard: boolean
+  fixed: number
+  leading: number
+}
+
+// parseModelPattern recognizes at most one star anywhere in a complete source.
+export function parseModelPattern(source: string): ModelPattern | null {
+  const name = normalizeModelSource(source)
+  if (!name || !isValidWildcardPattern(name)) return null
+  const index = name.indexOf('*')
+  const prefix = index < 0 ? name : name.slice(0, index)
+  const suffix = index < 0 ? '' : name.slice(index + 1)
+  const leading = [...prefix].length
+  return { prefix, suffix, wildcard: index >= 0, fixed: leading + [...suffix].length, leading }
+}
+
+// matchesModelPattern consumes disjoint ends even when the star matches nothing.
+export function matchesModelPattern(pattern: ModelPattern, name: string): boolean {
+  if (!pattern.wildcard) return pattern.prefix === name
+  return (
+    name.length > 0 &&
+    name.length >= pattern.prefix.length + pattern.suffix.length &&
+    name.startsWith(pattern.prefix) &&
+    name.endsWith(pattern.suffix)
+  )
+}
+
+// compileModelMapping selects one hop for a batch of concrete model IDs.
+// A null result hides ambiguous winners from the client export without
+// falling through to a lower-priority rule.
+export function compileModelMapping(mapping: Record<string, string>) {
+  const targets = new Map<string, string | null>()
+  const patterns: ModelPattern[] = []
+  for (const [source, rawTarget] of Object.entries(mapping)) {
+    const key = normalizeModelSource(source)
+    const pattern = parseModelPattern(source)
+    if (!pattern) continue
+    if (pattern.wildcard && !targets.has(key)) patterns.push(pattern)
+    const target = rawTarget.trim()
+    const previous = targets.get(key)
+    targets.set(
+      key,
+      target.includes('*') || (previous !== undefined && previous !== target) ? null : target,
+    )
+  }
+  patterns.sort((a, b) => b.fixed - a.fixed || b.leading - a.leading)
+  return (model: string): string | null => {
+    const name = normalizeModelSource(model)
+    if (targets.has(name) && !name.includes('*')) return targets.get(name)!
+    const rule = patterns.find((pattern) => matchesModelPattern(pattern, name))
+    return rule ? targets.get(rule.prefix + '*' + rule.suffix)! : model
+  }
+}
+
+// isValidWildcardPattern only checks syntax. Callers also validate required fields.
 export function isValidWildcardPattern(pattern: string): boolean {
-  const starIndex = pattern.indexOf('*')
-  if (starIndex === -1) return true
-  return starIndex === pattern.length - 1 && pattern.lastIndexOf('*') === starIndex
+  return pattern.indexOf('*') === pattern.lastIndexOf('*')
 }
 
 /**
@@ -143,7 +203,7 @@ function sourceIssue(
 ): ModelMappingIssue | undefined {
   if (!source) return options.required ? 'sourceRequired' : undefined
   if (exceedsLength(source, options.maxLength)) return 'nameTooLong'
-  if (options.sourceWildcard === 'trailing' && !isValidWildcardPattern(source)) {
+  if (options.sourceWildcard === 'single' && !isValidWildcardPattern(source)) {
     return 'sourceWildcardInvalid'
   }
   if (options.uniqueSource && (sourceCounts.get(countKey) ?? 0) > 1) {
@@ -176,7 +236,7 @@ function targetIssue(
 /**
  * validateModelMappingRows produces issues aligned with each input row while retaining
  * the draft strings unchanged. Options default to no enabled checks, and comparisons
- * use trimmed case-sensitive names.
+ * use trimmed case-insensitive sources.
  *
  * Source counts are built across all nonempty trimmed sources before either field is
  * validated, allowing every duplicate row to receive the same duplicate-source issue.
@@ -195,7 +255,7 @@ export function validateModelMappingRows(
    */
   const sourceCounts = new Map<string, number>()
   const keyFor = (source: string, effort?: string) =>
-    `${source}\u0000${normalizeReasoningEffortValue(effort)}`
+    `${normalizeModelSource(source)}\u0000${normalizeReasoningEffortValue(effort)}`
   for (const row of rows) {
     const source = row.from.trim()
     if (source) {

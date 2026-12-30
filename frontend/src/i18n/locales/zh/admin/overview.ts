@@ -619,7 +619,8 @@ export default {
   groups: {
     routingPolicy: {
       mapping: '模型映射',
-      mappingHint: '客户端模型先经过分组映射，再进入提供商映射。支持模型名和末尾 * 通配符。',
+      mappingHint:
+        '分组映射先于提供商映射。来源不区分大小写，任意位置可用一个 *。精确匹配优先，其次选固定字符最多的规则，数量相同选前缀更长的规则。',
       addMapping: '添加映射',
       mappingEmpty: '未配置模型映射',
       source: '源模型',

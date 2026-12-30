@@ -77,7 +77,7 @@ func (s *Admin) UpdateProvider(ctx context.Context, id int64, input *UpdateProvi
 		credentialInput = CloneValues(input.Credentials)
 		// Normalize effort-scoped mappings on the raw patch itself so locked
 		// storage merges canonical keys rather than raw submitted spellings.
-		if err := NormalizeEffortModelMappingCredentials(credentialInput); err != nil {
+		if err := NormalizeModelMappingCredentials(credentialInput); err != nil {
 			return nil, err
 		}
 		copy := *input

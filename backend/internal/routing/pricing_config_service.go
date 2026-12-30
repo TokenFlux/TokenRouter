@@ -3,6 +3,7 @@ package routing
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -13,13 +14,14 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/pagination"
+	"github.com/TokenFlux/TokenRouter/internal/routing/modelmap"
 )
 
 // pricing_config_service.go manages shared pricing persistence and publishes
 // generation-fenced snapshots for group-model lookups.
 // Shared prices use a group association and complete normalized model identity,
 // while group routing policy is read separately. Published snapshots contain
-// cloned configuration graphs, exact indexes, and configuration-ordered
+// cloned configuration graphs, exact indexes, and specificity-ordered
 // wildcard entries; public reads clone selected values before exposing editable
 // storage, while routing and billing metadata lookups borrow read-only snapshot
 // pointers instead of cloning full card tables.
@@ -211,14 +213,10 @@ type pricingModelKey struct {
 	model   string // normalized complete model identity
 }
 
-// wildcardPricingEntry associates a normalized model prefix with its cached
-// configuration card.
+// wildcardPricingEntry pairs a parsed source with its immutable card.
 type wildcardPricingEntry struct {
-	prefix string // normalized model-name match prefix
-	// pricing points into the cloned configuration graph indexed by the snapshot.
-	// Readers keep the card immutable and clone it before exposing editable
-	// values.
-	pricing *pricing.ModelPricingEntry // borrowed cached model card
+	pattern modelmap.Pattern
+	pricing *pricing.ModelPricingEntry
 }
 
 // pricingConfigCache indexes one cloned configuration graph for immutable
@@ -229,10 +227,8 @@ type pricingConfigCache struct {
 	// publication, and readers keep both current and replaced graphs immutable
 	// because another lookup may still retain either one.
 	pricingByGroupModel map[pricingModelKey]*pricing.ModelPricingEntry // exact group-model card index
-	// wildcardByGroup preserves configuration order for prefix matching.
-	// lookupPricing uses the first eligible match, allowing legacy overlapping
-	// cards to retain that order.
-	wildcardByGroup map[int64][]*wildcardPricingEntry // ordered group wildcard-card lists
+	// Wildcards are sorted once before publishing the pricing snapshot.
+	wildcardByGroup map[int64][]wildcardPricingEntry // ordered group wildcard-card lists
 
 	pricingConfigByGroupID map[int64]*PricingConfig // group configuration association index
 
@@ -259,7 +255,8 @@ type GroupMappingResult struct {
 	// Mapped records whether ResolveGroupMapping changed the supplied request
 	// name. ToUsageFields and the chain builder use this flag to decide whether to
 	// consume MappedModel.
-	Mapped bool // group mapping changed name
+	Mapped          bool // group mapping changed name
+	MappingConflict bool // incompatible targets for the highest-priority source
 	// BillingModelSource comes from active pricing configuration.
 	// ResolveGroupMapping defaults blank configured values to group_mapped, while
 	// absent pricing metadata leaves this field empty.
@@ -467,7 +464,7 @@ func (s *PricingConfigService) loadCache(ctx context.Context) (*pricingConfigCac
 func newEmptyPricingConfigCache() *pricingConfigCache {
 	return &pricingConfigCache{
 		pricingByGroupModel: make(map[pricingModelKey]*pricing.ModelPricingEntry),
-		wildcardByGroup:     make(map[int64][]*wildcardPricingEntry),
+		wildcardByGroup:     make(map[int64][]wildcardPricingEntry),
 
 		pricingConfigByGroupID: make(map[int64]*PricingConfig),
 		byID:                   make(map[int64]*PricingConfig),
@@ -480,24 +477,25 @@ func newEmptyPricingConfigCache() *pricingConfigCache {
 // unpublished cache and cloned configuration, keeping its indexed pointers
 // immutable after publication.
 //
-// Asterisk detection uses the supplied suffix before trimming and lowercasing,
-// matching validation's classification of the same spelling. Exact normalized
-// keys replace earlier cards, while wildcard prefixes append in configuration
-// order so lookupPricing can select the first eligible legacy overlapping card.
+// Exact identities are indexed separately and take precedence over patterns.
 func expandPricingToCache(cache *pricingConfigCache, config *PricingConfig, groupID int64) {
 	for i := range config.ModelPricing {
 		entry := &config.ModelPricing[i]
 		for _, model := range entry.Models {
-			// Check the supplied suffix before normalization so validation and cache
-			// construction agree when whitespace after an asterisk makes the name an
-			// exact identity.
-			if before, ok := strings.CutSuffix(model, "*"); ok {
-				cache.wildcardByGroup[groupID] = append(cache.wildcardByGroup[groupID], &wildcardPricingEntry{prefix: pricing.NormalizePriceModelName(before), pricing: entry})
+			pattern, ok := modelmap.Parse(model)
+			if !ok {
+				continue
+			}
+			if pattern.Wildcard() {
+				cache.wildcardByGroup[groupID] = append(cache.wildcardByGroup[groupID], wildcardPricingEntry{pattern: pattern, pricing: entry})
 			} else {
-				cache.pricingByGroupModel[pricingModelKey{groupID: groupID, model: pricing.NormalizePriceModelName(model)}] = entry
+				cache.pricingByGroupModel[pricingModelKey{groupID: groupID, model: modelmap.Normalize(model)}] = entry
 			}
 		}
 	}
+	slices.SortStableFunc(cache.wildcardByGroup[groupID], func(a, b wildcardPricingEntry) int {
+		return b.pattern.Compare(a.pattern)
+	})
 }
 
 // storeErrorCache publishes an empty snapshot after a failed configuration
@@ -650,7 +648,7 @@ func lookupPricing(cache *pricingConfigCache, groupID int64, model string) *pric
 		return entry
 	}
 	for _, wildcard := range cache.wildcardByGroup[groupID] {
-		if strings.HasPrefix(model, wildcard.prefix) && matches(wildcard.pricing) {
+		if wildcard.pattern.Matches(model) && matches(wildcard.pricing) {
 			return wildcard.pricing
 		}
 	}
@@ -756,8 +754,10 @@ func (s *PricingConfigService) ResolveGroupMapping(ctx context.Context, groupID 
 		result.RestrictModels = true
 	}
 	if policy != nil {
-		result.MappedModel = policy.ResolveModel(model)
-		result.Mapped = result.MappedModel != model
+		resolved := policy.LookupModel(model)
+		result.MappingConflict = resolved.Conflict
+		result.MappedModel = resolved.Target
+		result.Mapped = !result.MappingConflict && result.MappedModel != model
 		result.RestrictionModelSource = policy.RestrictionSource()
 		result.RestrictModels = policy.RestrictModels
 	}

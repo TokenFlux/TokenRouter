@@ -200,7 +200,7 @@ func TestModelAttributesBatchEmptyAndFailure(t *testing.T) {
 }
 
 // TestAttributeConfigValidation supplies invalid status, duplicate groups,
-// internal stars, and a nonpositive output limit. Each invalid profile must
+// multiple stars, and a nonpositive output limit. Each invalid profile must
 // fail, while a wildcard rule with an explicit false override saves
 // successfully.
 func TestAttributeConfigValidation(t *testing.T) {
@@ -209,7 +209,7 @@ func TestAttributeConfigValidation(t *testing.T) {
 	for _, config := range []ModelAttributeConfig{
 		{Name: "x", Status: "other"},
 		{Name: "x", Status: StatusActive, GroupIDs: []int64{1, 1}},
-		{Name: "x", Status: StatusActive, Rules: []ModelAttributeRule{{Models: []string{"a*b"}}}},
+		{Name: "x", Status: StatusActive, Rules: []ModelAttributeRule{{Models: []string{"a*b*"}}}},
 		{Name: "x", Status: StatusActive, Rules: []ModelAttributeRule{{Models: []string{"a"}, Attributes: modelcatalog.Attributes{OutputLimit: &zero}}}},
 	} {
 		require.Error(t, service.Save(context.Background(), &config))
@@ -343,4 +343,24 @@ func resolveAttributeGroupsForTest(s *ModelAttributeService, ctx context.Context
 		}
 	}
 	return out, nil
+}
+
+// TestAttributePatternAndRoutePriority compares model priority before selector
+// count, preserving explicit editor order only when both ranks tie.
+func TestAttributePatternAndRoutePriority(t *testing.T) {
+	target := modelrules.Target{Platform: "openai", ProviderType: "oauth"}
+	config := ModelAttributeConfig{Rules: []ModelAttributeRule{
+		{ID: "global", Models: []string{"gpt-*-luna"}},
+		{ID: "auth", Models: []string{"GPT-*-LUNA"}, Match: &ModelAttributeMatch{ProviderType: "oauth"}},
+		{ID: "platform", Models: []string{"gpt-*-luna"}, Match: &ModelAttributeMatch{Platform: "openai"}},
+		{ID: "both", Models: []string{"gpt-*-luna"}, Match: &ModelAttributeMatch{Platform: "openai", ProviderType: "oauth"}},
+		{ID: "exact", Models: []string{"gpt-6-luna"}},
+	}}
+	require.NoError(t, config.validateRules())
+	require.Equal(t, "exact", config.matchRule("GPT-6-Luna", nil, target).ID)
+	require.Equal(t, "both", config.matchRule("gpt-6.2-luna", nil, target).ID)
+	config.Rules = config.Rules[:3]
+	require.Equal(t, "auth", config.matchRule("gpt-6.2-luna", nil, target).ID)
+	config.Rules[2].Match = config.Rules[1].Match
+	require.Error(t, config.validateRules())
 }

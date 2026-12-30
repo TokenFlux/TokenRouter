@@ -73,6 +73,8 @@ func TestResolveOpenAICompactFallbackModelPrefersProviderMapping(t *testing.T) {
 
 	require.Equal(t, "provider-compact", svc.Text.Compact.ResolveModel(provider, "gpt-5.5"))
 	require.Equal(t, "global-compact", svc.Text.Compact.ResolveModel(provider, "unmapped-model"))
+	provider.Record.Credentials["compact_model_mapping"] = map[string]any{"gpt-*-luna": "a", "GPT-*-LUNA": "b"}
+	require.Empty(t, svc.Text.Compact.ResolveModel(provider, "gpt-6-luna"), "an ambiguous match must not select the global fallback")
 }
 
 // TestPrepareOpenAICompactFallbackRetryLegacyPathAndSingleAttemptGuard presents a

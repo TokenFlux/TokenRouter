@@ -1391,7 +1391,7 @@ async function handleSubmit() {
   // intervals, price multipliers, and time schedules are checked before saving.
   for (const section of form.sections) {
     for (const rule of section.provider_stats_pricing_rules) {
-      const rulePricingError = validatePricingForm(rule.pricing, t)
+      const rulePricingError = validatePricingForm(rule.pricing, t, 'provider')
       if (rulePricingError) {
         appStore.showError(rulePricingError)
         activeTab.value = 'pricing'

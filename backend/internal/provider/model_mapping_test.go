@@ -29,7 +29,7 @@ func TestModelMappingDefaultsAreLazyAndIsolated(t *testing.T) {
 }
 
 // TestResolveMappedModelPreservesMatchOrder combines whitespace-bearing requests
-// with exact keys, wildcards, and a mapping chain. It checks raw-match precedence,
+// with exact keys, wildcards, and a mapping chain. It checks normalized collisions,
 // trimmed retry, unchanged misses, and the returned one-hop match flag.
 func TestResolveMappedModelPreservesMatchOrder(t *testing.T) {
 	cases := []struct {
@@ -39,7 +39,7 @@ func TestResolveMappedModelPreservesMatchOrder(t *testing.T) {
 		want      string            // expected returned model spelling
 		matched   bool              // expected mapping match flag
 	}{
-		{name: "原始精确值优先", mapping: map[string]string{" model ": "raw", "model": "trimmed", "*": "wildcard"}, requested: " model ", want: "raw", matched: true},
+		{name: "去空白后规则冲突", mapping: map[string]string{" model ": "raw", "model": "trimmed", "*": "wildcard"}, requested: " model ", want: "", matched: false},
 		{name: "去空白精确值优先于通配符", mapping: map[string]string{"model": "trimmed", "*": "wildcard"}, requested: " model ", want: "trimmed", matched: true},
 		{name: "去空白后匹配", mapping: map[string]string{"model": "trimmed"}, requested: " model ", want: "trimmed", matched: true},
 		{name: "未命中保留输入", mapping: map[string]string{"other": "target"}, requested: " model ", want: " model "},
@@ -166,7 +166,7 @@ func TestNormalizeEffortModelMappingCredentials(t *testing.T) {
 	}{
 		{name: "non-bool strip flag", creds: map[string]any{EffortModelMappingStripEffortCredentialKey: "true"}},
 		{name: "non-map mapping", creds: map[string]any{EffortModelMappingCredentialKey: []string{"bad"}}},
-		{name: "mid wildcard source", creds: map[string]any{EffortModelMappingCredentialKey: map[string]any{"claude-*-5": map[string]any{"high": "t"}}}},
+		{name: "multiple wildcards", creds: map[string]any{EffortModelMappingCredentialKey: map[string]any{"claude-*-5*": map[string]any{"high": "t"}}}},
 		{name: "wildcard target", creds: map[string]any{EffortModelMappingCredentialKey: map[string]any{"claude-opus-5-5": map[string]any{"high": "claude-*"}}}},
 		{name: "unsupported effort", creds: map[string]any{EffortModelMappingCredentialKey: map[string]any{"claude-opus-5-5": map[string]any{"ultra": "claude-opus-5-5-ultra"}}}},
 		{name: "duplicate normalized effort", creds: map[string]any{EffortModelMappingCredentialKey: map[string]any{"claude-opus-5-5": map[string]any{"high": "a", "HIGH": "b"}}}},
@@ -176,5 +176,27 @@ func TestNormalizeEffortModelMappingCredentials(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			require.Error(t, NormalizeEffortModelMappingCredentials(tc.creds))
 		})
+	}
+}
+
+// TestModelMappingTables isolates conflicts by effort and enforces validation
+// across ordinary and Compact writes without changing legacy read behavior.
+func TestModelMappingTables(t *testing.T) {
+	for _, key := range []string{"model_mapping", "compact_model_mapping"} {
+		for _, invalid := range []map[string]any{{"a*b": "x", "A*b": "Y"}, {"x": "*"}, {"a**": "x"}, {"x": " "}} {
+			require.Error(t, NormalizeModelMappingCredentials(map[string]any{key: invalid}))
+		}
+		require.NoError(t, NormalizeModelMappingCredentials(map[string]any{key: map[string]any{"gpt-*": "a", "GPT-*-luna": "B"}}))
+	}
+	base := map[string]string{"*": "ordinary"}
+	efforts := EffortModelMapping{"gpt-*-luna": {"high": "a", "low": "low"}, "GPT-*-LUNA": {"high": "b"}}
+	snapshot := NewModelRoutingSnapshotWithEffort(base, efforts)
+	for _, effort := range []string{"", "low", "high"} {
+		got, scoped := snapshot.Lookup("GPT-6-Luna", effort)
+		direct, fromEffort := LookupMappedModelForEffort(base, efforts, "GPT-6-Luna", effort)
+		require.Equal(t, direct, got)
+		require.Equal(t, fromEffort, scoped)
+		require.Equal(t, effort == "high", got.Conflict)
+		require.Equal(t, map[string]string{"": "ordinary", "low": "low", "high": ""}[effort], got.Target)
 	}
 }

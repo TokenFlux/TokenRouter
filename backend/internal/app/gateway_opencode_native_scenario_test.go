@@ -73,7 +73,7 @@ func TestOpenCodePublicNativeHTTP(t *testing.T) {
 		},
 	} {
 		for _, scenario := range []string{
-			"allowed", "missing authentication", "disabled group",
+			"allowed", "wildcard chain", "ambiguous key", "missing authentication", "disabled group",
 			"disabled client protocol", "disabled provider protocol", "unknown provider model", "upstream timeout",
 		} {
 			t.Run(string(endpoint.protocol)+"/"+scenario, func(t *testing.T) {
@@ -126,6 +126,13 @@ func TestOpenCodePublicNativeHTTP(t *testing.T) {
 				if scenario == "unknown provider model" {
 					record.Credentials[provider.OpenCodeCatalogProtocolsKey] = map[string]any{"go": map[string]any{}}
 				}
+				var policies *routing.PricingConfigService
+				if scenario == "wildcard chain" {
+					group.RoutingPolicy.Enabled = true
+					group.RoutingPolicy.ModelMapping = map[string]string{"gpt-*": "wrong-broad", "gpt-*-LUNA": "gpt-6-luna"}
+					record.Credentials["model_mapping"] = map[string]any{"GPT-6-*": "accepted-model", "accepted-model": "wrong-second-hop"}
+					policies = routing.NewPricingConfigService(modelCatalogueEmptyPrices{}, nil, routing.PricingConfigOptions{ReadGroup: func(context.Context, int64) (*routing.Group, error) { return group, nil }})
+				}
 				providers := &mixedHTTPProviders{values: []gatewayprovider.ExecutionProvider{*gatewayprovider.NewExecutionProvider(record)}}
 				transport := &mixedHTTPTransport{}
 				expectedProvider := record.ID
@@ -151,6 +158,12 @@ func TestOpenCodePublicNativeHTTP(t *testing.T) {
 					ID: 74, Key: "client-secret", Status: "active", UserID: user.ID,
 					User: user, GroupID: &groupID, Group: group, BillingMode: "balance",
 				}
+				switch scenario {
+				case "wildcard chain":
+					key.ModelMapping = map[string]string{"CLIENT-*": "gpt-6.2-luna"}
+				case "ambiguous key":
+					key.ModelMapping = map[string]string{"CLIENT-*": "a", "Client-*": "b"}
+				}
 				keys := keytestkit.NewService(&openCodeHTTPKeys{key: key}, nil, nil, nil, nil, nil, cfg)
 				t.Cleanup(keys.Stop)
 				eligibility := newBillingEligibilityFixture(cfg)
@@ -159,8 +172,10 @@ func TestOpenCodePublicNativeHTTP(t *testing.T) {
 				concurrency := scheduler.NewConcurrencyService(&fakeConcurrencyCache{})
 				resources := provideOpenAIHTTPResources(concurrency, cfg)
 				activity := &gatewayRequestActivity{Operations: lifecycle.NewOperations("opencode-native-acceptance")}
-				planner := gatewayprovider.NewRoutePlanner(nil)
+				planner := gatewayprovider.NewRoutePlanner(policies)
 				calculator := billingtestkit.Calculator(nil, map[string]*pricing.ModelPricing{
+					"gpt-6-luna":     {InputPricePerToken: 1e-6, OutputPricePerToken: 2e-6},
+					"gpt-6.2-luna":   {InputPricePerToken: 1e-6, OutputPricePerToken: 2e-6},
 					"client-alias":   {InputPricePerToken: 1e-6, OutputPricePerToken: 2e-6},
 					"accepted-model": {InputPricePerToken: 1e-6, OutputPricePerToken: 2e-6},
 				})
@@ -179,12 +194,12 @@ func TestOpenCodePublicNativeHTTP(t *testing.T) {
 				if endpoint.protocol == protocol.ProtocolGeminiGenerateContent {
 					choices := selection.NewGeneric(selection.GenericDependencies{
 						Reads:  selection.Reads{Providers: providers},
-						Shared: selection.Shared{Concurrency: concurrency},
+						Shared: selection.Shared{Concurrency: concurrency, GroupPolicies: policies},
 					}, selection.DefaultOptions())
 					textResources := provideOpenAIHTTPResources(concurrency, cfg)
 					gemini := provideGeminiExecutor(provideGeminiForward(providers, nil, nil, nil, transport, nil, cfg, activity, nil, provideGeminiToolCalls()))
 					unified := &gatewayexchange.UnifiedTextExecutor{Gemini: gemini, Pricing: &admission.ModelPricing{Resolver: prices}}
-					compat := selection.NewCompatible(selection.CompatibleDependencies{Generic: choices, Reads: selection.Reads{Providers: providers}, Shared: selection.Shared{Concurrency: concurrency}}, selection.DefaultOptions())
+					compat := selection.NewCompatible(selection.CompatibleDependencies{Generic: choices, Reads: selection.Reads{Providers: providers}, Shared: selection.Shared{Concurrency: concurrency, GroupPolicies: policies}}, selection.DefaultOptions())
 					services := provideTransportBindings(nil, keys, textResources, nil, nil, nil, recorders, nil, nil, compat, unified)
 					b := provideTextAttemptBindings(services, compat, choices, unified, nil, nil, nil)
 
@@ -195,7 +210,7 @@ func TestOpenCodePublicNativeHTTP(t *testing.T) {
 						guards.RequireGeminiGenerateContentProtocol, handler.GeminiV1BetaModels,
 					)
 				} else {
-					source, choices, credentials := newOpenAIExecutionAndSelectionFixture(providers, nil, cfg, nil, nil, nil, transport, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+					source, choices, credentials := newOpenAIExecutionAndSelectionFixture(providers, nil, cfg, nil, nil, nil, transport, nil, nil, nil, nil, nil, policies, nil, nil, nil, nil, nil, nil)
 					common := provideTransportBindings(source.Responses, keys, resources, nil, nil, nil, recorders, nil, nil, choices, nil)
 					executor := provideSystemOneExecutor(cfg, transport, nil, nil, prices, activity)
 					op := provideOperationAdmission(common, source.Responses, keys, funding, resources, planner, cfg, activity)
@@ -214,8 +229,10 @@ func TestOpenCodePublicNativeHTTP(t *testing.T) {
 				}
 				response := httptest.NewRecorder()
 				router.ServeHTTP(response, request)
-				if scenario != "allowed" && scenario != "upstream timeout" {
+				if scenario != "allowed" && scenario != "upstream timeout" && scenario != "wildcard chain" {
 					switch scenario {
+					case "ambiguous key":
+						require.Equal(t, http.StatusBadRequest, response.Code, response.Body.String())
 					case "missing authentication":
 						require.Equal(t, http.StatusUnauthorized, response.Code, response.Body.String())
 					case "disabled client protocol", "disabled group":
@@ -254,6 +271,11 @@ func TestOpenCodePublicNativeHTTP(t *testing.T) {
 				require.Equal(t, expectedProvider, logs.LastLog.ProviderID)
 				require.Equal(t, capability.PlatformOpenCode, logs.LastLog.Platform)
 				require.Equal(t, "client-alias", logs.LastLog.RequestedModel)
+				if scenario == "wildcard chain" {
+					require.NotNil(t, logs.LastLog.ModelMappingChain)
+					require.Contains(t, *logs.LastLog.ModelMappingChain, "gpt-6.2-luna")
+					require.Contains(t, *logs.LastLog.ModelMappingChain, "gpt-6-luna")
+				}
 				require.NotNil(t, logs.LastLog.UpstreamModel)
 				require.Equal(t, "accepted-model", *logs.LastLog.UpstreamModel)
 				require.Equal(t, 10, logs.LastLog.InputTokens)

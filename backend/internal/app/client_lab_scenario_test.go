@@ -5180,6 +5180,9 @@ func runExtendedFailoverCell(t *testing.T, labRoot string, route clientLabRoute)
 	inv := prepareClientLabInvocation(t, labRoot, route.profile, gwSrv.URL, "Reply briefly to acknowledge this ping.", false)
 	res := runClientLabSubprocess(t.Context(), inv, clientLabScriptedTimeout)
 
+	// The CLI can exit on the final SSE event before ServeHTTP records its
+	// status. Drain this cell's gateway before comparing exchanges and charges.
+	gwSrv.Close()
 	gw5xx, gen200, _ := gwRec.summary()
 	cloudMu.Lock()
 	gotCloudViols := append([]string(nil), cloudViols...)

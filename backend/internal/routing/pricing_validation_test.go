@@ -14,11 +14,11 @@ import (
 // statistics restrictions, daily time-pricing eligibility, and video tier-label
 // canonicalization.
 
-// TestValidateNoConflictingModels supplies exact, case, whitespace,
+// TestValidateCostModelRanges supplies exact, case, whitespace,
 // punctuation, overlapping wildcard, disjoint, and empty price-card patterns.
 // It checks rejection of intersecting normalized ranges and acceptance of
 // distinct punctuation identities.
-func TestValidateNoConflictingModels(t *testing.T) {
+func TestValidateCostModelRanges(t *testing.T) {
 	tests := []struct {
 		name        string                             // subtest model conflict label
 		pricingList []billingpricing.ModelPricingEntry // supplied model pattern cards
@@ -148,7 +148,7 @@ func TestValidateNoConflictingModels(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := validateNoConflictingModels(tt.pricingList)
+			err := validateCostModelRanges(tt.pricingList)
 			if tt.wantErr {
 				require.Error(t, err)
 				if tt.errContains != "" {
@@ -161,14 +161,14 @@ func TestValidateNoConflictingModels(t *testing.T) {
 	}
 
 	t.Run("empty list (empty slice)", func(t *testing.T) {
-		err := validateNoConflictingModels([]billingpricing.ModelPricingEntry{})
+		err := validateCostModelRanges([]billingpricing.ModelPricingEntry{})
 		require.NoError(t, err)
 	})
 }
 
 // TestValidateNoConflictingMappings supplies disjoint and intersecting source
 // patterns plus case and punctuation variants. Assertions check mapping
-// conflicts for overlap and case collisions while dot and hyphen spellings
+// conflicts for identical normalized sources while dot and hyphen spellings
 // remain distinct.
 func TestValidateNoConflictingMappings(t *testing.T) {
 	tests := []struct {
@@ -178,8 +178,8 @@ func TestValidateNoConflictingMappings(t *testing.T) {
 	}{
 		{"nil", nil, false},
 		{"separate families", map[string]string{"claude-*": "a", "gpt-*": "b"}, false},
-		{"overlapping wildcard", map[string]string{"claude-*": "a", "claude-opus-*": "b"}, true},
-		{"exact inside wildcard", map[string]string{"gpt-*": "a", "gpt-4o": "b"}, true},
+		{"overlapping wildcard", map[string]string{"claude-*": "a", "claude-opus-*": "b"}, false},
+		{"exact inside wildcard", map[string]string{"gpt-*": "a", "gpt-4o": "b"}, false},
 		{"case duplicate", map[string]string{"GPT-4": "a", "gpt-4": "b"}, true},
 		{"dot and hyphen remain distinct", map[string]string{"claude-4.5": "a", "claude-4-5": "b"}, false},
 	}

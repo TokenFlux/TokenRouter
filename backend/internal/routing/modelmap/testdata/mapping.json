@@ -1,0 +1,21 @@
+[
+  {"rules":{"gpt-*-luna":"gpt-6-luna","gpt-6*-astra":"gpt-6.3-astra"},"model":"GPT-6.2-Luna","target":"gpt-6-luna"},
+  {"rules":{"gpt-6*-astra":"gpt-6.3-astra"},"model":"gpt-6-astra","target":"gpt-6.3-astra"},
+  {"rules":{"gpt-6*-astra":"gpt-6.3-astra"},"model":"GPT-60-ASTRA","target":"gpt-6.3-astra"},
+  {"rules":{"gpt-6*-astra":"a"},"model":"gpt-7-astra"},
+  {"rules":{"*":"default","*-luna":"family","gpt-6*":"version"},"model":"gpt-6-luna","target":"version"},
+  {"rules":{"*":"default","*-luna":"Luna"},"model":"vendor/name-Luna","target":"Luna"},
+  {"rules":{"gpt-6*":"a","gpt-*-luna":"b"},"model":"gpt-6-luna","target":"b"},
+  {"rules":{"ab*bc":"a"},"model":"abc"},
+  {"rules":{"a?*":"literal","*":"default"},"model":"abc","target":"default"},
+  {"rules":{"  MiNi*  ":" MiniMax-M2 "},"model":"mini","target":"MiniMax-M2"},
+  {"rules":{"x":"y","y":"z","*":"wild"},"model":"X","target":"y"},
+  {"rules":{"a*":"x","A*":"Y"},"model":"Aa","conflict":true},
+  {"rules":{"a*":"x","A*":"Y","aa":"Z"},"model":"Aa","target":"Z"},
+  {"rules":{"a*":"a","A*":"a"},"model":"A","target":"a"},
+  {"rules":{"A":"z","a":"Z"},"model":"a","conflict":true},
+  {"rules":{"model*":"m"},"model":" Other "},
+  {"rules":{"模*号":"x","*a号":"y"},"model":"模a号","target":"x"},
+  {"rules":{"😀*":"prefix","*ab":"suffix"},"model":"😀ab","target":"suffix"},
+  {"rules":{"İ-*":"A"},"model":"i-one","target":"A"}
+]

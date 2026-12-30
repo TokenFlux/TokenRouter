@@ -187,3 +187,26 @@ func TestCompatibleClaudeReferencesKeepCatalogMediaPrices(t *testing.T) {
 		})
 	}
 }
+
+// TestWildcardReferenceQuoteAndCharge verifies a specific reference wins over
+// a generic price and that a direct zero-price exception remains authoritative.
+func TestWildcardReferenceQuoteAndCharge(t *testing.T) {
+	calculator := newCalculator(newCatalogFixture(catalogFixture{pricingData: map[string]*pricing.CatalogModelPricing{
+		"base": {InputCostPerToken: 0.002, OutputCostPerToken: 0.001},
+	}}))
+	broad, zero := 0.5, 0.0
+	resolver := testkit.ResolverWithCards(t, calculator, []pricing.ModelPricingEntry{
+		{Models: []string{"vendor-*"}, InputPrice: &broad, OutputPrice: &broad},
+		{Models: []string{"vendor-*-luna"}, ReferenceModel: "base"},
+		{Models: []string{"vendor-free-luna"}, InputPrice: &zero, OutputPrice: &zero},
+	})
+	gid := int64(100)
+	for model, want := range map[string]float64{"Vendor-6-LUNA": 0.2, "vendor-free-luna": 0, "vendor-astra": 50} {
+		input := billing.PricingInput{Model: model, GroupID: &gid}
+		quote := resolver.PublicQuote(t.Context(), billing.PublicQuoteInput{PricingInput: input, RateMultiplier: 1})
+		require.Equal(t, "priced", quote.PriceStatus)
+		cost, err := calculator.CalculateCostUnified(billing.CostInput{Ctx: t.Context(), Model: model, GroupID: &gid, Tokens: pricing.UsageTokens{InputTokens: 100}, RateMultiplier: 1, Resolver: resolver})
+		require.NoError(t, err)
+		require.InDelta(t, want, cost.ActualCost, 1e-12)
+	}
+}

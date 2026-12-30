@@ -752,6 +752,8 @@
             >
               <ProviderModelMappingEditor
                 v-model="openAICompactModelMappings"
+                wildcard-validation
+                data-provider-field="compact-model-mapping"
                 :hint="''"
                 :source-placeholder="t('admin.providers.fromModel')"
                 :target-placeholder="t('admin.providers.toModel')"
@@ -2142,6 +2144,17 @@ const handleSubmit = async () => {
     }
   }
 
+  if (
+    enableOpenAICompactModelMapping.value &&
+    enableOpenAICompactMode.value &&
+    openAICompactMode.value !== 'force_off'
+  ) {
+    const issue = firstModelMappingRowError(openAICompactModelMappings.value)
+    if (issue) {
+      appStore.showError(t(`admin.providers.${issue}`))
+      return
+    }
+  }
   if (enableModelRestriction.value) {
     const mappingError = firstModelMappingRowError(modelMappings.value)
     if (mappingError) {

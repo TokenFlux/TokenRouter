@@ -234,10 +234,10 @@ TokenRouter 同时支持原生 Remote Compaction V2 与旧版 `/responses/compac
 | --- | --- | --- |
 | 触发识别 | 裸 `/responses` 且 `stream=true` 且 `input` 含 `compaction_trigger`（出站必带 `remote_compaction_v2` beta 头） | 显式请求 `/responses/compact`，或带 `compaction_trigger` 但不满足原生 V2 条件的 `/responses` 请求 |
 | 上游传输 | 走普通 Responses 流式链路，上游直接返回 `compaction` SSE | 走独立 Compact 子路径；流式客户端由网关把 JSON 合成为 Responses SSE 并发送等待心跳 |
-| 模型处理 | 走常规模型映射，不应用 `compact_model_mapping`，不加 `-openai-compact` | 额外应用提供商 `credentials.compact_model_mapping`（优先于默认模型） |
+| 模型处理 | 走常规模型映射，不应用 `compact_model_mapping`，不加 `-openai-compact` | 按[统一规则](../domains/routing_and_billing.md#model_id_patterns)匹配提供商 `credentials.compact_model_mapping`，优先检查请求名，未命中时才检查常规映射目标 |
 | 提供商开关 | `extra.openai_native_compaction_v2_mode`（`force_on` / `force_off`） | `extra.openai_compact_mode`（`force_on` / `force_off`） |
 
-- 开关与恢复边界：调度仅看管理员显式开关，不读取历史探测状态；原生 V2 仍要求提供商启用 Responses 上游路由。Compact 单次恢复在当前提供商内执行，不额外嵌套换号循环。
+- 开关与恢复边界：调度仅看管理员显式开关，不读取历史探测状态；原生 V2 仍要求提供商启用 Responses 上游路由。Compact 单次恢复在当前提供商内执行，不额外嵌套换号循环。专用映射有歧义时，不能把冲突当成未命中而启用全局替代模型。
 - 手动测试：管理端手动测试（`compact` / `legacy_compact` 或指定 `protocol=responses|chat_completions`）只返回本次结果，不修改提供商配置。
 
 ## Responses 请求细节

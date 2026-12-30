@@ -1449,6 +1449,8 @@
               <ProviderModelMappingEditor
                 v-if="openAICompactMode !== 'force_off'"
                 v-model="openAICompactModelMappings"
+                wildcard-validation
+                data-provider-field="compact-model-mapping"
                 :title="t('admin.providers.openai.compactModelMapping')"
                 :hint="t('admin.providers.openai.compactModelMappingDesc')"
                 :source-placeholder="t('admin.providers.fromModel')"
@@ -3417,6 +3419,13 @@ const handleSubmit = async () => {
   // the form disables native browser validation and must reveal the failing field.
   if (tabsRef.value && !(await tabsRef.value.validate())) return
 
+  if (form.platform === 'openai' && openAICompactMode.value !== 'force_off') {
+    const issue = firstModelMappingRowError(openAICompactModelMappings.value)
+    if (issue) {
+      failAt(t(`admin.providers.${issue}`), 'compact-model-mapping')
+      return
+    }
+  }
   const activeMappings =
     form.platform === 'antigravity' ? antigravityModelMappings.value : modelMappings.value
   const mappingError = firstModelMappingRowError(activeMappings)

@@ -354,10 +354,8 @@ func TestGetConfigModelPricing_WildcardMatch(t *testing.T) {
 	require.Equal(t, int64(200), result.ID)
 }
 
-// TestGetConfigModelPricing_WildcardFirstMatch seeds overlapping wildcard
-// rows directly with the shorter prefix first. Runtime lookup returns that
-// first card and its price, bypassing write-validation rejection of overlap.
-func TestGetConfigModelPricing_WildcardFirstMatch(t *testing.T) {
+// TestGetConfigModelPricing_WildcardSpecificity prefers the narrower pattern.
+func TestGetConfigModelPricing_WildcardSpecificity(t *testing.T) {
 	ch := PricingConfig{
 		ID:       1,
 		Status:   StatusActive,
@@ -372,10 +370,10 @@ func TestGetConfigModelPricing_WildcardFirstMatch(t *testing.T) {
 
 	result := svc.GetEffectiveConfigModelPricing(context.Background(), 10, "claude-sonnet-4-20250514")
 	require.NotNil(t, result)
-	require.Equal(t, int64(200), result.ID)
+	require.Equal(t, int64(300), result.ID)
 	// The tiny absolute tolerance compares stored dollar-denominated price
 	// amounts.
-	require.InDelta(t, 10e-6, *result.InputPrice, 1e-12)
+	require.InDelta(t, 5e-6, *result.InputPrice, 1e-12)
 }
 
 // TestGetConfigModelPricing_NoMatch supplies a Claude card and queries an
@@ -620,15 +618,15 @@ func TestGetConfigModelPricing_EntryPointSelection(t *testing.T) {
 				{ID: 200, Models: []string{"model*"}, InputPrice: testPtrFloat64(5)},
 				{ID: 300, Models: []string{"model.2*"}, InputPrice: testPtrFloat64(6)},
 			},
-			model: "model.2", wantEffectiveID: 200,
+			model: "model.2", wantEffectiveID: 300,
 		},
 		{
-			name: "effective_wildcards_in_configuration_order",
+			name: "effective_wildcards_by_specificity",
 			cards: []billingpricing.ModelPricingEntry{
 				{ID: 200, Models: []string{"model*"}, InputPrice: testPtrFloat64(5)},
 				{ID: 300, Models: []string{"model.2*"}, InputPrice: testPtrFloat64(6)},
 			},
-			model: "model.2", wantEffectiveID: 200,
+			model: "model.2", wantEffectiveID: 300,
 		},
 		{
 			name: "supported_modifier_exact",
@@ -653,9 +651,7 @@ func TestGetConfigModelPricing_EntryPointSelection(t *testing.T) {
 		},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
-			// Direct rows admit legacy overlaps rejected by management validation,
-			// allowing these cases to exercise the configured order used by runtime
-			// wildcard matching.
+			// Direct rows also exercise legacy duplicates and ineligible blank cards.
 			repo := makeStandardRepo(PricingConfig{
 				ID: 1, Status: StatusActive, GroupIDs: []int64{10}, ModelPricing: scenario.cards,
 			}, nil)
@@ -1273,41 +1269,21 @@ func TestBuildCache_UnifiedModelSpace(t *testing.T) {
 	require.NotNil(t, svc.GetEffectiveConfigModelPricing(context.Background(), 20, "claude-opus-4"))
 }
 
-// TestBuildCache_WildcardPreservesConfigOrder seeds three overlapping
-// wildcard cards in increasing prefix length. Queries matching different
-// subsets still select the earliest configured card rather than a later
-// narrower prefix.
-func TestBuildCache_WildcardPreservesConfigOrder(t *testing.T) {
-	ch := PricingConfig{
-		ID:       1,
-		Status:   StatusActive,
-		GroupIDs: []int64{10},
-		ModelPricing: []billingpricing.ModelPricingEntry{
-			// Seed overlapping wildcard rows directly so this lookup can exercise
-			// supplied-order resolution even though write validation would reject
-			// the intersecting model ranges.
-			{ID: 100, Models: []string{"c-*"}, InputPrice: testPtrFloat64(1e-6)},
-			{ID: 200, Models: []string{"c-son-*"}, InputPrice: testPtrFloat64(2e-6)},
-			{ID: 300, Models: []string{"c-son-4-*"}, InputPrice: testPtrFloat64(3e-6)},
-		},
+// TestBuildCache_WildcardOrder prefers fixed characters regardless of order.
+func TestBuildCache_WildcardOrder(t *testing.T) {
+	cards := []billingpricing.ModelPricingEntry{
+		{ID: 100, Models: []string{"c-*"}, InputPrice: testPtrFloat64(1e-6)},
+		{ID: 200, Models: []string{"c-son-*"}, InputPrice: testPtrFloat64(2e-6)},
+		{ID: 300, Models: []string{"c-*-4-xxx"}, InputPrice: testPtrFloat64(3e-6)},
 	}
-	repo := makeStandardRepo(ch, map[int64]string{10: "anthropic"})
+	require.NoError(t, (PricingConfigValidation{}).PricingEntries(cards))
+	repo := makeStandardRepo(PricingConfig{ID: 1, Status: StatusActive, GroupIDs: []int64{10}, ModelPricing: cards}, nil)
 	svc := newTestPricingConfigService(repo)
-
-	// "c-son-4-xxx" matches all three wildcards, but "c-*" (ID=100) is first in config
-	result := svc.GetEffectiveConfigModelPricing(context.Background(), 10, "c-son-4-xxx")
-	require.NotNil(t, result)
-	require.Equal(t, int64(100), result.ID)
-
-	// "c-son-yyy" matches "c-*" and "c-son-*", but "c-*" (ID=100) is first
-	result = svc.GetEffectiveConfigModelPricing(context.Background(), 10, "c-son-yyy")
-	require.NotNil(t, result)
-	require.Equal(t, int64(100), result.ID)
-
-	// "c-other" only matches "c-*" (ID=100)
-	result = svc.GetEffectiveConfigModelPricing(context.Background(), 10, "c-other")
-	require.NotNil(t, result)
-	require.Equal(t, int64(100), result.ID)
+	for model, id := range map[string]int64{"C-SON-4-xxx": 300, "c-son-yyy": 200, "c-other": 100} {
+		card := svc.GetEffectiveConfigModelPricing(t.Context(), 10, model)
+		require.NotNil(t, card)
+		require.Equal(t, id, card.ID)
+	}
 }
 
 // TestInvalidateCache counts snapshot reads before and after direct
@@ -2145,24 +2121,17 @@ func TestResolveGroupMappingUnifiedWildcardsAcrossGroups(t *testing.T) {
 	require.Equal(t, "claude-override", result.MappedModel)
 }
 
-// TestGroupRoutingPolicyCreateMappingConflict directly validates a group
-// policy containing overlapping wildcard sources. It checks the
-// mapping-pattern reason returned by policy validation before any
-// administrative creation is attempted.
-func TestGroupRoutingPolicyCreateMappingConflict(t *testing.T) {
-	err := ValidateGroupRoutingPolicy(accessview.GroupRoutingPolicy{ModelMapping: map[string]string{"claude-*": "a", "claude-opus-*": "b"}})
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "MAPPING_PATTERN_CONFLICT")
-}
-
-// TestGroupRoutingPolicyUpdateMappingConflict directly validates the same
-// overlapping wildcard source shape through ValidateGroupRoutingPolicy. The
-// assertion checks its mapping-pattern reason independently of an
-// administrative update call.
-func TestGroupRoutingPolicyUpdateMappingConflict(t *testing.T) {
-	err := ValidateGroupRoutingPolicy(accessview.GroupRoutingPolicy{ModelMapping: map[string]string{"claude-*": "a", "claude-opus-*": "b"}})
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "MAPPING_PATTERN_CONFLICT")
+// TestGroupMappingOverlap checks valid exceptions, duplicate patterns and targets.
+func TestGroupMappingOverlap(t *testing.T) {
+	policy := accessview.GroupRoutingPolicy{ModelMapping: map[string]string{"gpt-*": "broad", "gpt-*-luna": "gpt-6-luna"}}
+	require.NoError(t, ValidateGroupRoutingPolicy(policy))
+	view := GroupPolicyView{GroupRoutingPolicy: policy}
+	require.Equal(t, "gpt-6-luna", view.ResolveModel("GPT-6.2-Luna"))
+	policy.ModelMapping["GPT-*"] = "other"
+	require.ErrorContains(t, ValidateGroupRoutingPolicy(policy), "MAPPING_PATTERN_CONFLICT")
+	delete(policy.ModelMapping, "GPT-*")
+	policy.ModelMapping["bad"] = "target*"
+	require.ErrorContains(t, ValidateGroupRoutingPolicy(policy), "INVALID_ROUTING_POLICY")
 }
 
 // TestPricingConfigModelLookupIndependentOfGroupPlatform installs a platform

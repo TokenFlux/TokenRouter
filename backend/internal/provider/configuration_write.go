@@ -143,7 +143,7 @@ func ApplyConfigurationChange(current, desired *Record, change ConfigurationChan
 			if err := egress.NormalizeHeaderOverrideCredentials(out.Credentials); err != nil {
 				return nil, err
 			}
-			if err := NormalizeEffortModelMappingCredentials(out.Credentials); err != nil {
+			if err := NormalizeModelMappingCredentials(out.Credentials); err != nil {
 				return nil, err
 			}
 		}

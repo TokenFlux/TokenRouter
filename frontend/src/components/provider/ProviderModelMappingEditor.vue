@@ -215,15 +215,15 @@
               v-model="item.from"
               type="text"
               class="input min-w-0 font-mono"
-              :class="{ 'input-error': effortFieldErrors[index]?.from }"
+              :class="{ 'input-error': fieldErrors?.[index]?.from }"
               :placeholder="sourcePlaceholder ?? t('admin.providers.requestModel')"
               :aria-label="sourcePlaceholder ?? t('admin.providers.requestModel')"
-              :aria-invalid="effortFieldErrors[index]?.from ? 'true' : undefined"
+              :aria-invalid="fieldErrors?.[index]?.from ? 'true' : undefined"
               :data-testid="testId ? `${testId}-source-${index}` : undefined"
               @input="publishRows"
             />
-            <p v-if="effortFieldErrors[index]?.from" class="input-error-text" role="alert">
-              {{ effortFieldErrors[index]?.from }}
+            <p v-if="fieldErrors?.[index]?.from" class="input-error-text" role="alert">
+              {{ fieldErrors?.[index]?.from }}
             </p>
           </div>
           <div class="min-w-0" :data-testid="testId ? `${testId}-effort-${index}` : undefined">
@@ -245,15 +245,15 @@
               v-model="item.to"
               type="text"
               class="input min-w-0 font-mono"
-              :class="{ 'input-error': effortFieldErrors[index]?.to }"
+              :class="{ 'input-error': fieldErrors?.[index]?.to }"
               :placeholder="targetPlaceholder ?? t('admin.providers.actualModel')"
               :aria-label="targetPlaceholder ?? t('admin.providers.actualModel')"
-              :aria-invalid="effortFieldErrors[index]?.to ? 'true' : undefined"
+              :aria-invalid="fieldErrors?.[index]?.to ? 'true' : undefined"
               :data-testid="testId ? `${testId}-target-${index}` : undefined"
               @input="publishRows"
             />
-            <p v-if="effortFieldErrors[index]?.to" class="input-error-text" role="alert">
-              {{ effortFieldErrors[index]?.to }}
+            <p v-if="fieldErrors?.[index]?.to" class="input-error-text" role="alert">
+              {{ fieldErrors?.[index]?.to }}
             </p>
           </div>
         </div>
@@ -286,6 +286,7 @@ import { defaultReasoningEfforts, type ReasoningEffortValue } from '@/api/modelA
 import {
   WILDCARD_ONLY_RULES,
   normalizeReasoningEffortValue,
+  normalizeModelSource,
   validateModelMappingRows,
   type ModelMappingRow,
 } from '@/utils/modelMappingRules'
@@ -386,12 +387,13 @@ const batchPendingRows = computed<ModelMappingRow[]>(() => {
   }
   const existing = new Set(
     props.modelValue.map(
-      (row) => `${row.from.trim()}\u0000${normalizeReasoningEffortValue(row.effort)}`,
+      (row) =>
+        `${normalizeModelSource(row.from)}\u0000${normalizeReasoningEffortValue(row.effort)}`,
     ),
   )
   const pending: ModelMappingRow[] = []
   for (const effort of batchSelectedEfforts.value) {
-    const key = `${baseModel}\u0000${effort}`
+    const key = `${normalizeModelSource(baseModel)}\u0000${effort}`
     if (existing.has(key)) {
       continue
     }
@@ -408,31 +410,28 @@ const batchPendingRows = computed<ModelMappingRow[]>(() => {
 // canApplyBatch reports whether applying the suffix generator will add at least one row.
 const canApplyBatch = computed(() => batchPendingRows.value.length > 0)
 
-// fieldErrors supplies optional wildcard diagnostics to the plain two-column editor;
-// payload construction still applies the owning form validation rules.
+// All editors validate each draft before serializing model and effort keys.
 const fieldErrors = computed(() => {
-  if (!props.wildcardValidation) return undefined
-  return validateModelMappingRows(props.modelValue, WILDCARD_ONLY_RULES).map((issue) => ({
-    from: issue.from ? t('admin.providers.wildcardOnlyAtEnd') : undefined,
-    to: issue.to ? t('admin.providers.targetNoWildcard') : undefined,
-  }))
-})
-
-// effortFieldErrors supplies duplicate (source, effort) diagnostics and optional
-// wildcard diagnostics for the effort-enabled three-column editor.
-const effortFieldErrors = computed(() => {
-  const issues = validateModelMappingRows(props.modelValue, {
+  if (!props.wildcardValidation && !props.supportEffort) return undefined
+  return validateModelMappingRows(props.modelValue, {
     ...(props.wildcardValidation ? WILDCARD_ONLY_RULES : {}),
     uniqueSource: true,
-  })
-  return issues.map((issue) => ({
+    required: true,
+  }).map((issue) => ({
     from:
       issue.from === 'duplicateSource'
         ? t('admin.providers.effortMappingDuplicate')
-        : issue.from
-          ? t('admin.providers.wildcardOnlyAtEnd')
+        : issue.from === 'sourceRequired'
+          ? t('keys.modelRedirect.sourceRequired')
+          : issue.from
+            ? t('admin.providers.sourceWildcardInvalid')
+            : undefined,
+    to:
+      issue.to === 'targetRequired'
+        ? t('keys.modelRedirect.targetRequired')
+        : issue.to
+          ? t('admin.providers.targetNoWildcard')
           : undefined,
-    to: issue.to ? t('admin.providers.targetNoWildcard') : undefined,
   }))
 })
 

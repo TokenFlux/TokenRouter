@@ -352,23 +352,19 @@ func (s *Generic) groupModelUnsupportedErrorIfApplicable(ctx context.Context, pr
 	if requestedModel == "" || len(providers) == 0 {
 		return nil
 	}
-	rejectionPool, unsupported := resolveModelRejectionPool(
-		ctx,
-		s.providerRepo,
-		groupID,
-		platform,
-		providers,
+	routingModel := s.groupMappedModelForProviderLayer(ctx, requestedModel)
+	rejectionPool, err := resolveModelRejectionPool(
+		ctx, s.providerRepo, groupID, platform, routingModel, false, providers,
 		func(acc *gatewayprovider.ExecutionProvider) bool {
 			return s.isProviderStaticallyEligibleForModelSupport(ctx, acc, requestedModel, platform, useMixed, groupID, schedGroup)
 		},
 		func(acc *gatewayprovider.ExecutionProvider) bool {
-			return providerHasUnsyncedQoderCatalog(acc) || s.isModelSupportedByProviderWithContext(ctx, acc, requestedModel)
+			return s.isRoutingModelSupportedByProviderWithContext(ctx, acc, routingModel)
 		},
 	)
-	if !unsupported {
-		return nil
+	if err != nil || len(rejectionPool) == 0 {
+		return err
 	}
-	routingModel := s.groupMappedModelForProviderLayer(ctx, requestedModel)
 	policy := rejectionPolicy(ctx, s.groupPolicies, groupID)
 	if policy == nil {
 		policy = routing.BuildGroupPolicyView(schedGroup)

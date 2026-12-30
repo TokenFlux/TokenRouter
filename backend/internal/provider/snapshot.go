@@ -68,18 +68,22 @@ func (r *Record) RoutingSnapshot() ProviderSnapshot {
 	if r == nil {
 		return ProviderSnapshot{}
 	}
+	return r.RoutingSnapshotWithModels(NewModelRoutingSnapshotWithEffort(ResolveModelMapping(r, ModelMappingDefaults{}), ResolveEffortModelMapping(r)))
+}
+
+// RoutingSnapshotWithModels couples protocol fields with an already prepared
+// mapping index, avoiding a second compilation for catalogue and attempt reads.
+func (r *Record) RoutingSnapshotWithModels(models ModelRoutingSnapshot) ProviderSnapshot {
+	if r == nil {
+		return ProviderSnapshot{}
+	}
 	snapshot := ProviderSnapshot{
 		ID: r.ID, Platform: r.Platform, Type: r.Type, AuthMode: ProtocolAuthMode(r),
 		ModelProtocols:   r.ModelProtocols(),
 		EnabledProtocols: slices.Clone(r.UpstreamProtocols()), Status: r.Status, Schedulable: r.Schedulable,
 		Concurrency: r.Concurrency, Priority: r.Priority, RequestIDHeader: UpstreamRequestIDHeaderName(r),
 	}
-	// Core snapshots capture saved mappings; execution adapters install defaults
-	// for platforms such as Antigravity before resolving an executable attempt.
-	snapshot.ModelPolicy = NewModelRoutingSnapshotWithEffort(
-		ResolveModelMapping(r, ModelMappingDefaults{}),
-		ResolveEffortModelMapping(r),
-	)
+	snapshot.ModelPolicy = models
 	if r.ExpiresAt != nil {
 		at := *r.ExpiresAt
 		snapshot.ExpiresAt = &at
@@ -135,7 +139,11 @@ func (s ProviderSnapshot) ResolveModelRouteForEffort(requested, effort string, s
 // ResolveModelRouteForIntent resolves a mapped identity and the eligible
 // transport for a text or image operation on the same provider snapshot.
 func (s ProviderSnapshot) ResolveModelRouteForIntent(requested, effort string, source protocol.ProtocolID, fallbacks map[protocol.ProtocolID][]protocol.ProtocolID, intent protocol.ImageIntent) (ResolvedModelRoute, bool) {
-	model, matched, effortMatched := s.ModelPolicy.ResolveForEffort(requested, effort)
+	result, effortMatched := s.ModelPolicy.Lookup(requested, effort)
+	if result.Conflict {
+		return ResolvedModelRoute{}, false
+	}
+	model := result.Target
 	// Image transports trim model names. Resolve endpoint restrictions and
 	// attributes against that same spelling, including a blank alias target.
 	if intent.Explicit || source == protocol.ProtocolImagesGenerations || source == protocol.ProtocolImagesEdits {
@@ -157,7 +165,7 @@ func (s ProviderSnapshot) ResolveModelRouteForIntent(requested, effort string, s
 	return ResolvedModelRoute{
 		Model:                model,
 		Protocol:             target,
-		MappingMatched:       matched,
+		MappingMatched:       result.Matched,
 		EffortMappingMatched: effortMatched,
 	}, true
 }

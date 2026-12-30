@@ -54,10 +54,13 @@ func TestGeminiProviderTestNativeCredentialRoutes(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			value := &provider.Record{ID: 7, Platform: capability.PlatformGemini, Type: test.kind, Credentials: map[string]any{"api_key": "test-key", "access_token": "test-token", "expires_at": time.Now().Add(time.Hour).Format(time.RFC3339), "project_id": test.project}}
+			value.Credentials["model_mapping"] = map[string]any{
+				"gemini-*": "wrong-family", "Gemini-*-Preview": "gemini-2.5-flash", "gemini-2.5-flash": "wrong-second-hop",
+			}
 			transport := &geminiTestTransportFixture{}
 			executor := &GeminiProviderTest{Transport: transport, Tokens: &provider.GeminiTokenSource{Options: provider.GeminiTokenOptions{Vertex: func(context.Context, *provider.Record) (string, error) { return "vertex-token", nil }}}, ValidateURL: func(raw string) (string, error) { return raw, nil }}
 			sink := &geminiTestSinkFixture{}
-			err := executor.Target(value).Execute(t.Context(), provider.PreparedTestRequest{TestRequest: provider.TestRequest{ProviderID: value.ID, Model: "gemini-2.5-flash", Prompt: "hello", Automatic: true, UserAgent: "fixture-agent"}, TestType: provider.ProviderTestTypeText}, sink)
+			err := executor.Target(value).Execute(t.Context(), provider.PreparedTestRequest{TestRequest: provider.TestRequest{ProviderID: value.ID, Model: "GEMINI-2.5-preview", Prompt: "hello", Automatic: true, UserAgent: "fixture-agent"}, TestType: provider.ProviderTestTypeText}, sink)
 			require.NoError(t, err)
 			require.NotNil(t, transport.request)
 			require.Equal(t, test.path, transport.request.URL.Path)
@@ -66,6 +69,7 @@ func TestGeminiProviderTestNativeCredentialRoutes(t *testing.T) {
 			require.Equal(t, test.apiKey, transport.request.Header.Get("x-goog-api-key"))
 			require.Equal(t, "fixture-agent", transport.request.Header.Get("User-Agent"))
 			require.Contains(t, transport.body, "hello")
+			require.Equal(t, "gemini-2.5-flash", sink.events[0].Model)
 			require.Len(t, sink.events, 3)
 			require.Equal(t, []string{"test_start", "content", "test_complete"}, []string{sink.events[0].Type, sink.events[1].Type, sink.events[2].Type})
 			require.Equal(t, "", executor.UserAgent)

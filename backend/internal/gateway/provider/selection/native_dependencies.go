@@ -16,6 +16,7 @@ import (
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
+	"github.com/TokenFlux/TokenRouter/internal/routing/modelmap"
 )
 
 // native_dependencies.go adapts provider snapshots, resolves persistent model
@@ -63,79 +64,63 @@ func selectionGroupIDFromContext(ctx context.Context) *int64 {
 	return nil
 }
 
-// resolveModelRejectionPool determines whether a group statically lacks model
-// support and returns the candidate slice for rejection formatting. Callers
-// supply static relevance and configured model-support predicates that ignore
-// runtime state and request exclusions.
-//
-// In-memory candidates are checked first so any locally visible supporting
-// provider returns nil and false without storage I/O. When none supports the
-// model and repo supplies ListModelAvailabilityCandidates for a positive
-// groupID, persistent active, schedulable members are rechecked to catch
-// providers omitted by snapshot, SQL, threshold, or quota filters. Storage
-// read errors return nil and false conservatively so outages never become
-// false unsupported-model rejections.
+// resolveModelRejectionPool distinguishes an unsupported model from an
+// ambiguous mapping only when every relevant candidate fails. A provider
+// with a valid mapping but temporary limits keeps the normal capacity error.
+// Persistent evidence replaces stale snapshot observations, including conflicts.
 func resolveModelRejectionPool(
 	ctx context.Context,
 	repo Providers,
 	groupID *int64,
-	platform string,
+	platform, model string,
+	compact bool,
 	providers []gatewayprovider.ExecutionProvider,
 	isRelevant func(*gatewayprovider.ExecutionProvider) bool,
 	supports func(*gatewayprovider.ExecutionProvider) bool,
-) ([]gatewayprovider.ExecutionProvider, bool) {
-	if len(providers) == 0 {
-		return nil, false
-	}
-	hasRelevant := false
-	for i := range providers {
-		acc := &providers[i]
-		if !isRelevant(acc) {
-			continue
-		}
-		hasRelevant = true
-		if supports(acc) {
-			return nil, false
-		}
-	}
-	if !hasRelevant {
-		return nil, false
-	}
-
-	if groupID != nil && *groupID > 0 {
-		if reader, ok := repo.(availabilityCandidateReader); ok {
-			platforms := capability.ProviderPlatforms()
-			if trimmed := strings.TrimSpace(platform); trimmed != "" {
-				platforms = []string{trimmed}
+) ([]gatewayprovider.ExecutionProvider, error) {
+	inspect := func(pool []gatewayprovider.ExecutionProvider) ([]gatewayprovider.ExecutionProvider, error) {
+		relevant := false
+		var conflict error
+		for i := range pool {
+			candidate := &pool[i]
+			if !isRelevant(candidate) {
+				continue
 			}
-			// Recheck persistent active, schedulable group members because
-			// snapshots and schedulable queries already omit rate-limited,
-			// overloaded, or temporarily unschedulable providers. Keep read
-			// errors conservative so storage failures never emit a false 403.
-			persistent, err := reader.ListModelAvailabilityCandidates(ctx, groupID, platforms, false)
-			if err != nil {
-				return nil, false
+			relevant = true
+			if providerHasUnsyncedQoderCatalog(candidate) {
+				return nil, nil
 			}
-			if len(persistent) > 0 {
-				hasPersistentRelevant := false
-				for i := range persistent {
-					acc := &persistent[i]
-					if !isRelevant(acc) {
-						continue
-					}
-					hasPersistentRelevant = true
-					if supports(acc) {
-						return nil, false
-					}
-				}
-				if !hasPersistentRelevant {
-					return nil, false
-				}
-				return persistent, true
+			if gatewayprovider.ExecutionModelPolicy(candidate).MappingConflict(ctx, model, compact) {
+				conflict = modelmap.ErrConflict
+				continue
+			}
+			if supports(candidate) {
+				return nil, nil
 			}
 		}
+		if !relevant {
+			return nil, nil
+		}
+		return pool, conflict
 	}
-	return providers, true
+	pool, conflict := inspect(providers)
+	reader, ok := repo.(availabilityCandidateReader)
+	if len(pool) == 0 || groupID == nil || *groupID <= 0 || !ok {
+		return pool, conflict
+	}
+	platforms := capability.ProviderPlatforms()
+	if trimmed := strings.TrimSpace(platform); trimmed != "" {
+		platforms = []string{trimmed}
+	}
+	// A failed read cannot establish that the whole group is misconfigured.
+	persistent, err := reader.ListModelAvailabilityCandidates(ctx, groupID, platforms, false)
+	if err != nil {
+		return nil, nil
+	}
+	if len(persistent) > 0 {
+		return inspect(persistent)
+	}
+	return pool, conflict
 }
 
 // providerHasUnsyncedQoderCatalog reports whether acc is a Qoder Cosy record

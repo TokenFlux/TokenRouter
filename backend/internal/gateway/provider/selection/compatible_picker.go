@@ -111,7 +111,7 @@ func newDefaultOpenAIProviderScheduler(service *Compatible, stats *schedulercore
 // exclusion map. A fresh scope restores the checked execution target and its
 // release or wait handles from the returned scheduler result.
 func (s *compatiblePicker) Select(ctx context.Context, req schedulercore.PlatformSelectionInput) (*gatewayprovider.SelectionResult, schedulercore.PlatformDecision, error) {
-	core, scope := s.platformSelectorForContext(ctx)
+	core, scope := s.platformSelectorForContext(ctx, req.RequireCompact)
 	v, decision, err := core.Select(ctx, cloneSelectionInput(req))
 	return scope.restore(v), decision, err
 }
@@ -963,7 +963,7 @@ func (s *Compatible) SessionStickyTTL() time.Duration {
 // exclusion map. It restores the execution target through this call's scope and
 // returns the core's escape indicator and selection error.
 func (s *compatiblePicker) selectBySessionHash(ctx context.Context, req schedulercore.PlatformSelectionInput) (*gatewayprovider.SelectionResult, bool, error) {
-	core, scope := s.platformSelectorForContext(ctx)
+	core, scope := s.platformSelectorForContext(ctx, req.RequireCompact)
 	value, escaped, err := core.SelectBySessionHash(ctx, cloneSelectionInput(req))
 	return scope.restore(value), escaped, err
 }

@@ -1087,7 +1087,7 @@ export default {
       compactModeDesc: '启用此提供商的旧版 /responses/compact 端点，不影响原生 V2 压缩。',
       compactModelMapping: '旧版 Compact 专属模型映射',
       compactModelMappingDesc:
-        '仅对旧版 /responses/compact 生效；上游要求特殊 Compact 模型时使用。原生 remote_compaction_v2 继续使用常规 Responses 模型路由。',
+        '仅用于旧版 /responses/compact。来源不区分大小写，任意位置可用一个 *。精确匹配优先，其次选固定字符最多的规则，数量相同选前缀更长的规则。',
       nativeCompactV2Mode: '原生 V2 压缩',
       nativeCompactV2ModeDesc: '启用此提供商的原生 remote_compaction_v2 压缩。',
       testMode: '测试模式',
@@ -1170,7 +1170,7 @@ export default {
       '先执行提供商模型映射，再检查最终模型白名单。留空不限制模型，也可以请求目录未收录的型号。支持末尾 * 和单独的 *；请求仍需通过协议和提供商资格检查。',
     selectAllowedModels: '留空不限制模型。填写具体 ID 或末尾通配符可限制最终模型范围。',
     mapRequestModels:
-      '将提供商收到的模型名改写为发送给上游 API 的模型名。若分组也配置映射，会先执行分组映射，再执行这里的提供商映射；未命中时原样透传。',
+      '分组映射后再改写上游模型。来源不区分大小写，任意位置可用一个 *。精确匹配优先，其次选固定字符最多的规则，数量相同选前缀更长的规则。',
     selectedModels: '已选择 {count} 个模型',
     supportsAllModels: '留空不限制模型',
     requestModel: '请求模型',
@@ -1197,7 +1197,8 @@ export default {
     addMapping: '添加映射',
     modelMappingEmpty: '未配置模型映射',
     mappingExists: '模型 {model} 的映射已存在',
-    wildcardOnlyAtEnd: '通配符 * 只能放在末尾',
+    incompleteMapping: '请填写来源与目标模型',
+    sourceWildcardInvalid: '来源最多允许一个通配符 *',
     targetNoWildcard: '目标模型不能包含通配符 *',
     searchModels: '搜索模型...',
     noMatchingModels: '没有匹配的模型',

@@ -29,7 +29,8 @@ func TestAPIKeyModelRedirectContextAppliesExactlyOneRule(t *testing.T) {
 		"gpt-5.6-luna":      "must-not-chain",
 	}}
 
-	ctx, model := APIKeyModelRedirectContext(context.Background(), apiKey, "codex-auto-review")
+	ctx, model, err := APIKeyModelRedirectContext(context.Background(), apiKey, "codex-auto-review")
+	require.NoError(t, err)
 	require.Equal(t, "gpt-5.6-luna", model)
 	require.Equal(t, "codex-auto-review", ctx.Value(telemetry.ClientModel))
 	trace, ok := modeltrace.FromContext(ctx)
@@ -104,4 +105,32 @@ func TestApplyAPIKeyModelRedirectRealtimeQueryParam(t *testing.T) {
 		require.Equal(t, "voice-alias", c.Request.Context().Value(telemetry.ClientModel))
 		require.Same(t, origWriter, c.Writer)
 	}
+}
+
+// TestRedirectConflictsOnlyRejectWinningRules exercises the middleware on
+// primary and tool models. A more specific exception remains usable.
+func TestRedirectConflictsOnlyRejectWinningRules(t *testing.T) {
+	key := &apikey.APIKey{ModelMapping: map[string]string{"codex-*": "a", "Codex-*": "b", "codex-*-safe": "Safe"}}
+	for _, tc := range []struct {
+		body   string
+		reject bool
+	}{
+		{`{"model":"Codex-task"}`, true},
+		{`{"model":"other","tools":[{"model":"CODEX-task"}]}`, true},
+		{`{"model":"Codex-task-safe"}`, false},
+		{`{"model":"other"}`, false},
+	} {
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(tc.body))
+		c.Request.Header.Set("Content-Type", "application/json")
+		ApplyAPIKeyModelRedirect(c, key)
+		require.Equal(t, tc.reject, c.IsAborted())
+		if tc.reject {
+			require.Equal(t, http.StatusBadRequest, rec.Code)
+			require.Contains(t, rec.Body.String(), "MODEL_MAPPING_CONFLICT")
+		}
+	}
+	_, _, err := APIKeyModelRedirectContext(t.Context(), key, "CODEX-task")
+	require.Error(t, err)
 }

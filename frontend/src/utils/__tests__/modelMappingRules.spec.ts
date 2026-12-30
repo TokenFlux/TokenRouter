@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
+import vectors from '../../../../backend/internal/routing/modelmap/testdata/mapping.json'
 
 import {
   KEY_REDIRECT_RULES,
+  compileModelMapping,
   WILDCARD_ONLY_RULES,
   firstModelMappingIssue,
   mappingRowsToRecord,
@@ -15,6 +17,12 @@ import {
  * selection, Unicode code-point limits, wildcard placement, trimmed duplicate
  * sources, first-issue order, and record entry ordering.
  */
+
+// Use the exact same Unicode, precedence and legacy collision cases as Go.
+it.each(vectors)('resolves $model like the gateway', ({ rules, model, target, conflict }) => {
+  const resolve = compileModelMapping(rules as Record<string, string>)
+  expect(resolve(model)).toBe(conflict ? null : (target ?? model))
+})
 
 describe('validateModelMappingRows', () => {
   /**
@@ -36,9 +44,9 @@ describe('validateModelMappingRows', () => {
       [
         { from: '  ', to: 'x' },
         { from: tooLong, to: 'x' },
-        { from: 'a*b', to: 'x' },
+        { from: 'a*b*', to: 'x' },
         { from: 'dup', to: 'x' },
-        { from: ' dup ', to: 'y' },
+        { from: ' DuP ', to: 'y' },
       ],
       KEY_REDIRECT_RULES,
     )
@@ -104,7 +112,7 @@ describe('validateModelMappingRows', () => {
    * those options.
    */
   it('仅通配符规则可以同时报告来源和目标', () => {
-    expect(validateModelMappingRows([{ from: 'a*b', to: 'c*' }], WILDCARD_ONLY_RULES)).toEqual([
+    expect(validateModelMappingRows([{ from: 'a*b*', to: 'c*' }], WILDCARD_ONLY_RULES)).toEqual([
       { from: 'sourceWildcardInvalid', to: 'targetWildcardInvalid' },
     ])
     expect(validateModelMappingRows([{ from: '', to: '' }], WILDCARD_ONLY_RULES)).toEqual([{}])

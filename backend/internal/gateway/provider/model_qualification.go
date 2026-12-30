@@ -35,15 +35,16 @@ func (p ModelPolicy) CandidateSnapshot() provider.ProviderSnapshot {
 	if p.Record == nil {
 		return provider.ProviderSnapshot{}
 	}
-	snapshot := p.Record.RoutingSnapshot()
+	var models provider.ModelRoutingSnapshot
 	if p.models != nil {
-		snapshot.ModelPolicy = p.models.RoutingSnapshot()
+		models = p.models.RoutingSnapshot()
 	} else {
-		snapshot.ModelPolicy = provider.NewModelRoutingSnapshotWithEffort(
+		models = provider.NewModelRoutingSnapshotWithEffort(
 			provider.ResolveModelMapping(p.Record, provideradapter.ModelDefaults()),
 			provider.ResolveEffortModelMapping(p.Record),
 		)
 	}
+	snapshot := p.Record.RoutingSnapshotWithModels(models)
 	snapshot.EnabledProtocols = slices.Clone(p.Record.UpstreamProtocolsForLegacy(p.protocolTarget().GetAPIProtocol()))
 	return snapshot
 }

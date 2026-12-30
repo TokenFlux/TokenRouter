@@ -71,6 +71,7 @@ type PlanInput struct {
 // RoutePlan retains group policy, optional effort, and model metadata for
 // provider-attempt resolution.
 type RoutePlan struct {
+	mappingConflict bool                 // captured ambiguous group rule prevents all attempts
 	imageIntent     protocol.ImageIntent // requested image operation and constraints
 	models          ModelChain           // retained request identity stages
 	groupID         int64                // captured final group identifier
@@ -98,6 +99,7 @@ type CandidatePlan struct {
 func (p RoutePlan) Mapping() GroupMappingResult {
 	return GroupMappingResult{
 		MappedModel:            p.models.GroupMappedModel,
+		MappingConflict:        p.mappingConflict,
 		PricingConfigID:        p.models.PricingConfigID,
 		Mapped:                 p.models.GroupMapped,
 		BillingModelSource:     p.models.BillingModelSource,
@@ -116,6 +118,7 @@ func (p RoutePlan) Models() ModelChain { return p.models }
 // supplied GroupID overrides the ID from Group.
 func Plan(input PlanInput) RoutePlan {
 	plan := RoutePlan{
+		mappingConflict: input.GroupMapping.MappingConflict,
 		imageIntent:     input.ImageIntent,
 		clientProtocol:  input.ClientProtocol,
 		reasoningEffort: protocol.NormalizeReasoningEffort(input.ReasoningEffort),
@@ -151,6 +154,9 @@ func Plan(input PlanInput) RoutePlan {
 // different provider rebuilds the complete candidate while preserving request,
 // group, restriction, and billing identities in the retained plan.
 func (p RoutePlan) ResolveCandidate(candidate provider.ProviderSnapshot) (CandidatePlan, bool) {
+	if p.mappingConflict {
+		return CandidatePlan{}, false
+	}
 	model := p.models.GroupMappedModel
 	if model == "" {
 		model = p.models.RequestedModel

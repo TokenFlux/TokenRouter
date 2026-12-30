@@ -82,7 +82,7 @@ func prepareProviderWrite(in providerWriteInput) (providerWritePrepared, error) 
 		if err := egress.NormalizeHeaderOverrideCredentials(in.credentials); err != nil {
 			return out, err
 		}
-		if err := NormalizeEffortModelMappingCredentials(in.credentials); err != nil {
+		if err := NormalizeModelMappingCredentials(in.credentials); err != nil {
 			return out, err
 		}
 		out.credentials = SanitizeStoredCredentials(in.platform, in.credentials)

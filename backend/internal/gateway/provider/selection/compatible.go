@@ -110,17 +110,18 @@ func resolveCompatibleModelRejectionPool(
 	platform string,
 	providers []gatewayprovider.ExecutionProvider,
 	routingModel string,
-) ([]gatewayprovider.ExecutionProvider, bool) {
+	requireCompact bool,
+) ([]gatewayprovider.ExecutionProvider, error) {
 	routingModel = strings.TrimSpace(routingModel)
 	if routingModel == "" || len(providers) == 0 {
-		return nil, false
+		return nil, nil
 	}
 	trimmedPlatform := strings.TrimSpace(platform)
 	return resolveModelRejectionPool(
 		ctx,
 		repo,
 		groupID,
-		trimmedPlatform,
+		trimmedPlatform, routingModel, requireCompact,
 		providers,
 		func(acc *gatewayprovider.ExecutionProvider) bool {
 			if acc == nil || !acc.View().IsConfiguredSchedulable() {
@@ -132,7 +133,7 @@ func resolveCompatibleModelRejectionPool(
 			return gatewayprovider.ExecutionModelPolicy(acc).AllowsProtocol(ctx, "")
 		},
 		func(acc *gatewayprovider.ExecutionProvider) bool {
-			return providerHasUnsyncedQoderCatalog(acc) || gatewayprovider.ExecutionModelPolicy(acc).SupportsCompatibleRouting(ctx, routingModel)
+			return gatewayprovider.ExecutionModelPolicy(acc).SupportsCompatibleRouting(ctx, routingModel)
 		},
 	)
 }
@@ -149,7 +150,7 @@ func noAvailableOpenAISelectionErrorForPool(
 	resolvePolicy func() *routing.GroupPolicyView,
 	requestedModel string,
 	routingModel string,
-	compactBlocked bool,
+	requireCompact, compactBlocked bool,
 	details string,
 	providers ...[]gatewayprovider.ExecutionProvider,
 ) error {
@@ -157,7 +158,11 @@ func noAvailableOpenAISelectionErrorForPool(
 		return schedulercore.ErrNoAvailableCompactProviders
 	}
 	if len(providers) > 0 {
-		if rejectionPool, unsupported := resolveCompatibleModelRejectionPool(ctx, repo, groupID, platform, providers[0], routingModel); unsupported {
+		rejectionPool, err := resolveCompatibleModelRejectionPool(ctx, repo, groupID, platform, providers[0], routingModel, requireCompact)
+		if err != nil {
+			return err
+		}
+		if len(rejectionPool) > 0 {
 			var policy *routing.GroupPolicyView
 			if resolvePolicy != nil {
 				policy = resolvePolicy()
@@ -228,7 +233,7 @@ func (s *Compatible) selectProviderForModelWithExclusionsForRouting(ctx context.
 		platform = forced
 	}
 	ctx = s.withCandidatePolicy(ctx, groupID, sessionHash)
-	core, scope := (&compatiblePicker{service: s}).platformSelectorForContext(ctx)
+	core, scope := (&compatiblePicker{service: s}).platformSelectorForContext(ctx, requireCompact)
 	selected, err := core.SelectBasicOnly(ctx, schedulercore.PlatformSelectionInput{GroupID: groupID, Platform: platform, SessionHash: sessionHash, RequestedModel: requestedModel, RoutingModel: routingModel, ExcludedIDs: excludedIDs, RequireCompact: requireCompact, StickyProviderID: stickyProviderID, RequiredCapability: requiredCapability})
 	return scope.oldProvider(selected), err
 }
@@ -247,7 +252,7 @@ func (s *Compatible) selectProviderWithLoadAwarenessForRouting(ctx context.Conte
 		platform = forced
 	}
 	ctx = s.withCandidatePolicy(ctx, groupID, sessionHash)
-	core, scope := (&compatiblePicker{service: s}).platformSelectorForContext(ctx)
+	core, scope := (&compatiblePicker{service: s}).platformSelectorForContext(ctx, requireCompact)
 	selected, err := core.SelectBasic(ctx, schedulercore.PlatformSelectionInput{GroupID: groupID, Platform: platform, SessionHash: sessionHash, RequestedModel: requestedModel, RoutingModel: routingModel, ExcludedIDs: excludedIDs, RequireCompact: requireCompact, RequiredCapability: requiredCapability})
 	return scope.restore(selected), err
 }

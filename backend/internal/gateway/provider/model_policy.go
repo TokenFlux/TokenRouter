@@ -12,6 +12,7 @@ import (
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
+	"github.com/TokenFlux/TokenRouter/internal/routing/modelmap"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/antigravity"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/bedrock"
@@ -197,6 +198,24 @@ func (p ModelPolicy) ResolveMappedWithEffort(model string) (string, bool, bool) 
 	return p.Route.ResolveModelForEffort(p.Record.ID, snapshot, model, p.Effort)
 }
 
+// MappingConflict checks only the tables used for this candidate. A Compact
+// override may be keyed by the original name or by the ordinary mapped name.
+func (p ModelPolicy) MappingConflict(ctx context.Context, model string, compact bool) bool {
+	if p.Record == nil || model == "" {
+		return false
+	}
+	var result modelmap.Result
+	if p.models != nil {
+		result, _ = p.models.RoutingSnapshot().Lookup(model, p.effectiveEffort(ctx))
+	} else {
+		result, _ = provider.LookupMappedModelForEffort(provider.ResolveModelMapping(p.Record, provideradapter.ModelDefaults()), provider.ResolveEffortModelMapping(p.Record), model, p.effectiveEffort(ctx))
+	}
+	if result.Conflict || !compact || p.RawChat() {
+		return result.Conflict
+	}
+	return p.Record.LookupCompactModel(model, result.Target).Conflict
+}
+
 // ShouldStripWireEffort reports whether outbound wire effort fields should be
 // removed for this provider and request. Stripping runs only when the provider
 // enables effort_model_mapping_strip_effort and an effort_model_mapping rule
@@ -278,25 +297,14 @@ func (p ModelPolicy) OpenAIUpstream(requested string, compact bool) string {
 	if p.RawChat() {
 		return p.NormalizeOpenAI(p.ForwardModel(requested, ""))
 	}
-	// Dedicated Compact mapping can name a different outbound model from ordinary
-	// provider mapping; check it before deriving the model used by the generic Compact resolver.
-	if compact && p.Record != nil {
-		if model, matched := p.Record.ResolveCompactMappedModel(requested); matched {
-			if model = strings.TrimSpace(model); model != "" {
-				return model
-			}
-		}
-	}
 	model := strings.TrimSpace(p.ForwardModel(requested, ""))
-	if model == "" {
-		return ""
-	}
-	// No dedicated mapping selected a model. Apply platform Compact forwarding
-	// after ordinary mapping so this second route choice uses the final ordinary name.
-	if compact {
-		compactModel := strings.TrimSpace(provider.ResolveCompactForwardModel(p.Record, model))
-		if compactModel != "" && compactModel != model {
-			return compactModel
+	if compact && p.Record != nil {
+		result := p.Record.LookupCompactModel(requested, model)
+		if result.Conflict {
+			return ""
+		}
+		if result.Matched && result.Target != "" {
+			return result.Target
 		}
 	}
 	return p.NormalizeOpenAI(model)
@@ -383,6 +391,9 @@ func (p ModelPolicy) Supports(ctx context.Context, model string) bool {
 	p = p.WithContext(ctx)
 	value := p.Record
 	if value == nil {
+		return false
+	}
+	if (value.Platform == capability.PlatformAntigravity || value.Platform == capability.PlatformAnthropic && value.Type != capability.ProviderTypeAPIKey) && p.MappingConflict(ctx, model, false) {
 		return false
 	}
 	if value.Platform == capability.PlatformAntigravity {

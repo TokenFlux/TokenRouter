@@ -71,7 +71,10 @@ func (a *entryAttempt) effortModel(model string) string {
 	if model == "" || model == a.session.clientModel {
 		return a.mapping.MappedModel
 	}
-	turnCtx, redirected := a.session.ports.Redirect(a.ctx, model)
+	turnCtx, redirected, err := a.session.ports.Redirect(a.ctx, model)
+	if err != nil {
+		return ""
+	}
 	_, mapping := a.session.ports.Plan(turnCtx, redirected)
 	return mapping.MappedModel
 }
@@ -102,7 +105,10 @@ func (a *entryAttempt) resolveRoutingModel(turn int, requestedModel string, payl
 		return "", NewClientCloseError(1008, err.Error(), err)
 	}
 	a.records.setFeatures(turn, turnFeatures)
-	turnCtx, redirectedModel := a.session.ports.Redirect(a.records.context(a.ctx, turn), requestedModel)
+	turnCtx, redirectedModel, err := a.session.ports.Redirect(a.records.context(a.ctx, turn), requestedModel)
+	if err != nil {
+		return "", NewClientCloseError(1008, err.Error(), err)
+	}
 	turnCtx = requeststate.WithRoutingReasoningEffort(turnCtx, a.session.chain.RoutingEffort(payload, a.session.input.Codex))
 	// Build this turn's route plan after Key redirection, so image intent and
 	// selected-provider eligibility use the current group model while the
@@ -165,7 +171,10 @@ func (a *entryAttempt) beforeRequest(turn int, payload []byte, originalModel, _ 
 	if model == "" {
 		model = a.session.clientModel
 	}
-	_, model = a.session.ports.Redirect(a.ctx, model)
+	_, model, err = a.session.ports.Redirect(a.ctx, model)
+	if err != nil {
+		return payload, NewClientCloseError(1008, err.Error(), err)
+	}
 	snapshot := a.session.ports.CaptureCyber(payload)
 	a.session.storeCyber(turn, snapshot)
 	if rejection := a.session.ports.Moderate(a.ctx, model, payload); rejection != nil {
@@ -240,7 +249,8 @@ func (a *entryAttempt) afterTurn(capture TurnCapture) {
 	if turnClientModel == "" {
 		turnClientModel = a.session.clientModel
 	}
-	turnCtx, turnModel := a.session.ports.Redirect(requestCtx, turnClientModel)
+	// This immutable Key already admitted the turn before dispatch.
+	turnCtx, turnModel, _ := a.session.ports.Redirect(requestCtx, turnClientModel)
 	turnCtx = requeststate.WithRoutingReasoningEffort(turnCtx, a.session.chain.RoutingEffort(capture.RequestBody, a.session.input.Codex))
 	// Resolve completion from this turn's client model and request context, so
 	// its group billing source and redirect trace do not borrow another turn's

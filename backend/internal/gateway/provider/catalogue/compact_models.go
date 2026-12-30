@@ -4,6 +4,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/compact"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
+	"github.com/TokenFlux/TokenRouter/internal/routing/modelmap"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
 
@@ -29,13 +30,12 @@ type compactAttemptModels struct {
 }
 
 // ProviderModel reads the selected provider's compact mapping for model.
-// A nil target returns an empty value and false, allowing compact recovery
-// to consult the global configured model.
-func (p compactAttemptModels) ProviderModel(model string) (string, bool) {
+// Missing providers permit global fallback. An ambiguous override does not.
+func (p compactAttemptModels) ProviderModel(model string) modelmap.Result {
 	if p.target == nil {
-		return "", false
+		return modelmap.Result{}
 	}
-	return p.target.View().ResolveCompactMappedModel(model)
+	return p.target.View().LookupCompactModel(model, "")
 }
 
 // GlobalModel returns the configured global fallback for this compact attempt.

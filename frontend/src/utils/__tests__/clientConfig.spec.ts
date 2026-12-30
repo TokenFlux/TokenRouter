@@ -260,3 +260,31 @@ describe('客户端配置', () => {
     ).toEqual({ name: 'gpt-6-sol', temperature: false, tool_call: false, reasoning: true })
   })
 })
+
+// Folded patterns match existing names only. A higher priority exception
+// keeps its protocol even when the broad pattern has conflicting legacy rows.
+it('导出只排除实际命中冲突的模型', () => {
+  const group = {
+    models: ['GPT-6-luna', 'gpt-6-astra', 'base'],
+    model_protocols: { base: ['openai_responses'] },
+  } as Group
+  const result = groupForKeyConfig(group, {
+    'gpt-*': 'base',
+    'GPT-*': 'other',
+    'gpt-*-luna': 'base',
+  })!
+  expect(result.models).toEqual(['GPT-6-luna', 'base'])
+  expect(result.model_protocols?.['GPT-6-luna']).toEqual(['openai_responses'])
+})
+
+// An alias differing only by case must not create a second public model.
+// Keep the public spelling from the group, even if a Key redirects that name.
+it('同一来源不同大小写只导出一次，优先保留分组的写法', () => {
+  const group = {
+    models: ['Luna', 'base'],
+    model_protocols: { base: ['openai_responses'] },
+  } as Group
+  const result = groupForKeyConfig(group, { LUNA: 'base', review: 'base', REVIEW: 'base' })!
+  expect(result.models).toEqual(['Luna', 'base', 'REVIEW'])
+  expect(result.model_protocols?.Luna).toEqual(['openai_responses'])
+})

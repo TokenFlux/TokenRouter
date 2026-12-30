@@ -13,9 +13,7 @@ import (
 // then applies platform eligibility. Records use a nonempty explicit
 // whitelist or the global wildcard.
 //
-// Mapping precedence checks exact keys (raw, then trimmed) before terminal
-// wildcard prefixes (trimmed, then raw) via routing/modelmap, preventing an
-// untrimmed wildcard from shadowing a trimmed exact key. Whitelist comparisons
+// Mappings share full-ID matching while whitelist comparisons
 // trim and ignore case via modelmap.MatchesFold, with Qoder route aliases
 // compared through an optional normalizer.
 // Candidate enumeration gathers finite configured names for later admission;
@@ -56,7 +54,11 @@ func (r *Record) IsModelSupportedForEffort(requestedModel, effort string, defaul
 		return false
 	}
 	mapping := ResolveModelMapping(r, defaults)
-	model, _, _ := ResolveMappedModelForEffort(mapping, ResolveEffortModelMapping(r), requestedModel, effort)
+	result, _ := LookupMappedModelForEffort(mapping, ResolveEffortModelMapping(r), requestedModel, effort)
+	if result.Conflict {
+		return false
+	}
+	model := result.Target
 	scope := r.effectiveModelScope(mapping)
 	if !ModelInFinalWhitelist(r.Platform, model, scope, rules.NormalizeQoder) {
 		return false

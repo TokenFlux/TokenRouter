@@ -14,7 +14,7 @@ import (
 // Provider routing separates explicit model whitelists from legacy identity
 // mappings so an empty explicit array remains distinguishable from an omitted
 // field. Wildcard resolution delegates to modelmap for exact-first,
-// longest-prefix matching across both standard and compact-specific mappings.
+// specificity-based matching across both standard and compact-specific mappings.
 //
 // Legacy and native V2 OpenAI compaction modes use independent Extra keys.
 // Each switch defaults to enabled for OpenAI records unless explicitly set to
@@ -208,17 +208,17 @@ func (r *Record) GetCompactModelMapping() map[string]string {
 	return StringMappingFromRaw(r.Credentials["compact_model_mapping"])
 }
 
-// ResolveCompactMappedModel applies compact-specific exact or trailing-wildcard
-// remapping. Missing or unmatched configuration returns the requested model and
-// false; an identity rule still returns true so callers know a configured rule
-// matched.
-func (r *Record) ResolveCompactMappedModel(requestedModel string) (mappedModel string, matched bool) {
-	mapping := r.GetCompactModelMapping()
-	if len(mapping) == 0 {
-		return requestedModel, false
+// LookupCompactModel prefers a dedicated rule for the original request.
+// Only a miss may retry the ordinary mapped identity. Never follow an alias
+// from the Compact table through the same table a second time.
+func (r *Record) LookupCompactModel(requested, ordinary string) modelmap.Result {
+	rules := r.GetCompactModelMapping()
+	result := modelmap.Lookup(rules, requested)
+	if result.Conflict || result.Matched && result.Target != "" {
+		return result
 	}
-	if mappedModel, matched := modelmap.Resolve(mapping, requestedModel); matched {
-		return mappedModel, true
+	if ordinary != "" && ordinary != requested {
+		return modelmap.Lookup(rules, ordinary)
 	}
-	return requestedModel, false
+	return result
 }

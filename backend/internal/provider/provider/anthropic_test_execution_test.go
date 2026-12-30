@@ -2,9 +2,13 @@ package provider
 
 import (
 	"context"
+	"io"
+	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog/testkit"
@@ -48,5 +52,26 @@ func TestAnthropicProbeUsesServiceSamplingCapabilities(t *testing.T) {
 			require.Equal(t, 256, payload["max_tokens"])
 			require.Equal(t, 1, reads)
 		})
+	}
+}
+
+// TestAnthropicCredentialProbeMapping verifies non-API-key probes use the
+// same single hop for attribute lookup, provider payload and displayed model.
+func TestAnthropicCredentialProbeMapping(t *testing.T) {
+	for _, kind := range []string{"oauth", "setup-token"} {
+		transport := &codexInviteResetHTTPUpstreamStub{responses: []*http.Response{{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("data: {\"type\":\"message_stop\"}\n\n"))}}}
+		record := &providercore.Record{ID: 1, Platform: "anthropic", Type: kind, Credentials: map[string]any{
+			"access_token": "fixture", "model_mapping": map[string]any{"CLAUDE-*-alias": "claude-sonnet-4-5", "claude-sonnet-4-5": "wrong-second-hop"},
+		}}
+		probe := &AnthropicProviderTest{Transport: transport, Attributes: func(_ context.Context, _ *providercore.Record, _ int64, model, _ string) (modelrules.Resolution, error) {
+			require.Equal(t, "claude-sonnet-4-5", model)
+			return modelrules.Resolution{}, nil
+		}}
+		sink := &imageProbeSink{}
+		err := probe.Target(record).Execute(t.Context(), providercore.PreparedTestRequest{TestRequest: providercore.TestRequest{Model: "Claude-4-alias"}}, sink)
+		require.NoError(t, err)
+		require.Len(t, transport.bodies, 1)
+		require.Equal(t, "claude-sonnet-4-5", gjson.Get(transport.bodies[0], "model").String())
+		require.Equal(t, "claude-sonnet-4-5", sink.events[0].Model)
 	}
 }

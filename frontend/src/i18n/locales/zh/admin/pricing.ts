@@ -349,6 +349,10 @@ export default {
     referencePlaceholder: '输入目标模型 ID',
     referenceTarget: '目标模型',
     referenceHint: '使用目标模型的生效配置。目标缺少数据时保持不可用。',
+    mappingHint:
+      '来源不区分大小写，任意位置可用一个 *。精确匹配优先，其次选固定字符最多的规则，数量相同选前缀更长的规则。',
+    invalidModelPattern: '模型来源 {model} 无效，最多可用一个 *。',
+    modelConflictDuplicate: '模型来源 {model1} 和 {model2} 重复，匹配不区分大小写。',
     referenceInvalid: '请填写具体目标模型，且目标不能命中任何映射来源规则。',
     billingSettings: {
       title: '计费设置',

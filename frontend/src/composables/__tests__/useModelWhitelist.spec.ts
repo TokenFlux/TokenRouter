@@ -137,7 +137,7 @@ describe('useModelWhitelist', () => {
       { from: 'claude-opus-5-5', to: 'claude-opus-5-5-medium' },
       { from: 'claude-opus-5-5', to: 'claude-opus-5-5-low', effort: 'low' },
       { from: 'claude-opus-5-5', to: 'claude-opus-5-5-high', effort: 'HIGH' },
-      { from: 'bad*mid', to: 'target', effort: 'max' },
+      { from: 'bad*mid*', to: 'target', effort: 'max' },
       { from: 'claude-opus-5-5', to: 'bad*', effort: 'max' },
     ]
 
@@ -172,7 +172,7 @@ describe('useModelWhitelist', () => {
   })
 
   // Distinct efforts sharing a source model pass validation, whereas duplicate (source,
-  // effort) rows, mid-string source wildcards, and wildcard targets must return their
+  // effort) rows, repeated source wildcards, and wildcard targets must return their
   // corresponding error keys so provider forms can block submission.
   it('validates duplicate (source, effort) pairs and wildcard placement before submission', () => {
     expect(
@@ -188,8 +188,8 @@ describe('useModelWhitelist', () => {
         { from: 'claude-opus-5-5', to: 'claude-opus-5-5-high-v2', effort: 'HIGH' },
       ]),
     ).toBe('effortMappingDuplicate')
-    expect(firstModelMappingRowError([{ from: 'a*b', to: 'target', effort: 'high' }])).toBe(
-      'wildcardOnlyAtEnd',
+    expect(firstModelMappingRowError([{ from: 'a*b*', to: 'target', effort: 'high' }])).toBe(
+      'sourceWildcardInvalid',
     )
     expect(
       firstModelMappingRowError([{ from: 'claude-opus-5-5', to: 'target*', effort: 'high' }]),

@@ -117,9 +117,10 @@ describe('分组独立路由策略', () => {
 
     await wrapper.get('button').trigger('click')
     expect(form.checkValidity()).toBe(false)
-    expect(wrapper.get('[role="alert"]').text()).toBe(
-      'admin.groups.routingPolicy.incompleteMapping',
-    )
+    expect(wrapper.findAll('[role="alert"]').map((item) => item.text())).toEqual([
+      'keys.modelRedirect.sourceRequired',
+      'keys.modelRedirect.targetRequired',
+    ])
     wrapper.unmount()
   })
 })

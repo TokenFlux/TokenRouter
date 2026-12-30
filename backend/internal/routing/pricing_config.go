@@ -42,7 +42,7 @@ type PricingConfig struct {
 	// attaches supplied IDs to its working value.
 	GroupIDs []int64 // associated saved group IDs
 
-	// ModelPricing supplies exact and trailing-wildcard lookup entries.
+	// ModelPricing supplies exact and single-star lookup entries.
 	// Configuration-level settings remain effective for active groups even when
 	// this collection has no cards.
 	ModelPricing []pricing.ModelPricingEntry // ordered shared model cards

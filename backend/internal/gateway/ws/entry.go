@@ -138,7 +138,11 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, firstMessage []b
 	ctx = requeststate.WithResponsesFeatures(ctx, features)
 	clientReqModel := reqModel
 	telemetry.UpdateRequest(requestRecords.next, func(record *telemetry.RequestRecord) { record.Model = clientReqModel })
-	ctx, reqModel = p.Redirect(ctx, clientReqModel)
+	ctx, reqModel, err = p.Redirect(ctx, clientReqModel)
+	if err != nil {
+		p.Close(1008, err.Error())
+		return
+	}
 	p.BindContext(ctx)
 	previousResponseID := strings.TrimSpace(gjson.GetBytes(firstMessage, "previous_response_id").String())
 	previousResponseIDKind := wire.ClassifyOpenAIPreviousResponseIDKind(previousResponseID)

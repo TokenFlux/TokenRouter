@@ -5,6 +5,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/sjson"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/modelmap"
 )
 
 // recoveryPorts records model-rule lookups and recovery effects for order assertions.
@@ -16,9 +18,9 @@ type recoveryPorts struct {
 // ProviderModel records the requested model and returns the configured provider
 // fallback. An empty configured value reports no mapping, letting the test
 // observe subsequent global-model reads.
-func (p *recoveryPorts) ProviderModel(model string) (string, bool) {
+func (p *recoveryPorts) ProviderModel(model string) modelmap.Result {
 	p.calls = append(p.calls, "provider:"+model)
-	return p.providerModel, p.providerModel != ""
+	return modelmap.Result{Target: p.providerModel, Matched: p.providerModel != ""}
 }
 
 // GlobalModel records a global lookup and returns the fixed fallback fixture.

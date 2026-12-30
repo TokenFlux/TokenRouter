@@ -111,8 +111,8 @@ func (p *keyLimitEntry) Prompt(_ context.Context, b []byte) []byte { return b }
 
 // Redirect keeps the fixture context and model unchanged during admission and
 // completion planning.
-func (p *keyLimitEntry) Redirect(ctx context.Context, m string) (context.Context, string) {
-	return ctx, m
+func (p *keyLimitEntry) Redirect(ctx context.Context, m string) (context.Context, string, error) {
+	return ctx, m, nil
 }
 
 // BindContext ignores HTTP binding because the fixture has no owning Gin

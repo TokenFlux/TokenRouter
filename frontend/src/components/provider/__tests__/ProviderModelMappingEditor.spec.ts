@@ -61,11 +61,11 @@ describe('ProviderModelMappingEditor', () => {
   // patterns. The shared editor must receive the localized field errors produced for
   // those mapping rows.
   it('开启通配符提示后实时显示错误', () => {
-    mountEditor([{ from: 'a*b', to: 'c*' }], { wildcardValidation: true })
+    mountEditor([{ from: 'a*b*', to: 'c*' }], { wildcardValidation: true })
 
     const alerts = wrapper!.findAll('[role="alert"]').map((alert) => alert.text())
     expect(alerts).toEqual([
-      'admin.providers.wildcardOnlyAtEnd',
+      'admin.providers.sourceWildcardInvalid',
       'admin.providers.targetNoWildcard',
     ])
   })
@@ -74,7 +74,7 @@ describe('ProviderModelMappingEditor', () => {
   // patterns. The wrapper must keep live error messages absent so its default
   // presentation remains unchanged.
   it('未开启通配符提示时不显示错误', () => {
-    mountEditor([{ from: 'a*b', to: 'c*' }])
+    mountEditor([{ from: 'a*b*', to: 'c*' }])
     expect(wrapper!.find('[role="alert"]').exists()).toBe(false)
   })
 

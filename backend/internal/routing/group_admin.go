@@ -139,8 +139,8 @@ func SanitizeGroupOpenAIFast(group *Group) {
 // applied after original protocol validation, and returned configuration uses
 // the normalized working value.
 func (s *GroupAdmin) CreateGroup(ctx context.Context, input *CreateGroupInput) (*Group, error) {
-	routingPolicy := normalizeGroupRoutingPolicy(input.RoutingPolicy)
-	if err := ValidateGroupRoutingPolicy(routingPolicy); err != nil {
+	routingPolicy, err := normalizeGroupRoutingPolicy(input.RoutingPolicy)
+	if err != nil {
 		return nil, err
 	}
 	fastPolicy, policyErr := ResolveGroupOpenAIFastPolicyInput(input.OpenAIFastPolicy, input.ForceOpenAIFast)
@@ -538,8 +538,8 @@ func (s *GroupAdmin) UpdateGroup(ctx context.Context, id int64, input *UpdateGro
 		group.Status = input.Status
 	}
 	if input.RoutingPolicy != nil {
-		routingPolicy := normalizeGroupRoutingPolicy(*input.RoutingPolicy)
-		if err := ValidateGroupRoutingPolicy(routingPolicy); err != nil {
+		routingPolicy, err := normalizeGroupRoutingPolicy(*input.RoutingPolicy)
+		if err != nil {
 			return nil, err
 		}
 		group.RoutingPolicy = routingPolicy
@@ -932,28 +932,18 @@ func normalizeGroupModelRouting(input map[string][]int64) map[string][]int64 {
 	return out
 }
 
-// normalizeGroupRoutingPolicy clones policy and trims ModelMapping keys in
-// deterministic order so whitespace-padded patterns cannot bypass exact or
-// wildcard matching after save. Blank trimmed keys are preserved for
-// ValidateGroupRoutingPolicy to reject.
-func normalizeGroupRoutingPolicy(policy accessview.GroupRoutingPolicy) accessview.GroupRoutingPolicy {
+// normalizeGroupRoutingPolicy validates the original sources before building
+// the stored map. Trimming first could silently overwrite a duplicate rule.
+func normalizeGroupRoutingPolicy(policy accessview.GroupRoutingPolicy) (accessview.GroupRoutingPolicy, error) {
+	if err := ValidateGroupRoutingPolicy(policy); err != nil {
+		return accessview.GroupRoutingPolicy{}, err
+	}
 	cloned := policy.Clone()
-	if len(cloned.ModelMapping) == 0 {
-		return cloned
-	}
-	keys := make([]string, 0, len(cloned.ModelMapping))
-	for k := range cloned.ModelMapping {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	normalized := make(map[string]string, len(cloned.ModelMapping))
-	for _, raw := range keys {
-		trimmed := strings.TrimSpace(raw)
-		if _, exists := normalized[trimmed]; exists && raw != trimmed {
-			continue
+	if len(policy.ModelMapping) > 0 {
+		clear(cloned.ModelMapping)
+		for source, target := range policy.ModelMapping {
+			cloned.ModelMapping[strings.TrimSpace(source)] = strings.TrimSpace(target)
 		}
-		normalized[trimmed] = cloned.ModelMapping[raw]
 	}
-	cloned.ModelMapping = normalized
-	return cloned
+	return cloned, nil
 }

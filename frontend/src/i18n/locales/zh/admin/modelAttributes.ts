@@ -32,7 +32,9 @@ export default {
     rules: '模型属性规则',
     emptyRules: '尚未添加规则，关联分组将使用默认属性。',
     models: '最终上游模型',
-    modelHint: '输入模型名后按回车添加，支持末尾 *',
+    modelHint:
+      '来源不区分大小写，任意位置可用一个 *。精确匹配优先，其次选固定字符最多的规则，数量相同选前缀更长的规则。同一模式下路线条件更多的规则优先，再按列表顺序选择。',
+    invalidPattern: '第 {index} 条规则中的来源 {model} 无效或在相同路线条件下重复。',
     modelsRequired: '请至少添加一个模型，或删除空规则。',
     deleteConfirm: '删除「{name}」后，关联分组恢复默认属性。',
     allStatuses: '全部状态',

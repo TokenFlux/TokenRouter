@@ -21,8 +21,8 @@ import (
 //
 // Effort-scoped overrides live in effort_model_mapping keyed by source model
 // pattern and canonical reasoning effort. When a request supplies a recognized
-// effort, resolution checks effort_model_mapping first using the same raw-first
-// exact and trailing-wildcard precedence as model_mapping, then falls back to
+// effort, resolution checks effort_model_mapping first using the same case-insensitive
+// pattern priority as model_mapping, then falls back to
 // model_mapping when no effort rule matches or when no effort is supplied.
 // Ordinary forwarding applies one mapping hop; Compact forwarding trims its
 // input first and reads a separate mapping. Returned maps belong to the caller;
@@ -40,7 +40,7 @@ const (
 	EffortModelMappingStripEffortCredentialKey = "effort_model_mapping_strip_effort"
 )
 
-// EffortModelMapping maps a source model name or trailing wildcard pattern to
+// EffortModelMapping maps a source model name or single-star pattern to
 // canonical reasoning effort labels and their target upstream model identifiers.
 type EffortModelMapping map[string]map[string]string
 
@@ -67,23 +67,6 @@ type effortMappingSourceEntry struct {
 type effortMappingTargetPair struct {
 	effort string // raw reasoning effort label
 	target string // raw upstream model target
-}
-
-// ResolveCompactForwardModel returns the trimmed Compact mapping target or the
-// trimmed input when no usable target matches. Nil records and whitespace-only
-// input return the trimmed input; Compact rules execute one hop.
-func ResolveCompactForwardModel(value *Record, model string) string {
-	model = strings.TrimSpace(model)
-	if model == "" || value == nil {
-		return model
-	}
-	mapped, matched := value.ResolveCompactMappedModel(model)
-	// An empty Compact target supplies no outbound model. Keep the normalized
-	// request so callers can continue ordinary forwarding with that model.
-	if matched && strings.TrimSpace(mapped) != "" {
-		return strings.TrimSpace(mapped)
-	}
-	return model
 }
 
 // ResolveForwardMappedModelForEffort resolves one effort-aware provider target,
@@ -127,34 +110,11 @@ func ResolveModelMapping(a *Record, defaults ModelMappingDefaults) map[string]st
 	if a == nil {
 		return nil
 	}
-	// Saved JSON mappings arrive as map[string]any. Other container types have no
-	// usable entries here and follow the same default selection as missing maps.
-	rawMapping, _ := a.Credentials["model_mapping"].(map[string]any)
-	if a.Credentials == nil {
-		if a.Platform == capability.PlatformAntigravity {
-			return defaults.antigravityMapping()
-		}
-		return nil
-	}
-	if len(rawMapping) == 0 {
-		if a.Platform == capability.PlatformAntigravity {
-			return defaults.antigravityMapping()
-		}
-		return nil
+	if mapping := StringMappingFromRaw(a.Credentials["model_mapping"]); len(mapping) > 0 {
+		return mapping
 	}
 
-	result := make(map[string]string)
-	for k, v := range rawMapping {
-		if s, ok := v.(string); ok {
-			result[k] = s
-		}
-	}
-	if len(result) > 0 {
-		return result
-	}
-
-	// A populated raw map can contain only nonstring values. Treat that unusable
-	// configuration like an absent mapping so Antigravity still receives defaults.
+	// Missing or unusable mappings retain the platform defaults.
 	if a.Platform == capability.PlatformAntigravity {
 		return defaults.antigravityMapping()
 	}
@@ -260,13 +220,49 @@ func StripEffortOnEffortModelMapping(a *Record) bool {
 	return strip
 }
 
+// NormalizeModelMappingCredentials validates each independently selectable
+// model table before persisting a full record or a credential patch.
+func NormalizeModelMappingCredentials(credentials map[string]any) error {
+	for _, key := range []string{"model_mapping", "compact_model_mapping"} {
+		raw := credentials[key]
+		if raw == nil {
+			continue
+		}
+		var size int
+		switch obj := raw.(type) {
+		case map[string]any:
+			size = len(obj)
+		case map[string]string:
+			size = len(obj)
+		default:
+			return apperror.BadRequest("INVALID_MODEL_MAPPING", key+" must be an object")
+		}
+		entries := StringMappingFromRaw(raw)
+		if len(entries) != size {
+			return apperror.BadRequest("INVALID_MODEL_MAPPING", key+" requires string targets")
+		}
+		normalized := make(map[string]any, size)
+		seen := make(map[modelmap.Pattern]bool, size)
+		for source, target := range entries {
+			pattern, valid := modelmap.Parse(source)
+			if !valid || !modelmap.Concrete(target) || seen[pattern] {
+				return apperror.Newf(apperror.CategoryBadRequest, "INVALID_MODEL_MAPPING", "invalid or duplicate %s source or target for %q", key, source)
+			}
+			seen[pattern] = true
+			normalized[strings.TrimSpace(source)] = strings.TrimSpace(target)
+		}
+		credentials[key] = normalized
+	}
+	return NormalizeEffortModelMappingCredentials(credentials)
+}
+
 // NormalizeEffortModelMappingCredentials validates and normalizes
 // effort_model_mapping and effort_model_mapping_strip_effort inside credentials
 // in place. Missing keys are ignored, explicit nil values are removed, and an
 // empty mapping object is retained as an empty map so bulk JSONB updates can
 // clear previously stored rules.
 //
-// Validation trims source and target model names, allows at most one trailing
+// Validation trims source and target model names, allows at most one
 // asterisk on source patterns, forbids wildcards in targets, requires canonical
 // effort keys, and rejects collisions where two submitted spellings normalize to
 // the same (source, effort) pair. Normalized entries are stored as JSON-shaped
@@ -297,15 +293,17 @@ func NormalizeEffortModelMappingCredentials(credentials map[string]any) error {
 		return err
 	}
 	normalized := make(map[string]any, len(entries))
+	seen := make(map[string]map[modelmap.Pattern]bool)
 	for _, entry := range entries {
 		source := strings.TrimSpace(entry.source)
 		if source == "" {
 			return apperror.New(apperror.CategoryBadRequest, "INVALID_EFFORT_MODEL_MAPPING",
 				"effort_model_mapping source model cannot be empty")
 		}
-		if strings.Contains(strings.TrimSuffix(source, "*"), "*") {
+		pattern, valid := modelmap.Parse(source)
+		if !valid {
 			return apperror.Newf(apperror.CategoryBadRequest, "INVALID_EFFORT_MODEL_MAPPING",
-				"effort_model_mapping source model %q can only use a trailing wildcard", source)
+				"effort_model_mapping source model %q can only use one wildcard", source)
 		}
 		inner, ok := normalized[source].(map[string]any)
 		if !ok {
@@ -327,10 +325,14 @@ func NormalizeEffortModelMappingCredentials(credentials map[string]any) error {
 				return apperror.Newf(apperror.CategoryBadRequest, "INVALID_EFFORT_MODEL_MAPPING",
 					"effort_model_mapping target %q cannot contain wildcards", target)
 			}
-			if _, duplicate := inner[effort]; duplicate {
+			if seen[effort] == nil {
+				seen[effort] = make(map[modelmap.Pattern]bool)
+			}
+			if seen[effort][pattern] {
 				return apperror.Newf(apperror.CategoryBadRequest, "INVALID_EFFORT_MODEL_MAPPING",
 					"duplicate effort_model_mapping rule for model %q and effort %q", source, effort)
 			}
+			seen[effort][pattern] = true
 			inner[effort] = target
 		}
 		if len(inner) > 0 {
@@ -341,24 +343,23 @@ func NormalizeEffortModelMappingCredentials(credentials map[string]any) error {
 	return nil
 }
 
-// ResolveMappedModelForEffort resolves one provider mapping hop using effort
-// rules before ordinary mappings. A recognized nonblank effort first checks
-// effortMapping with raw-first exact and trailing-wildcard precedence; on miss
-// or absent effort, mapping is checked via ResolveMappedModel. The final boolean
-// reports whether effortMapping produced the match.
-// @project-doc docs/domains/routing_and_billing.md#provider_effort_model_mapping
-func ResolveMappedModelForEffort(mapping map[string]string, effortMapping EffortModelMapping, requestedModel, effort string) (mappedModel string, matched bool, effortMatched bool) {
-	normalizedEffort := protocol.NormalizeReasoningEffort(effort)
-	if normalizedEffort != "" && len(effortMapping) > 0 {
-		subset := effortMappingForEffort(effortMapping, normalizedEffort)
-		if len(subset) > 0 {
-			if mapped, ok := modelmap.ResolveTrimmedFallback(subset, requestedModel); ok {
-				return mapped, true, true
-			}
+// LookupMappedModelForEffort resolves one effort-specific or ordinary mapping.
+// An ambiguous effort rule must never silently select the ordinary model.
+func LookupMappedModelForEffort(mapping map[string]string, effortMapping EffortModelMapping, requestedModel, effort string) (modelmap.Result, bool) {
+	if normalized := protocol.NormalizeReasoningEffort(effort); normalized != "" && len(effortMapping) > 0 {
+		subset := effortMappingForEffort(effortMapping, normalized)
+		if r := modelmap.Lookup(subset, requestedModel); r.Matched || r.Conflict {
+			return r, true
 		}
 	}
-	mapped, ok := modelmap.ResolveTrimmedFallback(mapping, requestedModel)
-	return mapped, ok, false
+	return modelmap.Lookup(mapping, requestedModel), false
+}
+
+// ResolveMappedModelForEffort reports a single-hop result for an admitted model.
+// @project-doc docs/domains/routing_and_billing.md#provider_effort_model_mapping
+func ResolveMappedModelForEffort(mapping map[string]string, effortMapping EffortModelMapping, requestedModel, effort string) (mappedModel string, matched bool, effortMatched bool) {
+	r, scoped := LookupMappedModelForEffort(mapping, effortMapping, requestedModel, effort)
+	return r.Target, r.Matched, scoped && r.Matched
 }
 
 // EffortMappingMatchedEfforts returns every canonical effort in

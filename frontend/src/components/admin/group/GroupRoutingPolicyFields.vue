@@ -12,7 +12,7 @@
         :target-label="t('admin.groups.routingPolicy.target')"
         :source-placeholder="t('admin.groups.routingPolicy.source')"
         :target-placeholder="t('admin.groups.routingPolicy.target')"
-        :error="mappingError"
+        :field-errors="fieldErrors"
         @update:model-value="onMappingRowsChange"
       >
         <template #footer>
@@ -70,10 +70,12 @@ import SettingToggleRow from '@/components/common/settings/SettingToggleRow.vue'
 import SettingsSection from '@/components/common/settings/SettingsSection.vue'
 import ModelMappingEditor from '@/components/common/ModelMappingEditor.vue'
 import ModelTagInput from '@/components/admin/pricing/ModelTagInput.vue'
-import { findModelConflict } from '@/components/admin/pricing/types'
 import { cloneRoutingPolicy } from './routingPolicy'
 import {
   mappingRowsToRecord,
+  validateModelMappingRows,
+  WILDCARD_ONLY_RULES,
+  firstModelMappingIssue,
   recordToMappingRows,
   type ModelMappingRow,
 } from '@/utils/modelMappingRules'
@@ -136,14 +138,21 @@ watch(
   },
   { immediate: true, deep: true },
 )
-// mappingError checks the local rows for blank endpoints and pattern conflicts that the
-// serialized record cannot fully represent.
-const mappingError = computed(() => {
-  const sources = mappingRows.value.map((row) => row.from.trim())
-  if (sources.some((source) => !source) || mappingRows.value.some((row) => !row.to.trim()))
-    return t('admin.groups.routingPolicy.incompleteMapping')
-  return findModelConflict(sources) ? t('admin.groups.routingPolicy.conflict') : ''
-})
+// Validate draft rows before duplicate keys can collapse into a record.
+const issues = computed(() =>
+  validateModelMappingRows(mappingRows.value, {
+    ...WILDCARD_ONLY_RULES,
+    required: true,
+    uniqueSource: true,
+  }),
+)
+const mappingError = computed(() => firstModelMappingIssue(issues.value))
+const fieldErrors = computed(() =>
+  issues.value.map((issue) => ({
+    from: issue.from ? t(`keys.modelRedirect.${issue.from}`) : undefined,
+    to: issue.to ? t(`keys.modelRedirect.${issue.to}`) : undefined,
+  })),
+)
 // update emits a complete routing policy with the supplied partial field changes.
 function update(patch: Partial<GroupRoutingPolicy>) {
   emit('update:modelValue', { ...value.value, ...patch })

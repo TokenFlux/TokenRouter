@@ -33,7 +33,10 @@ export default {
     rules: 'Model attribute rules',
     emptyRules: 'No rules yet. Associated groups use default attributes.',
     models: 'Final upstream models',
-    modelHint: 'Press Enter to add a model; trailing * is supported',
+    modelHint:
+      'Sources ignore case and allow one * anywhere. Exact matches win, then more fixed characters, then a longer prefix. For identical patterns, more route conditions win, then list order.',
+    invalidPattern:
+      'Source {model} in rule {index} is invalid or repeated under the same route conditions.',
     modelsRequired: 'Add at least one model or remove the empty rule.',
     deleteConfirm: 'Delete "{name}"? Associated groups will use default attributes.',
     allStatuses: 'All statuses',

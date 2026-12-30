@@ -1,232 +1,180 @@
 package modelmap
 
 import (
+	"cmp"
+	"errors"
 	"maps"
-	"sort"
+	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
-// match.go resolves one-step model mappings and trailing-star wildcard patterns
-// with deterministic precedence.
-// Model rewrites apply one selected mapping so an alias does not recursively
-// follow its target through the same table. Exact keys always precede wildcard
-// prefixes, and overlapping wildcards choose the longest matching byte length
-// with lexical order breaking ties.
-//
-// Wildcard matching recognizes a final star as a prefix rule and treats other
-// text literally. Single-pass best-match scans (and pre-sorted Compiled tables
-// for repeated queries) make selection independent of Go map traversal,
-// allowing the same saved rules to choose the same upstream name on every
-// request. Unmatched input remains available with a false match flag for
-// callers that retain the requested model.
+// match.go ranks one-hop model ID rewrites and references. Direct resolution
+// and immutable indexes share the same pattern identity and conflict rules.
+// Policy filters that do not rewrite IDs retain their separate matching syntax.
 
-// Compiled indexes one case-sensitive source-to-target mapping for repeated
-// exact-first, longest-wildcard lookups.
+// ErrConflict identifies incompatible targets at the winning priority.
+var ErrConflict = errors.New("ambiguous model mapping")
+
+// Pattern compares a folded model with a literal or a single-star source.
+// @project-doc docs/domains/routing_and_billing.md#model_id_patterns
+type Pattern struct {
+	prefix, suffix string
+	fixed, leading int
+	wildcard       bool
+}
+
+// Result preserves the distinction between a miss, an identity mapping and
+// an ambiguous winning source. A conflict has no usable destination.
+type Result struct {
+	Target   string
+	Matched  bool
+	Conflict bool
+}
+
+// Compiled keeps exact lookup constant-time and wildcards in priority order.
+// The original map must stay immutable for the lifetime of the index.
 type Compiled struct {
-	exact    map[string]string // caller-supplied one-hop mapping targets
-	patterns []string          // terminal wildcard sources sorted by specificity
+	mapping  map[string]string
+	exact    map[string]Result
+	patterns []indexedPattern
 }
 
-// Compile indexes mapping for repeated lookups. The caller keeps mapping
-// immutable for the lifetime of the returned Compiled table.
-func Compile(mapping map[string]string) Compiled {
-	compiled := Compiled{exact: mapping}
-	for pattern := range mapping {
-		if strings.HasSuffix(pattern, "*") {
-			compiled.patterns = append(compiled.patterns, pattern)
+type indexedPattern struct {
+	pattern Pattern
+	result  Result
+}
+
+// Normalize folds the comparison key without changing the saved spelling.
+func Normalize(source string) string {
+	return strings.ToLower(strings.TrimSpace(source))
+}
+
+// Parse rejects empty sources and repeated stars. All other characters are literal.
+func Parse(source string) (Pattern, bool) {
+	name := Normalize(source)
+	prefix, suffix, wild := strings.Cut(name, "*")
+	if name == "" || strings.Contains(suffix, "*") {
+		return Pattern{}, false
+	}
+	leading := utf8.RuneCountInString(prefix)
+	return Pattern{prefix: prefix, suffix: suffix, wildcard: wild, leading: leading, fixed: leading + utf8.RuneCountInString(suffix)}, true
+}
+
+// Concrete reports whether a target names one model.
+func Concrete(target string) bool {
+	return strings.TrimSpace(target) != "" && !strings.Contains(target, "*")
+}
+
+// Wildcard distinguishes patterns from exact keys for indexed lookup.
+func (p Pattern) Wildcard() bool { return p.wildcard }
+
+// Matches expects a normalized, complete model ID. The two ends cannot
+// consume the same characters even when the star consumes an empty string.
+func (p Pattern) Matches(name string) bool {
+	if !p.wildcard {
+		return name != "" && name == p.prefix
+	}
+	return name != "" && len(name) >= len(p.prefix)+len(p.suffix) && strings.HasPrefix(name, p.prefix) && strings.HasSuffix(name, p.suffix)
+}
+
+// Compare returns a positive value when p is more specific than other.
+// Matching patterns of equal rank necessarily have the same normalized source.
+func (p Pattern) Compare(other Pattern) int {
+	if p.wildcard != other.wildcard {
+		if p.wildcard {
+			return -1
 		}
+		return 1
 	}
-	sort.Slice(compiled.patterns, func(i, j int) bool {
-		left, right := compiled.patterns[i], compiled.patterns[j]
-		if len(left) != len(right) {
-			return len(left) > len(right)
+	return cmp.Or(cmp.Compare(p.fixed, other.fixed), cmp.Compare(p.leading, other.leading))
+}
+
+// merge retains conflicts even if a third duplicate repeats a previous target.
+func (r Result) merge(target string) Result {
+	target = strings.TrimSpace(target)
+	if r.Conflict || strings.Contains(target, "*") || (r.Matched && r.Target != target) {
+		return Result{Conflict: true}
+	}
+	return Result{Target: target, Matched: true}
+}
+
+// Lookup scans one table without sorting or materializing a second map.
+// A narrower match supersedes any ambiguity among lower-ranked sources.
+func Lookup(mapping map[string]string, requested string) Result {
+	name := Normalize(requested)
+	result := Result{Target: requested}
+	if name == "" {
+		return result
+	}
+	var best Pattern
+	for source, target := range mapping {
+		pattern, ok := Parse(source)
+		if !ok || !pattern.Matches(name) {
+			continue
 		}
-		return left < right
-	})
-	return compiled
-}
-
-// Mapping returns a shallow copy of the underlying mapping table.
-func (c Compiled) Mapping() map[string]string {
-	return maps.Clone(c.exact)
-}
-
-// ResolveTrimmedFallback applies one case-sensitive lookup that checks exact
-// keys (raw, then trimmed) before matching trailing-star wildcards (trimmed,
-// then raw). That prevents an untrimmed wildcard such as " *" from shadowing a
-// trimmed exact key.
-func (c Compiled) ResolveTrimmedFallback(requestedModel string) (string, bool) {
-	if requestedModel == "" || len(c.exact) == 0 {
-		return requestedModel, false
-	}
-	if mapped, ok := c.exact[requestedModel]; ok {
-		return mapped, true
-	}
-	trimmed := strings.TrimSpace(requestedModel)
-	if trimmed != "" && trimmed != requestedModel {
-		if mapped, ok := c.exact[trimmed]; ok {
-			return mapped, true
-		}
-		if mapped, ok := c.matchWildcard(trimmed); ok {
-			return mapped, true
-		}
-	}
-	if mapped, ok := c.matchWildcard(requestedModel); ok {
-		return mapped, true
-	}
-	return requestedModel, false
-}
-
-// matchWildcard returns the target of the first matching sorted wildcard.
-func (c Compiled) matchWildcard(requestedModel string) (string, bool) {
-	for _, pattern := range c.patterns {
-		if Matches(pattern, requestedModel) {
-			return c.exact[pattern], true
-		}
-	}
-	return requestedModel, false
-}
-
-// Resolve applies one model mapping, preferring a literal key before matching
-// patterns. Empty requests return empty and false; unmatched nonempty requests
-// retain their supplied name, and targets are not mapped again.
-func Resolve(mapping map[string]string, requestedModel string) (mappedModel string, matched bool) {
-	if requestedModel == "" {
-		return "", false
-	}
-	if mapped, ok := ResolveValue(mapping, requestedModel, nil); ok {
-		return mapped, true
-	}
-	return requestedModel, false
-}
-
-// ResolveTrimmedFallback resolves requestedModel with exact keys (raw, then
-// trimmed) checked before trailing-star wildcards (trimmed, then raw),
-// matching Compiled.ResolveTrimmedFallback.
-func ResolveTrimmedFallback(mapping map[string]string, requestedModel string) (string, bool) {
-	if requestedModel == "" || len(mapping) == 0 {
-		return requestedModel, false
-	}
-	if mapped, ok := mapping[requestedModel]; ok {
-		return mapped, true
-	}
-	trimmed := strings.TrimSpace(requestedModel)
-	if trimmed != "" && trimmed != requestedModel {
-		if mapped, ok := mapping[trimmed]; ok {
-			return mapped, true
-		}
-		if mapped, ok := matchWildcardValue(mapping, trimmed, nil); ok {
-			return mapped, true
-		}
-	}
-	if mapped, ok := matchWildcardValue(mapping, requestedModel, nil); ok {
-		return mapped, true
-	}
-	return requestedModel, false
-}
-
-// ResolveValue selects an exact key or the longest matching trailing-star
-// pattern accepted by accept (or any entry when accept is nil). Empty requests
-// and empty maps return the zero value and false. Lexical pattern order breaks
-// equal-length ties without allocating or depending on map traversal order.
-func ResolveValue[V any](mapping map[string]V, requestedModel string, accept func(V) bool) (V, bool) {
-	var zero V
-	if requestedModel == "" || len(mapping) == 0 {
-		return zero, false
-	}
-	if value, ok := mapping[requestedModel]; ok && (accept == nil || accept(value)) {
-		return value, true
-	}
-	return matchWildcardValue(mapping, requestedModel, accept)
-}
-
-// ResolveFold selects a case-insensitive exact key before the longest matching
-// trailing-star prefix in a single pass. Among equal-length matches (or exact
-// keys differing only in case), lowercase spelling and then original spelling
-// break ties deterministically.
-func ResolveFold(mapping map[string]string, requestedModel string) (string, bool) {
-	if requestedModel == "" || len(mapping) == 0 {
-		return requestedModel, false
-	}
-	lowerModel := strings.ToLower(requestedModel)
-	var (
-		hasExact   bool
-		exactKey   string
-		exactLower string
-		exactVal   string
-
-		hasWild   bool
-		wildKey   string
-		wildLower string
-		wildVal   string
-	)
-	for pattern, target := range mapping {
-		if strings.EqualFold(pattern, requestedModel) {
-			lower := strings.ToLower(pattern)
-			if !hasExact || lower < exactLower || (lower == exactLower && pattern < exactKey) {
-				hasExact, exactKey, exactLower, exactVal = true, pattern, lower, target
+		if result.Matched || result.Conflict {
+			order := pattern.Compare(best)
+			if order < 0 {
+				continue
 			}
-			continue
+			if order > 0 {
+				result = Result{}
+			}
 		}
-		if !strings.HasSuffix(pattern, "*") {
-			continue
-		}
-		lower := strings.ToLower(pattern)
-		if !strings.HasPrefix(lowerModel, lower[:len(lower)-1]) {
-			continue
-		}
-		if !hasWild || len(lower) > len(wildLower) || (len(lower) == len(wildLower) && (lower < wildLower || (lower == wildLower && pattern < wildKey))) {
-			hasWild, wildKey, wildLower, wildVal = true, pattern, lower, target
-		}
+		best = pattern
+		result = result.merge(target)
 	}
-	if hasExact {
-		return exactVal, true
-	}
-	if hasWild {
-		return wildVal, true
-	}
-	return requestedModel, false
+	return result
 }
 
-// matchWildcardValue returns the value for the longest matching pattern
-// satisfying accept, breaking equal-length ties lexically.
-func matchWildcardValue[V any](mapping map[string]V, requestedModel string, accept func(V) bool) (V, bool) {
-	var (
-		bestPattern string
-		bestValue   V
-		found       bool
-	)
-	for pattern, value := range mapping {
-		if !Matches(pattern, requestedModel) || (accept != nil && !accept(value)) {
+// Compile folds identical sources before sorting, so case collisions cannot
+// be resolved by map traversal order.
+func Compile(mapping map[string]string) Compiled {
+	c := Compiled{mapping: mapping}
+	if len(mapping) == 0 {
+		return c
+	}
+	c.exact = make(map[string]Result, len(mapping))
+	wild := make(map[Pattern]Result)
+	for source, target := range mapping {
+		p, ok := Parse(source)
+		if !ok {
 			continue
 		}
-		if !found || len(pattern) > len(bestPattern) || (len(pattern) == len(bestPattern) && pattern < bestPattern) {
-			bestPattern, bestValue, found = pattern, value, true
+		if p.wildcard {
+			wild[p] = wild[p].merge(target)
+		} else {
+			c.exact[p.prefix] = c.exact[p.prefix].merge(target)
 		}
 	}
-	return bestValue, found
+	for pattern, result := range wild {
+		c.patterns = append(c.patterns, indexedPattern{pattern: pattern, result: result})
+	}
+	slices.SortFunc(c.patterns, func(a, b indexedPattern) int { return b.pattern.Compare(a.pattern) })
+	return c
 }
 
-// Matches reports whether str equals a literal pattern or has its trailing-star
-// prefix. Matching is case-sensitive, internal stars stay literal, and a star
-// alone accepts any string.
-func Matches(pattern, str string) bool {
-	if strings.HasSuffix(pattern, "*") {
-		prefix := pattern[:len(pattern)-1]
-		return strings.HasPrefix(str, prefix)
+// Mapping returns the original spellings for finite candidate enumeration.
+func (c Compiled) Mapping() map[string]string { return maps.Clone(c.mapping) }
+
+// Lookup resolves the highest ranked applicable source in a prepared table.
+func (c Compiled) Lookup(requested string) Result {
+	name := Normalize(requested)
+	if v, ok := c.exact[name]; ok {
+		return v
 	}
-	return pattern == str
+	for _, rule := range c.patterns {
+		if rule.pattern.Matches(name) {
+			return rule.result
+		}
+	}
+	return Result{Target: requested}
 }
 
-// MatchesFold reports whether str equals pattern under Unicode case folding or
-// shares its case-insensitive trailing-star prefix.
-func MatchesFold(pattern, str string) bool {
-	if strings.EqualFold(str, pattern) {
-		return true
-	}
-	if strings.HasSuffix(pattern, "*") {
-		prefix := strings.ToLower(pattern[:len(pattern)-1])
-		return strings.HasPrefix(strings.ToLower(str), prefix)
-	}
-	return false
+// ResolveTrimmedFallback exposes a single usable mapping to callers that
+// already checked route eligibility. An ambiguous result has no target.
+func ResolveTrimmedFallback(mapping map[string]string, requested string) (string, bool) {
+	r := Lookup(mapping, requested)
+	return r.Target, r.Matched
 }

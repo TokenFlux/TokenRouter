@@ -3,7 +3,7 @@ package apikey
 import (
 	"fmt"
 	"maps"
-	"sort"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -14,7 +14,7 @@ import (
 // model_mapping.go validates Key model aliases, resolves request names, and
 // enumerates aliases for available targets. Key aliases apply before group and
 // provider model mapping. Validation trims configured names
-// and permits one trailing wildcard on the source, while runtime resolution
+// and permits one wildcard on the source, while runtime resolution
 // gives exact names priority and then chooses the longest matching wildcard.
 // Targets are returned once, so an alias pointing at another source is not
 // resolved again.
@@ -42,7 +42,7 @@ var ErrInvalidAPIKeyModelMapping = infraerrors.BadRequest(
 // NormalizeAPIKeyModelMapping validates rule counts and names and returns a
 // fresh map of trimmed strings. Nil input produces an empty map; validation
 // stops on an invalid rule, and map iteration determines which competing
-// invalid entry is reported. Source matching remains case sensitive, targets
+// invalid entry is reported. Source matching ignores case, targets
 // contain no wildcard, and this check does not establish runtime model
 // availability.
 func NormalizeAPIKeyModelMapping(mapping map[string]string) (map[string]string, error) {
@@ -51,6 +51,7 @@ func NormalizeAPIKeyModelMapping(mapping map[string]string) (map[string]string, 
 	}
 
 	normalized := make(map[string]string, len(mapping))
+	seen := make(map[modelmap.Pattern]bool, len(mapping))
 	for rawSource, rawTarget := range mapping {
 		source := strings.TrimSpace(rawSource)
 		target := strings.TrimSpace(rawTarget)
@@ -62,17 +63,16 @@ func NormalizeAPIKeyModelMapping(mapping map[string]string) (map[string]string, 
 		if utf8.RuneCountInString(source) > MaxAPIKeyModelNameRunes || utf8.RuneCountInString(target) > MaxAPIKeyModelNameRunes {
 			return nil, fmt.Errorf("%w: model names must not exceed %d characters", ErrInvalidAPIKeyModelMapping, MaxAPIKeyModelNameRunes)
 		}
-		if strings.Count(source, "*") > 1 || (strings.Contains(source, "*") && !strings.HasSuffix(source, "*")) {
-			return nil, fmt.Errorf("%w: source wildcard is only allowed once at the end", ErrInvalidAPIKeyModelMapping)
+		pattern, ok := modelmap.Parse(source)
+		if !ok || !modelmap.Concrete(target) {
+			return nil, fmt.Errorf("%w: invalid source pattern or target", ErrInvalidAPIKeyModelMapping)
 		}
-		if strings.Contains(target, "*") {
-			return nil, fmt.Errorf("%w: target wildcard is not allowed", ErrInvalidAPIKeyModelMapping)
+		if seen[pattern] {
+			return nil, fmt.Errorf("%w: duplicate source", ErrInvalidAPIKeyModelMapping)
 		}
+		seen[pattern] = true
 		if source == target {
 			return nil, fmt.Errorf("%w: source and target must differ", ErrInvalidAPIKeyModelMapping)
-		}
-		if _, exists := normalized[source]; exists {
-			return nil, fmt.Errorf("%w: duplicate source after trimming", ErrInvalidAPIKeyModelMapping)
 		}
 		normalized[source] = target
 	}
@@ -81,24 +81,30 @@ func NormalizeAPIKeyModelMapping(mapping map[string]string) (map[string]string, 
 
 // ResolveModelMapping trims requestedModel and returns its single redirect
 // result with a match flag. Empty input or rules returns the trimmed input with
-// false; exact names precede the longest matching trailing-wildcard source, and
+// false; exact names precede the most specific matching wildcard, and
 // targets are not resolved again.
 func ResolveModelMapping(mapping map[string]string, requestedModel string) (string, bool) {
 	requestedModel = strings.TrimSpace(requestedModel)
 	if requestedModel == "" || len(mapping) == 0 {
 		return requestedModel, false
 	}
-	return modelmap.Resolve(mapping, requestedModel)
+	result := modelmap.Lookup(mapping, requestedModel)
+	return result.Target, result.Matched
 }
 
-// ResolveModelMapping resolves one alias using this Key's configured model
-// redirects. A nil Key returns the trimmed request name with false, and the
-// returned target receives no additional match against this mapping.
-func (k *APIKey) ResolveModelMapping(requestedModel string) (string, bool) {
+// LookupModelMapping distinguishes ambiguous saved sources from an ordinary miss.
+func (k *APIKey) LookupModelMapping(requestedModel string) modelmap.Result {
+	name := strings.TrimSpace(requestedModel)
 	if k == nil {
-		return strings.TrimSpace(requestedModel), false
+		return modelmap.Result{Target: name}
 	}
-	return ResolveModelMapping(k.ModelMapping, requestedModel)
+	return modelmap.Lookup(k.ModelMapping, name)
+}
+
+// ResolveModelMapping exposes the eligible target to catalogue consumers.
+func (k *APIKey) ResolveModelMapping(requestedModel string) (string, bool) {
+	result := k.LookupModelMapping(requestedModel)
+	return result.Target, result.Matched
 }
 
 // CloneModelMapping copies string rules into a newly allocated model mapping.
@@ -110,67 +116,36 @@ func CloneModelMapping(mapping map[string]string) map[string]string {
 	return cloned
 }
 
-// AppendAPIKeyModelAliases returns trimmed, deduplicated models followed by
-// eligible exact aliases in lexical order. Empty names are omitted, and a nil
-// input produces an allocated result.
-//
-// Alias eligibility is tested against the original available-model input after
-// name trimming. A target must already be available; wildcard sources and
-// sources already listed as models are omitted. The returned slice is newly
-// allocated, so appending aliases does not modify the input slice backing
-// storage.
-func AppendAPIKeyModelAliases(models []string, mapping map[string]string) []string {
-	seen := make(map[string]struct{}, len(models)+len(mapping))
-	result := make([]string, 0, len(models)+len(mapping))
-	for _, model := range models {
-		model = strings.TrimSpace(model)
-		if model == "" {
-			continue
-		}
-		if _, exists := seen[model]; exists {
-			continue
-		}
-		seen[model] = struct{}{}
-		result = append(result, model)
+// ProjectModelNames reuses one index for alias visibility and metadata
+// lookup. A concrete group spelling takes precedence over case variants.
+// Only original group models can be destinations, never appended aliases.
+func (k *APIKey) ProjectModelNames(models []string) ([]string, modelmap.Compiled) {
+	if k == nil {
+		return models, modelmap.Compiled{}
 	}
-	// Enumerate against the supplied target set after preserving its model
-	// order; aliases are appended once and cannot make another alias available.
-	result = append(result, AvailableAPIKeyModelAliases(models, mapping)...)
-	return result
-}
-
-// AvailableAPIKeyModelAliases returns sorted exact alias names whose targets
-// appear in the supplied models. Model names are trimmed for availability
-// checks; configured source and target strings are used as supplied, so callers
-// pass normalized rules. Wildcard sources and aliases already listed as models
-// are omitted, and nil inputs return a nonnil empty slice.
-//
-// Eligibility uses the supplied model set throughout enumeration. Returning one
-// alias cannot make another alias that targets it eligible in the same result.
-func AvailableAPIKeyModelAliases(models []string, mapping map[string]string) []string {
-	availableTargets := make(map[string]struct{}, len(models))
-	seen := make(map[string]struct{}, len(models)+len(mapping))
-	for _, model := range models {
-		model = strings.TrimSpace(model)
-		if model == "" {
-			continue
+	index := modelmap.Compile(k.ModelMapping)
+	targets := make(map[string]bool, len(models))
+	seen := make(map[string]bool, len(models)+len(k.ModelMapping))
+	result := make([]string, 0, len(models)+len(k.ModelMapping))
+	appendName := func(name string) {
+		source := modelmap.Normalize(name)
+		if source != "" && !seen[source] {
+			seen[source] = true
+			result = append(result, strings.TrimSpace(name))
 		}
-		availableTargets[model] = struct{}{}
-		seen[model] = struct{}{}
 	}
-	aliases := make([]string, 0, len(mapping))
-	for source, target := range mapping {
+	for _, model := range models {
+		targets[strings.TrimSpace(model)] = true
+		appendName(model)
+	}
+	for _, source := range slices.Sorted(maps.Keys(k.ModelMapping)) {
 		if strings.Contains(source, "*") {
 			continue
 		}
-		if _, available := availableTargets[target]; !available {
-			continue
+		resolved := index.Lookup(source)
+		if resolved.Matched && targets[resolved.Target] {
+			appendName(source)
 		}
-		if _, exists := seen[source]; exists {
-			continue
-		}
-		aliases = append(aliases, source)
 	}
-	sort.Strings(aliases)
-	return aliases
+	return result, index
 }

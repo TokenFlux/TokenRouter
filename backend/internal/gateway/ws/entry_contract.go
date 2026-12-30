@@ -189,7 +189,7 @@ type EntryPorts interface {
 	// Redirect applies API Key model redirection and records its trace in the
 	// returned context. RunEntry keeps the client identifier separately, then uses
 	// the redirected model for moderation and group planning.
-	Redirect(context.Context, string) (context.Context, string)
+	Redirect(context.Context, string) (context.Context, string, error)
 	// BindContext attaches the derived entry context to the owning HTTP request.
 	BindContext(context.Context)
 	// ObserveFirst publishes the client model and connection diagnostics.

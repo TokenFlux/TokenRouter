@@ -526,6 +526,7 @@ import Toggle from '@/components/common/Toggle.vue'
 import Icon from '@/components/icons/Icon.vue'
 import SettingsTabs from '@/components/common/settings/SettingsTabs.vue'
 import ModelReferenceInput from '@/components/admin/model-attributes/ModelReferenceInput.vue'
+import { normalizeModelSource, parseModelPattern } from '@/utils/modelMappingRules'
 import { validateModelReferences } from '@/components/admin/model-attributes/modelReferences'
 import ModelAttributeDisclosure from '@/components/admin/model-attributes/ModelAttributeDisclosure.vue'
 import ModelAttributesFields from '@/components/admin/model-attributes/ModelAttributesFields.vue'
@@ -879,6 +880,26 @@ function resetPreview() {
   previewLoading.value = false
 }
 
+// Validate selectors together with the source before preview and save.
+// Only identical selectors compete for duplicate status.
+function ruleError() {
+  const seen = new Set<string>()
+  for (const [index, rule] of form.value.rules.entries()) {
+    const selector = Object.entries(rule.match ?? {})
+      .filter(([, v]) => v)
+      .sort(([a], [b]) => a.localeCompare(b))
+    for (const model of rule.models) {
+      const key = JSON.stringify([normalizeModelSource(model), selector])
+      if (!parseModelPattern(model) || seen.has(key))
+        return t('admin.modelAttributes.invalidPattern', { index: index + 1, model })
+      seen.add(key)
+    }
+  }
+  return validateModelReferences(form.value.rules.filter(isReferenceRule))
+    ? t('admin.pricing.referenceInvalid')
+    : ''
+}
+
 // preview resolves the current draft for a selected group and nonempty model. Missing selection
 // or a pending preview skips the request. A new sequence identifies the invocation and guards
 // result, error, and loading updates when it completes.
@@ -887,8 +908,9 @@ function resetPreview() {
 // previous result. Null routes represent an unrequested or reset preview, while a returned
 // empty array represents a completed lookup with no matched routes.
 async function preview() {
-  if (validateModelReferences(form.value.rules.filter(isReferenceRule))) {
-    previewError.value = t('admin.pricing.referenceInvalid')
+  const issue = ruleError()
+  if (issue) {
+    previewError.value = issue
     return
   }
   if (!previewGroup.value || !previewModel.value.trim() || previewLoading.value) return
@@ -966,8 +988,9 @@ function addRule() {
 async function save() {
   if (saving.value) return
   formError.value = ''
-  if (validateModelReferences(form.value.rules.filter(isReferenceRule))) {
-    formError.value = t('admin.pricing.referenceInvalid')
+  const issue = ruleError()
+  if (issue) {
+    formError.value = issue
     void tabsRef.value?.selectTab('rules')
     return
   }

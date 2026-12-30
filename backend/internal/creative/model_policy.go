@@ -75,7 +75,11 @@ func ResolveCreativeGroupModelPolicy(policy accessview.GroupRoutingPolicy, reque
 // restriction stage permits it. Upstream-stage restrictions are deferred until
 // provider model resolution supplies the actual model being sent.
 func (p groupModelPolicy) resolve(requested string) (string, bool) {
-	mapped := p.view.ResolveModel(requested)
+	resolved := p.view.LookupModel(requested)
+	if resolved.Conflict {
+		return "", false
+	}
+	mapped := resolved.Target
 	if p.view.RestrictionSource() != routing.BillingModelSourceUpstream {
 		model := routing.ModelForRestriction(p.view.RestrictionSource(), requested, mapped)
 		if p.view.IsModelRestricted(model) {

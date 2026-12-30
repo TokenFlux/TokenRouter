@@ -70,6 +70,13 @@ func TestGeminiCatalogSingleHop(t *testing.T) {
 		require.JSONEq(t, entry.Raw, one.Body.String())
 	}
 	c, w = modelsContext()
+	c.Params = gin.Params{{Key: "model", Value: "REVIEW"}}
+	c.Request = httptest.NewRequest(http.MethodGet, "/v1beta/models/REVIEW", nil)
+	gatewayhttp.ApplyAPIKeyModelRedirect(c, key)
+	handler.GeminiV1BetaGetModel(c)
+	require.Equal(t, http.StatusOK, w.Code)
+	require.Equal(t, "b", gjson.Get(w.Body.String(), "description").String())
+	c, w = modelsContext()
 	c.Params = gin.Params{{Key: "model", Value: "wild-unlisted"}}
 	c.Request = httptest.NewRequest(http.MethodGet, "/v1beta/models/"+c.Param("model"), nil)
 	gatewayhttp.ApplyAPIKeyModelRedirect(c, key)

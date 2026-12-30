@@ -2193,3 +2193,21 @@ func TestAdminService_ClaudeCodeAllowedClientsValidationAndChainedFallback(t *te
 	})
 	require.Equal(t, "INVALID_CLAUDE_CODE_ALLOWED_CLIENTS", apperror.Reason(err))
 }
+
+// TestGroupAdminValidatesBeforeTrimming protects the original source set
+// from lossy map construction before the write can report duplicates.
+func TestGroupAdminValidatesBeforeTrimming(t *testing.T) {
+	policy := accessview.GroupRoutingPolicy{Enabled: true, ModelMapping: map[string]string{"gpt-*-luna": "a", " gpt-*-luna ": "b"}}
+	repo := &groupRepoStubForAdmin{getByID: &routing.Group{ID: 1, Name: "test", Status: billing.StatusActive}}
+	svc := newGroupAdminPortsForTest(repo, nil, nil, repo, nil, nil, nil)
+	_, err := svc.CreateGroup(t.Context(), &routing.CreateGroupInput{Name: "test", RateMultiplier: 1, RoutingPolicy: policy})
+	require.ErrorContains(t, err, "MAPPING_PATTERN_CONFLICT")
+	_, err = svc.UpdateGroup(t.Context(), 1, &routing.UpdateGroupInput{RoutingPolicy: &policy})
+	require.ErrorContains(t, err, "MAPPING_PATTERN_CONFLICT")
+	delete(policy.ModelMapping, "gpt-*-luna")
+	policy.ModelMapping[" gpt-*-luna "] = " Target "
+	group, err := svc.UpdateGroup(t.Context(), 1, &routing.UpdateGroupInput{RoutingPolicy: &policy})
+	require.NoError(t, err)
+	require.Equal(t, map[string]string{"gpt-*-luna": "Target"}, group.RoutingPolicy.ModelMapping)
+	require.Equal(t, " Target ", policy.ModelMapping[" gpt-*-luna "])
+}

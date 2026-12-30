@@ -87,6 +87,20 @@ func (m *ModelAttributeMatch) Matches(target modelrules.Target) bool {
 	return true
 }
 
+// specificity counts the constraints applied to an already matching route.
+func (m *ModelAttributeMatch) specificity() int {
+	if m == nil {
+		return 0
+	}
+	count := 0
+	for _, value := range [...]string{m.Platform, m.ProviderType, m.ProviderMode, m.Site, m.ClientProtocol, m.UpstreamProtocol} {
+		if value != "" {
+			count++
+		}
+	}
+	return count
+}
+
 // Validate checks populated route selectors against declared platform,
 // provider, mode, site, and protocol values. Nil receivers are valid, and each
 // field is checked independently rather than validating complete provider
@@ -361,7 +375,7 @@ func (s *ModelAttributeService) resolve(view modelrules.View, config *ModelAttri
 func (s *ModelAttributeService) Preview(ctx context.Context, groupID int64, targets []modelrules.Target, draft *ModelAttributeConfig) ([]modelrules.Resolution, error) {
 	config := draft
 	if draft != nil {
-		if err := draft.ValidateReferences(); err != nil {
+		if err := draft.validateRules(); err != nil {
 			return nil, err
 		}
 	}

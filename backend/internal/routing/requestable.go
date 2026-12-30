@@ -569,7 +569,11 @@ func (q *requestableQuery) resolve(ctx context.Context, requestedModel string) (
 	// A blank mapping supplies no usable identity. Retain the requested name so
 	// downstream model support and price-source checks still evaluate a concrete
 	// candidate.
-	if mapped := strings.TrimSpace(policy.ResolveModel(requestedModel)); mapped != "" {
+	resolvedMapping := policy.LookupModel(requestedModel)
+	if resolvedMapping.Conflict {
+		return RequestableModel{}, false
+	}
+	if mapped := strings.TrimSpace(resolvedMapping.Target); mapped != "" {
 		groupMappedModel = mapped
 	}
 

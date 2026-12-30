@@ -67,3 +67,21 @@ func TestResolveModelPricingReferences(t *testing.T) {
 	_, card = service.ResolveModelPricing(t.Context(), 7, "custom-one")
 	require.Equal(t, 3.0, *card.InputPrice)
 }
+
+// TestReferenceWildcardBoundaries prevents self-references through a matching
+// suffix or normalized Google resource, while allowing direct exceptions.
+func TestReferenceWildcardBoundaries(t *testing.T) {
+	for _, name := range []string{"gpt-6-luna", "models/GPT-6.2-LUNA", "publishers/google/models/gpt-7-luna"} {
+		require.Error(t, validateReference(name, []string{"gpt-*-luna"}))
+	}
+	v := PricingConfigValidation{}
+	rows := []pricing.ModelPricingEntry{
+		{Models: []string{"gpt-*"}, InputPrice: testPtrFloat64(1)},
+		{Models: []string{"gpt-*-luna"}, ReferenceModel: "base"},
+		{Models: []string{"gpt-6-luna"}, InputPrice: testPtrFloat64(0)},
+	}
+	require.NoError(t, v.PricingEntries(rows))
+	require.Error(t, v.ProviderStatsPricing([]pricing.ModelPricingEntry{rows[0], rows[2]}))
+	rows[2].Models = []string{"GPT-*-LUNA"}
+	require.Error(t, v.PricingEntries(rows))
+}

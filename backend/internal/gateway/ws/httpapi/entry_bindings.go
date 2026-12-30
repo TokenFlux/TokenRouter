@@ -188,7 +188,7 @@ func (p *openAIWSEntryAdapter) Prompt(ctx context.Context, body []byte) []byte {
 
 // Redirect applies the connection Key's model redirect and returns its trace
 // context.
-func (p *openAIWSEntryAdapter) Redirect(ctx context.Context, model string) (context.Context, string) {
+func (p *openAIWSEntryAdapter) Redirect(ctx context.Context, model string) (context.Context, string, error) {
 	return gatewayhttp.APIKeyModelRedirectContext(ctx, p.key, model)
 }
 

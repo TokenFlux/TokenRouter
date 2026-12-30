@@ -63,3 +63,38 @@ func TestExecuteImageAPIKeyStreamOnly(t *testing.T) {
 		}
 	}
 }
+
+// TestLegacyCompactProbeUsesRequestedIdentity checks that probes and gateway
+// selection agree when an ordinary alias and dedicated Compact rule coexist.
+func TestLegacyCompactProbeUsesRequestedIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		rules map[string]any
+		want  string
+	}{
+		{map[string]any{"GPT-*-luna": "preferred", "base": "second"}, "preferred"},
+		{map[string]any{"BASE": "second"}, "second"},
+		{map[string]any{"GPT-*-luna": "a", "gpt-*-LUNA": "b", "base": "second"}, ""},
+	} {
+		transport := &codexInviteResetHTTPUpstreamStub{responses: []*http.Response{{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("{}"))}}}
+		probe := &OpenAIProviderTest{
+			Transport:    transport,
+			ValidateURL:  func(raw string) (string, error) { return raw, nil },
+			ApplyRouting: func(*TestRun, *providercore.Record, *http.Request, bool) {},
+			ResolveTLS:   func(*TestRun, *providercore.Record) *tlsfingerprint.Profile { return nil },
+		}
+		run := NewTestRun(t.Context(), nil, &imageProbeSink{})
+		record := &providercore.Record{Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey, Credentials: map[string]any{
+			"api_key": "fixture", "model_mapping": map[string]any{"gpt-*": "base"}, "compact_model_mapping": tc.rules,
+		}}
+		err := probe.Execute(run, record, "gpt-6-luna", "", providercore.ProviderTestModeLegacyCompact)
+		run.Cancel()
+		if tc.want == "" {
+			require.ErrorContains(t, err, "ambiguous model mapping")
+			require.Empty(t, transport.requests)
+			continue
+		}
+		require.NoError(t, err)
+		require.Len(t, transport.bodies, 1)
+		require.Equal(t, tc.want, gjson.Get(transport.bodies[0], "model").String())
+	}
+}

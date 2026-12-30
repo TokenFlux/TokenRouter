@@ -379,6 +379,10 @@ export default {
     referenceTarget: 'Target model',
     referenceHint:
       'Uses the effective configuration of the target model. Missing target data stays unavailable.',
+    mappingHint:
+      'Sources ignore case and allow one * anywhere. Exact matches win, then more fixed characters, then a longer prefix.',
+    invalidModelPattern: 'Invalid model source {model}. Use at most one *.',
+    modelConflictDuplicate: 'Duplicate sources {model1} and {model2}. Matching ignores case.',
     referenceInvalid: 'Enter a concrete target that does not match any mapping source.',
     billingSettings: {
       title: 'Billing settings',

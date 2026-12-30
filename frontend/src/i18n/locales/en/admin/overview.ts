@@ -639,7 +639,7 @@ export default {
     routingPolicy: {
       mapping: 'Model mapping',
       mappingHint:
-        'Group mapping runs before provider mapping. Exact names and trailing * wildcards are supported.',
+        'Group mapping runs before provider mapping. Sources ignore case and allow one * anywhere. Exact matches win, then more fixed characters, then a longer prefix.',
       addMapping: 'Add mapping',
       mappingEmpty: 'No model mappings configured',
       source: 'Source model',

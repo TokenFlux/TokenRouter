@@ -133,7 +133,7 @@ export function buildModelMappingObject(
 // ModelMappingValidationErrorKey names the admin.providers i18n key for the first
 // invalid source wildcard, target wildcard, or duplicate (source, effort) row.
 export type ModelMappingValidationErrorKey =
-  'effortMappingDuplicate' | 'wildcardOnlyAtEnd' | 'targetNoWildcard'
+  'effortMappingDuplicate' | 'sourceWildcardInvalid' | 'targetNoWildcard' | 'incompleteMapping'
 
 // firstModelMappingRowError validates provider mapping rows for duplicate (source,
 // effort) pairs and wildcard placement before submission. Returning the first error
@@ -144,14 +144,16 @@ export function firstModelMappingRowError(
 ): ModelMappingValidationErrorKey | null {
   const issues = validateModelMappingRows(rows, {
     ...WILDCARD_ONLY_RULES,
+    required: true,
     uniqueSource: true,
   })
   for (const issue of issues) {
+    if (issue.from === 'sourceRequired' || issue.to === 'targetRequired') return 'incompleteMapping'
     if (issue.from === 'duplicateSource') {
       return 'effortMappingDuplicate'
     }
     if (issue.from) {
-      return 'wildcardOnlyAtEnd'
+      return 'sourceWildcardInvalid'
     }
     if (issue.to) {
       return 'targetNoWildcard'

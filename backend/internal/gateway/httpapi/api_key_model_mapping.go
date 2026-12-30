@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 	"mime"
 	"net/http"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/modeltrace"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
+	"github.com/TokenFlux/TokenRouter/internal/routing/modelmap"
 )
 
 // api_key_model_mapping.go applies API-key model redirects and restores client
@@ -44,58 +46,55 @@ type ApiKeyModelResponseWriter struct {
 // resolves one rule, and tool models are considered independently of whether
 // that primary rule matched.
 //
-// A successful primary rewrite installs a shared trace and response writer after
-// tool-model rewriting. Failed primary rewriting leaves that restoration state
-// uninstalled; tool rewrite errors are ignored so the protocol handler can
-// validate the remaining request. Callers run this after prefix selection so
-// a key alias cannot change which composite group was chosen.
+// Syntax failures remain the protocol handler's responsibility. An ambiguous
+// primary or tool alias stops admission before funding or upstream work.
 // @project-doc docs/domains/api_key_routing.md#redirect_order
 func ApplyAPIKeyModelRedirect(c *gin.Context, apiKey *apikey.APIKey) {
 	if c == nil || c.Request == nil || apiKey == nil || len(apiKey.ModelMapping) == 0 {
 		return
 	}
-	if c.Request.URL != nil && c.Request.Method == http.MethodGet && IsRealtimeEndpoint(c.Request.URL.Path) {
-		sourceModel := strings.TrimSpace(c.Request.URL.Query().Get("model"))
-		if sourceModel == "" {
-			return
+	if err := applyKeyRedirect(c, apiKey); errors.Is(err, modelmap.ErrConflict) {
+		renderer := standardAuthorizationErrors
+		if IsGeminiNativeModelEndpoint(c.Request.URL.Path) {
+			renderer = googleAuthorizationErrors
 		}
-		ctx, targetModel := APIKeyModelRedirectContext(c.Request.Context(), apiKey, sourceModel)
-		if targetModel != sourceModel {
+		renderer.abort(c, http.StatusBadRequest, "MODEL_MAPPING_CONFLICT", err.Error())
+	}
+}
+
+func applyKeyRedirect(c *gin.Context, key *apikey.APIKey) error {
+	if c.Request.URL != nil && c.Request.Method == http.MethodGet && IsRealtimeEndpoint(c.Request.URL.Path) {
+		source := strings.TrimSpace(c.Request.URL.Query().Get("model"))
+		ctx, target, err := APIKeyModelRedirectContext(c.Request.Context(), key, source)
+		if err != nil {
+			return err
+		}
+		if target != source {
 			query := c.Request.URL.Query()
-			query.Set("model", targetModel)
+			query.Set("model", target)
 			c.Request.URL.RawQuery = query.Encode()
 			c.Request = c.Request.WithContext(ctx)
 		}
-		return
+		return nil
 	}
 	EnsureRequestValidationMemo(c)
-
-	sourceModel, geminiModel, ok := ApiKeyRequestModel(c)
+	source, gemini, ok := ApiKeyRequestModel(c)
 	if !ok {
-		// Tools may have usable aliases even when the primary model cannot be
-		// parsed; leave rewriting failures for the protocol handler's request validation.
-		_ = RewriteAPIKeyAdditionalModels(c.Request, apiKey)
-		return
+		return RewriteAPIKeyAdditionalModels(c.Request, key)
 	}
-	targetModel, matched := apiKey.ResolveModelMapping(sourceModel)
-	if !matched {
-		// A primary model without a key rule still permits independent tool aliases.
-		// Ignore tool rewriting errors so the protocol handler validates this body.
-		_ = RewriteAPIKeyAdditionalModels(c.Request, apiKey)
-		return
+	result := key.LookupModelMapping(source)
+	if result.Conflict {
+		return modelmap.ErrConflict
 	}
-
-	if geminiModel {
-		RewriteCompositeGeminiParams(c, targetModel)
-	} else if err := RewriteCompositeRequestModel(c.Request, targetModel); err != nil {
-		// Protocol handling supplies request validation on this path. Installing a
-		// response trace here would claim a primary redirect that did not complete.
-		return
+	if result.Matched {
+		if gemini {
+			RewriteCompositeGeminiParams(c, result.Target)
+		} else if err := RewriteCompositeRequestModel(c.Request, result.Target); err != nil {
+			return err
+		}
+		SetAPIKeyModelRedirectContext(c, source, result.Target)
 	}
-	// The primary redirect already succeeded. Keep its trace even if tools cannot
-	// be rewritten, and let the protocol handler validate those remaining tool fields.
-	_ = RewriteAPIKeyAdditionalModels(c.Request, apiKey)
-	SetAPIKeyModelRedirectContext(c, sourceModel, targetModel)
+	return RewriteAPIKeyAdditionalModels(c.Request, key)
 }
 
 // ApiKeyRequestModel reads the primary model and reports whether it came from a Gemini URL and was parsed successfully.
@@ -208,19 +207,23 @@ func (w *ApiKeyModelResponseWriter) WriteString(value string) (int, error) {
 // A nil context becomes a background context, and unmatched or nil-key input
 // returns the trimmed client model. A match installs a shared redirect trace
 // and client telemetry before returning the target to WS or Live execution.
-func APIKeyModelRedirectContext(ctx context.Context, apiKey *apikey.APIKey, clientModel string) (context.Context, string) {
+func APIKeyModelRedirectContext(ctx context.Context, apiKey *apikey.APIKey, clientModel string) (context.Context, string, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	clientModel = strings.TrimSpace(clientModel)
-	targetModel, matched := apiKey.ResolveModelMapping(clientModel)
-	if !matched {
-		return ctx, clientModel
+	result := apiKey.LookupModelMapping(clientModel)
+	if result.Conflict {
+		return ctx, "", modelmap.ErrConflict
 	}
+	if !result.Matched {
+		return ctx, clientModel, nil
+	}
+	targetModel := result.Target
 	trace := modeltrace.NewAPIKeyModelRedirectTrace(clientModel, clientModel, targetModel)
 	ctx = modeltrace.WithContext(ctx, trace)
 	ctx = context.WithValue(ctx, telemetry.ClientModel, clientModel)
-	return ctx, targetModel
+	return ctx, targetModel, nil
 }
 
 // PropagateAPIKeyModelRedirectTrace carries the redirect trace and client model into an asynchronous task context.

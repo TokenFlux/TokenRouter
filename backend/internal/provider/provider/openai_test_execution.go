@@ -20,6 +20,7 @@ import (
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
+	"github.com/TokenFlux/TokenRouter/internal/routing/modelmap"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
@@ -110,16 +111,21 @@ func (s *OpenAIProviderTest) Execute(c *TestRun, value *providercore.Record, mod
 		testTypes = []string{requestedType}
 	}
 
-	testModelID := strings.TrimSpace(modelID)
-	// Compact modes choose different model rules before fixed payload creation.
-	// Native V2 uses the ordinary mapped target, while legacy compact applies its
-	// configured compact mapping afterward.
-	testModelID = mappedTestModel(value, testModelID)
+	// Native V2 keeps the ordinary model. Legacy Compact first checks
+	// the original request, then the ordinary target, just like forwarding.
+	requested := strings.TrimSpace(modelID)
+	testModelID := mappedTestModel(value, requested)
 	if mode == providercore.ProviderTestModeCompact {
 		return s.executeNativeCompaction(c, value, testModelID)
 	}
 	if mode == providercore.ProviderTestModeLegacyCompact {
-		testModelID = providercore.ResolveCompactForwardModel(value, testModelID)
+		result := value.LookupCompactModel(requested, testModelID)
+		if result.Conflict {
+			return (TestStreamOutput{}).Error(c, modelmap.ErrConflict.Error())
+		}
+		if result.Matched && result.Target != "" {
+			testModelID = result.Target
+		}
 		return s.executeLegacyCompact(c, value, testModelID)
 	}
 

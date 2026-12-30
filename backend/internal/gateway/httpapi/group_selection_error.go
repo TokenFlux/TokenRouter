@@ -10,6 +10,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/modeldisplay"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/modelmap"
 )
 
 // group_selection_error.go presents group selection business errors and
@@ -33,6 +34,10 @@ import (
 // list filter displayed alternatives using the effective key; the catalogue
 // argument is currently unused.
 func WriteGroupSelectionBusinessError(c *gin.Context, err error, streamStarted bool, readAccess func(*gin.Context) (*apikey.APIKey, bool), catalogue modeldisplay.Catalog, writeError func(int, string, string, bool)) bool {
+	if errors.Is(err, modelmap.ErrConflict) {
+		writeError(http.StatusServiceUnavailable, "model_mapping_conflict", modelmap.ErrConflict.Error(), streamStarted)
+		return true
+	}
 	if errors.Is(err, routing.ErrClaudeCodeOnly) {
 		MarkOpsClientBusinessLimited(c, OpsClientBusinessLimitedReasonLocalFeatureGate)
 		writeError(http.StatusForbidden, "permission_error", routing.ErrClaudeCodeOnly.Error(), streamStarted)

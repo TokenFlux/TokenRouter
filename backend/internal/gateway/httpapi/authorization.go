@@ -215,6 +215,9 @@ func newAPIKeyAuthorization(apiKeyService *apikey.APIKeyService, subscriptionSer
 		ctx = apikey.WithFastModePolicy(ctx, apiKey.FastModePolicy)
 		c.Request = c.Request.WithContext(apikey.WithForceClaude1hCache(ctx, apiKey.ForceClaude1hCache))
 		ApplyAPIKeyModelRedirect(c, apiKey)
+		if c.IsAborted() {
+			return
+		}
 		// Existing results and usage remain accessible after consumption eligibility
 		// ends for both ordinary and composite keys; identity checks still apply
 		// before these operations bypass funding enforcement.

@@ -68,6 +68,9 @@ func isGroupModelRestricted(ctx context.Context, policies *routing.PricingConfig
 		return false
 	}
 	mapping := policies.ResolveGroupMapping(ctx, *groupID, requestedModel)
+	if mapping.MappingConflict {
+		return true
+	}
 	billingModel := routing.ModelForRestriction(mapping.RestrictionModelSource, requestedModel, mapping.MappedModel)
 	if billingModel == "" {
 		return false

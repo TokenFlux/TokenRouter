@@ -1,12 +1,16 @@
 package apikey
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/modelmap"
 )
 
 // TestNormalizeAPIKeyModelMapping supplies a padded exact rule alongside an
@@ -30,15 +34,15 @@ func TestNormalizeAPIKeyModelMapping(t *testing.T) {
 // the configured maximum.
 func TestNormalizeAPIKeyModelMappingRejectsInvalidRules(t *testing.T) {
 	tests := map[string]map[string]string{
-		"空来源":    {" ": "target"},
-		"空目标":    {"source": " "},
-		"自身映射":   {"source": "source"},
-		"来源中间通配": {"source*-x": "target"},
-		"来源多个通配": {"source**": "target"},
-		"目标通配":   {"source": "target*"},
-		"去空格后重复": {"source": "one", " source ": "two"},
-		"来源过长":   {strings.Repeat("源", MaxAPIKeyModelNameRunes+1): "target"},
-		"目标过长":   {"source": strings.Repeat("目", MaxAPIKeyModelNameRunes+1)},
+		"空来源":     {" ": "target"},
+		"空目标":     {"source": " "},
+		"自身映射":    {"source": "source"},
+		"来源大小写重复": {"source*-x": "target", "Source*-X": "other"},
+		"来源多个通配":  {"source**": "target"},
+		"目标通配":    {"source": "target*"},
+		"去空格后重复":  {"source": "one", " source ": "two"},
+		"来源过长":    {strings.Repeat("源", MaxAPIKeyModelNameRunes+1): "target"},
+		"目标过长":    {"source": strings.Repeat("目", MaxAPIKeyModelNameRunes+1)},
 	}
 	for name, mapping := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -59,7 +63,7 @@ func TestNormalizeAPIKeyModelMappingRejectsInvalidRules(t *testing.T) {
 
 // TestResolveAPIKeyModelMappingPriorityAndSinglePass combines exact,
 // overlapping wildcard, chained-target, and differently cased source rules. It
-// checks exact priority, longest-prefix selection, case-sensitive matching, and
+// checks exact priority, longest-prefix selection, case-insensitive matching, and
 // return of a target after one pass.
 func TestResolveAPIKeyModelMappingPriorityAndSinglePass(t *testing.T) {
 	mapping := map[string]string{
@@ -67,7 +71,7 @@ func TestResolveAPIKeyModelMappingPriorityAndSinglePass(t *testing.T) {
 		"codex-auto-*":      "wildcard-long",
 		"codex-auto-review": "gpt-5.6-luna",
 		"gpt-5.6-luna":      "must-not-chain",
-		"Codex-*":           "case-sensitive",
+		"CoDex-*-beta":      "case-folded",
 	}
 
 	model, matched := ResolveModelMapping(mapping, "codex-auto-review")
@@ -78,32 +82,67 @@ func TestResolveAPIKeyModelMappingPriorityAndSinglePass(t *testing.T) {
 	require.True(t, matched)
 	require.Equal(t, "wildcard-long", model)
 
-	model, matched = ResolveModelMapping(mapping, "Codex-review")
+	model, matched = ResolveModelMapping(mapping, "Codex-review-beta")
 	require.True(t, matched)
-	require.Equal(t, "case-sensitive", model)
+	require.Equal(t, "case-folded", model)
 
 	model, matched = ResolveModelMapping(mapping, "CODEX-review")
-	require.False(t, matched)
-	require.Equal(t, "CODEX-review", model)
+	require.True(t, matched)
+	require.Equal(t, "wildcard-short", model)
 }
 
-// TestAppendAPIKeyModelAliases supplies repeated models and unsorted aliases
+// TestProjectModelNames supplies repeated models and unsorted aliases
 // with available and absent targets plus a wildcard source. It checks model deduplication,
 // retained model order, and lexical ordering of the eligible exact aliases.
-func TestAppendAPIKeyModelAliases(t *testing.T) {
-	models := AppendAPIKeyModelAliases(
-		[]string{"gpt-5.6-luna", "claude-sonnet-4-6", "gpt-5.6-luna"},
-		map[string]string{
-			"z-review": "gpt-5.6-luna",
-			"a-review": "gpt-5.6-luna",
-			"missing":  "not-requestable",
-			"wild-*":   "gpt-5.6-luna",
-		},
-	)
+func TestProjectModelNames(t *testing.T) {
+	key := &APIKey{ModelMapping: map[string]string{
+		"z-review": "gpt-5.6-luna",
+		"a-review": "gpt-5.6-luna",
+		"missing":  "not-requestable",
+		"wild-*":   "gpt-5.6-luna",
+	}}
+	models, _ := key.ProjectModelNames([]string{"gpt-5.6-luna", "claude-sonnet-4-6", "gpt-5.6-luna"})
 	require.Equal(t, []string{
 		"gpt-5.6-luna",
 		"claude-sonnet-4-6",
 		"a-review",
 		"z-review",
 	}, models)
+}
+
+// TestMappingVectors shares boundary cases with the frontend and verifies
+// that indexing cannot change which rule wins, even on legacy collisions.
+func TestMappingVectors(t *testing.T) {
+	data, err := os.ReadFile("../routing/modelmap/testdata/mapping.json")
+	require.NoError(t, err)
+	var cases []struct {
+		Rules         map[string]string
+		Model, Target string
+		Conflict      bool
+	}
+	require.NoError(t, json.Unmarshal(data, &cases))
+	require.NotEmpty(t, cases)
+	for _, tc := range cases {
+		want := modelmap.Result{Target: tc.Target, Matched: tc.Target != "", Conflict: tc.Conflict}
+		if !want.Matched && !want.Conflict {
+			want.Target = tc.Model
+		}
+		for range 20 {
+			require.Equal(t, want, modelmap.Lookup(tc.Rules, tc.Model), tc.Model)
+			keyResult := want
+			if !keyResult.Matched && !keyResult.Conflict {
+				keyResult.Target = strings.TrimSpace(tc.Model)
+			}
+			require.Equal(t, keyResult, (&APIKey{ModelMapping: tc.Rules}).LookupModelMapping(tc.Model), tc.Model)
+			require.Equal(t, want, modelmap.Compile(tc.Rules).Lookup(tc.Model), tc.Model)
+		}
+	}
+}
+
+// TestAliasSpelling retains the existing public name and displays at most
+// one alias for equivalent saved sources with identical destinations.
+func TestAliasSpelling(t *testing.T) {
+	key := &APIKey{ModelMapping: map[string]string{"LUNA": "base", "review": "base", "REVIEW": "base"}}
+	names, _ := key.ProjectModelNames([]string{"Luna", "base"})
+	require.Equal(t, []string{"Luna", "base", "REVIEW"}, names)
 }

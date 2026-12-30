@@ -9,6 +9,7 @@ import (
 	"github.com/tidwall/gjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
+	"github.com/TokenFlux/TokenRouter/internal/routing/modelmap"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
@@ -35,10 +36,8 @@ type Failure struct {
 
 // Models reads provider-specific and global compact model rules on demand.
 type Models interface {
-	// ProviderModel resolves a compact mapping for the requested model on the
-	// current provider. A false result or an empty trimmed value lets Recovery
-	// consult the global setting next.
-	ProviderModel(string) (string, bool)
+	// ProviderModel distinguishes an absent override from a conflicting one.
+	ProviderModel(string) modelmap.Result
 	// GlobalModel returns the configured global compact fallback model when one
 	// exists. Recovery reads it after provider mapping fails, and an empty trimmed
 	// value disables that fallback.
@@ -119,8 +118,12 @@ func (r Recovery) ResolveModel(requested string) string {
 	// Provider-specific compact rules can choose an alternative before a global
 	// default is read. An unusable mapping leaves the global policy responsible
 	// for supplying the current provider's fallback.
-	if mapped, ok := r.Models.ProviderModel(requested); ok {
-		if mapped = strings.TrimSpace(mapped); mapped != "" {
+	result := r.Models.ProviderModel(requested)
+	if result.Conflict {
+		return ""
+	}
+	if result.Matched {
+		if mapped := strings.TrimSpace(result.Target); mapped != "" {
 			return mapped
 		}
 	}

@@ -204,3 +204,27 @@ it('rejects wildcard self references and reference chains', () => {
   first.reference_model = 'missing'
   expect(validatePricingForm([first], t)).toBeNull()
 })
+
+// User cards and provider cost cards share controls but different eligibility.
+it('允许用户价卡配置通配例外并保留成本规则的冲突校验', () => {
+  const form = pricingEntryFromAPI(fullPricing())
+  const rows = [{ ...form, models: ['gpt-*', 'gpt-*-luna', 'gpt-6-luna'] }]
+  expect(validatePricingForm(rows, t)).toBeNull()
+  expect(validatePricingForm(rows, t, 'provider')).toContain('modelConflict')
+  expect(validatePricingForm([{ ...form, models: ['gpt-*-*'] }], t)).toContain(
+    'invalidModelPattern',
+  )
+  expect(
+    validatePricingForm(
+      [
+        {
+          ...form,
+          reference_mode: true,
+          models: ['gpt-*-luna'],
+          reference_model: 'models/GPT-6-luna',
+        },
+      ],
+      t,
+    ),
+  ).toContain('referenceInvalid')
+})

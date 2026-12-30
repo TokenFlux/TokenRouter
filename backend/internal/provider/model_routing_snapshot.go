@@ -15,42 +15,39 @@ import (
 // looks up the request's effort slice directly before falling back to ordinary
 // one-hop model aliases.
 
-// ModelRoutingSnapshot retains copied model aliases and effort-scoped model
-// overrides for subsequent request matching.
+// ModelRoutingSnapshot holds immutable per-effort and ordinary indexes.
 type ModelRoutingSnapshot struct {
-	// mapping and effortMapping hold constructor-copied one-hop alias tables
-	// read by ResolveForEffort. effortMapping is indexed by
-	// canonical reasoning effort label to source-model pattern to target model.
-	// A zero snapshot has nil tables and resolves requests as unmatched.
-	mapping       map[string]string            // retained model alias mapping
-	effortMapping map[string]map[string]string // canonical effort -> source -> target
+	base     modelmap.Compiled
+	byEffort map[string]modelmap.Compiled
 }
 
-// NewModelRoutingSnapshotWithEffort copies ordinary model mappings alongside
-// effort-scoped overrides for request matching. Effort entries are pivoted by
-// canonical effort label into independent nested maps, so later mutations to
-// caller-owned maps cannot alter captured resolution results.
+// NewModelRoutingSnapshotWithEffort isolates the snapshot from subsequent edits.
 func NewModelRoutingSnapshotWithEffort(mapping map[string]string, effortMapping EffortModelMapping) ModelRoutingSnapshot {
-	return ModelRoutingSnapshot{
-		mapping:       maps.Clone(mapping),
-		effortMapping: groupEffortMappingByEffort(effortMapping),
+	s := ModelRoutingSnapshot{base: modelmap.Compile(maps.Clone(mapping))}
+	if grouped := groupEffortMappingByEffort(effortMapping); len(grouped) > 0 {
+		s.byEffort = make(map[string]modelmap.Compiled, len(grouped))
+		for effort, subset := range grouped {
+			s.byEffort[effort] = modelmap.Compile(subset)
+		}
 	}
+	return s
 }
 
-// ResolveForEffort applies captured effort-scoped overrides before falling back
-// to ordinary model mappings. A recognized nonblank effort checks its effort
-// table first using ResolveMappedModel precedence; on miss or empty effort, it
-// resolves against the ordinary mapping. The third return reports whether an
-// effort-scoped rule produced the match.
-func (s ModelRoutingSnapshot) ResolveForEffort(requested, effort string) (mapped string, matched bool, effortMatched bool) {
-	normalized := protocol.NormalizeReasoningEffort(effort)
-	if normalized != "" && len(s.effortMapping) > 0 {
-		if subset := s.effortMapping[normalized]; len(subset) > 0 {
-			if target, ok := modelmap.ResolveTrimmedFallback(subset, requested); ok {
-				return target, true, true
+// Lookup returns the effective rule and whether it came from an effort table.
+// Only an actual miss permits ordinary resolution.
+func (s ModelRoutingSnapshot) Lookup(requested, effort string) (modelmap.Result, bool) {
+	if len(s.byEffort) > 0 {
+		if compiled, ok := s.byEffort[protocol.NormalizeReasoningEffort(effort)]; ok {
+			if r := compiled.Lookup(requested); r.Matched || r.Conflict {
+				return r, true
 			}
 		}
 	}
-	target, ok := modelmap.ResolveTrimmedFallback(s.mapping, requested)
-	return target, ok, false
+	return s.base.Lookup(requested), false
+}
+
+// ResolveForEffort provides the target and match flags for admitted models.
+func (s ModelRoutingSnapshot) ResolveForEffort(requested, effort string) (mapped string, matched bool, effortMatched bool) {
+	result, scoped := s.Lookup(requested, effort)
+	return result.Target, result.Matched, scoped && result.Matched
 }

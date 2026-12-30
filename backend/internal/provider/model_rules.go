@@ -8,16 +8,14 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
-	"github.com/TokenFlux/TokenRouter/internal/routing/modelmap"
 )
 
 // model_rules.go prepares indexed provider model rules for repeated mapping,
 // effort-override lookup, and eligibility checks.
 // Catalogue and batch queries test many names against the same provider rules.
 // Prepared rules copy ordinary and effort-scoped mapping entries and index the
-// effective whitelist once, keeping raw mapping precedence separate from
-// trimmed, case-insensitive whitelist membership. Terminal mapping wildcards
-// are sorted by specificity per mapping table, while exact whitelist keys
+// effective whitelist once. Mapping indexes rank fixed prefix and suffix
+// characters independently of allowlist membership. Exact whitelist keys
 // retain Unicode EqualFold equivalence.
 //
 // Mapping factories and finite platform candidate factories are read during
@@ -33,13 +31,9 @@ type ModelRulesSnapshot struct {
 	// record and rules remain borrowed while configuration indexes are copied.
 	// Keep the record and callback state stable because Supports reads their live
 	// platform and account eligibility during each query check.
-	record *Record            // provider used for eligibility
-	rules  ModelPlatformRules // platform callbacks for eligibility
-	// base and byEffort index ordinary and per-effort one-hop mappings;
-	// effortMapping retains the source-keyed copy exposed by EffortMapping.
-	base          modelmap.Compiled            // indexed ordinary model mapping
-	effortMapping EffortModelMapping           // captured source -> effort -> target map
-	byEffort      map[string]modelmap.Compiled // canonical effort -> indexed mapping
+	record  *Record              // provider used for eligibility
+	rules   ModelPlatformRules   // platform callbacks for eligibility
+	routing ModelRoutingSnapshot // shared by catalog and request selection
 	// exact indexes the trimmed effective whitelist using Unicode SimpleFold keys.
 	// whitelistMember constructs the same keys when checking each candidate model.
 	exact map[string]struct{} // folded exact whitelist keys
@@ -72,14 +66,8 @@ func PrepareModelRules(record *Record, defaults ModelMappingDefaults, rules Mode
 		return result
 	}
 	mapping := ResolveModelMapping(record, defaults)
-	result.base = modelmap.Compile(mapping)
-	result.effortMapping = ResolveEffortModelMapping(record)
-	if grouped := groupEffortMappingByEffort(result.effortMapping); len(grouped) > 0 {
-		result.byEffort = make(map[string]modelmap.Compiled, len(grouped))
-		for effort, subset := range grouped {
-			result.byEffort[effort] = modelmap.Compile(subset)
-		}
-	}
+	effortMapping := ResolveEffortModelMapping(record)
+	result.routing = NewModelRoutingSnapshotWithEffort(mapping, effortMapping)
 	var platformModels []string
 	if defaults.Models != nil {
 		platformModels = defaults.Models(record)
@@ -98,19 +86,18 @@ func PrepareModelRules(record *Record, defaults ModelMappingDefaults, rules Mode
 			result.qoder[rules.NormalizeQoder(pattern)] = struct{}{}
 		}
 	}
-	result.configured = configuredRequestModels(mapping, result.effortMapping, scope, platformModels, result.whitelistMember)
+	result.configured = configuredRequestModels(mapping, effortMapping, scope, platformModels, result.whitelistMember)
 	return result
 }
 
 // Mapping returns a caller-owned copy of the captured ordinary string mapping.
 // A nonnil snapshot is required. Nil mappings remain nil, and changes to the
 // returned map do not change subsequent snapshot matches.
-func (s *ModelRulesSnapshot) Mapping() map[string]string { return s.base.Mapping() }
+func (s *ModelRulesSnapshot) Mapping() map[string]string { return s.routing.base.Mapping() }
 
-// RoutingSnapshot constructs a detached ModelRoutingSnapshot combining this
-// snapshot's captured ordinary and effort-scoped mappings.
+// RoutingSnapshot reuses the immutable captured mapping indexes.
 func (s *ModelRulesSnapshot) RoutingSnapshot() ModelRoutingSnapshot {
-	return NewModelRoutingSnapshotWithEffort(s.base.Mapping(), s.effortMapping)
+	return s.routing
 }
 
 // ConfiguredModels returns a copied slice of sorted configured candidate names.
@@ -118,37 +105,25 @@ func (s *ModelRulesSnapshot) RoutingSnapshot() ModelRoutingSnapshot {
 // callers can edit the returned elements independently of the snapshot.
 func (s *ModelRulesSnapshot) ConfiguredModels() []string { return slices.Clone(s.configured) }
 
-// ResolveMappedModelForEffort returns one captured target using effort-scoped
-// overrides before ordinary mappings. A recognized nonblank effort checks its
-// precompiled effort index first using raw-before-trimmed precedence; on miss
-// or empty effort, ordinary mapping runs. The third return reports whether an
-// effort-scoped rule matched.
+// ResolveMappedModelForEffort uses the same frozen routing table as execution.
 func (s *ModelRulesSnapshot) ResolveMappedModelForEffort(model, effort string) (string, bool, bool) {
-	if normalized := protocol.NormalizeReasoningEffort(effort); normalized != "" && len(s.byEffort) > 0 {
-		if compiled, ok := s.byEffort[normalized]; ok {
-			if mapped, found := compiled.ResolveTrimmedFallback(model); found {
-				return mapped, true, true
-			}
-		}
-	}
-	mapped, found := s.base.ResolveTrimmedFallback(model)
-	return mapped, found, false
+	return s.routing.ResolveForEffort(model, effort)
 }
 
 // MatchedEfforts returns every canonical reasoning effort in deterministic
 // order whose precompiled override table matches model. Unmatched models or
 // absent effort mappings return nil.
 func (s *ModelRulesSnapshot) MatchedEfforts(model string) []string {
-	if s == nil || len(s.byEffort) == 0 || model == "" {
+	if s == nil || len(s.routing.byEffort) == 0 || model == "" {
 		return nil
 	}
 	var matched []string
 	for _, effort := range protocol.AllReasoningEfforts() {
-		compiled, ok := s.byEffort[effort]
+		compiled, ok := s.routing.byEffort[effort]
 		if !ok {
 			continue
 		}
-		if _, found := compiled.ResolveTrimmedFallback(model); found {
+		if compiled.Lookup(model).Matched {
 			matched = append(matched, effort)
 		}
 	}
@@ -164,8 +139,8 @@ func (s *ModelRulesSnapshot) SupportsForEffort(model, effort string) bool {
 	if s == nil || s.record == nil {
 		return false
 	}
-	mapped, _, _ := s.ResolveMappedModelForEffort(model, effort)
-	return s.whitelisted(mapped) && s.record.modelPlatformAllows(mapped, s.rules)
+	result, _ := s.routing.Lookup(model, effort)
+	return !result.Conflict && s.whitelisted(result.Target) && s.record.modelPlatformAllows(result.Target, s.rules)
 }
 
 // FinalModelWhitelisted checks captured scope membership and Qoder site

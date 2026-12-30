@@ -8,6 +8,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
+	"github.com/TokenFlux/TokenRouter/internal/routing/modelmap"
 )
 
 // model_references.go validates single-hop profile references and selects their
@@ -25,13 +26,12 @@ import (
 // Resource spellings use the same identity candidates as price lookup, allowing
 // validation to reject a chain hidden behind a Google resource prefix.
 func validateReference(target string, sources []string) error {
-	if target == "" || strings.Contains(target, "*") {
+	if !modelmap.Concrete(target) {
 		return apperror.BadRequest("INVALID_MODEL_REFERENCE", "reference_model must name a concrete model")
 	}
 	for _, candidate := range pricing.BuildModelIdentityCandidates(target) {
 		for _, pattern := range sources {
-			pattern = strings.ToLower(strings.TrimSpace(pattern))
-			if pattern == candidate || strings.HasSuffix(pattern, "*") && strings.HasPrefix(candidate, strings.TrimSuffix(pattern, "*")) {
+			if source, ok := modelmap.Parse(pattern); ok && source.Matches(candidate) {
 				return apperror.BadRequest("INVALID_MODEL_REFERENCE", "reference target must not match another reference rule")
 			}
 		}

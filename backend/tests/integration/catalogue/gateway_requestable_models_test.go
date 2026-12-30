@@ -217,9 +217,8 @@ func TestResolveRequestableModels_WildcardsMatchConcreteCandidateOnly(t *testing
 }
 
 // TestResolveRequestableModels_UnrestrictedProviderAddsDefaultsAndMappingSource
-// supplies case-colliding aliases and a wildcard provider mapping. The catalogue
-// must retain the selected alias spelling and concrete target while excluding
-// the duplicate spelling and wildcard pattern.
+// keeps an unambiguous alias and the provider targets, while excluding both
+// spellings of a conflicting source and the non-enumerable patterns.
 func TestResolveRequestableModels_UnrestrictedProviderAddsDefaultsAndMappingSource(t *testing.T) {
 	groupID := int64(4103)
 	provider := providercore.Record{
@@ -228,6 +227,8 @@ func TestResolveRequestableModels_UnrestrictedProviderAddsDefaultsAndMappingSour
 		Credentials: map[string]any{
 			"model_mapping": map[string]any{
 				"CUSTOM-Alias": "gpt-5.5",
+				"safe-alias":   "gpt-5.5",
+				"gpt-*-luna":   "gpt-5.6",
 				"custom-alias": "gpt-5.6",
 				"gpt-*":        "gpt-5.5",
 			},
@@ -237,7 +238,9 @@ func TestResolveRequestableModels_UnrestrictedProviderAddsDefaultsAndMappingSour
 
 	result := svc.ResolveRequestableModels(context.Background(), &groupID, capability.PlatformOpenAI)
 	ids := routing.RequestableModelIDs(result.Models)
-	require.Contains(t, ids, "CUSTOM-Alias")
+	require.Contains(t, ids, "safe-alias")
+	require.NotContains(t, ids, "CUSTOM-Alias")
+	require.NotContains(t, ids, "gpt-*-luna")
 	require.Contains(t, ids, "gpt-5.5")
 	require.NotContains(t, ids, "custom-alias")
 	require.NotContains(t, ids, "gpt-*")

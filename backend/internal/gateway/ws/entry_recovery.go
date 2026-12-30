@@ -202,7 +202,11 @@ func (s *entrySession) prepareRetry(route *entryRoute, providerID int64, failove
 		return false
 	}
 	retryCtx := requeststate.WithResponsesFeatures(route.selectionCtx, retryFeatures)
-	retryCtx, route.model = s.ports.Redirect(retryCtx, payloadString(route.body, "model"))
+	retryCtx, route.model, err = s.ports.Redirect(retryCtx, payloadString(route.body, "model"))
+	if err != nil {
+		s.ports.Close(1008, err.Error())
+		return false
+	}
 	var policyErr error
 	route.selectionCtx, route.mapping, policyErr = planWebSocketTurn(retryCtx, s.ports, route.model, route.body, s.effortPolicy)
 	if policyErr != nil {

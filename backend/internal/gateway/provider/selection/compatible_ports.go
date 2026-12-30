@@ -41,7 +41,7 @@ import (
 // concurrency, and the picker's published free-quota gate remain shared across
 // invocations. The scope distinguishes repeated persisted IDs so a selected
 // database record resolves to that record when the gateway restores the result.
-func (s *compatiblePicker) platformSelectorForContext(reqCtx context.Context) (*schedulercore.PlatformSelector, *projectionScope) {
+func (s *compatiblePicker) platformSelectorForContext(reqCtx context.Context, requireCompact bool) (*schedulercore.PlatformSelector, *projectionScope) {
 	if reqCtx == nil {
 		reqCtx = context.Background()
 	}
@@ -125,7 +125,13 @@ func (s *compatiblePicker) platformSelectorForContext(reqCtx context.Context) (*
 		IsCompatible:  func(a *schedulercore.FlowProvider) bool { return scope.oldProvider(a) != nil },
 		IsSchedulable: func(a *schedulercore.FlowProvider) bool { return scope.oldProvider(a).View().IsSchedulable() },
 		Recheck: func(ctx context.Context, a *schedulercore.FlowProvider, id *int64, platform, model string, compact bool, capability provider.OpenAIEndpointCapability) *schedulercore.FlowProvider {
-			return scope.provider(s.service.recheckSelectedOpenAIProviderFromDB(ctx, scope.oldProvider(a), id, platform, model, compact, capability))
+			target := s.service.recheckSelectedOpenAIProviderFromDB(ctx, scope.oldProvider(a), id, platform, model, compact, capability)
+			// A basic recheck can relax Compact capability for stale snapshots.
+			// The actual request still cannot use an ambiguous Compact mapping.
+			if requireCompact && !compact && target != nil && gatewayprovider.ExecutionModelPolicy(target).MappingConflict(ctx, model, true) {
+				return nil
+			}
+			return scope.provider(target)
 		},
 		Fresh: func(ctx context.Context, a *schedulercore.FlowProvider, platform, model string, compact bool, capability provider.OpenAIEndpointCapability) *schedulercore.FlowProvider {
 			return scope.provider(s.service.resolveFreshSchedulableOpenAIProvider(ctx, scope.oldProvider(a), platform, model, compact, capability))
@@ -182,7 +188,7 @@ func (s *compatiblePicker) platformSelectorForContext(reqCtx context.Context) (*
 			resolvePolicy := func() *routing.GroupPolicyView {
 				return rejectionPolicy(ctx, s.service.groupPolicies, groupID)
 			}
-			return noAvailableOpenAISelectionErrorForPool(ctx, s.service.providerRepo, groupID, platform, resolvePolicy, requested, model, compact, details, converted...)
+			return noAvailableOpenAISelectionErrorForPool(ctx, s.service.providerRepo, groupID, platform, resolvePolicy, requested, model, requireCompact, compact, details, converted...)
 		},
 	}
 	var concurrency *schedulercore.ConcurrencyService

@@ -64,6 +64,9 @@ func CompatibleEligibilityReason(ctx context.Context, provider *gatewayprovider.
 		!provider.Record.AllowsClaudeCodeClient(source, requeststate.GetClaudeCodeClientType(ctx)) {
 		return "claude_code_client_required"
 	}
+	if gatewayprovider.ExecutionModelPolicy(provider).MappingConflict(ctx, requestedModel, requireCompact) {
+		return "model_mapping_conflict"
+	}
 	// Eligibility stages short-circuit for stable diagnostic ordering. A healthy
 	// record rejected by protocol or model policy uses this existing model-window reason.
 	if !gatewayprovider.ExecutionModelPolicy(provider).Schedulable(ctx, requestedModel) {

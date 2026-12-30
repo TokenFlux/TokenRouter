@@ -24,7 +24,7 @@ import (
 )
 
 // anthropic_test_execution.go executes Anthropic probes through Messages,
-// Vertex, and Bedrock request formats. API-key mappings choose the tested
+// Vertex, and Bedrock request formats. Provider mappings choose the tested
 // target before request construction, Vertex can normalize an unmapped model
 // into its service spelling, and Bedrock resolves a model together with its
 // invocation region.
@@ -65,7 +65,7 @@ type AnthropicProviderTest struct {
 }
 
 // Execute selects the provider's Anthropic transport and emits probe events for
-// the selected model. API-key records apply one provider mapping before request preparation.
+// the selected model. Each credential path applies one mapping before request preparation.
 //
 // Bedrock and service-account records delegate to their dedicated request
 // paths. Ordinary OAuth reads the stored access token, while API keys use a
@@ -76,22 +76,15 @@ type AnthropicProviderTest struct {
 func (s *AnthropicProviderTest) Execute(c *TestRun, value *providercore.Record, modelID string, prompt string) error {
 	ctx := c.Context
 
-	testModelID := modelID
-
-	// Apply the API-key mapping before sampling and payload construction, so the
-	// test observes the configured upstream target under the same alias rules as
-	// requests.
-	if value.Type == "apikey" {
-		testModelID = mappedTestModel(value, testModelID)
-	}
-
-	// Bedrock uses a signed, non-streaming invocation.
+	// Vertex and Bedrock resolve the provider alias in their own preparation
+	// paths so normalization can distinguish a miss from an explicit target.
 	if value.IsBedrock() {
-		return s.ExecuteBedrock(c, ctx, value, testModelID, prompt)
+		return s.ExecuteBedrock(c, ctx, value, modelID, prompt)
 	}
 	if value.Type == capability.ProviderTypeServiceAccount {
-		return s.executeVertex(c, ctx, value, testModelID, prompt)
+		return s.executeVertex(c, ctx, value, modelID, prompt)
 	}
+	testModelID := mappedTestModel(value, modelID)
 
 	var authToken string
 	var apiURL string

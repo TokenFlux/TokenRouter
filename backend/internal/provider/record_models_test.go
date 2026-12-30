@@ -93,10 +93,10 @@ func TestProviderGetCompactModelMapping(t *testing.T) {
 	}
 }
 
-// TestProviderResolveCompactMappedModel exercises absent rules, exact remaps,
+// TestProviderLookupCompactModel exercises absent rules, exact remaps,
 // identity rules, and overlapping wildcard prefixes. Results retain unmatched
 // input, count an identity rule as matched, and select the longest wildcard.
-func TestProviderResolveCompactMappedModel(t *testing.T) {
+func TestProviderLookupCompactModel(t *testing.T) {
 	tests := []struct {
 		name           string         // test case display name
 		credentials    map[string]any // input provider credential object
@@ -165,9 +165,10 @@ func TestProviderResolveCompactMappedModel(t *testing.T) {
 				Platform:    capability.PlatformOpenAI,
 				Credentials: tt.credentials,
 			}
-			gotModel, gotMatch := provider.ResolveCompactMappedModel(tt.requestedModel)
+			result := provider.LookupCompactModel(tt.requestedModel, "")
+			gotModel, gotMatch := result.Target, result.Matched
 			if gotModel != tt.expectedModel || gotMatch != tt.expectedMatch {
-				t.Fatalf("ResolveCompactMappedModel(%q) = (%q, %v), want (%q, %v)", tt.requestedModel, gotModel, gotMatch, tt.expectedModel, tt.expectedMatch)
+				t.Fatalf("LookupCompactModel(%q) = (%q, %v), want (%q, %v)", tt.requestedModel, gotModel, gotMatch, tt.expectedModel, tt.expectedMatch)
 			}
 		})
 	}

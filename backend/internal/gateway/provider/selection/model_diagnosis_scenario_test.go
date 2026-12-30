@@ -16,6 +16,7 @@ import (
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
+	"github.com/TokenFlux/TokenRouter/internal/routing/modelmap"
 	routingtestkit "github.com/TokenFlux/TokenRouter/internal/routing/testkit"
 	schedulercore "github.com/TokenFlux/TokenRouter/internal/scheduler"
 )
@@ -187,7 +188,7 @@ func TestOpenAIHTTPPassthroughKeepsExplicitModelScope(t *testing.T) {
 	req := schedulercore.PlatformSelectionInput{Platform: capability.PlatformOpenAI, RequestedModel: "client-model", RoutingModel: "client-model"}
 	require.False(t, scheduler.isProviderRequestCompatible(plainCtx, &provider, req))
 
-	plainErr := noAvailableOpenAISelectionErrorForPool(plainCtx, nil, selectionGroupIDFromContext(plainCtx), "", nil, "client-model", "client-model", false, "", []gatewayprovider.ExecutionProvider{provider})
+	plainErr := noAvailableOpenAISelectionErrorForPool(plainCtx, nil, selectionGroupIDFromContext(plainCtx), "", nil, "client-model", "client-model", false, false, "", []gatewayprovider.ExecutionProvider{provider})
 	var modelErr *routing.GroupModelUnsupportedError
 	require.True(t, errors.As(plainErr, &modelErr))
 
@@ -195,4 +196,33 @@ func TestOpenAIHTTPPassthroughKeepsExplicitModelScope(t *testing.T) {
 	svc := newCompatibleSelectionForTest(CompatibleDependencies{Reads: Reads{Providers: repo}}, nil)
 
 	require.False(t, catalogue.NewModelAvailability(gatewaytestkit.AvailabilityStore{Source: repo}, svc.groupPolicies, true).DiagnoseCompatibleRouting(plainCtx, nil, "client-model", capability.PlatformOpenAI).HasModelSupport)
+}
+
+// TestMappingConflictSelection isolates one bad provider and does not
+// misclassify a temporarily unavailable valid alternative as a conflict.
+func TestMappingConflictSelection(t *testing.T) {
+	ctx := t.Context()
+	bad := gatewayprovider.ExecutionProvider{Record: providercore.Record{ID: 10, Status: billing.StatusActive, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey, Schedulable: true, Credentials: map[string]any{}}}
+	good := bad
+	good.Record.ID = 11
+	good.Record.Credentials = map[string]any{}
+	model := "gpt-6-luna"
+	for _, compact := range []bool{false, true} {
+		key := "model_mapping"
+		if compact {
+			key = "compact_model_mapping"
+		}
+		bad.Record.Credentials = map[string]any{key: map[string]any{"GPT-*-luna": "a", "gpt-*-Luna": "b"}}
+		require.Equal(t, "model_mapping_conflict", CompatibleEligibilityReason(ctx, &bad, "", model, compact, ""))
+		require.True(t, CompatibleProviderEligible(ctx, &bad, "", "gpt-6-astra", false, ""))
+		if compact {
+			require.True(t, CompatibleProviderEligible(ctx, &bad, "", model, false, ""))
+		}
+		diagnose := func(pool ...gatewayprovider.ExecutionProvider) error {
+			return noAvailableOpenAISelectionErrorForPool(ctx, nil, nil, "", nil, model, model, compact, false, "", pool)
+		}
+		require.ErrorIs(t, diagnose(bad), modelmap.ErrConflict)
+		require.True(t, CompatibleProviderEligible(ctx, &good, "", model, false, ""))
+		require.ErrorIs(t, diagnose(bad, good), schedulercore.ErrNoAvailableProviders)
+	}
 }

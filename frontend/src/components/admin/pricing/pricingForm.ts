@@ -1,3 +1,4 @@
+import { normalizeModelSource, parseModelPattern } from '@/utils/modelMappingRules'
 import { validateModelReferences } from '@/components/admin/model-attributes/modelReferences'
 import type { ModelPricingEntry } from '@/api/admin/pricing'
 import {
@@ -118,19 +119,30 @@ export function pricingEntryToAPI(entry: PricingFormEntry): ModelPricingEntry {
 // Reference targets are checked before amount validation; custom entries with no models are
 // skipped. Model comparison trims and lowercases complete
 // identifiers, and null indicates that the configured entries passed these checks.
-export function validatePricingForm(entries: PricingFormEntry[], t: TranslateFn): string | null {
+export function validatePricingForm(
+  entries: PricingFormEntry[],
+  t: TranslateFn,
+  scope: 'user' | 'provider' = 'user',
+): string | null {
   const references = entries.filter((entry) => entry.reference_mode)
   if (validateModelReferences(references)) return t('admin.pricing.referenceInvalid')
   const configured = entries.filter((entry) => entry.models.length > 0)
-  const models = configured.flatMap((entry) =>
-    entry.models.map((model) => {
-      const normalized = model.trim().toLowerCase()
-      return normalized
-    }),
-  )
-  const conflict = findModelConflict(models)
-  if (conflict)
-    return t('admin.pricing.modelConflict', { model1: conflict[0], model2: conflict[1] })
+  const models = configured.flatMap((entry) => entry.models)
+  if (scope === 'provider') {
+    // Provider cost rows retain their own non-overlapping prefix rules.
+    const conflict = findModelConflict(models.map((model) => model.trim().toLowerCase()))
+    if (conflict)
+      return t('admin.pricing.modelConflict', { model1: conflict[0], model2: conflict[1] })
+  } else {
+    const seen = new Map<string, string>()
+    for (const model of models) {
+      const name = normalizeModelSource(model)
+      if (!parseModelPattern(model)) return t('admin.pricing.invalidModelPattern', { model })
+      if (seen.has(name))
+        return t('admin.pricing.modelConflictDuplicate', { model1: seen.get(name), model2: model })
+      seen.set(name, model)
+    }
+  }
   for (const entry of configured) {
     const error = validatePricingEntry(entry, t)
     if (error) return `${entry.models.join(', ')}: ${error}`

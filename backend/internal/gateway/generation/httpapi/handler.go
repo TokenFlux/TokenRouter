@@ -119,9 +119,12 @@ func (h *Handler) Images(c *gin.Context) {
 	}
 	if parsed.Model == "" {
 		parsed.Model = access.Group.EffectiveImageModel()
-		if mapped, ok := access.ResolveModelMapping(parsed.Model); ok {
-			parsed.Model = mapped
+		result := access.LookupModelMapping(parsed.Model)
+		if result.Conflict {
+			gatewayhttp.DefaultOpenAIErrorOutput().WriteError(c, http.StatusBadRequest, "model_mapping_conflict", "ambiguous model mapping")
+			return
 		}
+		parsed.Model = result.Target
 		if parsed.Model == "" {
 			parsed.Model = routing.DefaultImageModel
 		}

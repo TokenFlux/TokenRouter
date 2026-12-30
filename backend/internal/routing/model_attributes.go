@@ -15,6 +15,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/pkg/locale"
 	protocolcore "github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
+	"github.com/TokenFlux/TokenRouter/internal/routing/modelmap"
 )
 
 // model_attributes.go validates and saves group attribute profiles and builds
@@ -53,8 +54,8 @@ type ModelAttributeRule struct {
 	// duplicates within a profile.
 	ID string `json:"id"`
 	// Models matches final upstream identities, including expanded resource
-	// spellings. Exact matches precede wildcard rules; same-kind selection follows
-	// matchRule's candidate and saved rule order.
+	// spellings. Exact matches precede wildcard rules; ties consider route constraints
+	// before saved order.
 	Models []string `json:"models"`
 	// administrator attribute override values
 	Attributes modelcatalog.Attributes `json:"attributes"`
@@ -200,7 +201,7 @@ type ModelAttributeService struct {
 // covers both previous and new group memberships; a failed save leaves
 // invalidation unperformed.
 func (s *ModelAttributeService) Save(ctx context.Context, config *ModelAttributeConfig) error {
-	if err := config.ValidateReferences(); err != nil {
+	if err := config.validateRules(); err != nil {
 		return err
 	}
 	config.Name = strings.TrimSpace(config.Name)
@@ -208,35 +209,6 @@ func (s *ModelAttributeService) Save(ctx context.Context, config *ModelAttribute
 	// text.
 	if config.Name == "" || utf8.RuneCountInString(config.Name) > 100 || config.Status != StatusActive && config.Status != StatusDisabled {
 		return apperror.BadRequest("INVALID_ATTRIBUTE_CONFIG", "name and active/disabled status are required")
-	}
-	seenModels := map[string]bool{}
-	for i := range config.Rules {
-		rule := &config.Rules[i]
-		if rule.Match != nil && *rule.Match == (ModelAttributeMatch{}) {
-			rule.Match = nil
-		}
-		if err := rule.Match.Validate(); err != nil {
-			return apperror.BadRequest("INVALID_ATTRIBUTE_MATCH", err.Error())
-		}
-		if len(rule.Models) == 0 {
-			return apperror.BadRequest("INVALID_ATTRIBUTE_RULE", "each rule requires a model")
-		}
-		for j, name := range rule.Models {
-			name = strings.TrimSpace(name)
-			// Route selectors contain string fields, so their JSON representation adds
-			// scope to the case-folded pattern key and separates otherwise identical
-			// model rules.
-			matchJSON, _ := json.Marshal(rule.Match)
-			key := strings.ToLower(name) + ":" + string(matchJSON)
-			if name == "" || strings.Contains(strings.TrimSuffix(name, "*"), "*") || seenModels[key] {
-				return apperror.BadRequest("INVALID_ATTRIBUTE_RULE", "model patterns must be nonempty and unique, with an optional trailing wildcard")
-			}
-			seenModels[key] = true
-			rule.Models[j] = name
-		}
-		if err := rule.Attributes.Validate(); err != nil {
-			return apperror.BadRequest("INVALID_MODEL_ATTRIBUTES", err.Error())
-		}
 	}
 	seenGroups := map[int64]bool{}
 	for _, id := range config.GroupIDs {
@@ -442,52 +414,83 @@ func (s *ModelAttributeSession) resolveModelRoutes(ctx context.Context, groupID 
 	return resolved, nil
 }
 
-// matchRule selects the first applicable rule for a model and optional route.
-// It checks the normalized model and expanded resource identities for exact
-// matches before considering configured trailing-star rules. The complete rule
-// retains both field overrides and its optional reference target.
-//
-// Exact matching traverses candidate names before configuration order, allowing
-// the supplied full identity to win over an expanded identity. Wildcard matching
-// traverses rules in saved order and accepts the first matching prefix across
-// candidate names. Route selectors apply in both phases; unmatched models return nil.
+// validateRules checks the same selectors and source identities for preview and write.
+func (config *ModelAttributeConfig) validateRules() error {
+	seenModels := map[string]bool{}
+	for i := range config.Rules {
+		rule := &config.Rules[i]
+		if rule.Match != nil && *rule.Match == (ModelAttributeMatch{}) {
+			rule.Match = nil
+		}
+		if err := rule.Match.Validate(); err != nil {
+			return apperror.BadRequest("INVALID_ATTRIBUTE_MATCH", err.Error())
+		}
+		if len(rule.Models) == 0 {
+			return apperror.BadRequest("INVALID_ATTRIBUTE_RULE", "each rule requires a model")
+		}
+		for j, name := range rule.Models {
+			name = strings.TrimSpace(name)
+			// Route selectors contain string fields, so their JSON representation adds
+			// scope to the case-folded pattern key and separates otherwise identical
+			// model rules.
+			matchJSON, _ := json.Marshal(rule.Match)
+			key := modelmap.Normalize(name) + ":" + string(matchJSON)
+			_, valid := modelmap.Parse(name)
+			if !valid || seenModels[key] {
+				return apperror.BadRequest("INVALID_ATTRIBUTE_RULE", "model patterns must be nonempty and unique, with at most one wildcard")
+			}
+			seenModels[key] = true
+			rule.Models[j] = name
+		}
+		if err := rule.Attributes.Validate(); err != nil {
+			return apperror.BadRequest("INVALID_MODEL_ATTRIBUTES", err.Error())
+		}
+	}
+	return config.ValidateReferences()
+}
+
+// matchRule prefers the most specific source on an eligible route, then
+// the most constrained selector. Equal selectors retain manual order.
 func (c *ModelAttributeConfig) matchRule(model string, expand func(string) []string, targets ...modelrules.Target) *ModelAttributeRule {
 	var target modelrules.Target
 	if len(targets) > 0 {
 		target = targets[0]
 	}
-	names := []string{strings.ToLower(strings.TrimSpace(model))}
+	names := []string{modelmap.Normalize(model)}
 	if expand != nil {
-		names = append(names, expand(model)...)
-	}
-	for _, name := range names {
-		for _, rule := range c.Rules {
-			if !rule.Match.Matches(target) {
-				continue
-			}
-			for _, pattern := range rule.Models {
-				if strings.EqualFold(pattern, name) {
-					return &rule
-				}
+		for _, alias := range expand(model) {
+			name := modelmap.Normalize(alias)
+			if !slices.Contains(names, name) {
+				names = append(names, name)
 			}
 		}
 	}
-	for _, rule := range c.Rules {
+	var selected *ModelAttributeRule
+	var best modelmap.Pattern
+	var bestName, bestScope int
+	for i := range c.Rules {
+		rule := &c.Rules[i]
 		if !rule.Match.Matches(target) {
 			continue
 		}
-		for _, pattern := range rule.Models {
-			if !strings.HasSuffix(pattern, "*") {
+		scope := rule.Match.specificity()
+		for _, source := range rule.Models {
+			pattern, valid := modelmap.Parse(source)
+			if !valid {
 				continue
 			}
-			for _, name := range names {
-				if strings.HasPrefix(strings.ToLower(name), strings.ToLower(strings.TrimSuffix(pattern, "*"))) {
-					return &rule
-				}
+			index := slices.IndexFunc(names, pattern.Matches)
+			if index < 0 {
+				continue
+			}
+			order := pattern.Compare(best)
+			if selected == nil || order > 0 || order == 0 && (index < bestName || index == bestName && scope > bestScope) {
+				best, bestName, bestScope = pattern, index, scope
+				selected = rule
 			}
 		}
 	}
-	return nil
+	return selected
 }
 
 // EnsureModelRuleIDs fills absent rule identifiers from model patterns and

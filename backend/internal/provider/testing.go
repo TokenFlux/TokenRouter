@@ -12,6 +12,7 @@ import (
 
 	protocolcore "github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
+	"github.com/TokenFlux/TokenRouter/internal/routing/modelmap"
 	"github.com/TokenFlux/TokenRouter/internal/usage"
 )
 
@@ -465,8 +466,15 @@ func (s *TestService) execute(ctx context.Context, request TestRequest, sink Tes
 	if request.ProtocolRoute.UpstreamProtocol != "" {
 		selected = request.ProtocolRoute.UpstreamProtocol
 	}
-	if request.Model == "" && !allowsModelFreeProbe(info.ProviderSnapshot, selected) {
-		return s.fail(ctx, sink, "model_id is required for provider tests")
+	if !allowsModelFreeProbe(info.ProviderSnapshot, selected) {
+		if request.Model == "" {
+			return s.fail(ctx, sink, "model_id is required for provider tests")
+		}
+		// A standalone test has no scheduler to filter an ambiguous provider.
+		// Leave the original name for the adapter to apply exactly one rewrite.
+		if result, _ := info.ModelPolicy.Lookup(request.Model, ""); result.Conflict {
+			return s.fail(ctx, sink, modelmap.ErrConflict.Error())
+		}
 	}
 	prepared := PreparedTestRequest{TestRequest: request, TestType: kind, ExplicitType: explicit}
 	// Kimi, Zhipu, and DeepSeek target execution consumes Route together with

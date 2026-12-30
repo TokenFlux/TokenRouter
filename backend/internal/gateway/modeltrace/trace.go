@@ -119,12 +119,15 @@ func RewriteAPIKeyAdditionalModelsContext(ctx context.Context, body []byte, mapp
 	// redirects.
 	for index, tool := range gjson.GetBytes(body, "tools").Array() {
 		model := strings.TrimSpace(tool.Get("model").String())
-		mappedModel, matched := modelmap.Resolve(mapping, model)
-		if !matched {
+		result := modelmap.Lookup(mapping, model)
+		if result.Conflict {
+			return body, modelmap.ErrConflict
+		}
+		if !result.Matched {
 			continue
 		}
 		var err error
-		rewritten, err = sjson.SetBytes(rewritten, fmt.Sprintf("tools.%d.model", index), mappedModel)
+		rewritten, err = sjson.SetBytes(rewritten, fmt.Sprintf("tools.%d.model", index), result.Target)
 		if err != nil {
 			return body, err
 		}

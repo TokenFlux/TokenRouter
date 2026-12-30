@@ -147,6 +147,7 @@
             "
           />
         </div>
+        <p v-if="allowReference" class="input-hint">{{ t('admin.pricing.mappingHint') }}</p>
         <div v-if="allowReference && entry.reference_mode" class="mt-4 space-y-4">
           <div
             ><label class="input-label">{{ t('admin.pricing.form.models') }}</label>

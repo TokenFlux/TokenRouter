@@ -968,6 +968,8 @@
               <ProviderModelMappingEditor
                 v-if="openAICompactMode !== 'force_off'"
                 v-model="openAICompactModelMappings"
+                wildcard-validation
+                data-provider-field="compact-model-mapping"
                 :title="t('admin.providers.openai.compactModelMapping')"
                 :hint="t('admin.providers.openai.compactModelMappingDesc')"
                 :source-placeholder="t('admin.providers.fromModel')"
@@ -2143,6 +2145,13 @@ const handleSubmit = async () => {
   ) {
     failAt(t('admin.providers.claudeCodeRestriction.clientsRequired'), 'claude-code-restriction')
     return
+  }
+  if (props.provider.platform === 'openai' && openAICompactMode.value !== 'force_off') {
+    const issue = firstModelMappingRowError(openAICompactModelMappings.value)
+    if (issue) {
+      failAt(t(`admin.providers.${issue}`), 'compact-model-mapping')
+      return
+    }
   }
   if (showModelRestriction.value || props.provider.platform === 'antigravity') {
     const activeMappings =

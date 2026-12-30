@@ -8,6 +8,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
+	"github.com/TokenFlux/TokenRouter/internal/routing/modelmap"
 )
 
 // pricing_validation.go validates shared user-price cards, provider-cost rules,
@@ -17,11 +18,8 @@ import (
 // saved rows match runtime lookup identities without mutating caller slices in
 // place when later checks fail.
 //
-// Pattern conflict detection classifies trailing wildcards before applying
-// price-name normalization, keeping overlap rejection aligned with
-// expandPricingToCache. Group model-mapping overlap checks use the same
-// exact-versus-prefix intersection logic while preserving source punctuation
-// and whitespace for exact gateway routing matches.
+// Provider costs retain the independent non-overlapping prefix policy.
+// User prices and group mappings allow exceptions to broader patterns.
 
 // PricingConfigValidation checks user and provider-cost cards using an optional
 // timezone loader.
@@ -52,9 +50,24 @@ func (v PricingConfigValidation) PricingEntries(entries []pricing.ModelPricingEn
 	if err := validatePriceReferences(entries); err != nil {
 		return err
 	}
-	if err := validateNoConflictingModels(entries); err != nil {
-		return err
+	seen := make(map[modelmap.Pattern]bool)
+	for _, entry := range entries {
+		for _, source := range entry.Models {
+			pattern, ok := modelmap.Parse(source)
+			if !ok {
+				return infraerrors.BadRequest("INVALID_MODEL_PATTERN", "model names require a nonempty source with at most one wildcard")
+			}
+			if seen[pattern] {
+				return infraerrors.BadRequest("MODEL_PATTERN_CONFLICT", fmt.Sprintf("duplicate model pattern %q", source))
+			}
+			seen[pattern] = true
+		}
 	}
+	return v.validateAmounts(entries)
+}
+
+// validateAmounts applies shared checks after the appropriate model policy.
+func (v PricingConfigValidation) validateAmounts(entries []pricing.ModelPricingEntry) error {
 	if err := validatePricingIntervals(entries); err != nil {
 		return err
 	}
@@ -265,7 +278,10 @@ func (v PricingConfigValidation) ProviderStatsPricing(entries []pricing.ModelPri
 			)
 		}
 	}
-	return v.PricingEntries(entries)
+	if err := validateCostModelRanges(entries); err != nil {
+		return err
+	}
+	return v.validateAmounts(entries)
 }
 
 // checkIntervalsHavePrices rejects intervals containing none of the recognized
@@ -321,28 +337,7 @@ func conflictsBetween(a, b modelEntry) bool {
 	}
 }
 
-// toModelEntry retains a mapping source's spelling and lowercases its
-// comparison prefix. A trailing asterisk marks wildcard behavior and is removed
-// from the prefix; surrounding whitespace remains part of mapping identity.
-func toModelEntry(pattern string) modelEntry {
-	lower := strings.ToLower(pattern)
-	isWild := strings.HasSuffix(lower, "*")
-	prefix := lower
-	if isWild {
-		prefix = strings.TrimSuffix(lower, "*")
-	}
-	return modelEntry{pattern: pattern, prefix: prefix, wildcard: isWild}
-}
-
-// toPricingModelEntry separates a price pattern's diagnostic spelling from its
-// normalized comparison identity. It retains the original pattern for conflict
-// messages and classifies a trailing asterisk before applying price-name
-// normalization.
-//
-// The order matches expandPricingToCache: "model* " becomes an exact identity
-// with comparison prefix "model*", while "model*" becomes the wildcard prefix
-// "model". Trimming before asterisk detection would make validation and cached
-// lookup disagree on those supplied forms.
+// toPricingModelEntry recognizes only terminal stars for provider costs.
 func toPricingModelEntry(pattern string) modelEntry {
 	// Detect and remove the trailing star before price-name normalization,
 	// matching cache construction so a supplied spelling cannot classify
@@ -359,11 +354,11 @@ func toPricingModelEntry(pattern string) modelEntry {
 	}
 }
 
-// validateNoConflictingModels rejects overlapping patterns anywhere in a
+// validateCostModelRanges rejects overlapping patterns anywhere in a
 // supplied price-card list. It normalizes with cache identity rules, so exact
 // duplicates, case differences, trimmed-name collisions, and intersecting
 // wildcard ranges cannot compete during valid saved lookup.
-func validateNoConflictingModels(pricingList []pricing.ModelPricingEntry) error {
+func validateCostModelRanges(pricingList []pricing.ModelPricingEntry) error {
 	var entries []modelEntry
 	for _, price := range pricingList {
 		for _, model := range price.Models {
@@ -373,16 +368,20 @@ func validateNoConflictingModels(pricingList []pricing.ModelPricingEntry) error 
 	return detectConflicts(entries, "MODEL_PATTERN_CONFLICT", "model patterns")
 }
 
-// validateNoConflictingMappings rejects overlapping exact or trailing-wildcard
-// mapping sources. Targets are irrelevant to overlap detection, and source
-// normalization retains punctuation and whitespace while treating letter case
-// as equivalent.
+// validateNoConflictingMappings permits overlapping models but not duplicate sources.
 func validateNoConflictingMappings(mapping map[string]string) error {
-	entries := make([]modelEntry, 0, len(mapping))
+	seen := make(map[modelmap.Pattern]bool, len(mapping))
 	for source := range mapping {
-		entries = append(entries, toModelEntry(source))
+		pattern, ok := modelmap.Parse(source)
+		if !ok {
+			return infraerrors.BadRequest("INVALID_ROUTING_POLICY", "invalid model mapping source")
+		}
+		if seen[pattern] {
+			return infraerrors.BadRequest("MAPPING_PATTERN_CONFLICT", fmt.Sprintf("conflicting mapping source %q", source))
+		}
+		seen[pattern] = true
 	}
-	return detectConflicts(entries, "MAPPING_PATTERN_CONFLICT", "mapping source patterns")
+	return nil
 }
 
 // validatePricingIntervals delegates each card's ranges to the shared interval

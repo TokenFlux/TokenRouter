@@ -363,3 +363,22 @@ func TestProbeCompletionRequired(t *testing.T) {
 		})
 	}
 }
+
+// TestProbeRejectsAmbiguousModels checks that an unbound manual probe
+// cannot bypass mapping validation and send the client alias upstream.
+func TestProbeRejectsAmbiguousModels(t *testing.T) {
+	calls := 0
+	info := TestTargetInfo{ProviderSnapshot: ProviderSnapshot{
+		Platform: capability.PlatformGemini, Type: capability.ProviderTypeAPIKey,
+		ModelPolicy: NewModelRoutingSnapshotWithEffort(map[string]string{"gpt-*": "A", "GPT-*": "b", "gpt-*-luna": "target"}, nil),
+	}}
+	target := testTargetStub{info: info, run: func(ctx context.Context, _ PreparedTestRequest, sink TestEventSink) error {
+		calls++
+		return sink.Emit(ctx, TestEvent{Type: "test_complete", Success: true})
+	}}
+	svc := NewTestService(&testLoaderStub{target: target}, TestOptions{})
+	require.ErrorContains(t, svc.Test(t.Context(), TestRequest{Model: "GPT-6-astra"}, &testSinkStub{}), "ambiguous model mapping")
+	require.Zero(t, calls)
+	require.NoError(t, svc.Test(t.Context(), TestRequest{Model: "GPT-6-luna"}, &testSinkStub{}))
+	require.Equal(t, 1, calls)
+}

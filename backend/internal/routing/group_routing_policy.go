@@ -21,9 +21,7 @@ import (
 // protocols, fallback routes, and enabled custom-list candidates before
 // requestable catalog and billing metadata consumers use them.
 //
-// Model mapping selects one configured target via modelmap.ResolveFold, with
-// exact case-insensitive names preceding the longest matching trailing-wildcard
-// prefix (breaking ties lexically). Allowlist checks use the
+// Model ID rewrites use shared pattern priority. Allowlist checks use the
 // selected request stage and the shared price-name normalization, while an
 // upstream-stage restriction is deferred until each provider supplies its final
 // model. Malformed saved policy JSON produces an enabled empty allowlist
@@ -120,8 +118,8 @@ func DecodeGroupRoutingPolicy(raw []byte) accessview.GroupRoutingPolicy {
 
 // ValidateGroupRoutingPolicy checks the model restriction stage, mapping
 // conflicts, and stored model patterns. It validates supplied spelling without
-// rewriting it, permits trailing wildcards in mapping sources and allowlist
-// patterns, and bounds pattern byte lengths and allowlist entry counts.
+// rewriting it, permits one star in mappings and only a trailing star
+// in allowlist patterns, and bounds pattern byte lengths and allowlist entry counts.
 func ValidateGroupRoutingPolicy(p accessview.GroupRoutingPolicy) error {
 	if value, found := p.FeaturesConfig["codex_model_catalog"]; found {
 		if _, ok := value.(bool); !ok {
@@ -139,7 +137,7 @@ func ValidateGroupRoutingPolicy(p accessview.GroupRoutingPolicy) error {
 	// Mapping names are bounded to 512 bytes, matching validation of individual
 	// allowlist patterns rather than counting Unicode characters.
 	for source, target := range p.ModelMapping {
-		if strings.TrimSpace(source) == "" || strings.TrimSpace(target) == "" || len(source) > 512 || len(target) > 512 || strings.Contains(strings.TrimSuffix(source, "*"), "*") {
+		if !modelmap.Concrete(target) || len(strings.TrimSpace(source)) > 512 || len(strings.TrimSpace(target)) > 512 {
 			return apperror.BadRequest("INVALID_ROUTING_POLICY", "invalid model mapping")
 		}
 	}
@@ -212,17 +210,17 @@ func (p *GroupPolicyView) RestrictionSource() string {
 	return p.RestrictionModelSource
 }
 
-// ResolveModel applies one group mapping and returns its configured target
-// verbatim. A nil view or unmatched name retains the input, and exact
-// case-insensitive matches precede the longest matching trailing-wildcard
-// prefix (resolved in a single deterministic pass via modelmap.ResolveFold).
-// Targets are returned directly without chaining.
-func (p *GroupPolicyView) ResolveModel(model string) string {
+// LookupModel keeps ambiguous saved sources separate from unconfigured names.
+func (p *GroupPolicyView) LookupModel(model string) modelmap.Result {
 	if p == nil {
-		return model
+		return modelmap.Result{Target: model}
 	}
-	mapped, _ := modelmap.ResolveFold(p.ModelMapping, model)
-	return mapped
+	return modelmap.Lookup(p.ModelMapping, model)
+}
+
+// ResolveModel returns the one-hop identity for display and diagnostics.
+func (p *GroupPolicyView) ResolveModel(model string) string {
+	return p.LookupModel(model).Target
 }
 
 // IsModelRestricted reports whether the supplied model fails the group's

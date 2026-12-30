@@ -478,11 +478,11 @@ func TestNoAvailableOpenAISelectionError_LazyPolicyLookup(t *testing.T) {
 		},
 	}
 
-	err := noAvailableOpenAISelectionErrorForPool(context.Background(), nil, selectionGroupIDFromContext(context.Background()), "", resolvePolicy, "gpt-5.4", "gpt-5.4", true, "", []gatewayprovider.ExecutionProvider{provider})
+	err := noAvailableOpenAISelectionErrorForPool(context.Background(), nil, selectionGroupIDFromContext(context.Background()), "", resolvePolicy, "gpt-5.4", "gpt-5.4", true, true, "", []gatewayprovider.ExecutionProvider{provider})
 	require.ErrorIs(t, err, schedulercore.ErrNoAvailableCompactProviders)
 	require.Zero(t, calls)
 
-	err = noAvailableOpenAISelectionErrorForPool(context.Background(), nil, selectionGroupIDFromContext(context.Background()), "", resolvePolicy, "gpt-5.4", "gpt-5.4", false, "capacity", []gatewayprovider.ExecutionProvider{provider})
+	err = noAvailableOpenAISelectionErrorForPool(context.Background(), nil, selectionGroupIDFromContext(context.Background()), "", resolvePolicy, "gpt-5.4", "gpt-5.4", false, false, "capacity", []gatewayprovider.ExecutionProvider{provider})
 	require.ErrorIs(t, err, schedulercore.ErrNoAvailableProviders)
 	require.Zero(t, calls)
 }

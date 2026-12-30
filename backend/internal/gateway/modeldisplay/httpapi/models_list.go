@@ -16,6 +16,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
+	"github.com/TokenFlux/TokenRouter/internal/routing/modelmap"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
 
@@ -214,13 +215,11 @@ func (h *Handler) groupModels(ctx context.Context, key *apikey.APIKey, binding m
 			targets[target.ID] = target
 		}
 	}
-	if key != nil {
-		ids = apikey.AppendAPIKeyModelAliases(ids, key.ModelMapping)
-	}
+	ids, aliases := key.ProjectModelNames(ids)
 	if resource := q.resource; resource != nil {
 		// Wildcards select concrete sources but never generate new names.
 		target := targets[resource.target]
-		if target == nil || !slices.Contains(ids, resource.source) || !slices.Contains(target.Protocols, q.protocol) {
+		if target == nil || !slices.ContainsFunc(ids, func(id string) bool { return modelmap.Normalize(id) == modelmap.Normalize(resource.source) }) || !slices.Contains(target.Protocols, q.protocol) {
 			return nil, nil
 		}
 		return []listedModel{{id: resource.public, target: target}}, nil
@@ -231,8 +230,11 @@ func (h *Handler) groupModels(ctx context.Context, key *apikey.APIKey, binding m
 		if strings.Contains(name, "*") || q.protocol == protocol.ProtocolGeminiGenerateContent && !h.validGeminiResource(name) {
 			continue
 		}
-		id, _ := key.ResolveModelMapping(name)
-		target := targets[id]
+		resolved := aliases.Lookup(name)
+		if resolved.Conflict {
+			continue
+		}
+		target := targets[resolved.Target]
 		if target == nil || q.protocol != "" && !slices.Contains(target.Protocols, q.protocol) {
 			continue
 		}

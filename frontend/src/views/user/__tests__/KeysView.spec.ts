@@ -1585,7 +1585,7 @@ describe('user KeysView column settings', () => {
     expect(showError).toHaveBeenCalledWith('keys.requestLimitsInvalid')
   })
 
-  // The redirect editor receives an invalid wildcard and then duplicate trimmed source
+  // The redirect editor receives an invalid wildcard and then duplicate case-folded source
   // names. The test protects live row errors and rejection of the duplicate mapping at
   // submit.
   it('validates duplicate and wildcard model redirect sources in real time', async () => {
@@ -1593,13 +1593,13 @@ describe('user KeysView column settings', () => {
 
     await getButtonByText(wrapper, 'Create API Key').trigger('click')
     await wrapper.get('[data-testid="model-mapping-add"]').trigger('click')
-    await wrapper.get('[data-testid="model-mapping-source-0"]').setValue('bad*source')
+    await wrapper.get('[data-testid="model-mapping-source-0"]').setValue('bad*source*')
     await wrapper.get('[data-testid="model-mapping-target-0"]').setValue('target')
     expect(wrapper.get('[role="alert"]').text()).toBe('Invalid source wildcard')
 
     await wrapper.get('[data-testid="model-mapping-source-0"]').setValue('alias')
     await wrapper.get('[data-testid="model-mapping-add"]').trigger('click')
-    await wrapper.get('[data-testid="model-mapping-source-1"]').setValue(' alias ')
+    await wrapper.get('[data-testid="model-mapping-source-1"]').setValue(' Alias ')
     await wrapper.get('[data-testid="model-mapping-target-1"]').setValue('target-2')
     expect(
       wrapper.findAll('[role="alert"]').some((error) => error.text() === 'Duplicate source model'),

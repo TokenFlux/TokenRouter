@@ -2,6 +2,8 @@ package modelmap
 
 import (
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 // Trailing-star model patterns accept both populated and empty suffixes while
@@ -47,50 +49,13 @@ func TestMatchWildcard(t *testing.T) {
 	}
 }
 
-// TestResolveFoldAndTrimmedFallback verifies longest-prefix precedence and
-// deterministic tie-breaking for case-insensitive mappings, and confirms exact
-// keys beat untrimmed wildcards in both ResolveTrimmedFallback and Compiled.
-func TestResolveFoldAndTrimmedFallback(t *testing.T) {
-	foldMap := map[string]string{
-		"gpt-*":  "broad",
-		"GPT-4*": "narrow",
-		"exact":  "lower",
-		"EXACT":  "upper",
+// TestMappingPatternSyntax keeps multi-star rules out of the mapping language
+// and prevents the new matcher from expanding unrelated policy filters.
+func TestMappingPatternSyntax(t *testing.T) {
+	for _, source := range []string{"", "  ", "a*b*c", "**"} {
+		_, ok := Parse(source)
+		require.False(t, ok)
 	}
-	for range 50 {
-		got, ok := ResolveFold(foldMap, "gpt-4o")
-		if !ok || got != "narrow" {
-			t.Fatalf("ResolveFold(gpt-4o) = (%q, %v), want (narrow, true)", got, ok)
-		}
-		got, ok = ResolveFold(foldMap, "Exact")
-		if !ok || got != "upper" {
-			t.Fatalf("ResolveFold(Exact) = (%q, %v), want (upper, true)", got, ok)
-		}
-	}
-
-	rawMap := map[string]string{
-		" *":    "space-wild",
-		"gpt-*": "prefix",
-		"gpt-4": "exact",
-	}
-	compiled := Compile(rawMap)
-	for _, tc := range []struct {
-		in   string
-		want string
-		ok   bool
-	}{
-		{" gpt-4", "exact", true},
-		{" gpt-5 ", "prefix", true},
-		{" other", "space-wild", true},
-		{"other", "other", false},
-	} {
-		got, ok := ResolveTrimmedFallback(rawMap, tc.in)
-		if got != tc.want || ok != tc.ok {
-			t.Errorf("ResolveTrimmedFallback(%q) = (%q, %v), want (%q, %v)", tc.in, got, ok, tc.want, tc.ok)
-		}
-		cgot, cok := compiled.ResolveTrimmedFallback(tc.in)
-		if cgot != tc.want || cok != tc.ok {
-			t.Errorf("Compiled.ResolveTrimmedFallback(%q) = (%q, %v), want (%q, %v)", tc.in, cgot, cok, tc.want, tc.ok)
-		}
-	}
+	require.False(t, Matches("a*b", "axb"))
+	require.False(t, MatchesFold("a*B", "axb"))
 }
