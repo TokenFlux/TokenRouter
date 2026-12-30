@@ -10,6 +10,11 @@ import AuditLogView from '../AuditLogView.vue'
 // Shared fixtures expose the current route and independently controlled API responses.
 const api = vi.hoisted(() => ({ list: vi.fn(), get: vi.fn(), clear: vi.fn(), showError: vi.fn() }))
 let route: { query: Record<string, string> }
+// The management view is mounted for a super administrator.
+vi.mock('@/stores/auth', () => ({
+  useAuthStore: () => ({ isAdmin: true, user: { role: 'admin' } }),
+}))
+
 vi.mock('@/api/admin', () => ({ adminAPI: { audit: api } }))
 vi.mock('@/stores/app', () => ({
   useAppStore: () => ({ showError: api.showError }),

@@ -53,6 +53,7 @@ const (
 // UsageExportFilters contains the half-open time window, explicit IANA timezone,
 // presentation snapshot, and optional query selectors persisted with an export task.
 type UsageExportFilters struct {
+	Visibility *ExportVisibility `json:"visibility,omitempty"` // server-selected administrator fields
 	// StartTime and EndTime define a required half-open [StartTime, EndTime)
 	// interval matched as created_at >= StartTime AND created_at < EndTime.
 	StartTime time.Time `json:"start_time"` // inclusive export start instant
@@ -146,10 +147,12 @@ type UsageExportDownloadStream struct {
 // UsageExportDownloadTicketClaims encodes the signed authorization payload embedded
 // in a short-lived browser download ticket.
 type UsageExportDownloadTicketClaims struct {
-	TaskID        int64  `json:"tid"` // authorized export task identifier
-	Scope         string `json:"scp"` // authorized user or admin scope
-	ActorUserID   int64  `json:"uid"` // authenticated user requesting download
-	ExpiresAtUnix int64  `json:"exp"` // UTC expiration unix timestamp in seconds
+	Tool          *ExportToolGrant `json:"tool,omitempty"` // original MCP connection when issued via a tool
+	AccessVersion int64            `json:"av,omitempty"`   // management authorization revision
+	TaskID        int64            `json:"tid"`            // authorized export task identifier
+	Scope         string           `json:"scp"`            // authorized user or admin scope
+	ActorUserID   int64            `json:"uid"`            // authenticated user requesting download
+	ExpiresAtUnix int64            `json:"exp"`            // UTC expiration unix timestamp in seconds
 }
 
 // UsageBalanceUnitReader reads the configured display currency label for user charges.

@@ -77,6 +77,7 @@ type TokenPair struct {
 type TokenPairWithUser struct {
 	TokenPair        // renewed client credential result
 	UserRole  string // current global account role
+	UserID    int64  // owner for live management access checks
 }
 
 // SessionOptions holds token signing and lifetime inputs retained by the
@@ -504,6 +505,7 @@ func (s *SessionService) RefreshTokenPair(ctx context.Context, refreshToken stri
 	return &TokenPairWithUser{
 		TokenPair: *pair,
 		UserRole:  user.Role,
+		UserID:    user.ID,
 	}, nil
 }
 

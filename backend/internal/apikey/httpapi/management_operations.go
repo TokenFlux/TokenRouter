@@ -13,9 +13,11 @@ import (
 // for this module. Registrars mount these descriptions together with existing HTTP handlers.
 var ManagementOperations = map[string]*adminapi.Operation{
 	"api_keys.update": adminapi.Define(adminapi.Operation{
-		ID:     "api_keys.update",
-		Module: "api-keys",
-		Title:  "Update Group",
+		Access:  adminapi.Delegated,
+		ID:      "api_keys.update",
+		TitleZH: "修改密钥绑定",
+		Module:  "api-keys",
+		Title:   "Update Group",
 		Description: "UpdateGroup decodes the administrator's optional binding and reset choices and calls one Key " +
 			"administration operation. Parseable signed IDs reach the service; malformed IDs or JSON " +
 			"return bad requests. Service failures use the shared application error response, while " +

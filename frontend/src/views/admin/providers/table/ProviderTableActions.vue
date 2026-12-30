@@ -10,7 +10,7 @@
     </button>
     <slot name="after"></slot>
     <slot name="beforeCreate"></slot>
-    <button @click="$emit('create')" class="btn btn-primary">
+    <button v-if="can('providers.create')" @click="$emit('create')" class="btn btn-primary">
       {{ t('admin.providers.createProvider') }}
     </button>
     <slot name="afterCreate"></slot>
@@ -18,6 +18,7 @@
 </template>
 
 <script setup lang="ts">
+import { useAdminPermission } from '@/composables/useAdminPermission'
 import { useI18n } from 'vue-i18n'
 import Icon from '@/components/icons/Icon.vue'
 
@@ -37,5 +38,8 @@ defineEmits(['refresh', 'create'])
  * The translator supplies the create-button label for the toolbar; the provider page
  * handles the creation action emitted by that button.
  */
+// can checks each administrative operation against the current session.
+const can = useAdminPermission()
+
 const { t } = useI18n()
 </script>

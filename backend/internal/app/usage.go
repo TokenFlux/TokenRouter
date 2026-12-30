@@ -256,7 +256,7 @@ func provideUsageCleanup(repo usage.UsageCleanupRepository, wheel *timingwheel.W
 // task persistence, keyset log scanning, confined local storage, balance-unit
 // display settings, and timing-wheel sweeps. Nil store or wheel pointers stay
 // untyped nil interfaces so unconfigured fixtures do not receive typed-nil dependencies.
-func provideUsageExport(repo usage.UsageExportRepository, store *usagepg.Store, artifacts usage.UsageExportArtifactStore, settingsStore *settings.Store, wheel *timingwheel.Wheel, options *usage.Options) *usage.UsageExportService {
+func provideUsageExport(users *identity.UserService, tokens *identity.MCPTokenService, repo usage.UsageExportRepository, store *usagepg.Store, artifacts usage.UsageExportArtifactStore, settingsStore *settings.Store, wheel *timingwheel.Wheel, options *usage.Options) *usage.UsageExportService {
 	var rowReader usage.UsageExportRowReader
 	if store != nil {
 		rowReader = store
@@ -265,7 +265,29 @@ func provideUsageExport(repo usage.UsageExportRepository, store *usagepg.Store, 
 	if wheel != nil {
 		tw = wheel
 	}
-	return usage.NewUsageExportService(repo, rowReader, artifacts, publicBalanceUnit{settingsStore}, tw, options)
+	service := usage.NewUsageExportService(repo, rowReader, artifacts, publicBalanceUnit{settingsStore}, tw, options)
+	service.CheckToolGrant = func(ctx context.Context, uid int64, grant usage.ExportToolGrant) bool {
+		current, _, err := tokens.AuthorizeReference(ctx, grant.Source, grant.ID, "")
+		return err == nil && current.UserID == uid && current.UpdatedAt.UnixNano() == grant.Version && current.Allows("usage.export_tasks.download_ticket.create")
+	}
+	service.ResolveAdminAccess = func(ctx context.Context, id int64) (*usage.ExportAccess, error) {
+		u, err := users.GetByID(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if !u.IsActive() {
+			return nil, identity.ErrUserNotActive
+		}
+		if u.IsAdmin() {
+			return nil, nil
+		}
+		a, err := users.AdminAccess(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		return &usage.ExportAccess{UserID: id, Version: a.Version, CanIssue: a.Allows("usage.export_tasks.download_ticket.create"), CanCreate: a.Allows("usage.export_tasks.create"), Columns: usage.ExportVisibility{IP: a.Allows(identity.AdminIP), Costs: a.Allows(identity.AdminCosts), Details: a.Allows(identity.AdminDetails)}}, nil
+	}
+	return service
 }
 
 // provideUsageDashboard binds dashboard reads and cached refresh work to shared

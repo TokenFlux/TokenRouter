@@ -560,7 +560,11 @@ export const useAuthStore = defineStore('auth', () => {
         startGeneration === sessionGeneration &&
         token.value !== null &&
         (token.value === startToken || token.value === lastSyncedAccessToken)
-      if (stillSameSession && (error as { status?: number }).status === 401) {
+      if (
+        stillSameSession &&
+        ((error as { status?: number }).status === 401 ||
+          (error as { reason?: string }).reason === 'BACKEND_MODE_ADMIN_ONLY')
+      ) {
         clearAuth({ preservePendingAuthSession: pendingAuthSession.value !== null })
       }
       throw error

@@ -818,7 +818,7 @@ func (s *MCPOAuthServer) AuthorizeGrant(ctx context.Context, id int64) (*identit
 // administrator rejects unavailable, disabled, deleted, or nonadministrator account owners.
 func (s *MCPOAuthServer) administrator(ctx context.Context, id int64) error {
 	user, err := s.users.GetByID(ctx, id)
-	if err != nil || user == nil || !user.IsActive() || !user.IsAdmin() {
+	if err != nil || !identity.AllowsMCP(ctx, s.users, user) {
 		return identity.ErrMCPTokenInvalid
 	}
 	return nil

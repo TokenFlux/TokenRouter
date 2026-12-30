@@ -41,6 +41,17 @@ func RespondWithTokenPair(c *gin.Context, authService *identity.AuthService, use
 		return
 	}
 
+	profile := dto.UserFromIdentity[json.RawMessage](user, nil)
+	if !user.IsAdmin() {
+		access, err := identity.ReadAdminAccess(c.Request.Context(), authService.Users, user.ID)
+		if err != nil {
+			response.ErrorFrom(c, err)
+			return
+		}
+		if access.Version > 0 || len(access.RoleIDs) > 0 {
+			profile.AdminAccess = &access
+		}
+	}
 	tokenPair, err := authService.GenerateTokenPair(c.Request.Context(), user, "")
 	if err != nil {
 		slog.Error("failed to generate token pair", "error", err, "user_id", user.ID)
@@ -55,7 +66,7 @@ func RespondWithTokenPair(c *gin.Context, authService *identity.AuthService, use
 		response.Success(c, dto.AuthResponse[json.RawMessage]{
 			AccessToken: token,
 			TokenType:   "Bearer",
-			User:        dto.UserFromIdentity[json.RawMessage](user, nil),
+			User:        profile,
 		})
 		return
 	}
@@ -64,6 +75,6 @@ func RespondWithTokenPair(c *gin.Context, authService *identity.AuthService, use
 		RefreshToken: tokenPair.RefreshToken,
 		ExpiresIn:    tokenPair.ExpiresIn,
 		TokenType:    "Bearer",
-		User:         dto.UserFromIdentity[json.RawMessage](user, nil),
+		User:         profile,
 	})
 }

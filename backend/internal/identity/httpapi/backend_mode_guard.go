@@ -28,8 +28,8 @@ type BackendModeReader interface {
 
 // BackendModeUserGuard rejects self-service requests from nonadministrators
 // while backend mode is enabled. Register it after JWT authentication; a nil
-// settings reader permits requests, and an available administrator role
-// bypasses the restriction.
+// settings reader permits requests, and staff access is limited to session
+// and verification endpoints explicitly identified during authentication.
 func BackendModeUserGuard(settingService BackendModeReader) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if settingService == nil || !settingService.IsBackendModeEnabled(c.Request.Context()) {
@@ -37,11 +37,11 @@ func BackendModeUserGuard(settingService BackendModeReader) gin.HandlerFunc {
 			return
 		}
 		role, _ := authctx.GetUserRoleFromContext(c)
-		if role == "admin" {
+		if role == "admin" || c.GetBool("management_session") {
 			c.Next()
 			return
 		}
-		response.Forbidden(c, "Backend mode is active. User self-service is disabled.")
+		response.AbortWithError(c, 403, "BACKEND_MODE_ADMIN_ONLY", "Backend mode is active. User self-service is disabled.")
 		c.Abort()
 	}
 }

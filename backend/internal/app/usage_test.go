@@ -94,7 +94,7 @@ func TestProvideUsageExportHandlesNilStorageDependencies(t *testing.T) {
 	repo := provideUsageExportRepository(nil, nil)
 	require.Nil(t, repo)
 
-	svc := provideUsageExport(repo, nil, nil, nil, nil, provideUsageOptions(&config.Config{
+	svc := provideUsageExport(nil, nil, repo, nil, nil, nil, nil, provideUsageOptions(&config.Config{
 		Usage: config.UsageConfig{
 			ExportTasks: config.UsageExportConfig{Enabled: true},
 		},

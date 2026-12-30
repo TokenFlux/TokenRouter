@@ -14,9 +14,11 @@ import (
 // for this module. Registrars mount these descriptions together with existing HTTP handlers.
 var ManagementOperations = map[string]*adminapi.Operation{
 	"settings.web_search_emulation.list": adminapi.Define(adminapi.Operation{
-		ID:     "settings.web_search_emulation.list",
-		Module: "settings",
-		Title:  "Get Web Search Emulation Config",
+		Access:  adminapi.Delegated,
+		ID:      "settings.web_search_emulation.list",
+		TitleZH: "查看联网搜索设置",
+		Module:  "settings",
+		Title:   "Get Web Search Emulation Config",
 		Description: "GetWebSearchEmulationConfig returns a configuration copy decorated with current Manager " +
 			"usage and key-presence flags. Configured API keys remain in the response, so MCP delivers " +
 			"the payload as a protected file artifact after browser confirmation. This operation is " +
@@ -30,9 +32,11 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/settings/web-search-emulation", []string{}, nil),
 	}),
 	"settings.web_search_emulation.reset_usage.create": adminapi.Define(adminapi.Operation{
-		ID:     "settings.web_search_emulation.reset_usage.create",
-		Module: "settings",
-		Title:  "Reset Web Search Usage",
+		Access:  adminapi.Delegated,
+		ID:      "settings.web_search_emulation.reset_usage.create",
+		TitleZH: "重置搜索用量",
+		Module:  "settings",
+		Title:   "Reset Web Search Usage",
 		Description: "ResetWebSearchUsage deletes the literal supplier counter selected by the JSON provider_type. " +
 			"An exactly empty type is rejected; other strings reach Manager's reset operation, and a " +
 			"missing Manager returns an error. Omitted body fields follow the HTTP handler defaults; " +
@@ -46,9 +50,11 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/settings/web-search-emulation/reset-usage", []string{}, (*WebSearchUsageResetRequest)(nil)),
 	}),
 	"settings.web_search_emulation.test.create": adminapi.Define(adminapi.Operation{
-		ID:     "settings.web_search_emulation.test.create",
-		Module: "settings",
-		Title:  "Test Web Search Emulation",
+		Access:  adminapi.Delegated,
+		ID:      "settings.web_search_emulation.test.create",
+		TitleZH: "测试联网搜索",
+		Module:  "settings",
+		Title:   "Test Web Search Emulation",
 		Description: "TestWebSearchEmulation binds an administrator query and runs a fifteen-second test through " +
 			"the current Manager. Empty or whitespace-only queries select the built-in Chinese query; " +
 			"malformed JSON is rejected before testing. Omitted body fields follow the HTTP handler " +
@@ -62,9 +68,11 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/settings/web-search-emulation/test", []string{}, (*WebSearchEmulationTestRequest)(nil)),
 	}),
 	"settings.web_search_emulation.update": adminapi.Define(adminapi.Operation{
-		ID:     "settings.web_search_emulation.update",
-		Module: "settings",
-		Title:  "Update Web Search Emulation Config",
+		Access:  adminapi.Delegated,
+		ID:      "settings.web_search_emulation.update",
+		TitleZH: "修改联网搜索设置",
+		Module:  "settings",
+		Title:   "Update Web Search Emulation Config",
 		Description: "UpdateWebSearchEmulationConfig validates and saves submitted search settings, then returns " +
 			"the published configuration with current usage. Exactly empty keys can retain stored " +
 			"credentials, and the response includes keys; later read failures are reported after " +

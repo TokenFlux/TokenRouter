@@ -65,6 +65,7 @@ vi.mock('@/stores/app', () => ({
 
 vi.mock('@/stores/auth', () => ({
   useAuthStore: () => ({
+    isAdmin: true,
     token: 'test-token',
     user: { id: 42 },
   }),

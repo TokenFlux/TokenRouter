@@ -13,9 +13,11 @@ import (
 // for this module. Registrars mount these descriptions together with existing HTTP handlers.
 var ManagementOperations = map[string]*adminapi.Operation{
 	"audit_logs.clear.create": adminapi.Define(adminapi.Operation{
-		ID:     "audit_logs.clear.create",
-		Module: "audit-logs",
-		Title:  "Clear",
+		Access:  adminapi.SuperOnly,
+		ID:      "audit_logs.clear.create",
+		TitleZH: "清空操作日志",
+		Module:  "audit-logs",
+		Title:   "Clear",
 		Description: "Clear deletes all audit records and persists a trace of the operation.  Authorization and " +
 			"trace requirements:  1. Verify a fresh TOTP code for each clear, regardless of the step-up " +
 			"window.  2. Reject administrators who have not enabled TOTP.  3. " +
@@ -30,6 +32,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/audit-logs/clear", []string{}, (*auditLogClearRequest)(nil)),
 	}),
 	"audit_logs.get": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "audit_logs.get",
 		Module:  "audit-logs",
 		Title:   "Get audit log details",
@@ -46,6 +49,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/audit-logs/:id", []string{}, nil),
 	}),
 	"audit_logs.list": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "audit_logs.list",
 		Module:  "audit-logs",
 		Title:   "List audit log records",

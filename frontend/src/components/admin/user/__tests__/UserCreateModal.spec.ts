@@ -15,6 +15,11 @@ const { createUserMock, showErrorMock, showSuccessMock } = vi.hoisted(() => ({
   showSuccessMock: vi.fn(), // Success notification spy.
 }))
 
+// These workflows exercise a signed-in super administrator.
+vi.mock('@/stores/auth', () => ({
+  useAuthStore: () => ({ isAdmin: true, user: { role: 'admin' } }),
+}))
+
 vi.mock('@/api/admin', () => ({
   adminAPI: {
     users: {

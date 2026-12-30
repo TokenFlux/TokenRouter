@@ -14,6 +14,7 @@ import (
 // for this module. Registrars mount these descriptions together with existing HTTP handlers.
 var ManagementOperations = map[string]*adminapi.Operation{
 	"proxies.all.list": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "proxies.all.list",
 		Module:  "proxies",
 		Title:   "List all proxy records",
@@ -30,9 +31,11 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/proxies/all", []string{"with_count"}, nil),
 	}),
 	"proxies.batch.create": adminapi.Define(adminapi.Operation{
-		ID:     "proxies.batch.create",
-		Module: "proxies",
-		Title:  "Batch Create",
+		Access:  adminapi.Delegated,
+		ID:      "proxies.batch.create",
+		TitleZH: "批量创建代理",
+		Module:  "proxies",
+		Title:   "Batch Create",
 		Description: "BatchCreate validates an ordered connection list and creates each nonduplicate record with " +
 			"the fixed default name. Duplicate matching uses trimmed host, port, username, and password " +
 			"without protocol; a query error aborts remaining work.  Each persistence failure increments " +
@@ -49,9 +52,11 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/proxies/batch", []string{}, (*BatchCreateRequest)(nil)),
 	}),
 	"proxies.batch_delete.create": adminapi.Define(adminapi.Operation{
-		ID:     "proxies.batch_delete.create",
-		Module: "proxies",
-		Title:  "Batch Delete",
+		Access:  adminapi.Delegated,
+		ID:      "proxies.batch_delete.create",
+		TitleZH: "批量删除代理",
+		Module:  "proxies",
+		Title:   "Batch Delete",
 		Description: "BatchDelete validates a nonempty ID list and returns administration's independent per-item " +
 			"deletion results. It does not deduplicate IDs or validate each ID's positivity here; skipped " +
 			"errors remain part of the returned batch outcome. Omitted body fields follow the HTTP " +
@@ -63,6 +68,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/proxies/batch-delete", []string{}, (*BatchDeleteRequest)(nil)),
 	}),
 	"proxies.create": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "proxies.create",
 		Module:  "proxies",
 		Title:   "Create proxy",
@@ -84,9 +90,11 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/proxies", []string{}, (*CreateProxyRequest)(nil)),
 	}),
 	"proxies.data.create": adminapi.Define(adminapi.Operation{
-		ID:     "proxies.data.create",
-		Module: "proxies",
-		Title:  "Import Data",
+		Access:  adminapi.Delegated,
+		ID:      "proxies.data.create",
+		TitleZH: "导入代理",
+		Module:  "proxies",
+		Title:   "Import Data",
 		Description: "ImportData binds and validates a proxy transfer envelope before processing its proxy " +
 			"collection. Invalid JSON or envelope headers return bad request; successful batch processing " +
 			"returns partial creation/reuse/failure counts and diagnostics while repository-load failure " +
@@ -101,9 +109,11 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/proxies/data", []string{}, (*ProxyDataImportRequest)(nil)),
 	}),
 	"proxies.data.list": adminapi.Define(adminapi.Operation{
-		ID:     "proxies.data.list",
-		Module: "proxies",
-		Title:  "Export Data",
+		Access:  adminapi.WithCredentials,
+		ID:      "proxies.data.list",
+		TitleZH: "导出代理",
+		Module:  "proxies",
+		Title:   "Export Data",
 		Description: "ExportData returns an administrator proxy backup envelope containing credentials and an " +
 			"export timestamp. Selected positive IDs bypass filters; otherwise search is trimmed and " +
 			"capped at one hundred bytes before protocol/status/order values reach transfer export. The " +
@@ -119,6 +129,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/proxies/data", []string{"ids", "protocol", "search", "sort_by", "sort_order", "status"}, nil),
 	}),
 	"proxies.delete": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "proxies.delete",
 		Module:  "proxies",
 		Title:   "Delete proxy",
@@ -133,6 +144,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/proxies/:id", []string{}, nil),
 	}),
 	"proxies.get": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "proxies.get",
 		Module:  "proxies",
 		Title:   "Get proxy details",
@@ -149,6 +161,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/proxies/:id", []string{}, nil),
 	}),
 	"proxies.list": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "proxies.list",
 		Module:  "proxies",
 		Title:   "List proxy records",
@@ -165,9 +178,11 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/proxies", []string{"page", "page_size", "protocol", "search", "sort_by", "sort_order", "status"}, nil),
 	}),
 	"proxies.providers.list": adminapi.Define(adminapi.Operation{
-		ID:     "proxies.providers.list",
-		Module: "proxies",
-		Title:  "Get Proxy Providers",
+		Access:  adminapi.Delegated,
+		ID:      "proxies.providers.list",
+		TitleZH: "查看关联提供商",
+		Module:  "proxies",
+		Title:   "Get Proxy Providers",
 		Description: "GetProxyProviders parses a signed decimal proxy ID and maps its bound-provider summaries for " +
 			"administrator display. Nullable Notes remains shared through mapping; parsing and service " +
 			"errors use the endpoint's common response helpers. This operation is available through " +
@@ -180,9 +195,11 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/proxies/:id/providers", []string{}, nil),
 	}),
 	"proxies.quality_check.create": adminapi.Define(adminapi.Operation{
-		ID:     "proxies.quality_check.create",
-		Module: "proxies",
-		Title:  "Check Quality",
+		Access:  adminapi.Delegated,
+		ID:      "proxies.quality_check.create",
+		TitleZH: "检测代理质量",
+		Module:  "proxies",
+		Title:   "Check Quality",
 		Description: "CheckQuality parses a signed decimal ID and returns a weighted proxy target assessment. " +
 			"Probe failures are represented by assessment items and counters; parsing or delegated " +
 			"service errors use the common administrator error response.",
@@ -193,9 +210,11 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/proxies/:id/quality-check", []string{}, nil),
 	}),
 	"proxies.stats.list": adminapi.Define(adminapi.Operation{
-		ID:     "proxies.stats.list",
-		Module: "proxies",
-		Title:  "Get Stats",
+		Access:  adminapi.Delegated,
+		ID:      "proxies.stats.list",
+		TitleZH: "查看代理统计",
+		Module:  "proxies",
+		Title:   "Get Stats",
 		Description: "GetStats validates decimal path-ID syntax and returns the fixed placeholder statistics " +
 			"payload. It performs no repository lookup or measurements, so successful parsing yields the " +
 			"same values even for an absent proxy ID. This operation is available through read_operation.",
@@ -207,6 +226,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/proxies/:id/stats", []string{}, nil),
 	}),
 	"proxies.test.create": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "proxies.test.create",
 		Module:  "proxies",
 		Title:   "Test proxy",
@@ -221,6 +241,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/proxies/:id/test", []string{}, nil),
 	}),
 	"proxies.update": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "proxies.update",
 		Module:  "proxies",
 		Title:   "Update proxy",
@@ -237,9 +258,11 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/proxies/:id", []string{}, (*UpdateProxyRequest)(nil)),
 	}),
 	"tls_fingerprint_profiles.collector.sessions.captures.list": adminapi.Define(adminapi.Operation{
-		ID:     "tls_fingerprint_profiles.collector.sessions.captures.list",
-		Module: "tls-fingerprint-profiles",
-		Title:  "List Collector Captures",
+		Access:  adminapi.Delegated,
+		ID:      "tls_fingerprint_profiles.collector.sessions.captures.list",
+		TitleZH: "查看采集记录",
+		Module:  "tls-fingerprint-profiles",
+		Title:   "List Collector Captures",
 		Description: "ListCollectorCaptures returns the session's retained capture records for the token path " +
 			"parameter. Missing adapter returns service unavailable; missing/expired session error " +
 			"becomes not found, and success serializes shared immutable records. This operation is " +
@@ -253,9 +276,11 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/tls-fingerprint-profiles/collector/sessions/:token/captures", []string{}, nil),
 	}),
 	"tls_fingerprint_profiles.collector.sessions.create": adminapi.Define(adminapi.Operation{
-		ID:     "tls_fingerprint_profiles.collector.sessions.create",
-		Module: "tls-fingerprint-profiles",
-		Title:  "Create Collector Session",
+		Access:  adminapi.Delegated,
+		ID:      "tls_fingerprint_profiles.collector.sessions.create",
+		TitleZH: "创建采集会话",
+		Module:  "tls-fingerprint-profiles",
+		Title:   "Create Collector Session",
 		Description: "CreateCollectorSession requests a temporary token, URL, expiry, and available trust value " +
 			"from the collector. Missing adapter returns service unavailable, a session-creation failure " +
 			"becomes bad request, and success returns that session value. Browser confirmation by the " +
@@ -268,9 +293,11 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/tls-fingerprint-profiles/collector/sessions", []string{}, nil),
 	}),
 	"tls_fingerprint_profiles.collector.sessions.delete": adminapi.Define(adminapi.Operation{
-		ID:     "tls_fingerprint_profiles.collector.sessions.delete",
-		Module: "tls-fingerprint-profiles",
-		Title:  "Delete Collector Session",
+		Access:  adminapi.Delegated,
+		ID:      "tls_fingerprint_profiles.collector.sessions.delete",
+		TitleZH: "删除采集会话",
+		Module:  "tls-fingerprint-profiles",
+		Title:   "Delete Collector Session",
 		Description: "DeleteCollectorSession asks the collector to remove the supplied token and returns a fixed " +
 			"success value. Missing adapter returns service unavailable; an unknown token is handled by " +
 			"the adapter's no-op deletion rule. Browser confirmation by the token owner is required.",
@@ -282,9 +309,11 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/tls-fingerprint-profiles/collector/sessions/:token", []string{}, nil),
 	}),
 	"tls_fingerprint_profiles.collector.start.create": adminapi.Define(adminapi.Operation{
-		ID:     "tls_fingerprint_profiles.collector.start.create",
-		Module: "tls-fingerprint-profiles",
-		Title:  "Start Collector",
+		Access:  adminapi.Delegated,
+		ID:      "tls_fingerprint_profiles.collector.start.create",
+		TitleZH: "启动采集器",
+		Module:  "tls-fingerprint-profiles",
+		Title:   "Start Collector",
 		Description: "StartCollector delegates listener startup using the administrator request context when an " +
 			"adapter is present. Missing adapter returns service unavailable, adapter startup failure " +
 			"becomes bad request, and success returns its effective status.",
@@ -295,9 +324,11 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/tls-fingerprint-profiles/collector/start", []string{}, nil),
 	}),
 	"tls_fingerprint_profiles.collector.status.list": adminapi.Define(adminapi.Operation{
-		ID:     "tls_fingerprint_profiles.collector.status.list",
-		Module: "tls-fingerprint-profiles",
-		Title:  "Collector Status",
+		Access:  adminapi.Delegated,
+		ID:      "tls_fingerprint_profiles.collector.status.list",
+		TitleZH: "查看采集状态",
+		Module:  "tls-fingerprint-profiles",
+		Title:   "Collector Status",
 		Description: "CollectorStatus returns current collector status or a zero status value when no adapter is " +
 			"installed. It is a display query, while control/session operations use their separate " +
 			"unavailable-adapter error responses. This operation is available through read_operation.",
@@ -309,9 +340,11 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/tls-fingerprint-profiles/collector/status", []string{}, nil),
 	}),
 	"tls_fingerprint_profiles.collector.stop.create": adminapi.Define(adminapi.Operation{
-		ID:     "tls_fingerprint_profiles.collector.stop.create",
-		Module: "tls-fingerprint-profiles",
-		Title:  "Stop Collector",
+		Access:  adminapi.Delegated,
+		ID:      "tls_fingerprint_profiles.collector.stop.create",
+		TitleZH: "停止采集器",
+		Module:  "tls-fingerprint-profiles",
+		Title:   "Stop Collector",
 		Description: "StopCollector delegates restartable listener shutdown with the administrator request " +
 			"context. Missing adapter returns service unavailable; shutdown failure returns an internal " +
 			"error, and successful stop reads the resulting collector status for its response.",
@@ -322,6 +355,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/tls-fingerprint-profiles/collector/stop", []string{}, nil),
 	}),
 	"tls_fingerprint_profiles.create": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "tls_fingerprint_profiles.create",
 		Module:  "tls-fingerprint-profiles",
 		Title:   "Create TLS fingerprint profile",
@@ -338,6 +372,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/tls-fingerprint-profiles", []string{}, (*CreateTLSFingerprintProfileRequest)(nil)),
 	}),
 	"tls_fingerprint_profiles.delete": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "tls_fingerprint_profiles.delete",
 		Module:  "tls-fingerprint-profiles",
 		Title:   "Delete TLS fingerprint profile",
@@ -352,6 +387,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/tls-fingerprint-profiles/:id", []string{}, nil),
 	}),
 	"tls_fingerprint_profiles.get": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "tls_fingerprint_profiles.get",
 		Module:  "tls-fingerprint-profiles",
 		Title:   "Get TLS fingerprint profile details",
@@ -367,6 +403,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/tls-fingerprint-profiles/:id", []string{}, nil),
 	}),
 	"tls_fingerprint_profiles.list": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "tls_fingerprint_profiles.list",
 		Module:  "tls-fingerprint-profiles",
 		Title:   "List TLS fingerprint profile records",
@@ -383,6 +420,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/tls-fingerprint-profiles", []string{}, nil),
 	}),
 	"tls_fingerprint_profiles.update": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "tls_fingerprint_profiles.update",
 		Module:  "tls-fingerprint-profiles",
 		Title:   "Update TLS fingerprint profile",
@@ -403,6 +441,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/tls-fingerprint-profiles/:id", []string{}, (*UpdateTLSFingerprintProfileRequest)(nil)),
 	}),
 	"tls_fingerprint_routers.create": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "tls_fingerprint_routers.create",
 		Module:  "tls-fingerprint-routers",
 		Title:   "Create TLS fingerprint route",
@@ -419,6 +458,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/tls-fingerprint-routers", []string{}, (*CreateTLSFingerprintRouterRequest)(nil)),
 	}),
 	"tls_fingerprint_routers.delete": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "tls_fingerprint_routers.delete",
 		Module:  "tls-fingerprint-routers",
 		Title:   "Delete TLS fingerprint route",
@@ -433,6 +473,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/tls-fingerprint-routers/:id", []string{}, nil),
 	}),
 	"tls_fingerprint_routers.get": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "tls_fingerprint_routers.get",
 		Module:  "tls-fingerprint-routers",
 		Title:   "Get TLS fingerprint route details",
@@ -448,6 +489,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/tls-fingerprint-routers/:id", []string{}, nil),
 	}),
 	"tls_fingerprint_routers.list": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "tls_fingerprint_routers.list",
 		Module:  "tls-fingerprint-routers",
 		Title:   "List TLS fingerprint route records",
@@ -464,6 +506,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/tls-fingerprint-routers", []string{}, nil),
 	}),
 	"tls_fingerprint_routers.update": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "tls_fingerprint_routers.update",
 		Module:  "tls-fingerprint-routers",
 		Title:   "Update TLS fingerprint route",

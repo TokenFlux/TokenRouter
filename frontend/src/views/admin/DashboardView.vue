@@ -169,6 +169,7 @@
                   >
                   <span class="text-gray-400 dark:text-gray-500"> / </span>
                   <span
+                    v-if="can('data.upstream_cost')"
                     class="whitespace-nowrap text-orange-500 dark:text-orange-400"
                     :title="t('admin.dashboard.providerCostDescription')"
                     >{{
@@ -229,6 +230,7 @@
                   >
                   <span class="text-gray-400 dark:text-gray-500"> / </span>
                   <span
+                    v-if="can('data.upstream_cost')"
                     class="whitespace-nowrap text-orange-500 dark:text-orange-400"
                     :title="t('admin.dashboard.providerCostDescription')"
                     >{{
@@ -350,7 +352,7 @@
           <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
             <ModelDistributionChart
               :model-stats="modelStats"
-              :enable-ranking-view="true"
+              :enable-ranking-view="can('dashboard.users_ranking.list')"
               :ranking-items="rankingItems"
               :ranking-total-actual-cost="rankingTotalActualCost"
               :ranking-total-requests="rankingTotalRequests"
@@ -369,7 +371,7 @@
             />
           </div>
 
-          <div class="card p-4">
+          <div v-if="can('dashboard.users_trend.list')" class="card p-4">
             <h3 class="mb-4 text-sm font-semibold text-gray-900 dark:text-white">
               {{ t('admin.dashboard.recentUsage') }} (Top 12)
             </h3>
@@ -403,6 +405,7 @@
 </template>
 
 <script setup lang="ts">
+import { useAdminPermission } from '@/composables/useAdminPermission'
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
@@ -461,6 +464,9 @@ import { CHART_PALETTE, CHART_LEGEND_FONT_SIZE } from '@/composables/useChartThe
 
 // The translation function supplies dashboard labels and messages throughout the
 // mounted administrator view and its charts.
+// can checks each administrative operation against the current session.
+const can = useAdminPermission()
+
 const { t } = useI18n()
 
 // Register the scales, elements, tooltip, and legend needed by the line chart before
@@ -747,6 +753,7 @@ const loadDashboardSnapshot = async (includeStats: boolean) => {
 // preventing an older completion from hiding the indicator for a newer request that is
 // still pending.
 const loadUsersTrend = async () => {
+  if (!can('dashboard.users_trend.list')) return
   // User trends progress separately from snapshots, so their own generation rejects
   // old results without invalidating the other dashboard panels.
   const currentSeq = ++usersTrendLoadSeq
@@ -784,6 +791,7 @@ const loadUsersTrend = async () => {
 // errors are ignored, and only the current request releases the ranking loading flag
 // when it settles.
 const loadUserSpendingRanking = async () => {
+  if (!can('dashboard.users_ranking.list')) return
   // Rankings have independent request timing; advance their generation before
   // dispatch so late completions cannot replace a newer ranking selection.
   const currentSeq = ++rankingLoadSeq

@@ -16,6 +16,7 @@ import (
 	identityhttp "github.com/TokenFlux/TokenRouter/internal/identity/httpapi"
 	identitypostgres "github.com/TokenFlux/TokenRouter/internal/identity/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
+	mcphttp "github.com/TokenFlux/TokenRouter/internal/mcp/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/pagination"
 	"github.com/TokenFlux/TokenRouter/internal/promotion"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -79,7 +80,7 @@ func provideKeyAdmin(client *dbent.Client, keys *keypostgres.KeyStore, users *id
 // provideIdentityAdminHTTP supplies Key DTO reads, concurrency loads, and
 // step-up enforcement to user HTTP. The load callback returns available counts
 // alongside the scheduler error, omitting nil load entries from its result map.
-func provideIdentityAdminHTTP(admin *identity.UserAdmin, keys *apikey.Admin, concurrency *scheduler.ConcurrencyService, totp *identity.TotpService, users *identity.UserService, settings *identity.RuntimeSettings) *identityhttp.AdminUserHandler[keydto.APIKey[routingdto.Group]] {
+func provideIdentityAdminHTTP(admin *identity.UserAdmin, keys *apikey.Admin, concurrency *scheduler.ConcurrencyService, totp *identity.TotpService, users *identity.UserService, settings *identity.RuntimeSettings, roles *identitypostgres.UserStore, mcp *mcphttp.Handler) *identityhttp.AdminUserHandler[keydto.APIKey[routingdto.Group]] {
 	listKeys := func(ctx context.Context, id int64, page, size int, sortBy, order string) ([]keydto.APIKey[routingdto.Group], int64, error) {
 		rows, total, err := keys.GetUserAPIKeys(ctx, id, page, size, sortBy, order)
 		if err != nil {
@@ -107,7 +108,10 @@ func provideIdentityAdminHTTP(admin *identity.UserAdmin, keys *apikey.Admin, con
 		}
 		return result, err
 	}
-	return identityhttp.NewAdminUserHandler(admin, listKeys, readConcurrency, func(c *gin.Context) bool {
+	handler := identityhttp.NewAdminUserHandler(admin, listKeys, readConcurrency, func(c *gin.Context) bool {
 		return identityhttp.EnforceStepUp(c, totp, users, settings)
 	})
+	handler.Roles = roles
+	handler.Operations = mcp.Operations
+	return handler
 }

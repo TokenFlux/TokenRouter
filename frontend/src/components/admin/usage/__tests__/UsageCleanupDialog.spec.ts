@@ -22,6 +22,11 @@ const mockGroupsList = vi.fn()
 const mockShowSuccess = vi.fn()
 const mockShowError = vi.fn()
 
+// These workflows exercise a signed-in super administrator.
+vi.mock('@/stores/auth', () => ({
+  useAuthStore: () => ({ isAdmin: true, user: { role: 'admin' } }),
+}))
+
 vi.mock('@/api/admin/usage', () => ({
   adminUsageAPI: {
     listCleanupTasks: (...args: unknown[]) => mockListCleanupTasks(...args),

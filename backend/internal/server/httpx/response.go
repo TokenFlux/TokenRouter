@@ -75,37 +75,48 @@ type PaginationResult struct {
 	Pages    int   // caller-computed total page count
 }
 
+// SetResponseProjection applies a caller-specific view to success envelopes,
+// including idempotent replays. Encoding failures never return the original.
+func SetResponseProjection(c *gin.Context, filter func(any) (any, error)) {
+	c.Set("httpx.response_projection", filter)
+}
+
+func writeSuccess(c *gin.Context, status int, message string, data any) {
+	if raw, ok := c.Get("httpx.response_projection"); ok {
+		filter, valid := raw.(func(any) (any, error))
+		if !valid || filter == nil {
+			InternalError(c, "Invalid response policy")
+			return
+		}
+		projected, err := filter(data)
+		if err != nil {
+			InternalError(c, "Cannot prepare response")
+			return
+		}
+		data = projected
+	}
+	c.JSON(status, Response{Code: 0, Message: message, Data: data})
+}
+
 // Success writes HTTP 200 with envelope code zero and message success.
 // Supply JSON-encodable data and a usable Gin writer; nil interface data is
 // omitted, and mutable payloads remain stable until this synchronous encoding finishes.
 func Success(c *gin.Context, data any) {
-	c.JSON(http.StatusOK, Response{
-		Code:    0,
-		Message: "success",
-		Data:    data,
-	})
+	writeSuccess(c, http.StatusOK, "success", data)
 }
 
 // Created writes HTTP 201 with envelope code zero and message success.
 // Supply JSON-encodable creation data; a nil data interface is omitted from the
 // envelope. Mutable payloads remain stable while Gin completes the response encoding.
 func Created(c *gin.Context, data any) {
-	c.JSON(http.StatusCreated, Response{
-		Code:    0,
-		Message: "success",
-		Data:    data,
-	})
+	writeSuccess(c, http.StatusCreated, "success", data)
 }
 
 // Accepted writes HTTP 202 with envelope code zero and message accepted.
 // Supply JSON-encodable acceptance data; a nil interface omits the payload.
 // Callers keep mutable values stable until the synchronous response encoding returns.
 func Accepted(c *gin.Context, data any) {
-	c.JSON(http.StatusAccepted, Response{
-		Code:    0,
-		Message: "accepted",
-		Data:    data,
-	})
+	writeSuccess(c, http.StatusAccepted, "accepted", data)
 }
 
 // Error writes the supplied HTTP status and message through the detailed error writer.

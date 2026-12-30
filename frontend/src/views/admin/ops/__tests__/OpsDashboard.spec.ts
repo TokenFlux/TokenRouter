@@ -52,6 +52,7 @@ vi.mock('@/stores/adminSettings', () => ({
   }),
 }))
 
+vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ isAdmin: true }) }))
 vi.mock('@/stores/app', () => ({
   useAppStore: () => ({ showError: vi.fn() }),
 }))

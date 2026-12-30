@@ -113,7 +113,7 @@ func provideAdminRouteMount(eAdminTLSFingerprintProfile *routeegress.TLSFingerpr
 
 			// User management.
 			{
-				routeidentity.RegisterUserManagementRoutes(admin, eAdminUser, eAdminUserAttribute)
+				routeidentity.RegisterUserManagementRoutes(admin, eAdminUser, eAdminUserAttribute, security.StepUp)
 			}
 
 			// Group management.

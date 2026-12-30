@@ -10,7 +10,11 @@
         >
           <Icon name="refresh" size="sm" :class="plansLoading ? 'animate-spin' : ''" />
         </button>
-        <button class="btn btn-primary" @click="openPlanEdit(null)">
+        <button
+          v-if="can('payment.plans.create')"
+          class="btn btn-primary"
+          @click="openPlanEdit(null)"
+        >
           <Icon name="plus" size="sm" class="mr-2" />
           {{ t('payment.admin.createPlan') }}
         </button>
@@ -70,6 +74,7 @@
           <template #cell-actions="{ row }">
             <div class="flex items-center gap-2">
               <button
+                v-if="can('payment.plans.update')"
                 class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-surface-hover hover:text-gray-900 dark:hover:text-white"
                 @click="openPlanEdit(row)"
               >
@@ -77,6 +82,7 @@
                 <span class="text-xs">{{ t('common.edit') }}</span>
               </button>
               <button
+                v-if="can('payment.plans.delete')"
                 class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-900/20 dark:hover:text-red-400"
                 @click="confirmDeletePlan(row)"
               >
@@ -110,6 +116,7 @@
 </template>
 
 <script setup lang="ts">
+import { useAdminPermission } from '@/composables/useAdminPermission'
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
@@ -140,6 +147,9 @@ import {
 
 // t resolves the locale labels used by payment controls, validation messages, and
 // displayed order information.
+// can checks each administrative operation against the current session.
+const can = useAdminPermission()
+
 const { t } = useI18n()
 // appStore provides page feedback for completed operations and request failures while
 // handlers retain their local view state.

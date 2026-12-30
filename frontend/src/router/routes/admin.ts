@@ -7,6 +7,23 @@ import type { RouteRecordRaw } from 'vue-router'
 // adminRoutes supplies the ordered records for this navigation area to the application router.
 export const adminRoutes: RouteRecordRaw[] = [
   {
+    path: '/admin/roles',
+    name: 'AdminRoles',
+    component: () => import('@/views/admin/RolesView.vue'),
+    meta: {
+      requiresAuth: true,
+      requiresAdmin: true,
+      titleKey: 'admin.roles.title',
+      descriptionKey: 'admin.roles.description',
+    },
+  },
+  {
+    path: '/admin/access',
+    name: 'AdminAccess',
+    component: () => import('@/views/admin/AccessView.vue'),
+    meta: { requiresAuth: true, requiresAdmin: true, titleKey: 'admin.roles.myAccess' },
+  },
+  {
     path: '/admin/plugins',
     name: 'Plugins',
     component: () => import('@/views/admin/plugins/PluginsView.vue'),

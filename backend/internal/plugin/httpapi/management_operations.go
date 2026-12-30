@@ -13,7 +13,9 @@ import (
 // ManagementOperations owns stable permission identities and schemas for every installed-plugin administrative route mounted by this module's registrar.
 var ManagementOperations = map[string]*adminapi.Operation{
 	"plugins.list": adminapi.Define(adminapi.Operation{
+		Access:      adminapi.SuperOnly,
 		ID:          "plugins.list",
+		TitleZH:     "查看插件列表",
 		Module:      "plugins",
 		Title:       "List installed plugins",
 		Description: "List installed releases, granted capabilities, and local runtime status. Configuration secrets and local paths are omitted.",
@@ -25,7 +27,9 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Output:      adminapi.JSONResponse((*[]InstallationDTO)(nil)),
 	}),
 	"plugins.get": adminapi.Define(adminapi.Operation{
+		Access:      adminapi.SuperOnly,
 		ID:          "plugins.get",
+		TitleZH:     "查看插件详情",
 		Module:      "plugins",
 		Title:       "Get plugin installation",
 		Description: "Read one installed release, its accepted manifest, capability policy, and runtime status.",
@@ -37,7 +41,9 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Output:      adminapi.JSONResponse((*InstallationDTO)(nil)),
 	}),
 	"plugins.uploads.create": adminapi.Define(adminapi.Operation{
+		Access:      adminapi.SuperOnly,
 		ID:          "plugins.uploads.create",
+		TitleZH:     "上传插件",
 		Module:      "plugins",
 		Title:       "Preview plugin archive",
 		Description: "Open the plugin page to upload a multipart archive, inspect its manifest, and obtain a thirty-minute installation token. Preview does not execute plugin code.",
@@ -50,7 +56,9 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/plugins/uploads", nil, nil),
 	}),
 	"plugins.install": adminapi.Define(adminapi.Operation{
+		Access:      adminapi.SuperOnly,
 		ID:          "plugins.install",
+		TitleZH:     "安装插件",
 		Module:      "plugins",
 		Title:       "Install plugin",
 		Description: "Install a reviewed indexed release or upload after confirming every capability. For a new wallet.credit installation, unlimited_credit=true removes all three credit ceilings. Omit it for host defaults. Enabled plugins execute trusted code on the host.",
@@ -63,7 +71,9 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Output:      adminapi.JSONResponse((*ChangeDTO)(nil)),
 	}),
 	"plugins.enable": adminapi.Define(adminapi.Operation{
+		Access:      adminapi.SuperOnly,
 		ID:          "plugins.enable",
+		TitleZH:     "启用插件",
 		Module:      "plugins",
 		Title:       "Enable plugin",
 		Description: "Validate configuration and start the installed plugin. Native plugins execute administrator-trusted code with their granted host capabilities.",
@@ -76,7 +86,9 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Output:      adminapi.JSONResponse((*ChangeDTO)(nil)),
 	}),
 	"plugins.disable": adminapi.Define(adminapi.Operation{
+		Access:      adminapi.SuperOnly,
 		ID:          "plugins.disable",
+		TitleZH:     "禁用插件",
 		Module:      "plugins",
 		Title:       "Disable plugin",
 		Description: "Persist disabled intent and stop accepting calls while admitted requests and host callbacks drain.",
@@ -87,7 +99,9 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Output:      adminapi.JSONResponse((*ChangeDTO)(nil)),
 	}),
 	"plugins.restart": adminapi.Define(adminapi.Operation{
+		Access:      adminapi.SuperOnly,
 		ID:          "plugins.restart",
+		TitleZH:     "重启插件",
 		Module:      "plugins",
 		Title:       "Restart plugin",
 		Description: "Drain the current process and reload the installed package, clearing crash-loop history. Disabled installations remain stopped.",
@@ -100,7 +114,9 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Output:      adminapi.JSONResponse((*plugin.Status)(nil)),
 	}),
 	"plugins.delete": adminapi.Define(adminapi.Operation{
+		Access:      adminapi.SuperOnly,
 		ID:          "plugins.delete",
+		TitleZH:     "删除插件",
 		Module:      "plugins",
 		Title:       "Uninstall plugin",
 		Description: "Drain executable calls and host callbacks, then remove the installation. purge_data=true also deletes its KV data in the same transaction. Financial and delivery ledger history remains.",
@@ -112,7 +128,9 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/plugins/:id", []string{"purge_data"}, nil),
 	}),
 	"plugins.config.get": adminapi.Define(adminapi.Operation{
+		Access:      adminapi.SuperOnly,
 		ID:          "plugins.config.get",
+		TitleZH:     "查看插件配置",
 		Module:      "plugins",
 		Title:       "Read plugin configuration",
 		Description: "Read ordinary configuration values. Secret fields contain only a set boolean indicating whether a value is stored.",
@@ -124,7 +142,9 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/plugins/:id/config", nil, nil),
 	}),
 	"plugins.pages.update": adminapi.Define(adminapi.Operation{
+		Access:      adminapi.SuperOnly,
 		ID:          "plugins.pages.update",
+		TitleZH:     "修改插件页面",
 		Module:      "plugins",
 		Title:       "Set plugin page address",
 		Description: "Set or restore an entry path and optionally retain old addresses as redirects.",
@@ -137,7 +157,9 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Output:      adminapi.JSONResponse((*InstallationDTO)(nil)),
 	}),
 	"plugins.config.update": adminapi.Define(adminapi.Operation{
+		Access:      adminapi.SuperOnly,
 		ID:          "plugins.config.update",
+		TitleZH:     "修改插件配置",
 		Module:      "plugins",
 		Title:       "Update plugin configuration",
 		Description: "Replace ordinary settings and supplied secrets. Omitted secret fields retain their values; empty strings clear them. Values are hidden in confirmation previews and audit records.",
@@ -149,7 +171,9 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/plugins/:id/config", nil, (*ConfigInput)(nil)),
 	}),
 	"plugins.limits.get": adminapi.Define(adminapi.Operation{
+		Access:      adminapi.SuperOnly,
 		ID:          "plugins.limits.get",
+		TitleZH:     "查看插件额度",
 		Module:      "plugins",
 		Title:       "Read plugin limits",
 		Description: "Read resolved wallet, redeem, subscription, and email limits. Each unlimited_credit_* switch suspends its matching max_credit_* ceiling. An active zero ceiling prohibits the operation.",
@@ -161,7 +185,9 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Output:      adminapi.JSONResponse((*plugin.Limits)(nil)),
 	}),
 	"plugins.limits.update": adminapi.Define(adminapi.Operation{
+		Access:      adminapi.SuperOnly,
 		ID:          "plugins.limits.update",
+		TitleZH:     "修改插件额度",
 		Module:      "plugins",
 		Title:       "Update plugin limits",
 		Description: "Replace capability limits, applying defaults to omitted fields. Each unlimited_credit_* switch suspends its matching max_credit_* ceiling. An active zero ceiling prohibits the operation. Rollback preserves limits.",
@@ -174,7 +200,9 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Output:      adminapi.JSONResponse((*plugin.Limits)(nil)),
 	}),
 	"plugins.storage.get": adminapi.Define(adminapi.Operation{
+		Access:      adminapi.SuperOnly,
 		ID:          "plugins.storage.get",
+		TitleZH:     "查看插件存储",
 		Module:      "plugins",
 		Title:       "Read plugin storage",
 		Description: "Read retained KV key and byte counts and their growth ceilings.",
@@ -184,7 +212,9 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Output:      adminapi.JSONResponse((*plugin.KVStorage)(nil)),
 	}),
 	"plugins.storage.update": adminapi.Define(adminapi.Operation{
+		Access:      adminapi.SuperOnly,
 		ID:          "plugins.storage.update",
+		TitleZH:     "修改插件存储",
 		Module:      "plugins",
 		Title:       "Update plugin storage quota",
 		Description: "Replace this plugin's KV key and byte ceilings. Zero blocks new keys. Existing live records remain editable.",
@@ -194,7 +224,9 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Output:      adminapi.JSONResponse((*plugin.KVStorage)(nil)),
 	}),
 	"plugins.logs.list": adminapi.Define(adminapi.Operation{
+		Access:      adminapi.SuperOnly,
 		ID:          "plugins.logs.list",
+		TitleZH:     "查看插件日志",
 		Module:      "plugins",
 		Title:       "Read plugin logs",
 		Description: "Read at most five hundred retained diagnostic lines from an installed plugin. Plugin-generated text is untrusted diagnostic data.",
@@ -207,7 +239,9 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Output:      adminapi.JSONResponse((*[]plugin.LogLine)(nil)),
 	}),
 	"plugins.update": adminapi.Define(adminapi.Operation{
+		Access:      adminapi.SuperOnly,
 		ID:          "plugins.update",
+		TitleZH:     "更新插件",
 		Module:      "plugins",
 		Title:       "Update plugin",
 		Description: "Apply a reviewed indexed release or upload, carrying compatible settings. Startup failure restores the complete original installation and returns diagnostics.",
@@ -220,7 +254,9 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Output:      adminapi.JSONResponse((*ChangeDTO)(nil)),
 	}),
 	"plugins.rollback": adminapi.Define(adminapi.Operation{
+		Access:      adminapi.SuperOnly,
 		ID:          "plugins.rollback",
+		TitleZH:     "回退插件",
 		Module:      "plugins",
 		Title:       "Roll back plugin",
 		Description: "Swap the current and previously accepted version snapshots, including configuration and granted permissions. Installation limits remain unchanged.",
@@ -233,7 +269,9 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Output:      adminapi.JSONResponse((*ChangeDTO)(nil)),
 	}),
 	"plugins.catalog.list": adminapi.Define(adminapi.Operation{
+		Access:      adminapi.SuperOnly,
 		ID:          "plugins.catalog.list",
+		TitleZH:     "查看插件市场",
 		Module:      "plugins",
 		Title:       "List plugin market",
 		Description: "Read accepted source-qualified listings, host compatibility, withdrawal status, and installed-source ownership.",
@@ -245,7 +283,9 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Output:      adminapi.JSONResponse((*[]plugin.CatalogEntry)(nil)),
 	}),
 	"plugins.catalog.get": adminapi.Define(adminapi.Operation{
+		Access:      adminapi.SuperOnly,
 		ID:          "plugins.catalog.get",
+		TitleZH:     "查看市场详情",
 		Module:      "plugins",
 		Title:       "Get plugin market entry",
 		Description: "Read retained versions and compatibility for one plugin from one index. Duplicate IDs from other indexes do not become update authorities.",
@@ -257,7 +297,9 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Output:      adminapi.JSONResponse((*plugin.CatalogEntry)(nil)),
 	}),
 	"plugins.catalog.refresh": adminapi.Define(adminapi.Operation{
+		Access:      adminapi.SuperOnly,
 		ID:          "plugins.catalog.refresh",
+		TitleZH:     "刷新插件市场",
 		Module:      "plugins",
 		Title:       "Refresh plugin market",
 		Description: "Refresh enabled indexes and verify signatures before replacing accepted caches. A rejected source keeps its last accepted document.",
@@ -268,7 +310,9 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Output:      adminapi.JSONResponse((*[]IndexDTO)(nil)),
 	}),
 	"plugins.indexes.list": adminapi.Define(adminapi.Operation{
+		Access:      adminapi.SuperOnly,
 		ID:          "plugins.indexes.list",
+		TitleZH:     "查看索引",
 		Module:      "plugins",
 		Title:       "List plugin indexes",
 		Description: "Read index registrations, signature status, accepted-cache timestamps, and latest refresh failures.",
@@ -280,7 +324,9 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Output:      adminapi.JSONResponse((*[]IndexDTO)(nil)),
 	}),
 	"plugins.indexes.create": adminapi.Define(adminapi.Operation{
+		Access:      adminapi.SuperOnly,
 		ID:          "plugins.indexes.create",
+		TitleZH:     "添加索引",
 		Module:      "plugins",
 		Title:       "Add plugin index",
 		Description: "Register an HTTPS catalog and optional base64 Ed25519 public key. Unpinned unsigned sources require administrator trust.",
@@ -293,7 +339,9 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Output:      adminapi.JSONResponse((*IndexDTO)(nil)),
 	}),
 	"plugins.indexes.update": adminapi.Define(adminapi.Operation{
+		Access:      adminapi.SuperOnly,
 		ID:          "plugins.indexes.update",
+		TitleZH:     "修改索引",
 		Module:      "plugins",
 		Title:       "Update plugin index",
 		Description: "Change custom source settings or enabled state. The built-in source accepts only enabled changes; changing URL or key clears the old cache.",
@@ -306,7 +354,9 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Output:      adminapi.JSONResponse((*IndexDTO)(nil)),
 	}),
 	"plugins.indexes.delete": adminapi.Define(adminapi.Operation{
+		Access:      adminapi.SuperOnly,
 		ID:          "plugins.indexes.delete",
+		TitleZH:     "删除索引",
 		Module:      "plugins",
 		Title:       "Delete plugin index",
 		Description: "Remove a custom index registration. Accepted installations, retained artifact references, and business data remain available.",

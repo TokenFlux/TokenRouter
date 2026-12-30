@@ -74,7 +74,7 @@
             <span class="hidden md:inline">{{ t('nav.modelMarketplace') }}</span>
           </router-link>
 
-          <div v-if="user" class="hidden sm:block">
+          <div v-if="user && personalEnabled" class="hidden sm:block">
             <AnnouncementBell variant="text" />
           </div>
 
@@ -116,7 +116,7 @@
           />
         </button>
 
-        <template v-if="user">
+        <template v-if="user && personalEnabled">
           <div class="header-status-divider hidden sm:block"></div>
 
           <!--
@@ -167,7 +167,11 @@
                   The account card links to profile settings, indicated by its
                   trailing gear icon.
                 -->
-                <router-link to="/profile" @click="closeDropdown" class="user-menu-card">
+                <router-link
+                  :to="personalEnabled ? '/profile' : '/admin'"
+                  @click="closeDropdown"
+                  class="user-menu-card"
+                >
                   <UserAvatar
                     :avatar-url="avatarUrl"
                     :user-id="user.id"
@@ -346,6 +350,7 @@ const { isDark, themeMode, setThemeMode, toggleTheme } = useTheme()
 // User and site values drive branding and account controls; public settings gate the
 // logo, and dropdownOpen owns the local account-menu visibility.
 const user = computed(() => authStore.user)
+const personalEnabled = computed(() => !appStore.backendModeEnabled || authStore.isAdmin)
 const isCreativeStudio = computed(() => route.path === '/creative')
 const homePath = '/home'
 const siteName = computed(() => appStore.siteName)
@@ -366,6 +371,7 @@ interface MenuNavItem {
 // menuNavGroups places workspace entries before billing actions and removes entries
 // disabled by the corresponding public feature settings.
 const menuNavGroups = computed(() => {
+  if (!personalEnabled.value) return []
   const settings = appStore.cachedPublicSettings
   const paymentEnabled = settings?.payment_enabled === true
   const groups: Array<{

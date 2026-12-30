@@ -28,6 +28,11 @@ const {
   showInfo: vi.fn(),
 }))
 
+// The management view is mounted for a super administrator.
+vi.mock('@/stores/auth', () => ({
+  useAuthStore: () => ({ isAdmin: true, user: { role: 'admin' } }),
+}))
+
 vi.mock('@/api/admin', () => ({
   adminAPI: {
     redeem: {

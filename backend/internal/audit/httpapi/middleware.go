@@ -261,6 +261,9 @@ func NewAuditLogMiddleware(auditService *audit.AuditLogService, redactor *audit.
 		entry.CredentialMasked = MaskedRequestCredential(c)
 
 		extra := map[string]any{}
+		if change, present := c.Get("admin_access_change"); present {
+			extra["admin_access_change"] = change
+		}
 		if dispatch, ok := authctx.GetMCPDispatch(c.Request.Context()); ok {
 			extra["mcp_token_id"] = dispatch.TokenID
 			extra["mcp_source"] = dispatch.Source

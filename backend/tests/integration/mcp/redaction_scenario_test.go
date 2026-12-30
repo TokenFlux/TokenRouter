@@ -55,12 +55,14 @@ var (
 	// Test-only routes expose the same protocol catalog and domain credential
 	// declarations that production assembly supplies, without starting application resources.
 	protocolOperation = adminapi.Define(adminapi.Operation{
-		ID: "protocol_capabilities.list", Method: http.MethodGet, Path: "/api/v1/admin/protocol-capabilities",
+		Access: adminapi.Delegated,
+		ID:     "protocol_capabilities.list", Method: http.MethodGet, Path: "/api/v1/admin/protocol-capabilities",
 		ReadOnly: true, Response: adminapi.ResponseJSON,
 		Input: adminapi.Arguments("/api/v1/admin/protocol-capabilities", nil, nil),
 	})
 	credentialOperation = adminapi.Define(adminapi.Operation{
-		ID: "fixture.credentials.list", Method: http.MethodGet, Path: "/api/v1/admin/fixture-credentials",
+		Access: adminapi.WithCredentials,
+		ID:     "fixture.credentials.list", Method: http.MethodGet, Path: "/api/v1/admin/fixture-credentials",
 		ReadOnly: true, Response: adminapi.ResponseJSON,
 		Input: adminapi.Arguments("/api/v1/admin/fixture-credentials", nil, nil),
 	})

@@ -37,6 +37,7 @@ type RealtimeWindow = '1min' | '5min' | '30min' | '1h'
 // Props combines parent-owned dashboard filters, measurements, thresholds, and
 // refresh presentation state.
 interface Props {
+  can?: (operation: string) => boolean // parent authorization for optional controls
   overview?: OpsDashboardOverview | null // nullable historical dashboard snapshot
   // platform filters by the recorded execution platform; an empty value leaves
   // all platforms eligible for display.
@@ -310,7 +311,9 @@ const { realtimeTrafficSummary, loadRealtimeTrafficSummary, applyDisabledMonitor
     window: realtimeWindow,
     getPlatform: () => props.platform,
     getGroupId: () => props.groupId,
-    isMonitoringEnabled: () => adminSettingsStore.opsRealtimeMonitoringEnabled,
+    isMonitoringEnabled: () =>
+      props.can?.('ops.realtime_traffic.list') !== false &&
+      adminSettingsStore.opsRealtimeMonitoringEnabled,
     onServerDisabled: () => adminSettingsStore.setOpsRealtimeMonitoringEnabledLocal(false),
   })
 
@@ -514,6 +517,7 @@ function handleToolbarRefresh() {
             class="btn btn-secondary max-sm:w-9 max-sm:p-0"
             :aria-label="t('admin.ops.alertRules.manage')"
             :title="t('admin.ops.alertRules.manage')"
+            v-if="props.can?.('ops.alert_rules.list') !== false"
             @click="emit('openAlertRules')"
           >
             <Icon name="bell" size="sm" /><span class="hidden sm:inline">{{
@@ -525,6 +529,7 @@ function handleToolbarRefresh() {
             class="btn btn-secondary max-sm:w-9 max-sm:p-0"
             :aria-label="t('common.settings')"
             :title="t('common.settings')"
+            v-if="props.can?.('ops.advanced_settings.update') !== false"
             @click="emit('openSettings')"
           >
             <Icon name="cog" size="sm" /><span class="hidden sm:inline">{{
@@ -623,7 +628,7 @@ function handleToolbarRefresh() {
           >
         </OpsMetricCard>
       </template>
-      <template #traffic>
+      <template v-if="props.can?.('ops.realtime_traffic.list') !== false" #traffic>
         <div class="comparison-heading">
           <div class="flex items-center">
             <h3>{{ t('admin.ops.realtime.title') }}</h3>

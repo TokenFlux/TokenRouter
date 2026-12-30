@@ -51,8 +51,11 @@ func (s *TestEventSink) Begin(_ context.Context, commit bool) error {
 
 // Emit writes and flushes one JSON SSE frame through the borrowed response
 // writer. Marshal errors produce an empty data payload, write errors are
-// returned before flushing, and the supplied context is unused.
-func (s *TestEventSink) Emit(_ context.Context, event provider.TestEvent) error {
+// returned before flushing, and revoked streams discard subsequent frames.
+func (s *TestEventSink) Emit(ctx context.Context, event provider.TestEvent) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	// A failed marshal retains the compatibility empty-data frame. Return a
 	// write failure to TestRun before flushing so execution can stop after lost output.
 	raw, _ := json.Marshal(event)

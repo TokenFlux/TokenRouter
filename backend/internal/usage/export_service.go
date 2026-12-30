@@ -53,12 +53,14 @@ const (
 // UsageExportService manages persisted usage-export tasks, background CSV worker
 // goroutines, artifact retention sweeps, and download authorization.
 type UsageExportService struct {
-	repo         UsageExportRepository    // export task metadata repository
-	rowReader    UsageExportRowReader     // keyset usage-log batch reader factory
-	store        UsageExportArtifactStore // confined local CSV artifact store
-	balanceUnits UsageBalanceUnitReader   // optional currency unit label reader
-	timingWheel  TimingWheel              // optional recurring sweep scheduler
-	cfg          *Options                 // deployment limits and logging callback
+	CheckToolGrant     func(context.Context, int64, ExportToolGrant) bool  // live tool ownership at ticket redemption
+	ResolveAdminAccess func(context.Context, int64) (*ExportAccess, error) // rechecks workers and signed links outside the panel
+	repo               UsageExportRepository                               // export task metadata repository
+	rowReader          UsageExportRowReader                                // keyset usage-log batch reader factory
+	store              UsageExportArtifactStore                            // confined local CSV artifact store
+	balanceUnits       UsageBalanceUnitReader                              // optional currency unit label reader
+	timingWheel        TimingWheel                                         // optional recurring sweep scheduler
+	cfg                *Options                                            // deployment limits and logging callback
 
 	signer *usageExportTicketSigner // short-lived browser download ticket signer
 	now    func() time.Time         // clock function replaceable in unit tests
@@ -215,6 +217,9 @@ func (s *UsageExportService) CreateUserTask(ctx context.Context, actorUserID int
 // CreateAdminTask validates filters, enforces the per-admin active task quota,
 // snapshots the current display currency unit, and persists a pending admin export.
 func (s *UsageExportService) CreateAdminTask(ctx context.Context, actorUserID int64, filters UsageExportFilters) (*UsageExportTask, error) {
+	if a := exportAccess(ctx); a != nil {
+		filters.Visibility = &a.Columns
+	}
 	return s.createTask(ctx, UsageExportScopeAdmin, actorUserID, filters)
 }
 
@@ -255,9 +260,11 @@ func (s *UsageExportService) ListAdminTasks(
 	if err := s.ensureAvailable(); err != nil {
 		return nil, err
 	}
-	return s.listScopedTasks(ctx, UsageExportListFilter{
-		Scope: UsageExportScopeAdmin,
-	}, params, watchIDs)
+	filter := UsageExportListFilter{Scope: UsageExportScopeAdmin}
+	if a := exportAccess(ctx); a != nil {
+		filter.CreatedBy = &a.UserID
+	}
+	return s.listScopedTasks(ctx, filter, params, watchIDs)
 }
 
 // listScopedTasks normalizes watchIDs and delegates to a single snapshot-consistent
@@ -331,6 +338,15 @@ func (s *UsageExportService) OpenDownloadByTicket(ctx context.Context, ticket st
 	claims, err := s.signer.Verify(ticket)
 	if err != nil {
 		return nil, err
+	}
+	if claims.Tool != nil && (s.CheckToolGrant == nil || !s.CheckToolGrant(ctx, claims.ActorUserID, *claims.Tool)) {
+		return nil, infraerrors.Forbidden("EXPORT_ACCESS_CHANGED", "Export permission changed")
+	}
+	if claims.Scope == UsageExportScopeAdmin {
+		ctx, err = s.authorizeExport(ctx, claims.ActorUserID, claims.AccessVersion, nil)
+		if err != nil {
+			return nil, err
+		}
 	}
 	return s.openAuthorizedDownload(ctx, claims.Scope, claims.ActorUserID, claims.TaskID)
 }
@@ -460,7 +476,13 @@ func (s *UsageExportService) issueDownloadTicket(
 	}
 
 	expiresAt := s.currentTime().UTC().Add(usageExportTicketTTL)
+	var version int64
+	if a := exportAccess(ctx); a != nil {
+		version = a.Version
+	}
 	ticket, err := s.signer.Sign(UsageExportDownloadTicketClaims{
+		Tool:          exportTool(ctx),
+		AccessVersion: version,
 		TaskID:        task.ID,
 		Scope:         scope,
 		ActorUserID:   actorUserID,
@@ -546,6 +568,9 @@ func (s *UsageExportService) getAuthorizedTask(
 	}
 	if task.Scope != scope {
 		return nil, infraerrors.NotFound("USAGE_EXPORT_TASK_NOT_FOUND", "export task not found")
+	}
+	if scope == UsageExportScopeAdmin && !exportAccess(ctx).permits(task) {
+		return nil, infraerrors.Forbidden("EXPORT_ACCESS_CHANGED", "Export is outside the current permissions")
 	}
 	if scope == UsageExportScopeUser && task.CreatedBy != actorUserID {
 		return nil, infraerrors.NotFound("USAGE_EXPORT_TASK_NOT_FOUND", "export task not found")
@@ -664,6 +689,12 @@ func (s *UsageExportService) executeTask(ctx context.Context, task *UsageExportT
 		return
 	}
 
+	if task.Scope == UsageExportScopeAdmin {
+		if _, authErr := s.authorizeExport(ctx, task.CreatedBy, 0, task); authErr != nil {
+			s.markTaskFailed(task.ID, 0, authErr)
+			return
+		}
+	}
 	totalRows, err := s.rowReader.CountExportLogs(ctx, task.Filters)
 	if err != nil {
 		if isContextInterruption(err) {
@@ -697,6 +728,7 @@ func (s *UsageExportService) executeTask(ctx context.Context, task *UsageExportT
 		return
 	}
 
+	csvWriter.visibility = task.Filters.Visibility
 	batchSize := s.batchSize()
 	batchReader := s.rowReader.NewExportBatchReader(task.Scope)
 	var (

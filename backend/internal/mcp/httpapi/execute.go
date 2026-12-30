@@ -56,7 +56,7 @@ func (h *Handler) call(ctx context.Context, req *mcp.CallToolRequest, readOnly b
 		return toolFailure(err)
 	}
 	op, exists := h.catalog.Get(input.OperationID)
-	if !exists || !token.Allows(input.OperationID) {
+	if !exists || !tokenAllowsOperation(token, op) {
 		return toolFailure(errors.New("operation is not authorized"))
 	}
 	if readOnly && !op.ReadOnly {
@@ -67,7 +67,7 @@ func (h *Handler) call(ctx context.Context, req *mcp.CallToolRequest, readOnly b
 			return toolFailure(errors.New("supply body or file_id, not both"))
 		}
 		file, err := h.state.GetArtifact(ctx, input.FileID)
-		if err != nil || file.Source != token.Source || file.TokenID != token.ID || file.UserID != token.UserID || file.OperationID != op.ID || file.Download != nil {
+		if err != nil || file.Source != token.Source || file.TokenID != token.ID || file.UserID != token.UserID || file.OperationID != op.ID || file.Download != nil || !artifactCurrent(token, file) {
 			return toolFailure(errors.New("uploaded file is unavailable for this token and operation"))
 		}
 		input.Body = json.RawMessage(file.Data)
@@ -321,7 +321,7 @@ func (h *Handler) request(ctx context.Context, token *identity.MCPToken, operati
 // file. Callers fill its bytes or streaming request and persist it
 // successfully before returning a download link.
 func (h *Handler) newArtifact(token *identity.MCPToken, operation string) *control.Artifact {
-	return &control.Artifact{ID: uuid.NewString(), UserID: token.UserID, TokenID: token.ID, Source: token.Source, OperationID: operation, ExpiresAt: time.Now().UTC().Add(artifactTTL)}
+	return &control.Artifact{ID: uuid.NewString(), UserID: token.UserID, TokenID: token.ID, Source: token.Source, OperationID: operation, TokenVersion: token.UpdatedAt.UTC().Format(time.RFC3339Nano), ExpiresAt: time.Now().UTC().Add(artifactTTL)}
 }
 
 // artifactResult returns the browser delivery link for an already persisted

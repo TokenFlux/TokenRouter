@@ -13,6 +13,7 @@ import (
 // for this module. Registrars mount these descriptions together with existing HTTP handlers.
 var ManagementOperations = map[string]*adminapi.Operation{
 	"teams.create": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "teams.create",
 		Module:  "teams",
 		Title:   "Create team",
@@ -30,9 +31,11 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/teams", []string{}, (*AdminTeamCreateRequest)(nil)),
 	}),
 	"teams.delete": adminapi.Define(adminapi.Operation{
-		ID:     "teams.delete",
-		Module: "teams",
-		Title:  "Dissolve",
+		Access:  adminapi.Delegated,
+		ID:      "teams.delete",
+		TitleZH: "删除团队",
+		Module:  "teams",
+		Title:   "Dissolve",
 		Description: "Dissolve parses the team ID and delegates administrator teardown. Success returns a " +
 			"dissolved acknowledgement after the service completes; shared application-error mapping " +
 			"handles failures and route assembly owns administrator authorization. Browser confirmation " +
@@ -46,9 +49,11 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/teams/:id", []string{}, nil),
 	}),
 	"teams.force_transfer.create": adminapi.Define(adminapi.Operation{
-		ID:     "teams.force_transfer.create",
-		Module: "teams",
-		Title:  "Force Transfer",
+		Access:  adminapi.Delegated,
+		ID:      "teams.force_transfer.create",
+		TitleZH: "强制转移团队",
+		Module:  "teams",
+		Title:   "Force Transfer",
 		Description: "ForceTransfer binds a required target identity and delegates administrator ownership " +
 			"transfer for the route team. The service/repository enforce participant validity; parameter, " +
 			"binding or operation failure maps to an error response. Omitted body fields follow the HTTP " +
@@ -63,6 +68,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/teams/:id/force-transfer", []string{}, (*AdminTeamTransferRequest)(nil)),
 	}),
 	"teams.get": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "teams.get",
 		Module:  "teams",
 		Title:   "Get team details",
@@ -78,6 +84,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/teams/:id", []string{}, nil),
 	}),
 	"teams.list": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "teams.list",
 		Module:  "teams",
 		Title:   "List team records",
@@ -93,9 +100,11 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/teams", []string{}, nil),
 	}),
 	"teams.members.list": adminapi.Define(adminapi.Operation{
-		ID:     "teams.members.list",
-		Module: "teams",
-		Title:  "List Members",
+		Access:  adminapi.Delegated,
+		ID:      "teams.members.list",
+		TitleZH: "查看团队成员",
+		Module:  "teams",
+		Title:   "List Members",
 		Description: "ListMembers parses the team ID and requests its administrator membership listing. The " +
 			"service checks team availability first; parameter or service failure sends an error envelope " +
 			"instead of the list. This operation is available through read_operation.",
@@ -107,6 +116,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/teams/:id/members", []string{}, nil),
 	}),
 	"teams.update": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "teams.update",
 		Module:  "teams",
 		Title:   "Update team",
@@ -124,9 +134,11 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/teams/:id", []string{}, (*AdminTeamUpdateRequest)(nil)),
 	}),
 	"teams.usage.list": adminapi.Define(adminapi.Operation{
-		ID:     "teams.usage.list",
-		Module: "teams",
-		Title:  "Get Usage",
+		Access:  adminapi.Delegated,
+		ID:      "teams.usage.list",
+		TitleZH: "查看团队用量",
+		Module:  "teams",
+		Title:   "Get Usage",
 		Description: "GetUsage returns an administrator team summary with an optional positive member filter. It " +
 			"parses no time range or Key filter here, so service normalization supplies its default " +
 			"range; invalid supplied member IDs are rejected. This operation is available through " +

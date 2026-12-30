@@ -33,7 +33,14 @@ func RegisterUserAttributeRoutes(admin *gin.RouterGroup, endpoint *UserAttribute
 // attribute endpoints to the supplied group. The caller installs administrator
 // authentication and common limits and auditing before invoking this
 // registrar.
-func RegisterUserManagementRoutes[K any](admin *gin.RouterGroup, endpoint *AdminUserHandler[K], attributes *UserAttributeHandler) {
+func RegisterUserManagementRoutes[K any](admin *gin.RouterGroup, endpoint *AdminUserHandler[K], attributes *UserAttributeHandler, stepUp gin.HandlerFunc) {
+	adminapi.Register(admin, ManagementOperations["roles.list"], endpoint.ListRoles)
+	adminapi.Register(admin, ManagementOperations["roles.create"], stepUp, endpoint.CreateRole)
+	adminapi.Register(admin, ManagementOperations["roles.update"], stepUp, endpoint.UpdateRole)
+	adminapi.Register(admin, ManagementOperations["roles.delete"], stepUp, endpoint.DeleteRole)
+	adminapi.Register(admin, ManagementOperations["users.roles.get"], endpoint.GetRoles)
+	adminapi.Register(admin, ManagementOperations["users.roles.update"], stepUp, endpoint.SetRoles)
+	adminapi.Register(admin, ManagementOperations["users.notes.update"], endpoint.UpdateNotes)
 	users := admin.Group("/users")
 	{
 		adminapi.Register(users, ManagementOperations["users.batch_concurrency.create"], endpoint.BatchUpdateConcurrency)

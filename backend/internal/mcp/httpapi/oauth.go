@@ -34,6 +34,7 @@ import (
 // while rejecting internal MCP dispatch even when a caller holds their identifiers.
 var oauthOperations = map[string]*adminapi.Operation{
 	"status": adminapi.Define(adminapi.Operation{
+		Access:      adminapi.OwnMCP,
 		ID:          "mcp.oauth.status",
 		Module:      "mcp",
 		Title:       "Read OAuth connection settings",
@@ -47,6 +48,7 @@ var oauthOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/mcp/oauth/status", nil, nil),
 	}),
 	"requests.get": adminapi.Define(adminapi.Operation{
+		Access:      adminapi.OwnMCP,
 		ID:          "mcp.oauth.requests.get",
 		Module:      "mcp",
 		Title:       "Review application authorization",
@@ -59,6 +61,7 @@ var oauthOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/mcp/oauth/requests/:id", nil, nil),
 	}),
 	"requests.decide": adminapi.Define(adminapi.Operation{
+		Access:      adminapi.OwnMCP,
 		ID:          "mcp.oauth.requests.decide",
 		Module:      "mcp",
 		Title:       "Authorize an application",
@@ -72,6 +75,7 @@ var oauthOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/mcp/oauth/requests/:id/decision", nil, (*oauthDecision)(nil)),
 	}),
 	"grants.list": adminapi.Define(adminapi.Operation{
+		Access:      adminapi.OwnMCP,
 		ID:          "mcp.oauth.grants.list",
 		Module:      "mcp",
 		Title:       "List authorized applications",
@@ -85,6 +89,7 @@ var oauthOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/mcp/oauth/grants", nil, nil),
 	}),
 	"grants.update": adminapi.Define(adminapi.Operation{
+		Access:      adminapi.OwnMCP,
 		ID:          "mcp.oauth.grants.update",
 		Module:      "mcp",
 		Title:       "Update application authorization",
@@ -98,6 +103,7 @@ var oauthOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/mcp/oauth/grants/:id", nil, (*identity.MCPTokenInput)(nil)),
 	}),
 	"grants.revoke": adminapi.Define(adminapi.Operation{
+		Access:      adminapi.OwnMCP,
 		ID:          "mcp.oauth.grants.revoke",
 		Module:      "mcp",
 		Title:       "Revoke application authorization",
@@ -292,7 +298,7 @@ func (h *Handler) oauthDecide(c *gin.Context) {
 			return
 		}
 		for _, id := range input.Permissions {
-			if _, ok := h.catalog.Get(id); !ok {
+			if !h.canGrant(c, id) {
 				httpx.BadRequest(c, "Unknown operation permission")
 				return
 			}

@@ -70,6 +70,7 @@
               </MotionTransition>
             </div>
             <button
+              v-if="can('groups.sort_order.update')"
               class="btn btn-secondary shrink-0 btn-icon"
               :title="t('admin.groups.sortOrder')"
               @click="openSortModal"
@@ -77,6 +78,7 @@
               <Icon name="arrowsUpDown" size="sm" :animate-on-hover="false" />
             </button>
             <button
+              v-if="can('groups.create')"
               class="btn btn-primary whitespace-nowrap"
               data-tour="groups-create-btn"
               @click="openCreateModal"
@@ -246,6 +248,7 @@
           <template #cell-actions="{ row }">
             <div class="flex items-center gap-1">
               <button
+                v-if="can('groups.update')"
                 class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-surface-hover hover:text-gray-900 dark:hover:text-white"
                 @click="handleEdit(row)"
               >
@@ -396,6 +399,7 @@
 </template>
 
 <script setup lang="ts">
+import { useAdminPermission } from '@/composables/useAdminPermission'
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { VueDraggable } from 'vue-draggable-plus'
@@ -438,6 +442,9 @@ import GroupFormModal from './groups/GroupFormModal.vue'
 // Group creation and editing share GroupFormModal, while list queries cancel
 // superseded reads via AbortController and optional usage or capacity summaries
 // run only when their corresponding columns are visible.
+
+// can checks each administrative operation against the current session.
+const can = useAdminPermission()
 
 const { t } = useI18n()
 const appStore = useAppStore()

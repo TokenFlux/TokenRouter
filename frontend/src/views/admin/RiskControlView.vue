@@ -19,6 +19,7 @@
             <Icon name="refresh" size="sm" :class="statusLoading ? 'animate-spin' : ''" />
           </button>
           <button
+            v-if="can('risk_control.config.list')"
             type="button"
             class="btn btn-primary inline-flex items-center gap-2"
             :disabled="loading"
@@ -2174,6 +2175,7 @@
               t('common.cancel')
             }}</button>
             <button
+              v-if="can('risk_control.config.update')"
               type="button"
               class="btn btn-primary inline-flex items-center gap-2"
               :disabled="saving"
@@ -2211,6 +2213,7 @@
 </template>
 
 <script setup lang="ts">
+import { useAdminPermission } from '@/composables/useAdminPermission'
 import {
   createRiskControlDraft,
   buildRiskControlConfigRequest,
@@ -2344,6 +2347,9 @@ type RiskThresholdRow = {
 
 // Audit image count and byte limits bound local test inputs; credential rows start
 // collapsed to three entries.
+// can checks each administrative operation against the current session.
+const can = useAdminPermission()
+
 const maxModerationTestImages = 1
 const maxModerationTestImageSize = 8 * 1024 * 1024
 const maxVisibleApiKeyRows: number = 3

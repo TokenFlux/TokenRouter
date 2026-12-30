@@ -268,6 +268,7 @@
           <template v-if="mode === 'usage'">
             <button
               type="button"
+              v-if="can('usage.cleanup_tasks.create')"
               @click="$emit('cleanup')"
               class="btn btn-danger whitespace-nowrap px-3 sm:px-4"
             >
@@ -276,6 +277,7 @@
             <button
               type="button"
               data-testid="admin-usage-export-btn"
+              v-if="can('usage.export_tasks.create') || can('usage.export_tasks.list')"
               @click="$emit('export')"
               class="btn btn-primary whitespace-nowrap px-3 sm:px-4"
             >
@@ -302,6 +304,7 @@
 </template>
 
 <script setup lang="ts">
+import { useAdminPermission } from '@/composables/useAdminPermission'
 import UpstreamEventStatusFilter from '@/components/ops/UpstreamEventStatusFilter.vue'
 import RequestIdFilterField from '@/components/common/RequestIdFilterField.vue'
 import { ref, onMounted, onUnmounted, toRef, watch, computed } from 'vue'
@@ -378,6 +381,9 @@ interface Props {
 
 // props supplies usage-mode defaults and parent-owned values used to render and edit the
 // filter panel.
+// can checks each administrative operation against the current session.
+const can = useAdminPermission()
+
 const props = withDefaults(defineProps<Props>(), {
   exporting: false,
   activeExportCount: 0,
@@ -890,14 +896,16 @@ onMounted(async () => {
   // Team and group choices load independently so a failure in either source leaves the
   // other filters usable.
   await Promise.allSettled([
-    adminAPI.groups.list(1, 1000).then((gs) => {
-      groupOptions.value.push(
-        ...gs.items.map((g) => ({ value: g.id, label: g.name, brand: g.display_brand })),
-      )
-    }),
-    adminAPI.teams.list().then((teams) => {
-      teamOptions.value.push(...teams.map((team) => ({ value: team.id, label: team.name })))
-    }),
+    can('groups.list') &&
+      adminAPI.groups.list(1, 1000).then((gs) => {
+        groupOptions.value.push(
+          ...gs.items.map((g) => ({ value: g.id, label: g.name, brand: g.display_brand })),
+        )
+      }),
+    can('teams.list') &&
+      adminAPI.teams.list().then((teams) => {
+        teamOptions.value.push(...teams.map((team) => ({ value: team.id, label: team.name })))
+      }),
   ])
 })
 

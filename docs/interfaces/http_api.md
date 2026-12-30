@@ -56,7 +56,7 @@ RequestLogger
 | `/api/v1/marketplace/models/available`、`/api/v1/marketplace/available/groups/:group_id/models/metrics` | 用户 JWT | `routing`：当前用户可用的公开分组（排除 `DisabledPublicGroups`）与获授权的专属分组目录及按需运行指标，返回私有、不缓存响应 |
 | `/api/v1/admin/plugins*`、`/api/v1/admin/plugin-catalog*`、`/api/v1/admin/plugin-indexes*` | 管理员（执行代码与来源变更另需 step-up） | `plugin`：安装、更新回滚、市场与索引来源，见[安装管理](plugin_contracts.md#administration) |
 | `/api/v1/plugins/*` | UI 描述需用户 JWT；静态资源公开；API 按 manifest 决定 | `plugin`：插件页面描述、版本化静态资源和非流式 HTTP 代理，见[插件契约](plugin_contracts.md#http_contributions) |
-| `/api/v1/admin/*` | 管理员 JWT（部分操作另需 step-up） | 各领域管理入口：用户、分组、提供商、价格配置、设置、运维、备份、支付和安全管理 |
+| `/api/v1/admin/*` | [后台权限](../domains/identity_and_tenancy.md#admin_authorization)与 JWT（部分操作另需 step-up） | 各领域管理入口：用户、分组、提供商、价格配置、设置、运维、备份、支付和安全管理 |
 | `/mcp` | 专用 MCP Bearer 令牌或 OAuth access token | MCP 管理入口：四个通用管理工具，按操作授权，MCP JSON-RPC 协议，见 [MCP 管理接口](mcp_management.md) |
 | `/api/v1/admin/mcp/oauth/*` | 管理员 JWT | MCP OAuth 浏览器授权与应用管理，见 [MCP OAuth 应用授权](mcp_management.md#oauth_authorization) |
 | `/api/v1/payment/*` | 用户 JWT | `payment`：配置和套餐查询、下单、查单、取消、invoice 和申请退款 |
@@ -94,7 +94,7 @@ RequestLogger
 
 | 凭据 | 传递位置 | 授权范围 |
 | --- | --- | --- |
-| JWT access token | 面板 `Authorization: Bearer`，少数 WebSocket 用子协议 | 校验用户状态、token version 及可选会话绑定；管理员路由另校验角色 |
+| JWT access token | 面板 `Authorization: Bearer`，少数 WebSocket 用子协议 | 校验用户状态、token version 及可选会话绑定；管理路由另校验操作和数据权限 |
 | Refresh token | `/api/v1/auth/refresh` 及 logout 的 JSON 请求体（不读 cookie） | 仅用于令牌轮换和撤销，不可直接访问业务资源 |
 | TokenRouter API Key | 网关 `Authorization: Bearer`、`x-api-key`，Gemini 入口另支持 `x-goog-api-key` | 校验 Key、用户与团队、分组、IP、额度、订阅和资源归属；通用网关拒绝 query 参数传 Key |
 | OAuth 与 pending 补全状态 | auth callback 与补全接口 | 由 provider state、浏览器会话、一次性完成码和过期时间共同约束 |
@@ -106,7 +106,7 @@ RequestLogger
 
 ### 外部支付管理集成
 
-支付相关的管理操作要求管理员登录并携带有效的 Bearer JWT。管理 REST 接口不提供服务间访问凭据。购买页收到的用户身份仅供用户侧操作。
+支付相关的管理操作要求具备对应权限的后台人员登录并携带有效的 Bearer JWT。管理 REST 接口不提供服务间访问凭据。购买页收到的用户身份仅供用户侧操作。
 
 - 余额发放：优先调用 `POST /api/v1/admin/redeem-codes/create-and-redeem`，原子创建并兑换余额兑换码。调用方须提供稳定的业务 `code` 和 `Idempotency-Key`，重试复用这两个值，并按 200、409 和业务错误区分重放、冲突和失败。
 - 查询与手工调账：前置查询使用 `GET /api/v1/admin/users/:id`；`POST /api/v1/admin/users/:id/balance` 仅用于明确的人工增减或补偿，同样要求幂等键。
@@ -300,6 +300,8 @@ RequestLogger
 <a id="usage_export_tasks_api"></a>
 ### 使用记录后台导出与统计筛选
 
+岗位账号的后台任务按创建者隔离，生成 CSV 时按提交时的授权隐藏 IP、上游费用及诊断信息。下载须仍拥有文件涉及的数据权限。签发的浏览器票据绑定授权版本，权限变化后须重新申请。个人导出不受影响。
+
 用户和管理员的使用记录导出统一通过后台任务生成带 UTF-8 BOM 的 `.csv` 文件：
 
 - 用户路由：`/api/v1/usage/export-tasks` 提供 `GET` 列表、`POST` 创建、`POST /:id/cancel`、`POST /:id/download-ticket` 与 `GET /:id/download`；创建、轮询和换票不占重查询限流配额。
@@ -353,6 +355,12 @@ RequestLogger
 - 访问控制：Markdown 正文需用户 JWT 且菜单可见；管理员页面仅对管理员开放；页面列表需管理员权限。图片接口公开无需 JWT，仅接受普通可见页面的 PNG、JPEG、GIF、WebP、SVG、AVIF、ICO 和 BMP 文件，Markdown 正文与图片响应格式相互独立。
 - 路径与句柄安全：图片路径及符号链接目标均校验扩展名；正文符号链接越出页面根目录返回 404，目录内上限 1 MiB，校验与限量读取在同一文件句柄上完成。
 - 语言回退：正文依次查找 `pages/<slug>/<locale>.md`、`pages/<slug>.md` 并经 `Content-Language` 报告实际语言；语言专属图片缺失时回退公共目录。
+
+### 管理角色与授权
+
+- `GET /api/v1/auth/me` 在普通账号资料的 `admin_access` 中返回当前 `role_ids`、`permissions` 和 `version`。管理页面按操作 ID 判断入口，无授权记录的账号省略该字段，客户端视为空集合。
+- 超级管理员访问 `GET /api/v1/admin/roles` 查看五套模板、权限目录和角色，`POST` 新建角色，`PUT /:id` 更新，`DELETE /:id?version=…` 删除无成员角色。保留操作拒绝写入岗位。
+- `GET /api/v1/admin/users/:id/roles` 读取成员授权版本和并集，`PUT` 用 `role_ids` 与 `version` 整体替换角色。版本过期返回 409。写备注单独使用 `PUT /api/v1/admin/users/:id/notes`，只接受 `notes`。
 
 ### 备份与系统维护
 

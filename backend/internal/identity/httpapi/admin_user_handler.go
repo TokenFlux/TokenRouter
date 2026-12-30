@@ -14,6 +14,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/dto"
+	"github.com/TokenFlux/TokenRouter/internal/server/adminapi"
 	response "github.com/TokenFlux/TokenRouter/internal/server/httpx"
 )
 
@@ -100,7 +101,9 @@ type UserAdministration interface {
 type AdminUserHandler[K any] struct {
 	idempotencyhttp.Executor // administrator idempotent JSON writer
 
-	adminService UserAdministration // administrator account operation service
+	Roles        identity.AdminRoleStore      // role and credential mutation boundary
+	Operations   func() []*adminapi.Operation // mounted catalogue after router construction
+	adminService UserAdministration           // administrator account operation service
 	// listKeys supplies the requested account key page and is required when
 	// GetUserAPIKeys is exposed. The handler forwards its pagination and order
 	// inputs unchanged.
@@ -431,11 +434,19 @@ func (h *AdminUserHandler[K]) Create(c *gin.Context) {
 
 	// Creating an administrator requires the configured step-up check.
 	if req.Role == identity.RoleAdmin {
+		if _, delegated := authctx.DelegatedAccess(c.Request.Context()); delegated {
+			response.Forbidden(c, "Only a super administrator can change account roles")
+			return
+		}
 		if !h.stepUp(c) {
 			return
 		}
 	}
 
+	if _, delegated := authctx.DelegatedAccess(c.Request.Context()); delegated && req.Balance != nil && *req.Balance != 0 && !authctx.Allowed(c, "users.balance.create") {
+		response.Forbidden(c, "Setting initial funds requires balance access")
+		return
+	}
 	user, err := h.adminService.CreateUser(c.Request.Context(), &identity.CreateUserInput{
 		Email:                req.Email,
 		Password:             req.Password,
@@ -476,7 +487,19 @@ func (h *AdminUserHandler[K]) Update(c *gin.Context) {
 	}
 
 	var req UpdateUserRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if _, delegated := authctx.DelegatedAccess(c.Request.Context()); delegated {
+		if response.BindJSONStrict(c, &req) != nil {
+			response.BadRequest(c, "Invalid user changes")
+			return
+		}
+		if req.Role != "" || req.Password != "" || req.Email != "" || req.Balance != nil || req.Notes != nil && !authctx.Allowed(c, "users.notes.update") {
+			response.Forbidden(c, "Account login, balance and permission changes require separate authorization")
+			return
+		}
+		if req.Status != "" && !h.allowAccountMutation(c, userID) {
+			return
+		}
+	} else if err := c.ShouldBindJSON(&req); err != nil {
 		response.BadRequest(c, "Invalid request: "+err.Error())
 		return
 	}
@@ -492,6 +515,10 @@ func (h *AdminUserHandler[K]) Update(c *gin.Context) {
 	// Reading the current role first would permit a concurrent demotion and
 	// unchecked re-promotion.
 	if req.Role == identity.RoleAdmin {
+		if _, delegated := authctx.DelegatedAccess(c.Request.Context()); delegated {
+			response.Forbidden(c, "Only a super administrator can change account roles")
+			return
+		}
 		if !h.stepUp(c) {
 			return
 		}
@@ -543,6 +570,9 @@ func (h *AdminUserHandler[K]) Delete(c *gin.Context) {
 		return
 	}
 
+	if !h.allowAccountMutation(c, userID) {
+		return
+	}
 	err = h.adminService.DeleteUser(c.Request.Context(), userID)
 	if err != nil {
 		response.ErrorFrom(c, err)

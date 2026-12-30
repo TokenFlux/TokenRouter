@@ -8,9 +8,14 @@
     <form v-if="user" id="edit-user-form" @submit.prevent="handleUpdateUser" class="space-y-5">
       <div>
         <label class="input-label">{{ t('admin.users.email') }}</label>
-        <input v-model="form.email" type="email" class="input" />
+        <input
+          v-model="form.email"
+          :disabled="!can('users.roles.update')"
+          type="email"
+          class="input"
+        />
       </div>
-      <div>
+      <div v-if="can('users.roles.update')">
         <label class="input-label">{{ t('admin.users.password') }}</label>
         <div class="flex gap-2">
           <div class="relative flex-1">
@@ -46,11 +51,11 @@
         <label class="input-label">{{ t('admin.users.username') }}</label>
         <input v-model="form.username" type="text" class="input" />
       </div>
-      <div>
+      <div v-if="can('users.roles.update')">
         <label class="input-label">{{ t('admin.users.form.roleLabel') }}</label>
         <Select v-model="form.role" :options="roleOptions" />
       </div>
-      <div>
+      <div v-if="can('users.notes.update')">
         <label class="input-label">{{ t('admin.users.notes') }}</label>
         <textarea v-model="form.notes" rows="3" class="input"></textarea>
       </div>
@@ -130,6 +135,7 @@
 </template>
 
 <script setup lang="ts">
+import { useAdminPermission } from '@/composables/useAdminPermission'
 import { computed, ref, reactive, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
@@ -159,6 +165,9 @@ import { MAX_USER_API_KEY_LIMIT } from '@/constants/user'
 
 // props and emit connect the selected user and modal visibility with parent refresh and
 // close events after both save phases finish.
+// can checks each administrative operation against the current session.
+const can = useAdminPermission()
+
 const props = defineProps<{
   show: boolean // Parent-controlled dialog visibility.
   // user supplies the selected account; null leaves identity-dependent operations waiting
@@ -300,9 +309,9 @@ const handleUpdateUser = async () => {
   submitting.value = true
   try {
     const data: UpdateUserRequest = {
-      email: form.email, // User email address.
+      ...(can('users.roles.update') ? { email: form.email } : {}), // User email address.
       username: form.username, // User display name.
-      notes: form.notes, // Administrator account notes.
+      ...(can('users.notes.update') ? { notes: form.notes } : {}), // Administrator account notes.
       concurrency: form.concurrency, // Concurrent request limit.
       rpm_limit: form.rpm_limit, // Requests per minute.
       api_key_limit: form.api_key_limit, // API-key creation limit.

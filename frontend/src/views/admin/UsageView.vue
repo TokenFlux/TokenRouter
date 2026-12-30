@@ -108,7 +108,7 @@
         >
           <template #after-reset>
             <IpGeoBatchToolbar
-              v-if="activeTab === 'usage'"
+              v-if="activeTab === 'usage' && can('data.request_ip')"
               :ips="usageLogs.map((row) => row.ip_address)"
               inline
               @failed="handleIpGeoBatchFailed"
@@ -266,6 +266,7 @@
 </template>
 
 <script setup lang="ts">
+import { useAdminPermission } from '@/composables/useAdminPermission'
 import MotionTransition from '@/components/common/MotionTransition.vue'
 import { vContentReveal } from '@/directives/contentReveal'
 
@@ -341,6 +342,9 @@ import {
 
 // Translation and application notifications provide labels and request feedback for usage
 // records, filters, and export actions.
+// can checks each administrative operation against the current session.
+const can = useAdminPermission()
+
 const { t } = useI18n()
 const appStore = useAppStore()
 // route provides optional initial user and date filters consumed once during the page mount
@@ -359,7 +363,7 @@ const showExportDialog = ref(false)
 const exportFilterLabels = ref<UsageExportFilterLabel[]>([])
 const cleanupFilterLabels = ref<UsageExportFilterLabel[]>([])
 const { activeExportCount, handleDialogTasksChanged, handleDialogActiveIdsChanged } =
-  useUsageExportIndicator('admin', showExportDialog)
+  useUsageExportIndicator('admin', showExportDialog, () => can('usage.export_tasks.list'))
 const trendData = ref<TrendDataPoint[]>([])
 // The two performance cards share one request independently of the dashboard snapshot.
 const performancePoints = ref<PerformanceTrendPoint[]>([])
@@ -708,6 +712,7 @@ const statsParams = (source: EndpointSource, force: boolean) => {
 // cleanup checks sequence ownership. Summary refresh clears the caches before calling this
 // function, so a previous source request cannot repopulate an invalidated selection.
 const loadEndpointStats = async (source: EndpointSource, force = false) => {
+  if (!can('usage.stats.list')) return
   // Changing raw endpoint source invalidates the previous request even on cache hits,
   // preventing its late response from repopulating an obsolete selection.
   endpointAbortController?.abort()
@@ -746,6 +751,7 @@ const loadEndpointStats = async (source: EndpointSource, force = false) => {
 // results on error, or release its loading state. A failed refresh can retain totals
 // from the same filter scope; a changed scope waits for its own summary.
 const loadStats = async (force = false) => {
+  if (!can('usage.stats.list')) return
   // Cancel the prior summary before invalidating raw-source caches so the replacement
   // summary and selected raw chart use the refreshed filter state.
   statsAbortController?.abort()
@@ -800,6 +806,7 @@ const invalidateModelStatsCache = () => {
 // while invalidation itself retains previously displayed arrays until a current result
 // arrives.
 const loadModelStats = async (source: ModelSource, force = false) => {
+  if (!can('dashboard.models.list')) return
   if (!force && loadedModelSources[source]) {
     return
   }
@@ -861,6 +868,7 @@ const loadModelStats = async (source: ModelSource, force = false) => {
 // loadPerformanceTrend keeps chart failures local and ignores late responses
 // after changing filters, switching to request lookup, or leaving the page.
 const loadPerformanceTrend = async (force: boolean) => {
+  if (!can('usage.performance_trend.list')) return
   performanceController?.abort()
   if (filters.value.request_id) return
   const controller = new AbortController()
@@ -902,6 +910,7 @@ const loadPerformanceTrend = async (force: boolean) => {
 // excluded from the snapshot because their source selector has a separate loader and cache
 // lifecycle.
 const loadChartData = async (force = false) => {
+  if (!can('dashboard.snapshot_v2.list')) return
   window.clearTimeout(initialChartsTimer)
   void loadPerformanceTrend(force)
   if (filters.value.request_id) return
@@ -1251,8 +1260,18 @@ type DetailTab = 'usage' | 'errors' | 'ranking'
 const activeTab = ref<DetailTab>('usage')
 const detailTabs = computed(() => [
   { key: 'usage' as const, label: t('usage.tabs.usage'), icon: 'document' as const },
-  { key: 'errors' as const, label: t('usage.tabs.errors'), icon: 'exclamationTriangle' as const },
-  { key: 'ranking' as const, label: t('usage.tabs.ranking'), icon: 'chart' as const },
+  ...(can('ops.errors.list')
+    ? [
+        {
+          key: 'errors' as const,
+          label: t('usage.tabs.errors'),
+          icon: 'exclamationTriangle' as const,
+        },
+      ]
+    : []),
+  ...(can('dashboard.users_ranking.list')
+    ? [{ key: 'ranking' as const, label: t('usage.tabs.ranking'), icon: 'chart' as const }]
+    : []),
 ])
 // Component refs coordinate ranking reloads and programmatic user-label changes with the
 // shared filter panel.

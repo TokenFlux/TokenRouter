@@ -13,9 +13,11 @@ import (
 // for this module. Registrars mount these descriptions together with existing HTTP handlers.
 var ManagementOperations = map[string]*adminapi.Operation{
 	"settings.panel_rate_limit.list": adminapi.Define(adminapi.Operation{
-		ID:     "settings.panel_rate_limit.list",
-		Module: "settings",
-		Title:  "Get Panel Rate Limit Settings",
+		Access:  adminapi.SuperOnly,
+		ID:      "settings.panel_rate_limit.list",
+		TitleZH: "查看面板限流",
+		Module:  "settings",
+		Title:   "Get Panel Rate Limit Settings",
 		Description: "GetPanelRateLimitSettings writes the current limits in the panel success envelope. The " +
 			"administrator route supplies authorization, and this handler reads storage with the request " +
 			"context. Storage failures are mapped through ErrorFrom. This operation is available through " +
@@ -28,9 +30,11 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/settings/panel-rate-limit", []string{}, nil),
 	}),
 	"settings.panel_rate_limit.update": adminapi.Define(adminapi.Operation{
-		ID:     "settings.panel_rate_limit.update",
-		Module: "settings",
-		Title:  "Update Panel Rate Limit Settings",
+		Access:  adminapi.SuperOnly,
+		ID:      "settings.panel_rate_limit.update",
+		TitleZH: "修改面板限流",
+		Module:  "settings",
+		Title:   "Update Panel Rate Limit Settings",
 		Description: "UpdatePanelRateLimitSettings saves a full replacement and returns readback values. Binding " +
 			"and save failures produce bad-request responses; a readback failure produces an error after " +
 			"the successful save. Omitted input fields take their bool or integer zero values during Gin " +

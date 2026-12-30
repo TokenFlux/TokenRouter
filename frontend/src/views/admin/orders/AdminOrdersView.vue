@@ -61,6 +61,7 @@
           <template #actions="{ row }">
             <div class="flex items-center gap-1">
               <button
+                v-if="can('payment.orders.get')"
                 @click="showOrderDetail(row)"
                 class="inline-flex items-center gap-1 rounded-compact px-2 py-1 text-xs font-medium text-gray-600 hover:bg-surface-hover dark:text-gray-400"
               >
@@ -68,7 +69,11 @@
                 {{ t('common.view') }}
               </button>
               <button
-                v-if="canOpenOrderInvoice(row)"
+                v-if="
+                  can('payment.orders.invoice.list') &&
+                  can('data.payment_details') &&
+                  canOpenOrderInvoice(row)
+                "
                 @click="openInvoice(row)"
                 class="inline-flex items-center gap-1 rounded-compact px-2 py-1 text-xs font-medium text-gray-600 transition-colors hover:bg-surface-hover hover:text-gray-900 dark:text-dark-300 dark:hover:text-white"
               >
@@ -76,7 +81,7 @@
                 {{ t('payment.orders.paymentDocument') }}
               </button>
               <button
-                v-if="row.status === 'PENDING'"
+                v-if="can('payment.orders.cancel.create') && row.status === 'PENDING'"
                 @click="handleCancelOrder(row)"
                 class="inline-flex items-center gap-1 rounded-compact px-2 py-1 text-xs font-medium text-yellow-600 hover:bg-yellow-50 dark:text-yellow-400 dark:hover:bg-yellow-900/20"
               >
@@ -84,7 +89,7 @@
                 {{ t('payment.orders.cancel') }}
               </button>
               <button
-                v-if="row.status === 'PENDING'"
+                v-if="can('payment.orders.force_expire.create') && row.status === 'PENDING'"
                 @click="openForceExpireDialog(row)"
                 class="inline-flex items-center gap-1 rounded-compact px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-900/20"
               >
@@ -92,7 +97,7 @@
                 {{ t('payment.admin.forceExpire') }}
               </button>
               <button
-                v-if="row.status === 'FAILED'"
+                v-if="can('payment.orders.retry.create') && row.status === 'FAILED'"
                 @click="handleRetryOrder(row)"
                 class="inline-flex items-center gap-1 rounded-compact px-2 py-1 text-xs font-medium text-gray-600 transition-colors hover:bg-surface-hover hover:text-gray-900 dark:text-dark-300 dark:hover:text-white"
               >
@@ -106,6 +111,7 @@
                   >{{ formatOrderAmount(row.refund_amount, row) }}</span
                 >
                 <button
+                  v-if="can('payment.orders.refund.create')"
                   @click="openRefundDialog(row)"
                   class="inline-flex items-center gap-1 rounded-compact px-2 py-1 text-xs font-medium text-purple-600 hover:bg-purple-50 dark:text-purple-400 dark:hover:bg-purple-900/20"
                 >
@@ -114,7 +120,7 @@
                 </button>
               </template>
               <button
-                v-else-if="row.status === 'REFUND_FAILED'"
+                v-else-if="can('payment.orders.refund.create') && row.status === 'REFUND_FAILED'"
                 @click="openRefundDialog(row)"
                 class="inline-flex items-center gap-1 rounded-compact px-2 py-1 text-xs font-medium text-purple-600 hover:bg-purple-50 dark:text-purple-400 dark:hover:bg-purple-900/20"
               >
@@ -122,7 +128,10 @@
                 {{ t('payment.admin.retryRefund') }}
               </button>
               <button
-                v-else-if="row.status === 'REFUND_PENDING' || row.status === 'REFUNDING'"
+                v-else-if="
+                  can('payment.orders.refund.query.create') &&
+                  (row.status === 'REFUND_PENDING' || row.status === 'REFUNDING')
+                "
                 :disabled="refundQueryingIds.has(row.id)"
                 @click="handleQueryRefund(row)"
                 class="inline-flex items-center gap-1 rounded-compact px-2 py-1 text-xs font-medium text-orange-600 hover:bg-orange-50 disabled:opacity-60 dark:text-orange-400 dark:hover:bg-orange-900/20"
@@ -135,7 +144,7 @@
                 {{ t('payment.admin.queryRefundStatus') }}
               </button>
               <button
-                v-else-if="row.status === 'COMPLETED'"
+                v-else-if="can('payment.orders.refund.create') && row.status === 'COMPLETED'"
                 @click="openRefundDialog(row)"
                 class="inline-flex items-center gap-1 rounded-compact px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-900/20"
               >
@@ -297,7 +306,11 @@
         </div>
         <div class="flex justify-end border-t border-gray-200 pt-4 dark:border-dark-600">
           <button
-            v-if="canOpenOrderInvoice(selectedOrder)"
+            v-if="
+              can('payment.orders.invoice.list') &&
+              can('data.payment_details') &&
+              canOpenOrderInvoice(selectedOrder)
+            "
             class="btn btn-secondary"
             @click="openInvoice(selectedOrder)"
           >
@@ -461,6 +474,7 @@
 </template>
 
 <script setup lang="ts">
+import { useAdminPermission } from '@/composables/useAdminPermission'
 import { ref, reactive, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
@@ -508,6 +522,9 @@ interface AuditLog {
 
 // t resolves the locale labels used by payment controls, validation messages, and
 // displayed order information.
+// can checks each administrative operation against the current session.
+const can = useAdminPermission()
+
 const { t } = useI18n()
 // appStore provides page feedback for completed operations and request failures while
 // handlers retain their local view state.

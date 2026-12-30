@@ -75,7 +75,7 @@ func (h *UsageHandler) ListExportTasks(c *gin.Context) {
 	}
 	page, pageSize := response.ParsePagination(c)
 	params := pagination.PaginationParams{Page: page, PageSize: pageSize}
-	result, err := h.exportService.ListAdminTasks(c.Request.Context(), params, watchIDs...)
+	result, err := h.exportService.ListAdminTasks(exportContext(c), params, watchIDs...)
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return
@@ -186,7 +186,7 @@ func (h *UsageHandler) CreateExportTask(c *gin.Context) {
 		Body:       req,
 	}
 	h.ExecuteAdminIdempotentJSON(c, "admin.usage.export_tasks.create", idempotencyPayload, h.DefaultWriteIdempotencyTTL(), func(ctx context.Context) (any, error) {
-		task, createErr := h.exportService.CreateAdminTask(ctx, subject.UserID, filters)
+		task, createErr := h.exportService.CreateAdminTask(restrictExport(ctx, c), subject.UserID, filters)
 		if createErr != nil {
 			return nil, createErr
 		}
@@ -211,7 +211,7 @@ func (h *UsageHandler) CancelExportTask(c *gin.Context) {
 		return
 	}
 
-	task, err := h.exportService.CancelAdminTask(c.Request.Context(), subject.UserID, taskID)
+	task, err := h.exportService.CancelAdminTask(exportContext(c), subject.UserID, taskID)
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return
@@ -236,7 +236,11 @@ func (h *UsageHandler) CreateExportDownloadTicket(c *gin.Context) {
 		return
 	}
 
-	ticket, expiresAt, err := h.exportService.IssueAdminDownloadTicket(c.Request.Context(), subject.UserID, taskID)
+	ctx := exportContext(c)
+	if dispatch, ok := authctx.GetMCPDispatch(c.Request.Context()); ok {
+		ctx = usage.WithExportTool(ctx, usage.ExportToolGrant{Source: dispatch.Source, ID: dispatch.TokenID, Version: c.GetInt64("mcp_grant_version")})
+	}
+	ticket, expiresAt, err := h.exportService.IssueAdminDownloadTicket(ctx, subject.UserID, taskID)
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return
@@ -261,10 +265,21 @@ func (h *UsageHandler) DownloadExportTask(c *gin.Context) {
 		return
 	}
 
-	stream, err := h.exportService.OpenAdminDownload(c.Request.Context(), subject.UserID, taskID)
+	stream, err := h.exportService.OpenAdminDownload(exportContext(c), subject.UserID, taskID)
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return
 	}
 	usagehttp.WriteCSVDownloadStream(c, stream)
+}
+
+func exportContext(c *gin.Context) context.Context { return restrictExport(c.Request.Context(), c) }
+
+func restrictExport(ctx context.Context, c *gin.Context) context.Context {
+	a, limited := authctx.DelegatedAccess(c.Request.Context())
+	if !limited {
+		return ctx
+	}
+	principal, _ := authctx.GetPrincipal(c)
+	return usage.WithExportAccess(ctx, usage.ExportAccess{UserID: principal.UserID, Version: a.Version, Columns: usage.ExportVisibility{IP: a.Allows("data.request_ip"), Costs: a.Allows("data.upstream_cost"), Details: a.Allows("data.request_details")}})
 }

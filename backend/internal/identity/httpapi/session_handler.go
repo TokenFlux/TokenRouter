@@ -295,7 +295,7 @@ func (h *SessionHandler) ensureBackendModeAllowsUser(ctx context.Context, user *
 	if user == nil {
 		return infraerrors.Unauthorized("INVALID_USER", "user not found")
 	}
-	if h == nil || !h.isBackendModeEnabled(ctx) || user.IsAdmin() {
+	if h == nil || !h.isBackendModeEnabled(ctx) || identity.CanManagePanel(ctx, h.userService, user) {
 		return nil
 	}
 	return infraerrors.Forbidden("BACKEND_MODE_ADMIN_ONLY", "Backend mode is active. Only admin login is allowed.")
@@ -552,7 +552,18 @@ func (h *SessionHandler) GetCurrentUser(c *gin.Context) {
 		return
 	}
 
-	response.Success(c, UserProfileResponseFromService(user, identities))
+	profile := UserProfileResponseFromService(user, identities)
+	if !user.IsAdmin() {
+		access, err := h.userService.AdminAccess(c.Request.Context(), user.ID)
+		if err != nil {
+			response.ErrorFrom(c, err)
+			return
+		}
+		if access.Version > 0 || len(access.RoleIDs) > 0 {
+			profile.AdminAccess = &access
+		}
+	}
+	response.Success(c, profile)
 }
 
 // ValidatePromoCode reports disabled status before decoding when runtime
@@ -712,8 +723,11 @@ func (h *SessionHandler) RefreshToken(c *gin.Context) {
 	// rejection withholds the replacement response after that work rather than
 	// undoing the issued credential state.
 	if h.settingSvc.IsBackendModeEnabled(c.Request.Context()) && result.UserRole != "admin" {
-		response.Forbidden(c, "Backend mode is active. Only admin login is allowed.")
-		return
+		access, accessErr := identity.ReadAdminAccess(c.Request.Context(), h.userService, result.UserID)
+		if accessErr != nil || !access.CanEnter() {
+			response.Forbidden(c, "Backend mode is active. Only admin login is allowed.")
+			return
+		}
 	}
 
 	response.Success(c, RefreshTokenResponse{

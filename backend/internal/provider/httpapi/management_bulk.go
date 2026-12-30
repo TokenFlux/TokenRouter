@@ -3,6 +3,7 @@ package httpapi
 import (
 	"github.com/gin-gonic/gin"
 
+	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	response "github.com/TokenFlux/TokenRouter/internal/server/httpx"
 )
@@ -82,6 +83,13 @@ func (h *ManagementHandler) BulkUpdate(c *gin.Context) {
 	var req BulkUpdateProvidersRequest
 	if err := response.BindJSONStrict(c, &req); err != nil {
 		response.BadRequest(c, "Invalid request: "+err.Error())
+		return
+	}
+	// Bulk selection does not grant unrelated mutations on the same targets.
+	if req.Schedulable != nil && !authctx.Allowed(c, "providers.schedulable.create") ||
+		(req.Credentials != nil || req.Extra != nil) && !authctx.Allowed(c, "providers.batch_update_credentials.create") ||
+		(req.Name != "" || req.ProxyID != nil || req.Concurrency != nil || req.Priority != nil || req.RateMultiplier != nil || req.LoadFactor != nil || req.Status != "" || req.GroupIDs != nil) && !authctx.Allowed(c, "providers.update") {
+		response.Forbidden(c, "Bulk update includes unauthorized fields")
 		return
 	}
 	// Reject negative billing overrides before submitting per-provider edits.

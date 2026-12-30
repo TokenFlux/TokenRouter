@@ -102,7 +102,7 @@
         </div>
 
         <!-- Personal account destinations for administrators. -->
-        <div class="sidebar-section">
+        <div v-if="accountNavItems.length" class="sidebar-section">
           <div
             class="sidebar-section-title"
             :class="{ 'sidebar-section-title-collapsed': sidebarCollapsed }"
@@ -209,6 +209,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import Icon from '@/components/icons/Icon.vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
+import { hasAdminAccess } from '@/utils/adminAccess'
 import { useAdminSettingsStore } from '@/stores/adminSettings'
 import { useAppStore } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
@@ -255,7 +256,7 @@ watch(
 )
 // isAdmin selects the role-specific menu and settings fetch; sidebarNavRef identifies
 // the scroll container whose position survives component remounts.
-const isAdmin = computed(() => authStore.isAdmin)
+const isAdmin = computed(() => authStore.isAdmin || hasAdminAccess(authStore.user))
 const sidebarNavRef = ref<HTMLElement | null>(null)
 
 // groupExpandOverrides records local user choices by group path. An absent entry follows
@@ -335,7 +336,7 @@ function toggleGroup(item: NavItem) {
 watch(
   isAdmin,
   (v) => {
-    if (v) {
+    if (v && authStore.isAdmin) {
       adminSettingsStore.fetch()
     }
   },
@@ -345,7 +346,7 @@ watch(
 // Mount refreshes administrator settings, then restores any
 // saved sidebar scroll position after Vue has rendered the navigation container.
 onMounted(() => {
-  if (isAdmin.value) {
+  if (authStore.isAdmin) {
     adminSettingsStore.fetch()
   }
   // Wait for rendered navigation before restoring the shared scroll position so a

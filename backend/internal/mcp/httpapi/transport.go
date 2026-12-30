@@ -293,7 +293,7 @@ func (h *Handler) search(ctx context.Context, req *mcp.CallToolRequest) (*mcp.Ca
 	}
 	items := []map[string]any{}
 	for _, op := range h.catalog.Operations() {
-		if !token.Allows(op.ID) || input.Module != "" && op.Module != input.Module {
+		if !tokenAllowsOperation(token, op) || input.Module != "" && op.Module != input.Module {
 			continue
 		}
 		text := strings.ToLower(op.ID + " " + op.Module + " " + op.Title + " " + op.TitleZH + " " + op.Description)
@@ -321,7 +321,7 @@ func (h *Handler) describe(ctx context.Context, req *mcp.CallToolRequest) (*mcp.
 		return toolFailure(err), nil
 	}
 	op, ok := h.catalog.Get(input.OperationID)
-	if !ok || !token.Allows(input.OperationID) {
+	if !ok || !tokenAllowsOperation(token, op) {
 		return toolFailure(errors.New("operation is not authorized")), nil
 	}
 	return toolResult(struct {
@@ -388,3 +388,6 @@ func (h *Handler) oauthChallenge(ctx context.Context, reason string) string {
 	}
 	return challenge
 }
+
+// Operations returns the same mounted directory used for tool discovery.
+func (h *Handler) Operations() []*adminapi.Operation { return h.catalog.Operations() }

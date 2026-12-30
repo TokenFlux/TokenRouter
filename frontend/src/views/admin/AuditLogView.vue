@@ -103,6 +103,7 @@
               {{ t('common.search') }}
             </button>
             <button
+              v-if="can('audit_logs.clear.create')"
               type="button"
               class="btn btn-danger whitespace-nowrap px-3 sm:px-4"
               @click="openClearDialog"
@@ -184,6 +185,7 @@
 
           <template #cell-actions="{ row }">
             <button
+              v-if="can('audit_logs.get')"
               type="button"
               class="inline-flex items-center gap-1 font-medium text-gray-600 transition-colors hover:text-gray-900 hover:underline dark:text-dark-300 dark:hover:text-white"
               @click="openDetail(row.id)"
@@ -415,6 +417,7 @@
   </AppLayout>
 </template>
 <script setup lang="ts">
+import { useAdminPermission } from '@/composables/useAdminPermission'
 import RequestIdLink from '@/components/common/RequestIdLink.vue'
 import ContentSkeleton from '@/components/common/ContentSkeleton.vue'
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
@@ -451,6 +454,9 @@ import { useAppStore } from '@/stores/app'
 
 // Translations and application notifications supply labels and request feedback for the
 // audit page controls.
+// can checks each administrative operation against the current session.
+const can = useAdminPermission()
+
 const { t } = useI18n()
 const appStore = useAppStore()
 // route carries the token-prefix filter from the MCP management audit link.

@@ -32,6 +32,11 @@ const { groups, providers, showError } = vi.hoisted(() => ({
   providers: { list: vi.fn(), getById: vi.fn() },
   showError: vi.fn(),
 }))
+// The management view is mounted for a super administrator.
+vi.mock('@/stores/auth', () => ({
+  useAuthStore: () => ({ isAdmin: true, user: { role: 'admin' } }),
+}))
+
 vi.mock('@/api/admin', () => ({ adminAPI: { groups, providers } }))
 vi.mock('@/stores/app', () => ({ useAppStore: () => ({ showError, showSuccess: vi.fn() }) }))
 vi.mock('@/stores/onboarding', () => ({

@@ -1,12 +1,14 @@
 package httpapi
 
 import (
+	"context"
 	"strings"
 
 	"github.com/gin-gonic/gin"
 
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
+	"github.com/TokenFlux/TokenRouter/internal/server/adminapi"
 	"github.com/TokenFlux/TokenRouter/internal/server/httpx"
 )
 
@@ -14,7 +16,7 @@ import (
 // current account. A WebSocket JWT subprotocol takes precedence over the
 // Bearer header, including when that JWT fails validation.
 
-// AdminAuth verifies the administrator role and session binding before
+// AdminAuth verifies management access and session binding before
 // publishing a JWT principal to the remainder of the route chain.
 // @project-doc docs/domains/identity_and_tenancy.md#authentication_boundaries
 func AdminAuth(
@@ -41,7 +43,18 @@ func AdminAuth(
 		if !ValidateJWTForAdmin(c, token, authService, userService, settingService, auditService) {
 			return
 		}
-		c.Next()
+		p, _ := authctx.GetPrincipal(c)
+		runAdminRequest(c, func(ctx context.Context, op *adminapi.Operation) bool {
+			u, err := userService.GetByID(ctx, p.UserID)
+			if err != nil || u == nil || !u.IsActive() {
+				return false
+			}
+			if u.IsAdmin() {
+				return true
+			}
+			a, err := identity.ReadAdminAccess(ctx, userService, u.ID)
+			return err == nil && DelegableOperation(a, op)
+		})
 	}
 }
 
@@ -89,8 +102,8 @@ func ExtractJWTFromWebSocketSubprotocol(c *gin.Context) string {
 	return ""
 }
 
-// ValidateJWTForAdmin verifies access claims against the current active
-// administrator and configured session binding. False means the request was
+// ValidateJWTForAdmin verifies current account status, management grants
+// and configured session binding. False means the request was
 // aborted with its authentication error; success records a JWT principal and
 // auth_method before the caller runs downstream handlers.
 func ValidateJWTForAdmin(
@@ -107,8 +120,18 @@ func ValidateJWTForAdmin(
 	}
 
 	if !user.IsAdmin() {
-		httpx.AbortWithError(c, 403, "FORBIDDEN", "Admin access required")
-		return false
+		access, err := identity.ReadAdminAccess(c.Request.Context(), userService, user.ID)
+		if err != nil {
+			httpx.AbortWithError(c, 503, "SERVICE_UNAVAILABLE", "Authorization unavailable")
+			return false
+		}
+		if !access.CanEnter() {
+			httpx.AbortWithError(c, 403, "FORBIDDEN", "Admin access required")
+			return false
+		}
+		if !authorizeDelegated(c, access) {
+			return false
+		}
 	}
 
 	authctx.SetPrincipal(c, identity.Principal{UserID: user.ID, Role: user.Role, SessionID: claims.SessionID, CredentialKind: "jwt"}, user.Concurrency, user.Email)

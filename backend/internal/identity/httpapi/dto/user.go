@@ -17,6 +17,7 @@ import (
 // User represents panel account data with the caller-selected API Key element
 // type.
 type User[K any] struct {
+	AdminAccess *identity.AdminAccess `json:"admin_access,omitempty"` // current session permissions only
 	// PreferredLocale retains the account language pointer. Nil serializes as
 	// null so clients can distinguish an unset preference from a selected
 	// language.

@@ -215,6 +215,16 @@ apiClient.interceptors.response.use(
       const pluginResponse =
         isPluginApiPath(url) && error.response.headers?.['x-tokenrouter-plugin-response'] === '1'
 
+      // Reconcile session grants after an operation was withdrawn in another tab.
+      if (
+        !pluginResponse &&
+        status === 403 &&
+        url.startsWith('/admin/') &&
+        (apiData.reason === 'ADMIN_PERMISSION_DENIED' || apiData.reason === 'FORBIDDEN')
+      ) {
+        window.dispatchEvent(new Event('admin-access-denied'))
+      }
+
       // Ops monitoring disabled: match the structured backend reason instead of
       // English message prose, and proactively redirect away from /admin/ops.
       if (!pluginResponse && status === 404 && apiData.reason === 'OPS_DISABLED') {

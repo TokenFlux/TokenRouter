@@ -427,7 +427,7 @@
               :placeholder="t('admin.mcp.never')"
           /></div>
         </div>
-        <div class="flex items-center justify-between gap-4">
+        <div v-if="can('roles.list')" class="flex items-center justify-between gap-4">
           <div>
             <label class="input-label mb-0" for="mcp-skip-confirmation">{{
               t('admin.mcp.skipBrowserConfirmation')
@@ -574,6 +574,7 @@
 </template>
 
 <script setup lang="ts">
+import { useAdminPermission } from '@/composables/useAdminPermission'
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -624,6 +625,9 @@ import type { MCPToken, MCPTokenInput, MCPOperation, MCPConfirmation } from '@/a
 // business action for the agent to retry. Dismissal removes only that URL parameter.
 
 // Shared UI services supply locale, browser-route state, feedback, and strong authentication.
+// can checks each administrative operation against the current session.
+const can = useAdminPermission()
+
 const { t, locale } = useI18n()
 const route = useRoute()
 const router = useRouter()

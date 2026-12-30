@@ -12,11 +12,16 @@ import (
 // ManagementOperations supplies stable permission identities and parameter descriptions
 // for this module. Registrars mount these descriptions together with existing HTTP handlers.
 var ManagementOperations = map[string]*adminapi.Operation{
-	"pages.list": adminapi.Define(adminapi.Operation{ID: "pages.list", Module: "pages", Title: "List administrator pages", Description: "List the Markdown pages available to the authenticated administrator. Page content and images remain available through their existing browser routes.", Method: "GET", Path: "/api/v1/pages", ReadOnly: true, Input: adminapi.Arguments("/api/v1/pages", nil, nil)}),
+	"pages.list": adminapi.Define(adminapi.Operation{
+		Access: adminapi.Delegated, ID: "pages.list",
+		TitleZH: "查看站点页面列表", Module: "pages", Title: "List administrator pages", Description: "List the Markdown pages available to the authenticated administrator. Page content and images remain available through their existing browser routes.", Method: "GET", Path: "/api/v1/pages", ReadOnly: true, Input: adminapi.Arguments("/api/v1/pages", nil, nil),
+	}),
 	"announcements.create": adminapi.Define(adminapi.Operation{
-		ID:     "announcements.create",
-		Module: "announcements",
-		Title:  "Create",
+		Access:  adminapi.Delegated,
+		ID:      "announcements.create",
+		TitleZH: "发布公告",
+		Module:  "announcements",
+		Title:   "Create",
 		Description: "Create creates an announcement attributed to the authenticated actor. Localization is " +
 			"required during binding, and actor identity must exist in authentication context. Positive " +
 			"Unix-second endpoints become time pointers; omitted or nonpositive schedule values remain " +
@@ -29,6 +34,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/announcements", []string{}, (*CreateAnnouncementRequest)(nil)),
 	}),
 	"announcements.delete": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "announcements.delete",
 		Module:  "announcements",
 		Title:   "Delete announcement",
@@ -43,6 +49,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/announcements/:id", []string{}, nil),
 	}),
 	"announcements.get": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "announcements.get",
 		Module:  "announcements",
 		Title:   "Get announcement details",
@@ -59,6 +66,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/announcements/:id", []string{}, nil),
 	}),
 	"announcements.list": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "announcements.list",
 		Module:  "announcements",
 		Title:   "List announcement records",
@@ -75,9 +83,11 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/announcements", []string{"page", "page_size", "search", "sort_by", "sort_order", "status"}, nil),
 	}),
 	"announcements.read_status.list": adminapi.Define(adminapi.Operation{
-		ID:     "announcements.read_status.list",
-		Module: "announcements",
-		Title:  "List Read Status",
+		Access:  adminapi.Delegated,
+		ID:      "announcements.read_status.list",
+		TitleZH: "查看公告已读名单",
+		Module:  "announcements",
+		Title:   "List Read Status",
 		Description: "ListReadStatus returns an administrator user page with targeting eligibility and first-read " +
 			"timestamps. It requires a positive announcement ID, trims and caps search in bytes, and " +
 			"defaults user ordering to email ascending before delegating to the service. This operation " +
@@ -90,6 +100,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/announcements/:id/read-status", []string{"page", "page_size", "search", "sort_by", "sort_order"}, nil),
 	}),
 	"announcements.update": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "announcements.update",
 		Module:  "announcements",
 		Title:   "Update announcement",

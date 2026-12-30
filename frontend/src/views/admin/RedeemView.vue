@@ -38,10 +38,15 @@
             >
               <Icon name="refresh" size="sm" :class="loading ? 'animate-spin' : ''" />
             </button>
-            <button @click="handleExportCodes" class="btn btn-secondary shrink-0 whitespace-nowrap">
+            <button
+              v-if="can('redeem_codes.export.list')"
+              @click="handleExportCodes"
+              class="btn btn-secondary shrink-0 whitespace-nowrap"
+            >
               {{ t('admin.redeem.exportCsv') }}
             </button>
             <button
+              v-if="can('redeem_codes.batch_update.create')"
               data-testid="batch-update-open"
               @click="openBatchUpdateDialog"
               :disabled="selectedCount === 0 || batchUpdating"
@@ -51,6 +56,7 @@
               {{ t('admin.redeem.batchUpdate') }}
             </button>
             <button
+              v-if="can('redeem_codes.generate.create')"
               data-testid="generate-open"
               @click="showGenerateDialog = true"
               class="btn btn-primary shrink-0 whitespace-nowrap"
@@ -182,7 +188,7 @@
           <template #cell-actions="{ row }">
             <div class="flex items-center space-x-2">
               <button
-                v-if="canEditCode(row)"
+                v-if="can('redeem_codes.update') && canEditCode(row)"
                 @click="handleEdit(row)"
                 class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-surface-hover hover:text-gray-900 dark:hover:text-white"
                 :title="t('admin.redeem.editCode')"
@@ -191,7 +197,7 @@
                 <span class="text-xs">{{ t('common.edit') }}</span>
               </button>
               <button
-                v-if="row.status === 'unused'"
+                v-if="can('redeem_codes.delete') && row.status === 'unused'"
                 @click="handleDelete(row)"
                 class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-900/20 dark:hover:text-red-400"
               >
@@ -233,14 +239,23 @@
             >
               {{ t('admin.redeem.clearSelection') }}
             </button>
-            <button type="button" class="btn btn-primary btn-sm" @click="openBatchUpdateDialog">
+            <button
+              v-if="can('redeem_codes.batch_update.create')"
+              type="button"
+              class="btn btn-primary btn-sm"
+              @click="openBatchUpdateDialog"
+            >
               {{ t('admin.redeem.batchUpdate') }}
             </button>
           </div>
         </div>
 
         <div v-if="filters.status === 'unused'" class="flex justify-end">
-          <button @click="showDeleteUnusedDialog = true" class="btn btn-danger">
+          <button
+            v-if="can('redeem_codes.batch_delete.create')"
+            @click="showDeleteUnusedDialog = true"
+            class="btn btn-danger"
+          >
             {{ t('admin.redeem.deleteAllUnused') }}
           </button>
         </div>
@@ -649,6 +664,7 @@
 </template>
 
 <script setup lang="ts">
+import { useAdminPermission } from '@/composables/useAdminPermission'
 import { ref, reactive, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
@@ -694,6 +710,9 @@ import SettingToggleRow from '@/components/common/settings/SettingToggleRow.vue'
 
 // Translation, application messages, clipboard access, and balance formatting support
 // the redeem-code table and its editor dialogs.
+// can checks each administrative operation against the current session.
+const can = useAdminPermission()
+
 const { t } = useI18n()
 const appStore = useAppStore()
 const { copyToClipboard: clipboardCopy } = useClipboard()

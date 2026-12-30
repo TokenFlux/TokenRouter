@@ -15,6 +15,7 @@ import (
 // for this module. Registrars mount these descriptions together with existing HTTP handlers.
 var ManagementOperations = map[string]*adminapi.Operation{
 	"groups.all.list": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "groups.all.list",
 		Module:  "groups",
 		Title:   "List all group records",
@@ -31,6 +32,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/groups/all", []string{"include_inactive"}, nil),
 	}),
 	"groups.api_keys.list": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "groups.api_keys.list",
 		Module:  "groups",
 		Title:   "Get Group API Keys",
@@ -46,6 +48,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/groups/:id/api-keys", []string{"page", "page_size"}, nil),
 	}),
 	"groups.capacity_summary.list": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "groups.capacity_summary.list",
 		Module:  "groups",
 		Title:   "Get Capacity Summary",
@@ -62,6 +65,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/groups/capacity-summary", []string{}, nil),
 	}),
 	"groups.create": adminapi.Define(adminapi.Operation{
+		Access:   adminapi.Delegated,
 		Examples: []map[string]any{{"body": map[string]any{"name": "Example group", "rate_multiplier": 1}}},
 		ID:       "groups.create",
 		Module:   "groups",
@@ -85,6 +89,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/groups", []string{}, (*CreateGroupRequest)(nil)),
 	}),
 	"groups.delete": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "groups.delete",
 		Module:  "groups",
 		Title:   "Delete group",
@@ -99,6 +104,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/groups/:id", []string{}, nil),
 	}),
 	"groups.duplicate.create": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "groups.duplicate.create",
 		Module:  "groups",
 		Title:   "Copy group",
@@ -120,6 +126,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/groups/:id/duplicate", []string{}, nil),
 	}),
 	"groups.get": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "groups.get",
 		Module:  "groups",
 		Title:   "Get group details",
@@ -136,6 +143,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/groups/:id", []string{}, nil),
 	}),
 	"groups.list": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "groups.list",
 		Module:  "groups",
 		Title:   "List group records",
@@ -152,6 +160,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/groups", []string{"is_exclusive", "page", "page_size", "search", "sort_by", "sort_order", "status"}, nil),
 	}),
 	"groups.models_list_candidates.list": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "groups.models_list_candidates.list",
 		Module:  "groups",
 		Title:   "Get Models List Candidates",
@@ -168,6 +177,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/groups/:id/models-list-candidates", []string{}, nil),
 	}),
 	"groups.rate_multipliers.delete": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "groups.rate_multipliers.delete",
 		Module:  "groups",
 		Title:   "Clear Group Rate Multipliers",
@@ -182,6 +192,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/groups/:id/rate-multipliers", []string{}, nil),
 	}),
 	"groups.rate_multipliers.list": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "groups.rate_multipliers.list",
 		Module:  "groups",
 		Title:   "Get Group Rate Multipliers",
@@ -197,6 +208,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/groups/:id/rate-multipliers", []string{}, nil),
 	}),
 	"groups.rate_multipliers.update": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "groups.rate_multipliers.update",
 		Module:  "groups",
 		Title:   "Batch Set Group Rate Multipliers",
@@ -212,6 +224,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/groups/:id/rate-multipliers", []string{}, (*BatchSetGroupRateMultipliersRequest)(nil)),
 	}),
 	"groups.rpm_overrides.delete": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "groups.rpm_overrides.delete",
 		Module:  "groups",
 		Title:   "Clear Group RPM Overrides",
@@ -226,6 +239,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/groups/:id/rpm-overrides", []string{}, nil),
 	}),
 	"groups.rpm_overrides.update": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "groups.rpm_overrides.update",
 		Module:  "groups",
 		Title:   "Batch Set Group RPM Overrides",
@@ -241,6 +255,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/groups/:id/rpm-overrides", []string{}, (*BatchSetGroupRPMOverridesRequest)(nil)),
 	}),
 	"groups.sort_order.update": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "groups.sort_order.update",
 		Module:  "groups",
 		Title:   "Update Sort Order",
@@ -256,6 +271,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/groups/sort-order", []string{}, (*UpdateSortOrderRequest)(nil)),
 	}),
 	"groups.update": adminapi.Define(adminapi.Operation{
+		Access:   adminapi.Delegated,
 		Examples: []map[string]any{{"path": map[string]string{"id": "1"}, "body": map[string]any{"description": "Updated group description"}}},
 		ID:       "groups.update",
 		Module:   "groups",
@@ -279,6 +295,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/groups/:id", []string{}, (*UpdateGroupRequest)(nil)),
 	}),
 	"groups.usage_summary.list": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "groups.usage_summary.list",
 		Module:  "groups",
 		Title:   "Get Usage Summary",
@@ -295,6 +312,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/groups/usage-summary", []string{}, nil),
 	}),
 	"model_attributes.configs.create": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "model_attributes.configs.create",
 		Module:  "model-attributes",
 		Title:   "Save model attribute profile",
@@ -313,6 +331,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/model-attributes/configs", []string{}, (*routing.ModelAttributeConfig)(nil)),
 	}),
 	"model_attributes.configs.delete": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "model_attributes.configs.delete",
 		Module:  "model-attributes",
 		Title:   "Delete model attribute profile",
@@ -327,6 +346,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/model-attributes/configs/:id", []string{}, nil),
 	}),
 	"model_attributes.configs.get": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "model_attributes.configs.get",
 		Module:  "model-attributes",
 		Title:   "Get model attribute profile details",
@@ -342,6 +362,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/model-attributes/configs/:id", []string{}, nil),
 	}),
 	"model_attributes.configs.list": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "model_attributes.configs.list",
 		Module:  "model-attributes",
 		Title:   "List model attribute profile records",
@@ -358,6 +379,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/model-attributes/configs", []string{"page", "page_size", "search", "status"}, nil),
 	}),
 	"model_attributes.configs.update": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "model_attributes.configs.update",
 		Module:  "model-attributes",
 		Title:   "Save model attribute profile",
@@ -376,9 +398,11 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/model-attributes/configs/:id", []string{}, (*routing.ModelAttributeConfig)(nil)),
 	}),
 	"model_attributes.defaults.list": adminapi.Define(adminapi.Operation{
-		ID:     "model_attributes.defaults.list",
-		Module: "model-attributes",
-		Title:  "Defaults",
+		Access:  adminapi.Delegated,
+		ID:      "model_attributes.defaults.list",
+		TitleZH: "查看默认属性",
+		Module:  "model-attributes",
+		Title:   "Defaults",
 		Description: "Defaults returns published catalog attributes filtered by search, provider, and capability. " +
 			"It uses the prepared index when available and otherwise filters one snapshot, accepting " +
 			"capability fields declared true. The response includes the matching total, the complete " +
@@ -392,9 +416,11 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/model-attributes/defaults", []string{"capability", "page", "page_size", "provider", "search"}, nil),
 	}),
 	"model_attributes.defaults.model.list": adminapi.Define(adminapi.Operation{
-		ID:     "model_attributes.defaults.model.list",
-		Module: "model-attributes",
-		Title:  "Model",
+		Access:  adminapi.Delegated,
+		ID:      "model_attributes.defaults.model.list",
+		TitleZH: "查看单个模型默认属性",
+		Module:  "model-attributes",
+		Title:   "Model",
 		Description: "Model returns default attributes for a trimmed model query through the catalog lookup " +
 			"callback. Empty model text returns MODEL_REQUIRED; unknown attributes keep the lookup " +
 			"callback's result and are returned through the success envelope. This operation is available " +
@@ -407,9 +433,11 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/model-attributes/defaults/model", []string{"model"}, nil),
 	}),
 	"model_attributes.defaults.models.list": adminapi.Define(adminapi.Operation{
-		ID:     "model_attributes.defaults.models.list",
-		Module: "model-attributes",
-		Title:  "Models",
+		Access:  adminapi.Delegated,
+		ID:      "model_attributes.defaults.models.list",
+		TitleZH: "查看默认模型列表",
+		Module:  "model-attributes",
+		Title:   "Models",
 		Description: "Models returns catalog model identities using the prepared index when available. The " +
 			"snapshot path collects IDs in snapshot order; both paths read already published data and " +
 			"leave catalog refresh to the Update endpoint. This operation is available through " +
@@ -422,6 +450,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/model-attributes/defaults/models", []string{}, nil),
 	}),
 	"model_attributes.defaults.update.create": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "model_attributes.defaults.update.create",
 		Module:  "model-attributes",
 		Title:   "Refresh default model attributes catalogue",
@@ -436,9 +465,11 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/model-attributes/defaults/update", []string{}, nil),
 	}),
 	"model_attributes.preview.create": adminapi.Define(adminapi.Operation{
-		ID:     "model_attributes.preview.create",
-		Module: "model-attributes",
-		Title:  "Preview",
+		Access:  adminapi.Delegated,
+		ID:      "model_attributes.preview.create",
+		TitleZH: "预览模型属性",
+		Module:  "model-attributes",
+		Title:   "Preview",
 		Description: "Preview returns effective attributes for the requested group's matching model routes. It " +
 			"requires strict JSON, a positive group ID, and nonblank model text, and validates supplied " +
 			"draft attributes and route conditions before delegating. Omitted drafts use the saved group " +
@@ -453,6 +484,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/model-attributes/preview", []string{}, (*ModelAttributePreviewRequest)(nil)),
 	}),
 	"pricing.configs.create": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "pricing.configs.create",
 		Module:  "pricing",
 		Title:   "Create pricing configuration",
@@ -469,6 +501,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/pricing/configs", []string{}, (*createPricingConfigRequest)(nil)),
 	}),
 	"pricing.configs.delete": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "pricing.configs.delete",
 		Module:  "pricing",
 		Title:   "Delete pricing configuration",
@@ -483,6 +516,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/pricing/configs/:id", []string{}, nil),
 	}),
 	"pricing.configs.get": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "pricing.configs.get",
 		Module:  "pricing",
 		Title:   "Get pricing configuration details",
@@ -499,6 +533,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/pricing/configs/:id", []string{}, nil),
 	}),
 	"pricing.configs.list": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "pricing.configs.list",
 		Module:  "pricing",
 		Title:   "List pricing configuration records",
@@ -515,6 +550,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/pricing/configs", []string{"page", "page_size", "search", "sort_by", "sort_order", "status"}, nil),
 	}),
 	"pricing.configs.update": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "pricing.configs.update",
 		Module:  "pricing",
 		Title:   "Update pricing configuration",
@@ -532,9 +568,11 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/pricing/configs/:id", []string{}, (*updatePricingConfigRequest)(nil)),
 	}),
 	"pricing.defaults.list": adminapi.Define(adminapi.Operation{
-		ID:     "pricing.defaults.list",
-		Module: "pricing",
-		Title:  "List Default Pricing",
+		Access:  adminapi.Delegated,
+		ID:      "pricing.defaults.list",
+		TitleZH: "查看默认价格",
+		Module:  "pricing",
+		Title:   "List Default Pricing",
 		Description: "ListDefaultPricing returns default catalog prices filtered by model search, platform, and " +
 			"billing mode. It uses the optional paged query callback or reads one snapshot, then returns " +
 			"the match count, catalog status, and platform choices with the selected page. Snapshot " +
@@ -547,9 +585,11 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/pricing/defaults", []string{"billing_mode", "page", "page_size", "platform", "search"}, nil),
 	}),
 	"pricing.defaults.model.list": adminapi.Define(adminapi.Operation{
-		ID:     "pricing.defaults.model.list",
-		Module: "pricing",
-		Title:  "Get Model Default Pricing",
+		Access:  adminapi.Delegated,
+		ID:      "pricing.defaults.model.list",
+		TitleZH: "查看单个模型默认价格",
+		Module:  "pricing",
+		Title:   "Get Model Default Pricing",
 		Description: "GetModelDefaultPricing returns catalog token amounts for model-form autofill. A nonblank " +
 			"trimmed model is required; any lookup error produces successful found=false. Cache-write " +
 			"autofill uses a positive 5m rate when breakdown is supported, otherwise retains the " +
@@ -563,7 +603,8 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/pricing/defaults/model", []string{"model"}, nil),
 	}),
 	"pricing.defaults.update.create": adminapi.Define(adminapi.Operation{
-		ID: "pricing.defaults.update.create", Module: "pricing",
+		Access: adminapi.Delegated,
+		ID:     "pricing.defaults.update.create", Module: "pricing",
 		Title: "Refresh default pricing catalogue", TitleZH: "刷新默认价格目录",
 		Description: "Download the configured default pricing catalogue and replace the local catalogue snapshot. This action accepts no body and returns updated=true after refresh; download or refresh failures return the existing HTTP error.",
 		Method:      "POST", Path: "/api/v1/admin/pricing/defaults/update", Response: "json", BrowserPath: "/admin/pricing",

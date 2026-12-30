@@ -60,6 +60,7 @@
               <Icon name="refresh" size="sm" :class="loading ? 'animate-spin' : ''" />
             </button>
             <button
+              v-if="can('pricing.configs.create')"
               @click="openCreateDialog"
               class="btn btn-primary whitespace-nowrap px-3 sm:px-4"
             >
@@ -123,6 +124,7 @@
           <template #cell-actions="{ row }">
             <div class="flex items-center gap-1">
               <button
+                v-if="can('pricing.configs.update')"
                 @click="openEditDialog(row)"
                 class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-surface-hover hover:text-gray-900 dark:hover:text-white"
               >
@@ -130,6 +132,7 @@
                 <span class="text-xs">{{ t('common.edit', 'Edit') }}</span>
               </button>
               <button
+                v-if="can('pricing.configs.delete')"
                 @click="handleDelete(row)"
                 class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-900/20 dark:hover:text-red-400"
               >
@@ -554,6 +557,7 @@
 </template>
 
 <script setup lang="ts">
+import { useAdminPermission } from '@/composables/useAdminPermission'
 import RuleListEditor from '@/components/common/RuleListEditor.vue'
 import MotionTransition from '@/components/common/MotionTransition.vue'
 import { vContentReveal } from '@/directives/contentReveal'
@@ -615,6 +619,9 @@ import { useKeyedDebouncedSearch } from '@/composables/useKeyedDebouncedSearch'
 // list from the paginated table.
 
 // t resolves the current locale messages used by labels, validation, and action notifications.
+// can checks each administrative operation against the current session.
+const can = useAdminPermission()
+
 const { t } = useI18n()
 // pageTab switches between managed price configurations and the shared default catalog, leaving
 // each panel to own its displayed records.

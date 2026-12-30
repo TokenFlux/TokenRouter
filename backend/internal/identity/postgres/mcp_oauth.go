@@ -33,7 +33,7 @@ const (
 	// from unrevoked credentials instead of storing a second independently mutable deadline.
 	oauthGrantColumns = `
         g.id,g.user_id,g.name,g.permissions,g.enabled,g.skip_browser_confirmation,g.redact_tool_results,
-        g.expires_at,g.last_used_at,g.created_at,g.updated_at,g.revoked_at,g.client_id,g.client_name,g.resource,(SELECT MAX(s.expires_at)
+        g.expires_at,g.last_used_at,g.created_at,g.updated_at,g.revoked_at,g.client_id,g.client_name,g.resource,g.role_scoped,(SELECT MAX(s.expires_at)
         FROM mcp_oauth_sessions s
         WHERE s.grant_id=g.id AND s.kind IN ('refresh','access') AND s.active)
     `
@@ -107,7 +107,7 @@ func (s *MCPOAuthStore) Transaction(ctx context.Context, fn func(context.Context
 // remains possible when every connection in the pool already serves an exchange.
 func (s *MCPOAuthStore) IsAdministrator(ctx context.Context, userID int64) (bool, error) {
 	var allowed bool
-	err := s.query(ctx).QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE id=$1 AND role='admin' AND status='active' AND deleted_at IS NULL)`, userID).Scan(&allowed)
+	err := s.query(ctx).QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE id=$1 AND (role='admin' OR 'mcp.use'=ANY(admin_grants_for(id))) AND status='active' AND deleted_at IS NULL)`, userID).Scan(&allowed)
 	return allowed, err
 }
 
@@ -280,7 +280,7 @@ func scanOAuthGrant(row mcpTokenScanner) (*identity.MCPOAuthGrant, error) {
 	err := row.Scan(
 		&g.ID, &g.UserID, &g.Name, &permissions, &g.Enabled, &g.SkipBrowserConfirmation,
 		&g.RedactToolResults, &g.ExpiresAt, &g.LastUsedAt, &g.CreatedAt, &g.UpdatedAt,
-		&g.RevokedAt, &g.ClientID, &g.ClientName, &g.Resource, &g.ConnectionExpiresAt,
+		&g.RevokedAt, &g.ClientID, &g.ClientName, &g.Resource, &g.RoleScoped, &g.ConnectionExpiresAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, identity.ErrMCPTokenNotFound

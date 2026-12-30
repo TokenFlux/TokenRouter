@@ -1,12 +1,14 @@
 package httpapi
 
 import (
+	"context"
 	"time"
 
 	"github.com/gin-gonic/gin"
 
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
+	"github.com/TokenFlux/TokenRouter/internal/server/adminapi"
 	"github.com/TokenFlux/TokenRouter/internal/server/httpx"
 )
 
@@ -39,9 +41,23 @@ func MCPAdminAuth(tokens *identity.MCPTokenService, normal gin.HandlerFunc) gin.
 			httpx.AbortWithError(c, 403, "MCP_APPROVAL_STALE", "Token settings changed before execution")
 			return
 		}
+		if !user.IsAdmin() || token.RoleScoped {
+			if token.Delegated == nil {
+				httpx.AbortWithError(c, 403, "MCP_OPERATION_FORBIDDEN", "Missing management grant")
+				return
+			}
+			access := token.Delegated.Intersect(token.Permissions)
+			if !authorizeDelegated(c, access) {
+				return
+			}
+		}
 		authctx.SetPrincipal(c, identity.Principal{UserID: user.ID, Role: user.Role, CredentialKind: "mcp_token", SessionID: dispatch.SessionID}, user.Concurrency, user.Email)
 		c.Set("auth_method", "mcp_token")
 		c.Set("mcp_token_prefix", token.Prefix)
-		c.Next()
+		c.Set("mcp_grant_version", token.UpdatedAt.UnixNano())
+		runAdminRequest(c, func(ctx context.Context, op *adminapi.Operation) bool {
+			live, _, err := tokens.AuthorizeReference(ctx, dispatch.Source, dispatch.TokenID, dispatch.Credential)
+			return err == nil && live.Allows(dispatch.OperationID) && live.UpdatedAt.Equal(token.UpdatedAt)
+		})
 	}
 }

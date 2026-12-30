@@ -19,7 +19,7 @@ import (
 const (
 	// mcpTokenColumns fixes the scan order used by creation, reads, and updates;
 	// digests and ciphertext are absent from management result records.
-	mcpTokenColumns = `id,user_id,name,token_prefix,permissions,enabled,skip_browser_confirmation,redact_tool_results,expires_at,last_used_at,created_at,updated_at,revoked_at`
+	mcpTokenColumns = `id,user_id,name,token_prefix,permissions,enabled,skip_browser_confirmation,redact_tool_results,expires_at,last_used_at,created_at,updated_at,revoked_at,role_scoped`
 )
 
 // MCPTokenStore implements uncached identity credential persistence using PostgreSQL.
@@ -160,7 +160,7 @@ func scanMCPToken(row mcpTokenScanner) (*identity.MCPToken, error) {
 	err := row.Scan(
 		&token.ID, &token.UserID, &token.Name, &token.Prefix, &permissions,
 		&token.Enabled, &token.SkipBrowserConfirmation, &token.RedactToolResults,
-		&token.ExpiresAt, &token.LastUsedAt, &token.CreatedAt, &token.UpdatedAt, &token.RevokedAt,
+		&token.ExpiresAt, &token.LastUsedAt, &token.CreatedAt, &token.UpdatedAt, &token.RevokedAt, &token.RoleScoped,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, identity.ErrMCPTokenNotFound

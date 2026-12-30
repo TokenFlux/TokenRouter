@@ -159,6 +159,7 @@
               </div>
 
               <button
+                v-if="can('user_attributes.update')"
                 @click="showAttributesModal = true"
                 class="btn btn-secondary shrink-0 btn-icon"
                 :title="t('admin.users.attributes.configButton')"
@@ -169,7 +170,7 @@
             </div>
 
             <button
-              v-if="selectedCount > 0"
+              v-if="selectedCount > 0 && can('users.batch_limits.create')"
               class="btn btn-secondary flex-none whitespace-nowrap px-3 md:flex-initial"
               data-test="bulk-edit-limits"
               @click="showBulkEditModal = true"
@@ -179,6 +180,7 @@
             </button>
 
             <button
+              v-if="can('users.create')"
               @click="showCreateModal = true"
               class="btn btn-primary flex-none whitespace-nowrap px-3 md:flex-initial"
             >
@@ -315,7 +317,7 @@
                     v-for="g in getUserGroups(row).exclusive"
                     :key="g.id"
                     class="dropdown-item-sm hover:bg-surface-hover hover:text-gray-900 dark:text-dark-200 dark:hover:text-white"
-                    @click.stop="openGroupReplace(row, g)"
+                    @click.stop="can('users.replace_group.create') && openGroupReplace(row, g)"
                   >
                     <Icon name="swap" size="xs" class="h-3.5 w-3.5 flex-shrink-0 opacity-50" />
                     <span class="flex-1">{{ g.name }}</span>
@@ -384,7 +386,12 @@
           <template #cell-balance="{ value, row }">
             <div class="flex items-center gap-2">
               <div class="group relative">
-                <button class="font-medium text-link" @click="handleBalanceHistory(row)">
+                <button
+                  class="font-medium"
+                  :class="{ 'text-link': can('users.balance_history.list') }"
+                  :disabled="!can('users.balance_history.list')"
+                  @click="handleBalanceHistory(row)"
+                >
                   {{ formatBalanceAmount(value) }}
                 </button>
 
@@ -398,6 +405,7 @@
                 </div>
               </div>
               <button
+                v-if="can('users.balance.create')"
                 @click.stop="handleDeposit(row)"
                 class="rounded-compact px-2 py-0.5 text-xs font-medium text-emerald-600 transition-colors hover:bg-emerald-50 dark:text-emerald-400 dark:hover:bg-emerald-900/20"
                 :title="t('admin.users.deposit')"
@@ -565,6 +573,24 @@
           <template #cell-actions="{ row }">
             <div class="flex items-center gap-1">
               <button
+                v-if="can('users.roles.update') && row.role !== 'admin'"
+                type="button"
+                class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 hover:bg-surface-hover dark:text-dark-400"
+                @click="roleUser = row"
+              >
+                <Icon name="shieldCheck" size="sm" /><span class="text-xs">{{
+                  t('admin.roles.assign')
+                }}</span>
+              </button>
+              <button
+                v-if="can('users.notes.update') && !can('users.update')"
+                type="button"
+                class="btn btn-secondary btn-sm"
+                @click="editNote(row)"
+                >{{ t('admin.roles.notes') }}</button
+              >
+              <button
+                v-if="can('users.update')"
                 @click="handleEdit(row)"
                 class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-surface-hover hover:text-gray-900 dark:hover:text-white"
               >
@@ -573,7 +599,7 @@
               </button>
 
               <button
-                v-if="row.role !== 'admin'"
+                v-if="can('users.update') && row.role !== 'admin'"
                 @click="handleToggleStatus(row)"
                 :class="[
                   'flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors',
@@ -590,6 +616,15 @@
               </button>
 
               <button
+                v-if="
+                  [
+                    'users.api_keys.list',
+                    'users.update',
+                    'users.balance.create',
+                    'users.balance_history.list',
+                    'users.delete',
+                  ].some(can)
+                "
                 @click="openActionMenu(row, $event)"
                 class="action-menu-trigger flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-surface-hover hover:text-gray-900 dark:hover:text-white"
                 :class="{
@@ -608,7 +643,7 @@
               v-else
               :title="t('admin.users.noUsersYet')"
               :description="t('admin.users.createFirstUser')"
-              :action-text="t('admin.users.createUser')"
+              :action-text="can('users.create') ? t('admin.users.createUser') : undefined"
               @action="showCreateModal = true"
             />
           </template>
@@ -637,6 +672,7 @@
           <template v-for="user in users" :key="user.id">
             <template v-if="user.id === activeMenuId">
               <button
+                v-if="can('users.api_keys.list')"
                 @click="
                   handleViewApiKeys(user);
                   closeActionMenu();
@@ -648,6 +684,7 @@
               </button>
 
               <button
+                v-if="can('users.update')"
                 @click="
                   handleAllowedGroups(user);
                   closeActionMenu();
@@ -661,6 +698,7 @@
               <div class="my-1 border-t border-gray-100 dark:border-dark-700"></div>
 
               <button
+                v-if="can('users.balance.create')"
                 @click="
                   handleDeposit(user);
                   closeActionMenu();
@@ -672,6 +710,7 @@
               </button>
 
               <button
+                v-if="can('users.balance.create')"
                 @click="
                   handleWithdraw(user);
                   closeActionMenu();
@@ -683,6 +722,7 @@
               </button>
 
               <button
+                v-if="can('users.balance_history.list')"
                 @click="
                   handleBalanceHistory(user);
                   closeActionMenu();
@@ -696,7 +736,7 @@
               <div class="my-1 border-t border-gray-100 dark:border-dark-700"></div>
 
               <button
-                v-if="user.role !== 'admin'"
+                v-if="can('users.delete') && user.role !== 'admin'"
                 @click="
                   handleDelete(user);
                   closeActionMenu();
@@ -720,6 +760,21 @@
       @confirm="confirmDelete"
       @cancel="showDeleteDialog = false"
     />
+    <UserRolesDialog v-if="roleUser" :user="roleUser" :key="roleUser.id" @close="roleUser = null" />
+    <BaseDialog
+      :show="!!noteUser"
+      :title="t('admin.roles.notes')"
+      :subtitle="noteUser?.email"
+      @close="noteUser = null"
+    >
+      <textarea v-model="noteText" class="input" rows="4" :aria-label="t('admin.users.notes')" />
+      <template #footer>
+        <button class="btn btn-secondary" @click="noteUser = null">{{ t('common.cancel') }}</button>
+        <button class="btn btn-primary" :disabled="noteSaving" @click="saveNote">{{
+          t('common.save')
+        }}</button>
+      </template>
+    </BaseDialog>
     <UserCreateModal
       :show="showCreateModal"
       @close="showCreateModal = false"
@@ -754,6 +809,7 @@
       @success="handleBalanceSuccess"
     />
     <UserBalanceHistoryModal
+      :hide-actions="!can('users.balance.create')"
       :show="showBalanceHistoryModal"
       :user="balanceHistoryUser"
       :refresh-key="balanceHistoryRefreshKey"
@@ -774,9 +830,13 @@
 </template>
 
 <script setup lang="ts">
+import { useAdminPermission } from '@/composables/useAdminPermission'
 import MotionTransition from '@/components/common/MotionTransition.vue'
 import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { updateUserNotes } from '@/api/admin/roles'
+import UserRolesDialog from '@/components/admin/user/UserRolesDialog.vue'
+import BaseDialog from '@/components/common/BaseDialog.vue'
 import { useAppStore } from '@/stores/app'
 import { useAnchoredPanel } from '@/composables/useAnchoredPanel'
 import { normalizeTablePageSize } from '@/utils/tablePreferences'
@@ -841,11 +901,38 @@ import GroupReplaceModal from '@/components/admin/user/GroupReplaceModal.vue'
 
 // The translation function supplies user-table labels and operation messages throughout
 // this administrator page and its dialogs.
+// can checks each administrative operation against the current session.
+const can = useAdminPermission()
+
 const { t } = useI18n()
 
 // Application notifications and balance-unit formatting support list failures, account
 // actions, and displayed monetary values on the page.
 const appStore = useAppStore()
+// Dialog targets are captured separately from the transient row menu.
+const roleUser = ref<AdminUser | null>(null)
+const noteUser = ref<AdminUser | null>(null)
+const noteText = ref('')
+const noteSaving = ref(false)
+
+function editNote(row: AdminUser) {
+  noteUser.value = row
+  noteText.value = row.notes ?? ''
+}
+async function saveNote() {
+  if (noteSaving.value || !noteUser.value) return
+  noteSaving.value = true
+  try {
+    await updateUserNotes(noteUser.value.id, noteText.value)
+    noteUser.value = null
+    appStore.showSuccess(t('common.success'))
+    await loadUsers()
+  } catch (e) {
+    appStore.showError((e as Error).message || t('admin.roles.failed'))
+  } finally {
+    noteSaving.value = false
+  }
+}
 const { formatBalanceAmount } = useBalanceDisplay()
 
 // attributeColumns exposes each enabled custom definition as a nonsortable column using
@@ -1092,6 +1179,7 @@ const groupCatalog = ref<AdminGroup[] | null>(null)
 const allGroups = computed(() => (groupCatalog.value ?? []).filter((g) => g.status === 'active'))
 let loadingGroups = false
 async function loadAllGroups() {
+  if (!can('groups.all.list')) return
   if (groupCatalog.value || loadingGroups) return
   loadingGroups = true
   try {
@@ -1428,7 +1516,7 @@ const loadUsersSecondaryData = async (
 
   const tasks: Promise<void>[] = []
 
-  if (hasVisibleUsageColumn.value) {
+  if (hasVisibleUsageColumn.value && can('dashboard.users_usage.create')) {
     usageStatus.value = 'pending'
     tasks.push(
       (async () => {
@@ -1457,7 +1545,11 @@ const loadUsersSecondaryData = async (
     )
   }
 
-  if (attributeDefinitions.value.length > 0 && hasVisibleAttributeColumns.value) {
+  if (
+    can('user_attributes.batch.create') &&
+    attributeDefinitions.value.length > 0 &&
+    hasVisibleAttributeColumns.value
+  ) {
     tasks.push(
       (async () => {
         try {
@@ -1653,6 +1745,7 @@ const getDaysRemaining = (expiresAt: string): number => {
 // Failures are logged while current definitions remain available, allowing the user
 // table to continue loading its primary rows independently.
 const loadAttributeDefinitions = async () => {
+  if (!can('user_attributes.list')) return
   try {
     const definitions = await adminAPI.userAttributes.listEnabledDefinitions()
     attributeDefinitions.value = definitions.filter((def) => def.enabled)

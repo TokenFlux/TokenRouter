@@ -14,6 +14,7 @@ import (
 // for this module. Registrars mount these descriptions together with existing HTTP handlers.
 var ManagementOperations = map[string]*adminapi.Operation{
 	"error_passthrough_rules.create": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "error_passthrough_rules.create",
 		Module:  "error-passthrough-rules",
 		Title:   "Create error rule",
@@ -30,6 +31,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/error-passthrough-rules", []string{}, (*CreateErrorPassthroughRuleRequest)(nil)),
 	}),
 	"error_passthrough_rules.delete": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "error_passthrough_rules.delete",
 		Module:  "error-passthrough-rules",
 		Title:   "Delete error rule",
@@ -44,6 +46,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/error-passthrough-rules/:id", []string{}, nil),
 	}),
 	"error_passthrough_rules.get": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "error_passthrough_rules.get",
 		Module:  "error-passthrough-rules",
 		Title:   "Get error rule details",
@@ -59,6 +62,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/error-passthrough-rules/:id", []string{}, nil),
 	}),
 	"error_passthrough_rules.list": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "error_passthrough_rules.list",
 		Module:  "error-passthrough-rules",
 		Title:   "List error rule records",
@@ -74,6 +78,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/error-passthrough-rules", []string{}, nil),
 	}),
 	"error_passthrough_rules.update": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "error_passthrough_rules.update",
 		Module:  "error-passthrough-rules",
 		Title:   "Update error rule",
@@ -94,9 +99,11 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/error-passthrough-rules/:id", []string{}, (*UpdateErrorPassthroughRuleRequest)(nil)),
 	}),
 	"settings.rectifier.list": adminapi.Define(adminapi.Operation{
-		ID:     "settings.rectifier.list",
-		Module: "settings",
-		Title:  "Get Rectifier Settings",
+		Access:  adminapi.Delegated,
+		ID:      "settings.rectifier.list",
+		TitleZH: "查看请求修正设置",
+		Module:  "settings",
+		Title:   "Get Rectifier Settings",
 		Description: "GetRectifierSettings returns stored or service-default request-correction settings in the " +
 			"HTTP success envelope. Missing pattern slices become JSON arrays, and service failures use " +
 			"shared error presentation with the request context. This operation is available through " +
@@ -109,9 +116,11 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/settings/rectifier", []string{}, nil),
 	}),
 	"settings.rectifier.update": adminapi.Define(adminapi.Operation{
-		ID:     "settings.rectifier.update",
-		Module: "settings",
-		Title:  "Update Rectifier Settings",
+		Access:  adminapi.Delegated,
+		ID:      "settings.rectifier.update",
+		TitleZH: "修改请求修正设置",
+		Module:  "settings",
+		Title:   "Update Rectifier Settings",
 		Description: "UpdateRectifierSettings replaces the correction switches and cleaned signature patterns. It " +
 			"bounds supplied entry count before trimming, drops blank patterns and limits each retained " +
 			"string by bytes. Saving precedes a readback response; a readback failure can follow " +

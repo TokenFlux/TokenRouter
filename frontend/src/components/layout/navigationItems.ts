@@ -1,3 +1,5 @@
+import { canVisitAdmin, hasAdminAccess } from '@/utils/adminAccess'
+import { useAuthStore } from '@/stores/auth'
 import { computed, type ComputedRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { IconName } from '@/components/icons/registry'
@@ -44,6 +46,8 @@ export interface NavigationItems {
 export function useNavigationItems(): NavigationItems {
   const { t } = useI18n()
   const appStore = useAppStore()
+  const auth = useAuthStore()
+  const delegated = computed(() => !auth.isAdmin && hasAdminAccess(auth.user))
   const adminSettingsStore = useAdminSettingsStore()
   const pluginsStore = usePluginsStore()
 
@@ -114,6 +118,7 @@ export function useNavigationItems(): NavigationItems {
   // in the administrator's "My Account" section. It applies feature predicates, then
   // appends user-visible custom links followed by ordered user plugin contributions.
   const accountNavItems = computed((): NavItem[] => {
+    if (delegated.value && appStore.backendModeEnabled) return []
     const items: NavItem[] = [
       { path: '/dashboard', label: t('nav.dashboard'), icon: 'dashboard' as const },
       { path: '/models', label: t('nav.modelMarketplace'), icon: 'modelMarketplace' as const },
@@ -192,10 +197,13 @@ export function useNavigationItems(): NavigationItems {
   const adminNavItems = computed((): NavItem[] => {
     const baseItems: NavItem[] = [
       { path: '/admin/dashboard', label: t('nav.dashboard'), icon: 'dashboard' as const },
-      ...(adminSettingsStore.opsMonitoringEnabled
+      ...(delegated.value || adminSettingsStore.opsMonitoringEnabled
         ? [{ path: '/admin/ops', label: t('nav.ops'), icon: 'chart' as const }]
         : []),
       { path: '/admin/users', label: t('nav.users'), icon: 'users' as const },
+      ...(auth.isAdmin
+        ? [{ path: '/admin/roles', label: t('admin.roles.title'), icon: 'shieldCheck' as const }]
+        : []),
       {
         path: '/admin/teams',
         label: t('nav.teams'),
@@ -228,7 +236,11 @@ export function useNavigationItems(): NavigationItems {
           },
           // Payment settings control plan management while user subscription management
           // remains available in the same administrator group.
-          ...(adminSettingsStore.paymentEnabled
+          ...((
+            delegated.value
+              ? isPublicFeatureEnabled(appStore.cachedPublicSettings?.payment_enabled, true)
+              : adminSettingsStore.paymentEnabled
+          )
             ? [
                 {
                   path: '/admin/orders/plans',
@@ -276,7 +288,11 @@ export function useNavigationItems(): NavigationItems {
             },
           ]
         : []),
-      ...(adminSettingsStore.paymentEnabled
+      ...((
+        delegated.value
+          ? isPublicFeatureEnabled(appStore.cachedPublicSettings?.payment_enabled, true)
+          : adminSettingsStore.paymentEnabled
+      )
         ? [
             {
               path: '/admin/orders',
@@ -301,6 +317,16 @@ export function useNavigationItems(): NavigationItems {
     ]
 
     const visibleItems = baseItems.filter((item) => item.featureFlag?.() !== false)
+    if (delegated.value) {
+      const permitted: NavItem[] = []
+      for (const item of visibleItems) {
+        if (item.children) {
+          const children = item.children.filter((child) => canVisitAdmin(auth.user, child.path))
+          if (children.length) permitted.push({ ...item, children })
+        } else if (canVisitAdmin(auth.user, item.path)) permitted.push(item)
+      }
+      return permitted
+    }
     visibleItems.push({ path: '/admin/settings', label: t('nav.settings'), icon: 'cog' as const })
     // Administrator custom links follow settings so the built-in management destinations
     // keep their established navigation order ahead of configured pages.

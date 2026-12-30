@@ -42,14 +42,20 @@
           :placeholder="t('admin.users.enterUsername')"
         />
       </div>
-      <div>
+      <div v-if="can('users.roles.update')">
         <label class="input-label">{{ t('admin.users.form.roleLabel') }}</label>
         <Select v-model="form.role" :options="roleOptions" />
       </div>
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div>
           <label class="input-label">{{ t('admin.users.columns.balance') }}</label>
-          <input v-model="form.balance" type="number" step="any" class="input" />
+          <input
+            v-model="form.balance"
+            :disabled="!can('users.balance.create')"
+            type="number"
+            step="any"
+            class="input"
+          />
         </div>
         <div>
           <label class="input-label">{{ t('admin.users.columns.concurrency') }}</label>
@@ -100,6 +106,7 @@
 </template>
 
 <script setup lang="ts">
+import { useAdminPermission } from '@/composables/useAdminPermission'
 import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { adminAPI } from '@/api/admin'
@@ -124,6 +131,9 @@ import { MAX_USER_API_KEY_LIMIT } from '@/constants/user'
 
 // props and emit connect parent-controlled visibility with successful user creation and
 // the request to close the completed form.
+// can checks each administrative operation against the current session.
+const can = useAdminPermission()
+
 const props = defineProps<{
   show: boolean // Parent-controlled dialog visibility.
 }>()

@@ -22,7 +22,11 @@
             >
               <Icon name="refresh" size="sm" :class="{ 'animate-spin': loading }" />
             </button>
-            <button class="btn btn-primary whitespace-nowrap" @click="showCreate = true">
+            <button
+              v-if="can('teams.create')"
+              class="btn btn-primary whitespace-nowrap"
+              @click="showCreate = true"
+            >
               <Icon name="plus" size="sm" />
               {{ t('team.create') }}
             </button>
@@ -98,6 +102,7 @@
           <template #cell-actions="{ row }">
             <div class="flex items-center gap-1">
               <button
+                v-if="can('teams.update')"
                 class="row-action hover:text-gray-900 dark:hover:text-white"
                 @click="openEdit(row)"
               >
@@ -105,6 +110,7 @@
                 <span>{{ t('common.edit') }}</span>
               </button>
               <button
+                v-if="can('teams.update')"
                 :class="[
                   'row-action',
                   row.status === 'active'
@@ -303,7 +309,12 @@
             <div class="flex-1">
               <Select v-model="transferUserID" :options="memberOptions" />
             </div>
-            <button class="btn btn-secondary" :disabled="!transferUserID" @click="forceTransfer">
+            <button
+              v-if="can('teams.force_transfer.create')"
+              class="btn btn-secondary"
+              :disabled="!transferUserID"
+              @click="forceTransfer"
+            >
               <Icon name="swap" size="sm" />
               {{ t('team.transfer') }}
             </button>
@@ -344,6 +355,7 @@
 </template>
 
 <script setup lang="ts">
+import { useAdminPermission } from '@/composables/useAdminPermission'
 import ContentSkeleton from '@/components/common/ContentSkeleton.vue'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -383,6 +395,9 @@ import { getFloatingPanelPosition } from '@/utils/floatingPanel'
 
 // Translation, notifications, and step-up authentication support team actions, while
 // list and dialog state belong to this page.
+// can checks each administrative operation against the current session.
+const can = useAdminPermission()
+
 const { t } = useI18n()
 const appStore = useAppStore()
 const stepUp = useStepUp()

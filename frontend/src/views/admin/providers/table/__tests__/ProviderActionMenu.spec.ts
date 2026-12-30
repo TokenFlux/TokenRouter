@@ -9,6 +9,11 @@ import type { Provider } from '@/api/admin/providers.types'
 // availability while action assertions verify the provider attached to menu
 // events.
 
+// The management view is mounted for a super administrator.
+vi.mock('@/stores/auth', () => ({
+  useAuthStore: () => ({ isAdmin: true, user: { role: 'admin' } }),
+}))
+
 vi.mock('vue-i18n', async () => {
   const actual = await vi.importActual<typeof import('vue-i18n')>('vue-i18n')
   return {

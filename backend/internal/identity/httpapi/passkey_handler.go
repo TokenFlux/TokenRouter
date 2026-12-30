@@ -250,7 +250,7 @@ func (h *PasskeyHandler) EnsureBackendModeAllowsUser(ctx context.Context, user *
 	if err := EnsureLoginUserActive(user); err != nil {
 		return err
 	}
-	if h.settingSvc == nil || !h.settingSvc.IsBackendModeEnabled(ctx) || user.IsAdmin() {
+	if h.settingSvc == nil || !h.settingSvc.IsBackendModeEnabled(ctx) || user.IsAdmin() || h.authService != nil && h.authService.AuthDependencies != nil && identity.CanManagePanel(ctx, h.authService.Users, user) {
 		return nil
 	}
 	return infraerrors.Forbidden("BACKEND_MODE_ADMIN_ONLY", "Backend mode is active. Only admin login is allowed.")

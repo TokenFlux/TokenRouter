@@ -13,9 +13,11 @@ import (
 // for this module. Registrars mount these descriptions together with existing HTTP handlers.
 var ManagementOperations = map[string]*adminapi.Operation{
 	"settings.creative_model_candidates.list": adminapi.Define(adminapi.Operation{
-		ID:     "settings.creative_model_candidates.list",
-		Module: "settings",
-		Title:  "List Creative Model Candidates",
+		Access:  adminapi.Delegated,
+		ID:      "settings.creative_model_candidates.list",
+		TitleZH: "查看创作模型候选",
+		Module:  "settings",
+		Title:   "List Creative Model Candidates",
 		Description: "ListCreativeModelCandidates returns the model candidate list in a success envelope. A nil " +
 			"handler or reader yields a server error, and lookup failures use the shared HTTP error " +
 			"mapping. This operation is available through read_operation.",
@@ -27,9 +29,11 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/settings/creative-model-candidates", []string{}, nil),
 	}),
 	"settings.creative_worker_status.list": adminapi.Define(adminapi.Operation{
-		ID:     "settings.creative_worker_status.list",
-		Module: "settings",
-		Title:  "Get Creative Worker Status",
+		Access:  adminapi.Delegated,
+		ID:      "settings.creative_worker_status.list",
+		TitleZH: "查看创作任务状态",
+		Module:  "settings",
+		Title:   "Get Creative Worker Status",
 		Description: "GetCreativeWorkerStatus returns the current runtime snapshot from the configured callback. A " +
 			"nil handler or callback yields a server error before any worker status can be read. This " +
 			"operation is available through read_operation.",

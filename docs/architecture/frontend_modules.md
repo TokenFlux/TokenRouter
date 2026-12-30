@@ -25,7 +25,7 @@
 | `components/common/` | 基础控件与显示组件；表格及其列类型、列顺序逻辑共置于 `table` |
 | `components/layout/` | 应用外壳、导航和页面布局 |
 | `components/plugin/` | manifest 字段表单、权限展示和配置数值校验，供插件管理与领域表单复用 |
-| `components/<业务>/` | 跨页面复用的领域组件（`admin/`、`announcements/`、`auth/`、`charts/`、`creative/`、`Guide/`、`keys/`、`marketplace/`、`ops/`、`payment/`、`provider/`、`requests/`、`team/`、`usage/`、`user/`）；角色权限由路由和 API 决定 |
+| `components/<业务>/` | 跨页面复用的领域组件（`admin/`、`announcements/`、`auth/`、`charts/`、`creative/`、`Guide/`、`keys/`、`marketplace/`、`ops/`、`payment/`、`provider/`、`requests/`、`team/`、`usage/`、`user/`）；[后台权限](../domains/identity_and_tenancy.md#admin_authorization)由 API 复核，路由、侧栏和操作按钮读取会话权限快照 |
 | `composables/` | 跨页面组合式状态和生命周期逻辑（含表格列持久化、断点共享、剪贴板、步进验证等）；引导步骤与控制器位于 `onboarding` |
 | `utils/` | 共用转换、格式化、下载、离线国旗、存储和浏览器辅助；支付纯规则位于 `payment` |
 | `i18n/` | 语言目录、错误文案、运营内容翻译和语言切换编排 |

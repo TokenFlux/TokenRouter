@@ -37,12 +37,13 @@ const utf8BOM = "\xEF\xBB\xBF"
 // usageExportCSVWriter streams localized CSV headers and usage-log batches in
 // the task's snapshotted IANA timezone and currency unit.
 type usageExportCSVWriter struct {
-	csvw            *csv.Writer    // buffered RFC 4180 CSV encoder
-	scope           string         // user or admin column layout selector
-	locale          string         // normalized zh or en label locale
-	balanceUnitName string         // snapshotted user charge currency label
-	loc             *time.Location // validated IANA timezone location
-	recordBuf       []string       // reusable per-row column slice
+	visibility      *ExportVisibility // frozen administrative column grants
+	csvw            *csv.Writer       // buffered RFC 4180 CSV encoder
+	scope           string            // user or admin column layout selector
+	locale          string            // normalized zh or en label locale
+	balanceUnitName string            // snapshotted user charge currency label
+	loc             *time.Location    // validated IANA timezone location
+	recordBuf       []string          // reusable per-row column slice
 }
 
 // newUsageExportCSVWriter writes the UTF-8 BOM and localized column header row
@@ -96,6 +97,19 @@ func (w *usageExportCSVWriter) WriteBatch(rows []UsageLog) error {
 	for i := range rows {
 		if w.scope == UsageExportScopeAdmin {
 			w.fillAdminRow(&rows[i])
+			if v := w.visibility; v != nil {
+				if !v.IP {
+					w.recordBuf[37] = ""
+				}
+				if !v.Costs {
+					w.recordBuf[23] = ""
+					w.recordBuf[26] = ""
+				}
+				if !v.Details {
+					w.recordBuf[33] = ""
+					w.recordBuf[36] = ""
+				}
+			}
 		} else {
 			w.fillUserRow(&rows[i])
 		}

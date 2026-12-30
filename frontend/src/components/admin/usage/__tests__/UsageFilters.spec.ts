@@ -58,6 +58,11 @@ const messages: Record<string, string> = {
 
 // Existing autocomplete labels stay deterministic; unlisted keys resolve through
 // the real catalog so new request-source choices cannot pass as untranslated keys.
+// These workflows exercise a signed-in super administrator.
+vi.mock('@/stores/auth', () => ({
+  useAuthStore: () => ({ isAdmin: true, user: { role: 'admin' } }),
+}))
+
 vi.mock('vue-i18n', async () => {
   const actual = await vi.importActual<typeof import('vue-i18n')>('vue-i18n')
   return {

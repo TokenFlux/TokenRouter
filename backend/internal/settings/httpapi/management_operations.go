@@ -15,9 +15,11 @@ import (
 // for this module. Registrars mount these descriptions together with existing HTTP handlers.
 var ManagementOperations = map[string]*adminapi.Operation{
 	"settings.list": adminapi.Define(adminapi.Operation{
-		ID:     "settings.list",
-		Module: "settings",
-		Title:  "Get Settings",
+		Access:  adminapi.SuperOnly,
+		ID:      "settings.list",
+		TitleZH: "查看系统设置",
+		Module:  "settings",
+		Title:   "Get Settings",
 		Description: "GetSettings returns parsed administrator settings with grants, effective monitoring, and " +
 			"payment data. System and grant read errors stop the response; payment read errors are " +
 			"discarded while a returned config can still be used, or nil becomes an empty config. " +
@@ -33,9 +35,11 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/settings", []string{}, nil),
 	}),
 	"settings.pre_aggregation.backfill.create": adminapi.Define(adminapi.Operation{
-		ID:     "settings.pre_aggregation.backfill.create",
-		Module: "settings",
-		Title:  "Backfill Pre Aggregation",
+		Access:  adminapi.Delegated,
+		ID:      "settings.pre_aggregation.backfill.create",
+		TitleZH: "回填预聚合",
+		Module:  "settings",
+		Title:   "Backfill Pre Aggregation",
 		Description: "BackfillPreAggregation admits recent usage backfill after checking deployment permission, " +
 			"day limits, and current usage enablement. It computes the requested UTC calendar-day range " +
 			"and delegates persistence plus task wakeup before returning 202 acceptance with the " +
@@ -53,9 +57,11 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/settings/pre-aggregation/backfill", []string{}, (*preAggregationBackfillRequest)(nil)),
 	}),
 	"settings.pre_aggregation.list": adminapi.Define(adminapi.Operation{
-		ID:     "settings.pre_aggregation.list",
-		Module: "settings",
-		Title:  "Get Pre Aggregation Settings",
+		Access:  adminapi.Delegated,
+		ID:      "settings.pre_aggregation.list",
+		TitleZH: "查看预聚合设置",
+		Module:  "settings",
+		Title:   "Get Pre Aggregation Settings",
 		Description: "GetPreAggregationSettings returns resolved controls, deployment permissions, and observed " +
 			"task status through the success response. An absent controller fails; settings read failures " +
 			"follow Resolve's cached or default display selection. This operation is available through " +
@@ -68,9 +74,11 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/settings/pre-aggregation", []string{}, nil),
 	}),
 	"settings.pre_aggregation.update": adminapi.Define(adminapi.Operation{
-		ID:     "settings.pre_aggregation.update",
-		Module: "settings",
-		Title:  "Update Pre Aggregation Settings",
+		Access:  adminapi.Delegated,
+		ID:      "settings.pre_aggregation.update",
+		TitleZH: "修改预聚合设置",
+		Module:  "settings",
+		Title:   "Update Pre Aggregation Settings",
 		Description: "UpdatePreAggregationSettings validates and persists a complete runtime replacement. The " +
 			"usage interval must be 30 through 3,600 seconds, and submitted enabled switches require " +
 			"deployment availability. Omitted object fields keep the bound struct's zero values; this " +
@@ -85,9 +93,11 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/settings/pre-aggregation", []string{}, (*preaggregation.PreAggregationSettings)(nil)),
 	}),
 	"settings.update": adminapi.Define(adminapi.Operation{
-		ID:     "settings.update",
-		Module: "settings",
-		Title:  "Update Settings",
+		Access:  adminapi.SuperOnly,
+		ID:      "settings.update",
+		TitleZH: "修改系统设置",
+		Module:  "settings",
+		Title:   "Update Settings",
 		Description: "UpdateSettings validates a partial administrator request, commits one combined batch, and " +
 			"returns its saved readback. It decodes raw presence before typed values, rejects retired " +
 			"fields before service access, and holds an update session from current-value reads through " +

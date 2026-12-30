@@ -46,6 +46,7 @@ function isTaskActive(task: UsageExportTask): boolean {
 export function useUsageExportIndicator(
   mode: 'user' | 'admin',
   isDialogOpen: Ref<boolean>,
+  enabled: () => boolean = () => true,
 ): UsageExportIndicator {
   const { t } = useI18n()
   const appStore = useAppStore()
@@ -97,7 +98,7 @@ export function useUsageExportIndicator(
   // Responses arriving after a newer request starts, after cancellation, after unmount, or
   // after the dialog opens are ignored so open-dialog state remains authoritative.
   const refreshActiveExports = async (notifyTransitions = false): Promise<void> => {
-    if (isUnmounted || isDialogOpen.value) {
+    if (!enabled() || isUnmounted || isDialogOpen.value) {
       return
     }
     const listFn = mode === 'admin' ? adminUsageAPI?.listExportTasks : usageAPI?.listExportTasks

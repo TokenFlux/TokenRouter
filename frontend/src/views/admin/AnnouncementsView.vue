@@ -30,7 +30,11 @@
             >
               <Icon name="refresh" size="sm" :class="loading ? 'animate-spin' : ''" />
             </button>
-            <button @click="openCreateDialog" class="btn btn-primary shrink-0 whitespace-nowrap">
+            <button
+              v-if="can('announcements.create')"
+              @click="openCreateDialog"
+              class="btn btn-primary shrink-0 whitespace-nowrap"
+            >
               <Icon name="plus" size="sm" class="mr-1" />
               {{ t('admin.announcements.createAnnouncement') }}
             </button>
@@ -128,6 +132,7 @@
                 <Icon name="eye" size="sm" />
               </button>
               <button
+                v-if="can('announcements.read_status.list')"
                 @click="openReadStatus(row)"
                 class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-surface-hover hover:text-gray-900 dark:hover:text-white"
                 :title="t('admin.announcements.readStatus')"
@@ -135,6 +140,7 @@
                 <Icon name="chartBar" size="sm" />
               </button>
               <button
+                v-if="can('announcements.update')"
                 @click="openEditDialog(row)"
                 class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-surface-hover hover:text-gray-700 dark:hover:text-gray-300"
                 :title="t('common.edit')"
@@ -142,6 +148,7 @@
                 <Icon name="edit" size="sm" />
               </button>
               <button
+                v-if="can('announcements.delete')"
                 @click="handleDelete(row)"
                 class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-900/20 dark:hover:text-red-400"
                 :title="t('common.delete')"
@@ -279,6 +286,7 @@
 </template>
 
 <script setup lang="ts">
+import { useAdminPermission } from '@/composables/useAdminPermission'
 import LocalizedFieldsEditor from '@/components/common/LocalizedFieldsEditor.vue'
 import { originalContent, type LocalizedUpdate } from '@/i18n/content'
 import { getLocale } from '@/i18n'
@@ -321,6 +329,9 @@ import AnnouncementPopup from '@/components/announcements/AnnouncementPopup.vue'
 
 // Translation and application notifications are shared by the list, editor, and
 // confirmation flows throughout this page.
+// can checks each administrative operation against the current session.
+const can = useAdminPermission()
+
 const { t } = useI18n()
 const appStore = useAppStore()
 
@@ -797,7 +808,7 @@ function openReadStatus(row: Announcement) {
 // Load plan choices before the initial announcement page so targeting controls have
 // their available options after initialization completes.
 onMounted(async () => {
-  await loadSubscriptionPlans()
+  if (can('payment.plans.list')) await loadSubscriptionPlans()
   await loadAnnouncements()
 })
 

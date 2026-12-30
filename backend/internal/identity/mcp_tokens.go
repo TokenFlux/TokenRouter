@@ -36,6 +36,8 @@ var (
 
 // MCPToken contains the permissions and metadata of a manual token or OAuth grant.
 type MCPToken struct {
+	RoleScoped bool         `json:"-"` // promotion never widens a credential issued to a staff role
+	Delegated  *AdminAccess `json:"-"` // current owner scope, absent for full administrators
 	// Source distinguishes OAuth grants from manual credentials; an empty value
 	// retains the identity of manual tokens and existing serialized temporary records.
 	Source string `json:"source,omitempty"` // OAuth or empty manual source
@@ -180,7 +182,7 @@ func (s *MCPTokenService) Create(ctx context.Context, userID int64, input MCPTok
 // yields a fixed error without returning any partial credential or cipher details.
 func (s *MCPTokenService) Credential(ctx context.Context, userID, id int64) (*MCPToken, string, error) {
 	user, err := s.users.GetByID(ctx, userID)
-	if err != nil || user == nil || !user.IsActive() || !user.IsAdmin() {
+	if err != nil || !AllowsMCP(ctx, s.users, user) {
 		return nil, "", ErrMCPTokenInvalid
 	}
 	token, err := s.repo.Get(ctx, id)
@@ -244,13 +246,27 @@ func (s *MCPTokenService) authorize(ctx context.Context, token *MCPToken) (*MCPT
 		return nil, nil, ErrMCPTokenInvalid
 	}
 	user, err := s.users.GetByID(ctx, token.UserID)
-	if err != nil || user == nil || !user.IsActive() || !user.IsAdmin() {
+	if err != nil || user == nil || !user.IsActive() {
 		return nil, nil, ErrMCPTokenInvalid
 	}
 	// Last-use recording does not decide admission; keeping it best-effort avoids
 	// rejecting an otherwise valid credential solely because its observation write failed.
 	if token.Source == "" {
 		_ = s.repo.Touch(ctx, token.ID)
+	}
+	if !user.IsAdmin() || token.RoleScoped {
+		access := AdminAccess{Permissions: token.Permissions}
+		if !user.IsAdmin() {
+			access, err = ReadAdminAccess(ctx, s.users, user.ID)
+			if err != nil || !access.Allows(AdminMCP) {
+				return nil, nil, ErrMCPTokenInvalid
+			}
+		}
+		copyToken := *token
+		copyToken.Permissions = access.Intersect(token.Permissions).Permissions
+		copyToken.SkipBrowserConfirmation = false
+		copyToken.Delegated = &access
+		token = &copyToken
 	}
 	return token, user, nil
 }

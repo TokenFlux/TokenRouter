@@ -16,6 +16,7 @@
       <OpsDashboardSkeleton v-if="loading && !hasLoadedOnce" :fullscreen="isFullscreen" />
 
       <OpsDashboardHeader
+        :can="can"
         v-else-if="opsEnabled"
         :overview="overview"
         :platform="platform"
@@ -48,7 +49,10 @@
         v-if="opsEnabled && !(loading && !hasLoadedOnce)"
         class="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4"
       >
-        <div class="h-[360px] xl:col-span-1">
+        <div
+          v-if="can('ops.concurrency.list') && can('ops.provider_availability.list')"
+          class="h-[360px] xl:col-span-1"
+        >
           <OpsConcurrencyCard
             :platform-filter="platform"
             :group-id-filter="groupId"
@@ -84,12 +88,14 @@
         class="grid grid-cols-1 gap-4 md:grid-cols-3"
       >
         <OpsLatencyChart
+          v-if="can('ops.dashboard.latency_histogram.list')"
           :latency-data="latencyHistogram"
           :loading="loadingLatency"
           :bucket-boundaries="latencyBucketBoundaries"
           @update:bucket-boundaries="onLatencyBucketBoundariesChange"
         />
         <OpsErrorDistributionChart
+          v-if="can('ops.dashboard.error_distribution.list')"
           :fullscreen="isFullscreen"
           :data="errorDistribution"
           :loading="loadingErrorDistribution"
@@ -106,11 +112,23 @@
       </div>
 
       <!-- Alert Events -->
-      <OpsAlertEventsCard v-if="opsEnabled && showAlertEvents && !(loading && !hasLoadedOnce)" />
+      <OpsAlertEventsCard
+        v-if="
+          can('ops.alert_events.list') &&
+          opsEnabled &&
+          showAlertEvents &&
+          !(loading && !hasLoadedOnce)
+        "
+      />
 
       <!-- System Logs -->
       <OpsSystemLogTable
-        v-if="opsEnabled && !(loading && !hasLoadedOnce)"
+        v-if="
+          can('ops.system_logs.list') &&
+          can('data.request_details') &&
+          opsEnabled &&
+          !(loading && !hasLoadedOnce)
+        "
         :platform-filter="platform"
         :refresh-token="dashboardRefreshToken"
       />
@@ -170,6 +188,7 @@
 </template>
 
 <script setup lang="ts">
+import { useAdminPermission } from '@/composables/useAdminPermission'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useDebounceFn, useIntervalFn } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
@@ -231,6 +250,9 @@ import {
 
 // Route, application stores, and translations provide filter synchronization,
 // monitoring enablement, and request feedback for the dashboard owner.
+// can checks each administrative operation against the current session.
+const can = useAdminPermission()
+
 const route = useRoute()
 const router = useRouter()
 const appStore = useAppStore()
@@ -239,7 +261,7 @@ const { t } = useI18n()
 
 // opsEnabled follows the admin monitoring setting used to gate dashboard
 // requests and the shared refresh countdown.
-const opsEnabled = computed(() => adminSettingsStore.opsMonitoringEnabled)
+const opsEnabled = computed(() => !can('settings.list') || adminSettingsStore.opsMonitoringEnabled)
 
 // TimeRange names supported dashboard presets and the custom timestamp selection
 // mode.
@@ -618,6 +640,7 @@ const { pause: pauseCountdown, resume: resumeCountdown } = useIntervalFn(
 // successful intervals convert seconds to milliseconds for the dashboard timer
 // state.
 async function loadDashboardAdvancedSettings() {
+  if (!can('ops.advanced_settings.list')) return
   try {
     const settings = await opsAPI.getAdvancedSettings()
     showAlertEvents.value = settings.display_alert_events
@@ -641,6 +664,7 @@ async function loadDashboardAdvancedSettings() {
 // Failure logs the request error and clears the choices while leaving the
 // currently selected filter value untouched.
 async function loadGroups() {
+  if (!can('groups.all.list')) return
   try {
     const list = await adminAPI.groups.getAll()
     groups.value = list.map((group) => ({
@@ -675,6 +699,7 @@ function handleThroughputSelectGroup(nextGroupId: number) {
 // defaults. A missing title receives the translated standard title, and both
 // error dialogs close before the request list becomes visible.
 function handleOpenRequestDetails(preset?: OpsRequestDetailsPreset) {
+  if (!can('ops.requests.list')) return
   const basePreset: OpsRequestDetailsPreset = {
     title: t('admin.ops.requestDetails.title'),
     kind: 'all',
@@ -693,6 +718,7 @@ function handleOpenRequestDetails(preset?: OpsRequestDetailsPreset) {
 // request and error-detail dialogs close first so the dashboard exposes one
 // investigation dialog at a time.
 function openErrorDetails(kind: 'request' | 'upstream') {
+  if (!can('ops.request_errors.list')) return
   errorDetailsType.value = kind
   // Ensure only one modal visible at a time.
   showRequestDetails.value = false
@@ -865,6 +891,7 @@ function buildSwitchTrendParams() {
 // dashboard selection. Any panel loading flag is cleared only by that matching
 // generation.
 async function refreshOverviewWithCancel(fetchSeq: number, signal: AbortSignal) {
+  if (!can('ops.dashboard.overview.list')) return
   if (!opsEnabled.value) return
   try {
     const data = await opsAPI.getDashboardOverview(buildApiParams(), { signal })
@@ -892,6 +919,7 @@ async function refreshOverviewWithCancel(fetchSeq: number, signal: AbortSignal) 
 // dashboard selection. Any panel loading flag is cleared only by that matching
 // generation.
 async function refreshSwitchTrendWithCancel(fetchSeq: number, signal: AbortSignal) {
+  if (!can('ops.dashboard.throughput_trend.list')) return
   if (!opsEnabled.value) return
   loadingSwitchTrend.value = true
   try {
@@ -922,6 +950,7 @@ async function refreshSwitchTrendWithCancel(fetchSeq: number, signal: AbortSigna
 // dashboard selection. Any panel loading flag is cleared only by that matching
 // generation.
 async function refreshThroughputTrendWithCancel(fetchSeq: number, signal: AbortSignal) {
+  if (!can('ops.dashboard.throughput_trend.list')) return
   if (!opsEnabled.value) return
   loadingTrend.value = true
   try {
@@ -953,6 +982,14 @@ async function refreshThroughputTrendWithCancel(fetchSeq: number, signal: AbortS
 // Partial legacy failures can therefore leave different panels populated or
 // cleared according to their own results.
 async function refreshCoreSnapshotWithCancel(fetchSeq: number, signal: AbortSignal) {
+  if (!can('ops.dashboard.snapshot_v2.list')) {
+    await Promise.all([
+      refreshOverviewWithCancel(fetchSeq, signal),
+      refreshThroughputTrendWithCancel(fetchSeq, signal),
+      refreshErrorTrendWithCancel(fetchSeq, signal),
+    ])
+    return
+  }
   if (!opsEnabled.value) return
   loadingTrend.value = true
   loadingErrorTrend.value = true
@@ -990,6 +1027,7 @@ async function refreshCoreSnapshotWithCancel(fetchSeq: number, signal: AbortSign
 // alongside the current dashboard filters, and monitoring-disabled calls return
 // before changing request ownership.
 async function refreshLatencyHistogram() {
+  if (!can('ops.dashboard.latency_histogram.list')) return
   if (!opsEnabled.value) return
 
   // Cancel the preceding histogram read before publishing a new sequence so bucket
@@ -1033,6 +1071,7 @@ async function refreshLatencyHistogram() {
 // dashboard selection. Any panel loading flag is cleared only by that matching
 // generation.
 async function refreshErrorTrendWithCancel(fetchSeq: number, signal: AbortSignal) {
+  if (!can('ops.dashboard.error_trend.list')) return
   if (!opsEnabled.value) return
   loadingErrorTrend.value = true
   try {
@@ -1063,6 +1102,7 @@ async function refreshErrorTrendWithCancel(fetchSeq: number, signal: AbortSignal
 // dashboard selection. Any panel loading flag is cleared only by that matching
 // generation.
 async function refreshErrorDistributionWithCancel(fetchSeq: number, signal: AbortSignal) {
+  if (!can('ops.dashboard.error_distribution.list')) return
   if (!opsEnabled.value) return
   loadingErrorDistribution.value = true
   try {
@@ -1224,8 +1264,8 @@ onMounted(async () => {
   // Fullscreen mode: listen for ESC key
   window.addEventListener('keydown', handleKeydown)
 
-  await adminSettingsStore.fetch()
-  if (!adminSettingsStore.opsMonitoringEnabled) {
+  if (can('settings.list')) await adminSettingsStore.fetch()
+  if (can('settings.list') && !adminSettingsStore.opsMonitoringEnabled) {
     await router.replace('/admin/settings')
     return
   }
@@ -1251,6 +1291,7 @@ onMounted(async () => {
 // Missing responses or request failures set the snapshot to null, leaving
 // threshold helpers to render their normal no-threshold state.
 async function loadThresholds() {
+  if (!can('ops.settings.metric_thresholds.list')) return
   try {
     const thresholds = await opsAPI.getMetricThresholds()
     metricThresholds.value = thresholds || null

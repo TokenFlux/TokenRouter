@@ -567,7 +567,7 @@ export default {
     createdAt: 'Created',
     totalRecharged: 'Total Recharged',
     roles: {
-      admin: 'Admin',
+      admin: 'Super administrator',
       user: 'User',
     },
     // Settings Dropdowns

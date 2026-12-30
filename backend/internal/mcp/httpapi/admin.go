@@ -12,6 +12,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/TokenFlux/TokenRouter/internal/identity"
+	identityhttp "github.com/TokenFlux/TokenRouter/internal/identity/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	control "github.com/TokenFlux/TokenRouter/internal/mcp"
 	"github.com/TokenFlux/TokenRouter/internal/server/adminapi"
@@ -34,13 +35,15 @@ import (
 // the same directory as ordinary administrative business operations.
 var managementOperations = map[string]*adminapi.Operation{
 	"tokens.credential": adminapi.Define(adminapi.Operation{
-		ID: "mcp.tokens.credential", Module: "mcp", Title: "Copy MCP access token", TitleZH: "复制 MCP 访问令牌",
+		Access: adminapi.OwnMCP,
+		ID:     "mcp.tokens.credential", Module: "mcp", Title: "Copy MCP access token", TitleZH: "复制 MCP 访问令牌",
 		Description: "Use the copy button beside this token in MCP management. The complete credential is available only to its owner's browser session.",
 		Method:      "GET", Path: "/api/v1/admin/mcp/tokens/:id/credential", ReadOnly: true, Sensitive: true,
 		Response: adminapi.ResponseBrowser, BrowserPath: "/admin/mcp",
 		Input: adminapi.Arguments("/api/v1/admin/mcp/tokens/:id/credential", nil, nil),
 	}),
 	"tokens.list": adminapi.Define(adminapi.Operation{
+		Access:      adminapi.OwnMCP,
 		ID:          "mcp.tokens.list",
 		Module:      "mcp",
 		Title:       "List MCP tokens",
@@ -52,6 +55,7 @@ var managementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/mcp/tokens", nil, nil),
 	}),
 	"tokens.create": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.OwnMCP,
 		ID:      "mcp.tokens.create",
 		Module:  "mcp",
 		Title:   "Create MCP token",
@@ -65,6 +69,7 @@ var managementOperations = map[string]*adminapi.Operation{
 		Input:     adminapi.Arguments("/api/v1/admin/mcp/tokens", nil, (*identity.MCPTokenInput)(nil)),
 	}),
 	"tokens.update": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.OwnMCP,
 		ID:      "mcp.tokens.update",
 		Module:  "mcp",
 		Title:   "Update MCP token",
@@ -77,6 +82,7 @@ var managementOperations = map[string]*adminapi.Operation{
 		Input:     adminapi.Arguments("/api/v1/admin/mcp/tokens/:id", nil, (*identity.MCPTokenInput)(nil)),
 	}),
 	"tokens.revoke": adminapi.Define(adminapi.Operation{
+		Access:      adminapi.OwnMCP,
 		ID:          "mcp.tokens.revoke",
 		Module:      "mcp",
 		Title:       "Revoke MCP token",
@@ -88,6 +94,7 @@ var managementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/mcp/tokens/:id", nil, nil),
 	}),
 	"operations": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.OwnMCP,
 		ID:      "mcp.operations.list",
 		Module:  "mcp",
 		Title:   "List management operations",
@@ -100,6 +107,7 @@ var managementOperations = map[string]*adminapi.Operation{
 		Input:    adminapi.Arguments("/api/v1/admin/mcp/operations", nil, nil),
 	}),
 	"openapi": adminapi.Define(adminapi.Operation{
+		Access:      adminapi.OwnMCP,
 		ID:          "mcp.openapi.get",
 		Module:      "mcp",
 		Title:       "Export management Open API",
@@ -113,6 +121,7 @@ var managementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/mcp/openapi", nil, nil),
 	}),
 	"confirmation.get": adminapi.Define(adminapi.Operation{
+		Access:      adminapi.OwnMCP,
 		ID:          "mcp.confirmations.get",
 		Module:      "mcp",
 		Title:       "Review MCP confirmation",
@@ -126,6 +135,7 @@ var managementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/mcp/confirmations/:id", nil, nil),
 	}),
 	"confirmation.approve": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.OwnMCP,
 		ID:      "mcp.confirmations.approve",
 		Module:  "mcp",
 		Title:   "Approve MCP confirmation",
@@ -139,6 +149,7 @@ var managementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/mcp/confirmations/:id/approve", nil, nil),
 	}),
 	"files.upload": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.OwnMCP,
 		ID:      "mcp.files.upload",
 		Module:  "mcp",
 		Title:   "Upload MCP request file",
@@ -150,6 +161,7 @@ var managementOperations = map[string]*adminapi.Operation{
 		Input:  adminapi.Arguments("/api/v1/admin/mcp/files", nil, (*fileInput)(nil)),
 	}),
 	"files.download": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.OwnMCP,
 		ID:      "mcp.files.download",
 		Module:  "mcp",
 		Title:   "Download protected MCP file",
@@ -247,10 +259,14 @@ func (h *Handler) tokenInput(c *gin.Context) (identity.MCPTokenInput, bool) {
 			return input, false
 		}
 	}
+	if _, restricted := authctx.DelegatedAccess(c.Request.Context()); restricted && input.SkipBrowserConfirmation {
+		httpx.Forbidden(c, "Delegated credentials require browser confirmation")
+		return input, false
+	}
 	seen := map[string]bool{}
 	permissions := []string{}
 	for _, id := range input.Permissions {
-		if _, ok := h.catalog.Get(id); !ok || parent != nil && !parent.Allows(id) {
+		if !h.canGrant(c, id) || parent != nil && !parent.Allows(id) {
 			httpx.BadRequest(c, "Permission is unknown or exceeds the calling token's grants")
 			return input, false
 		}
@@ -322,6 +338,20 @@ func (h *Handler) revokeToken(c *gin.Context) {
 // listOperations supplies shared permission-selector data with internal-call filtering.
 func (h *Handler) listOperations(c *gin.Context) {
 	operations := h.catalog.Operations()
+	if access, limited := authctx.DelegatedAccess(c.Request.Context()); limited {
+		selected := []*adminapi.Operation{}
+		for _, op := range operations {
+			if op.Access != adminapi.OwnMCP && identityhttp.DelegableOperation(access, op) {
+				selected = append(selected, op)
+			}
+		}
+		for _, d := range identityhttp.AdminDataPermissions() {
+			if access.Allows(d.ID) {
+				selected = append(selected, &adminapi.Operation{ID: d.ID, Module: "data", Title: d.Title, TitleZH: d.TitleZH, Sensitive: true})
+			}
+		}
+		operations = selected
+	}
 	if dispatch, ok := authctx.GetMCPDispatch(c.Request.Context()); ok {
 		token, _, err := h.tokens.AuthorizeReference(c.Request.Context(), dispatch.Source, dispatch.TokenID, dispatch.Credential)
 		if err != nil {
@@ -342,6 +372,21 @@ func (h *Handler) listOperations(c *gin.Context) {
 // openAPI exposes the mounted API description to authenticated browser administrators.
 func (h *Handler) openAPI(c *gin.Context) {
 	if !browserSession(c) {
+		return
+	}
+	if a, limited := authctx.DelegatedAccess(c.Request.Context()); limited {
+		ops := []*adminapi.Operation{}
+		for _, op := range h.catalog.Operations() {
+			if op.Access != adminapi.OwnMCP && identityhttp.DelegableOperation(a, op) {
+				ops = append(ops, op)
+			}
+		}
+		subset, err := adminapi.NewCatalog(ops)
+		if err != nil {
+			httpx.ErrorFrom(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, subset.OpenAPI())
 		return
 	}
 	c.JSON(http.StatusOK, h.catalog.OpenAPI())
@@ -483,7 +528,7 @@ func (h *Handler) downloadFile(c *gin.Context) {
 		return
 	}
 	token, _, err := h.tokens.AuthorizeReference(c.Request.Context(), file.Source, file.TokenID, "")
-	if err != nil || !token.Allows(file.OperationID) {
+	if err != nil || !token.Allows(file.OperationID) || !artifactCurrent(token, file) {
 		httpx.Error(c, http.StatusForbidden, "Token grants changed or were revoked")
 		return
 	}

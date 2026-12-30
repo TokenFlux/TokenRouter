@@ -114,6 +114,7 @@
                           </div>
                         </div>
                         <button
+                          v-if="can('providers.bulk_update.create')"
                           class="dropdown-item-sm gap-3"
                           data-test="bulk-edit-filtered"
                           @click="openBulkEditFilteredFromMenu"
@@ -127,7 +128,11 @@
                             t('admin.providers.bulkEditFiltered')
                           }}</span>
                         </button>
-                        <button class="dropdown-item-sm gap-3" @click="openSyncFromCrs">
+                        <button
+                          v-if="can('providers.sync.crs.create')"
+                          class="dropdown-item-sm gap-3"
+                          @click="openSyncFromCrs"
+                        >
                           <span
                             class="provider-tools-menu-icon bg-blue-50 text-blue-600 dark:bg-blue-900/30 dark:text-blue-300"
                           >
@@ -137,7 +142,11 @@
                             t('admin.providers.syncFromCrs')
                           }}</span>
                         </button>
-                        <button class="dropdown-item-sm gap-3" @click="openImportData">
+                        <button
+                          v-if="can('providers.data.create')"
+                          class="dropdown-item-sm gap-3"
+                          @click="openImportData"
+                        >
                           <span
                             class="provider-tools-menu-icon bg-emerald-50 text-emerald-600 dark:bg-emerald-900/30 dark:text-emerald-300"
                           >
@@ -148,6 +157,7 @@
                           }}</span>
                         </button>
                         <button
+                          v-if="can('providers.data.list')"
                           class="dropdown-item-sm gap-3"
                           @click="openExportDataDialogFromMenu"
                         >
@@ -179,7 +189,11 @@
                             {{ t('admin.providers.toolActions') }}
                           </div>
                         </div>
-                        <button class="dropdown-item-sm gap-3" @click="openErrorPassthrough">
+                        <button
+                          v-if="can('error_passthrough_rules.list')"
+                          class="dropdown-item-sm gap-3"
+                          @click="openErrorPassthrough"
+                        >
                           <span
                             class="provider-tools-menu-icon bg-amber-50 text-amber-600 dark:bg-amber-900/30 dark:text-amber-300"
                           >
@@ -189,7 +203,11 @@
                             t('admin.errorPassthrough.title')
                           }}</span>
                         </button>
-                        <button class="dropdown-item-sm gap-3" @click="openTLSFingerprintProfiles">
+                        <button
+                          v-if="can('tls_fingerprint_profiles.list')"
+                          class="dropdown-item-sm gap-3"
+                          @click="openTLSFingerprintProfiles"
+                        >
                           <span
                             class="provider-tools-menu-icon bg-surface-badge text-gray-600 dark:text-dark-200"
                           >
@@ -199,7 +217,11 @@
                             t('admin.tlsFingerprintProfiles.title')
                           }}</span>
                         </button>
-                        <button class="dropdown-item-sm gap-3" @click="openTLSFingerprintRouters">
+                        <button
+                          v-if="can('tls_fingerprint_routers.list')"
+                          class="dropdown-item-sm gap-3"
+                          @click="openTLSFingerprintRouters"
+                        >
                           <span
                             class="provider-tools-menu-icon bg-cyan-50 text-cyan-600 dark:bg-cyan-900/30 dark:text-cyan-300"
                           >
@@ -256,6 +278,7 @@
           </button>
         </div>
         <ProviderBulkActionsBar
+          v-if="can('providers.bulk_update.create')"
           class="mt-2"
           :selected-ids="selIds"
           :usage-loading="bulkUsageLoading"
@@ -381,7 +404,7 @@
               <Toggle
                 :model-value="row.schedulable"
                 size="sm"
-                :disabled="togglingSchedulable === row.id"
+                :disabled="!can('providers.schedulable.create') || togglingSchedulable === row.id"
                 off-tone="soft"
                 :title="
                   row.schedulable
@@ -409,6 +432,7 @@
             </template>
             <template #cell-usage="{ row }">
               <ProviderUsageCell
+                v-if="can('providers.usage.list') || can('providers.usage.passive.list')"
                 :provider="row"
                 :today-stats="todayStatsByProviderId[String(row.id)] ?? null"
                 :today-stats-loading="todayStatsLoading"
@@ -458,6 +482,7 @@
                     {{ t('admin.providers.fallbackActive') }}
                   </span>
                   <button
+                    v-if="can('providers.revert_proxy_fallback.create')"
                     class="text-xs px-1.5 py-0.5 rounded-compact border control-surface text-gray-600 dark:text-gray-300"
                     @click="onRevertFallback(row)"
                   >
@@ -544,6 +569,7 @@
             <template #cell-actions="{ row }">
               <div class="flex items-center gap-1">
                 <button
+                  v-if="can('providers.update')"
                   @click="handleEdit(row)"
                   class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-surface-hover hover:text-gray-900 dark:hover:text-white"
                 >
@@ -718,6 +744,7 @@
 </template>
 
 <script setup lang="ts">
+import { useAdminPermission } from '@/composables/useAdminPermission'
 import { useProviderList } from './useProviderList'
 
 import { useProviderUpstreamUsage } from './useProviderUpstreamUsage'
@@ -800,6 +827,9 @@ import type { ClaudeModel } from '@/api/models.types'
 
 // The translator and application store supply labels and notifications for page
 // actions, while domain controllers retain their own request state.
+// can checks each administrative operation against the current session.
+const can = useAdminPermission()
+
 const { t } = useI18n()
 const appStore = useAppStore()
 
@@ -2422,8 +2452,8 @@ const handleClickOutside = (event: MouseEvent) => {
 onMounted(async () => {
   load()
   const [proxiesResult, groupsResult] = await Promise.allSettled([
-    adminAPI.proxies.getAll(),
-    adminAPI.groups.getAllIncludingInactive(),
+    can('proxies.all.list') ? adminAPI.proxies.getAll() : Promise.resolve([]),
+    can('groups.all.list') ? adminAPI.groups.getAllIncludingInactive() : Promise.resolve([]),
   ])
   if (proxiesResult.status === 'fulfilled') {
     proxies.value = proxiesResult.value

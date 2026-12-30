@@ -46,6 +46,7 @@ func TestNativeRouteInventory(t *testing.T) {
 	require.NoError(t, catalogErr)
 	descriptions := map[string]*adminapi.Operation{}
 	for _, operation := range catalog.Operations() {
+		require.NotZero(t, operation.Access, operation.ID)
 		descriptions[operation.Method+" "+operation.Path] = operation
 	}
 	actual := make([]string, 0, len(r.Routes()))

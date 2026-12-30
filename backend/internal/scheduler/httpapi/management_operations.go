@@ -14,9 +14,11 @@ import (
 // for this module. Registrars mount these descriptions together with existing HTTP handlers.
 var ManagementOperations = map[string]*adminapi.Operation{
 	"providers.advanced_scheduler_score.list": adminapi.Define(adminapi.Operation{
-		ID:     "providers.advanced_scheduler_score.list",
-		Module: "providers",
-		Title:  "Get Advanced Scheduler Score",
+		Access:  adminapi.Delegated,
+		ID:      "providers.advanced_scheduler_score.list",
+		TitleZH: "查看调度评分",
+		Module:  "providers",
+		Title:   "Get Advanced Scheduler Score",
 		Description: "GetAdvancedSchedulerScore returns advanced-group summaries or a baseline explanation for one " +
 			"positive group ID. It validates the provider first, then reports an unavailable source or " +
 			"decodes the optional group query; recognized diagnostic input errors become bad requests. " +
@@ -30,9 +32,11 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/providers/:id/advanced-scheduler-score", []string{"group_id"}, nil),
 	}),
 	"providers.advanced_scheduler_score.preview.create": adminapi.Define(adminapi.Operation{
-		ID:     "providers.advanced_scheduler_score.preview.create",
-		Module: "providers",
-		Title:  "Preview Advanced Scheduler Score",
+		Access:  adminapi.Delegated,
+		ID:      "providers.advanced_scheduler_score.preview.create",
+		TitleZH: "预览调度评分",
+		Module:  "providers",
+		Title:   "Preview Advanced Scheduler Score",
 		Description: "PreviewAdvancedSchedulerScore returns an advanced-group explanation using " +
 			"administrator-supplied model, provider IDs, and optional group overrides. It requires one JSON object containing known " +
 			"request fields and a positive group ID, then converts input-related diagnostic errors to bad " +

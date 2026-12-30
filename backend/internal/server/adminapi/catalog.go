@@ -27,6 +27,14 @@ import (
 // while they are copied and are never changed by request execution.
 
 const (
+	// Zero means the route has not been reviewed and cannot be delegated.
+	SuperOnly AccessMode = iota + 1
+	Delegated
+	OwnMCP
+	WithCredentials
+	WithPayment
+	WithDetails
+
 	// Response modes select shared result handling; aliases retain their own
 	// permission identity while resolving execution through another registered route.
 	ResponseJSON    = "json"
@@ -59,18 +67,22 @@ var (
 	}
 )
 
+// AccessMode specifies the additional boundary of a mounted action.
+type AccessMode uint8
+
 // Operation describes one permission-bearing management action and its HTTP representation.
 type Operation struct {
-	ID          string `json:"operation_id"`       // stable permission identifier
-	Module      string `json:"module"`             // management feature category
-	Title       string `json:"title"`              // short operation label
-	TitleZH     string `json:"title_zh,omitempty"` // optional Chinese operation label
-	Description string `json:"description"`        // argument and behavior guidance
-	Method      string `json:"method"`             // registered HTTP verb
-	Path        string `json:"path"`               // absolute Gin route pattern
-	ReadOnly    bool   `json:"read_only"`          // declared absence of mutations
-	Sensitive   bool   `json:"sensitive"`          // browser confirmation requirement
-	StepUp      bool   `json:"step_up"`            // existing recent TOTP requirement
+	Access      AccessMode `json:"-"`                  // delegated access classification, never inferred from ReadOnly
+	ID          string     `json:"operation_id"`       // stable permission identifier
+	Module      string     `json:"module"`             // management feature category
+	Title       string     `json:"title"`              // short operation label
+	TitleZH     string     `json:"title_zh,omitempty"` // optional Chinese operation label
+	Description string     `json:"description"`        // argument and behavior guidance
+	Method      string     `json:"method"`             // registered HTTP verb
+	Path        string     `json:"path"`               // absolute Gin route pattern
+	ReadOnly    bool       `json:"read_only"`          // declared absence of mutations
+	Sensitive   bool       `json:"sensitive"`          // browser confirmation requirement
+	StepUp      bool       `json:"step_up"`            // existing recent TOTP requirement
 	// StepUpWhen matches normalized path/query/body arguments that trigger an
 	// existing conditional HTTP requirement; nil leaves only the unconditional StepUp flag.
 	StepUpWhen     *jsonschema.Schema   `json:"step_up_when,omitempty"`
@@ -201,6 +213,9 @@ func FromRoutes(routes gin.RoutesInfo) (*Catalog, error) {
 		if op == nil {
 			return nil, fmt.Errorf("missing management operation: %s %s", route.Method, route.Path)
 		}
+		if op.Access == 0 {
+			return nil, fmt.Errorf("missing access classification for %s", op.ID)
+		}
 		operations = append(operations, op)
 	}
 	return NewCatalog(operations)
@@ -304,4 +319,11 @@ func (o *Operation) RequiresStepUp(arguments any) bool {
 		}
 	}
 	return resolved.Validate(arguments) == nil
+}
+
+// Match resolves a Gin route pattern, not the caller's raw URL.
+func Match(method, pattern string) *Operation {
+	declarationsMu.RLock()
+	defer declarationsMu.RUnlock()
+	return declarations[method+" "+pattern]
 }

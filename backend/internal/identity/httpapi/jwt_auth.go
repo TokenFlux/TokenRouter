@@ -54,6 +54,11 @@ func JWTAuth(
 		}
 
 		authctx.SetPrincipal(c, identity.Principal{UserID: user.ID, Role: user.Role, SessionID: claims.SessionID, CredentialKind: "jwt"}, user.Concurrency, user.Email)
+		if !user.IsAdmin() && (c.FullPath() == "/api/v1/auth/me" || c.FullPath() == "/api/v1/user/totp/step-up" || c.FullPath() == "/api/v1/user/totp/status") {
+			if identity.CanManagePanel(c.Request.Context(), userService, user) {
+				c.Set("management_session", true)
+			}
+		}
 		if activityToucher != nil {
 			activityToucher.TouchLastActiveForUser(c.Request.Context(), user)
 		}

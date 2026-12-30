@@ -27,6 +27,11 @@ const {
   getBatchUserAttributes: vi.fn<typeof fetchBatchUserAttributes>(),
 }))
 
+// These workflows exercise a signed-in super administrator.
+vi.mock('@/stores/auth', () => ({
+  useAuthStore: () => ({ isAdmin: true, user: { role: 'admin' } }),
+}))
+
 vi.mock('@/api/admin', () => ({
   adminAPI: {
     users: {

@@ -218,6 +218,10 @@ export async function setLocale(value: string, persistAccount = true): Promise<v
   applyDocumentTitle(route)
   window.dispatchEvent(new CustomEvent('locale-changed', { detail: locale }))
   if (persistAccount && authStore.isAuthenticated) {
+    if (!authStore.isAdmin && authStore.user?.admin_access) {
+      const { useAppStore } = await import('@/stores/app')
+      if (useAppStore().backendModeEnabled) return
+    }
     const [{ apiClient }, { writeAuthUser }] = await Promise.all([
       import('@/api/client'),
       import('@/api/authSessionStorage'),

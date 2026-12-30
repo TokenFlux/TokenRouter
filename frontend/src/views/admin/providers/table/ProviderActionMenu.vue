@@ -11,6 +11,7 @@
       >
         <template v-if="provider">
           <button
+            v-if="can('providers.test.create')"
             @click="
               $emit('test', provider);
               $emit('close');
@@ -21,6 +22,7 @@
             {{ t('admin.providers.testConnection') }}
           </button>
           <button
+            v-if="can('providers.stats.list')"
             @click="
               $emit('stats', provider);
               $emit('close');
@@ -31,6 +33,7 @@
             {{ t('admin.providers.viewStats') }}
           </button>
           <button
+            v-if="can('providers.advanced_scheduler_score.list')"
             @click="
               $emit('advanced-scheduler-score', provider);
               $emit('close');
@@ -41,6 +44,7 @@
             {{ t('admin.providers.advancedSchedulerScore.action') }}
           </button>
           <button
+            v-if="can('providers.scheduled_test_plans.list')"
             @click="
               $emit('schedule', provider);
               $emit('close');
@@ -51,7 +55,7 @@
             {{ t('admin.scheduledTests.schedule') }}
           </button>
           <button
-            v-if="canDuplicate"
+            v-if="can('providers.duplicate.create') && canDuplicate"
             @click="
               $emit('duplicate', provider);
               $emit('close');
@@ -63,6 +67,7 @@
           </button>
           <template v-if="supportsReauth">
             <button
+              v-if="can('providers.apply_oauth_credentials.create')"
               @click="
                 $emit('reauth', provider);
                 $emit('close');
@@ -75,6 +80,7 @@
           </template>
           <template v-if="supportsTokenRefresh">
             <button
+              v-if="can('providers.refresh.create')"
               @click="
                 $emit('refresh-token', provider);
                 $emit('close');
@@ -86,7 +92,7 @@
             </button>
           </template>
           <button
-            v-if="supportsPrivacy"
+            v-if="can('providers.set_privacy.create') && supportsPrivacy"
             @click="
               $emit('set-privacy', provider);
               $emit('close');
@@ -97,7 +103,7 @@
             {{ t('admin.providers.setPrivacy') }}
           </button>
           <button
-            v-if="isOpenAIOAuth"
+            v-if="can('providers.codex.invite_reset.status.list') && isOpenAIOAuth"
             @click="
               $emit('invite-reset', provider);
               $emit('close');
@@ -112,7 +118,7 @@
             class="my-1 border-t border-gray-100 dark:border-dark-700"
           ></div>
           <button
-            v-if="hasRecoverableState"
+            v-if="can('providers.recover_state.create') && hasRecoverableState"
             @click="
               $emit('recover-state', provider);
               $emit('close');
@@ -123,7 +129,7 @@
             {{ t('admin.providers.recoverState') }}
           </button>
           <button
-            v-if="hasQuotaLimit"
+            v-if="can('providers.reset_quota.create') && hasQuotaLimit"
             @click="
               $emit('reset-quota', provider);
               $emit('close');
@@ -136,6 +142,7 @@
           <!-- Deletion remains the final action and delegates confirmation to the provider page after menu dismissal. -->
           <div class="my-1 border-t border-gray-100 dark:border-dark-700"></div>
           <button
+            v-if="can('providers.delete')"
             type="button"
             @click="
               $emit('delete', provider);
@@ -153,6 +160,7 @@
 </template>
 
 <script setup lang="ts">
+import { useAdminPermission } from '@/composables/useAdminPermission'
 import MotionTransition from '@/components/common/MotionTransition.vue'
 import { computed, watch, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -170,6 +178,9 @@ import type { Provider } from '@/api/admin/providers.types'
  * props provides visibility, selected provider, and viewport coordinates; action events carry
  * the selected provider back to the owning page.
  */
+// can checks each administrative operation against the current session.
+const can = useAdminPermission()
+
 const props = defineProps<{
   show: boolean // parent-controlled menu visibility
   provider: Provider | null // selected provider or no selection

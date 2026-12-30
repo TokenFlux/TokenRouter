@@ -4,6 +4,7 @@ import { getLocale } from '@/i18n'
 import { getPluginUI, getPublicPluginUI } from '@/api/plugins'
 import type { PluginUI } from '@/api/plugins.types'
 import { useAuthStore } from './auth'
+import { useAppStore } from './app'
 
 // plugins.ts caches visible contribution descriptions within one account, role,
 // and language scope. A scope change cancels prior work and clears its menus
@@ -33,11 +34,14 @@ export const usePluginsStore = defineStore('plugins', () => {
   // Public state describes only the active authentication scope; request ownership
   // below determines which completion may replace these observations.
   const auth = useAuthStore()
+  const app = useAppStore()
   const plugins = shallowRef<PluginUI[]>([])
   const loadedAt = ref(0)
   const disabled = ref(false)
   const scope = computed(() =>
-    auth.isAuthenticated ? `${auth.user?.id}:${auth.user?.role}:${getLocale()}` : '',
+    auth.isAuthenticated && (!app.backendModeEnabled || auth.isAdmin)
+      ? `${auth.user?.id}:${auth.user?.role}:${getLocale()}`
+      : '',
   )
 
   // Generation, controller, and pending belong to the current read; interval owns

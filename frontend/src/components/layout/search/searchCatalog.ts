@@ -8,6 +8,7 @@ import { useTheme } from '@/composables/useTheme'
 import { availableLocales } from '@/i18n/catalog'
 import { setLocale } from '@/i18n'
 import { useAppStore } from '@/stores/app'
+import { hasAdminAccess } from '@/utils/adminAccess'
 import { useAuthStore } from '@/stores/auth'
 import { bestMatch, type FieldMatch } from '@/utils/fuzzyMatch'
 import type { ModelSearchEntry } from '@/utils/marketplaceCatalog'
@@ -240,7 +241,7 @@ export function useSearchCatalog(modelEntries: Ref<readonly ModelSearchEntry[]>)
     const items: PageSearchItem[] = []
     if (!isAuthenticated.value) {
       items.push(...guestPages())
-    } else if (authStore.isAdmin) {
+    } else if (authStore.isAdmin || hasAdminAccess(authStore.user)) {
       items.push(...flattenNav(adminNavItems.value, t('globalSearch.areas.admin')))
       items.push(...flattenNav(accountNavItems.value, t('nav.myAccount')))
     } else if (hasAccountPages.value) {

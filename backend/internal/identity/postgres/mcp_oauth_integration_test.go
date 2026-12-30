@@ -239,6 +239,8 @@ func TestMCPOAuthAdministratorAdmissionUsesTransaction(t *testing.T) {
 	repo := NewMCPOAuthStore(db)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
+	_, backupErr := db.ExecContext(ctx, `INSERT INTO users(email,password_hash,role,status) VALUES ('other-admin@example.invalid','fixture','admin','active')`)
+	require.NoError(t, backupErr)
 	var userID int64
 	require.NoError(t, db.QueryRowContext(ctx, `INSERT INTO users(email,password_hash,role,status) VALUES ('oauth-admission@example.invalid','fixture','admin','active') RETURNING id`).Scan(&userID))
 	require.NoError(t, repo.Transaction(ctx, func(ctx context.Context) error {

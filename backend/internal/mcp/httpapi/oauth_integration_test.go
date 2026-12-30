@@ -460,6 +460,8 @@ func TestOAuthRevocationFailureRollsBack(t *testing.T) {
 // never restore the revoked access and refresh credentials for either token hint.
 func TestOAuthRevocationDuringAdmissionDenial(t *testing.T) {
 	f := newOAuthFixture(t)
+	_, backupErr := f.db.ExecContext(t.Context(), `INSERT INTO users(email,password_hash,role,status) VALUES ('other-admin@example.invalid','fixture','admin','active')`)
+	require.NoError(t, backupErr)
 	for _, denial := range []string{"disabled", "expired", "demoted"} {
 		for _, kind := range []string{"access_token", "refresh_token"} {
 			t.Run(denial+"/"+kind, func(t *testing.T) {

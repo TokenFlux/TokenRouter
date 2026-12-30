@@ -31,6 +31,7 @@
               <Icon name="refresh" size="sm" :class="loading ? 'animate-spin' : ''" />
             </button>
             <button
+              v-if="can('promo_codes.create')"
               @click="showCreateDialog = true"
               class="btn btn-primary whitespace-nowrap px-3 sm:px-4"
             >
@@ -111,6 +112,7 @@
                 <Icon name="link" size="sm" />
               </button>
               <button
+                v-if="can('promo_codes.usages.list')"
                 @click="handleViewUsages(row)"
                 class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-surface-hover hover:text-gray-900 dark:hover:text-white"
                 :title="t('admin.promo.viewUsages')"
@@ -118,6 +120,7 @@
                 <Icon name="eye" size="sm" />
               </button>
               <button
+                v-if="can('promo_codes.update')"
                 @click="handleEdit(row)"
                 class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-surface-hover hover:text-gray-700 dark:hover:text-gray-300"
                 :title="t('common.edit')"
@@ -125,6 +128,7 @@
                 <Icon name="edit" size="sm" />
               </button>
               <button
+                v-if="can('promo_codes.delete')"
                 @click="handleDelete(row)"
                 class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-900/20 dark:hover:text-red-400"
                 :title="t('common.delete')"
@@ -363,6 +367,7 @@
 </template>
 
 <script setup lang="ts">
+import { useAdminPermission } from '@/composables/useAdminPermission'
 import ContentSkeleton from '@/components/common/ContentSkeleton.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
@@ -398,6 +403,9 @@ import Icon from '@/components/icons/Icon.vue'
 
 // Translation, toast notifications, clipboard access, and balance formatting supply
 // shared services for promotion-code actions.
+// can checks each administrative operation against the current session.
+const can = useAdminPermission()
+
 const { t } = useI18n()
 const appStore = useAppStore()
 const { copyToClipboard: clipboardCopy } = useClipboard()

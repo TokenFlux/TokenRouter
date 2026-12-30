@@ -15,9 +15,11 @@ import (
 // for this module. Registrars mount these descriptions together with existing HTTP handlers.
 var ManagementOperations = map[string]*adminapi.Operation{
 	"payment.plans.create": adminapi.Define(adminapi.Operation{
-		ID:     "payment.plans.create",
-		Module: "payment",
-		Title:  "Create Plan",
+		Access:  adminapi.Delegated,
+		ID:      "payment.plans.create",
+		TitleZH: "创建套餐",
+		Module:  "payment",
+		Title:   "Create Plan",
 		Description: "CreatePlan binds a plan creation request and delegates its validation/persistence to the " +
 			"service. Invalid JSON yields bad request, service failures use the shared error response, " +
 			"and a successful plan is returned in the administrator record shape with created status. " +
@@ -31,9 +33,11 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/payment/plans", []string{}, (*billing.CreatePlanRequest)(nil)),
 	}),
 	"payment.plans.delete": adminapi.Define(adminapi.Operation{
-		ID:     "payment.plans.delete",
-		Module: "payment",
-		Title:  "Delete Plan",
+		Access:  adminapi.Delegated,
+		ID:      "payment.plans.delete",
+		TitleZH: "删除套餐",
+		Module:  "payment",
+		Title:   "Delete Plan",
 		Description: "DeletePlan parses the path ID and delegates deletion to the plan service. Malformed numeric " +
 			"text yields bad request, service errors use shared mapping, and success returns the existing " +
 			"deleted message object. Browser confirmation by the token owner is required.",
@@ -45,9 +49,11 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/payment/plans/:id", []string{}, nil),
 	}),
 	"payment.plans.list": adminapi.Define(adminapi.Operation{
-		ID:     "payment.plans.list",
-		Module: "payment",
-		Title:  "List Plans",
+		Access:  adminapi.Delegated,
+		ID:      "payment.plans.list",
+		TitleZH: "查看套餐",
+		Module:  "payment",
+		Title:   "List Plans",
 		Description: "ListPlans returns all service plans mapped to administrator record responses. Service errors " +
 			"use the shared response; localization source data, optional amounts and group collection " +
 			"ownership follow planRecord's read-only mapping rules. This operation is available through " +
@@ -60,9 +66,11 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/payment/plans", []string{}, nil),
 	}),
 	"payment.plans.update": adminapi.Define(adminapi.Operation{
-		ID:     "payment.plans.update",
-		Module: "payment",
-		Title:  "Update Plan",
+		Access:  adminapi.Delegated,
+		ID:      "payment.plans.update",
+		TitleZH: "修改套餐",
+		Module:  "payment",
+		Title:   "Update Plan",
 		Description: "UpdatePlan parses the path ID and binds the replacement request before delegating the plan " +
 			"update. Parsing/JSON errors yield bad request; service failures use shared mapping, and " +
 			"success returns the administrator record view. Omitted body fields follow the HTTP handler " +
@@ -76,9 +84,11 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/payment/plans/:id", []string{}, (*billing.UpdatePlanRequest)(nil)),
 	}),
 	"plans.subscriptions.list": adminapi.Define(adminapi.Operation{
-		ID:     "plans.subscriptions.list",
-		Module: "plans",
-		Title:  "List By Plan",
+		Access:  adminapi.Delegated,
+		ID:      "plans.subscriptions.list",
+		TitleZH: "查看套餐订阅",
+		Module:  "plans",
+		Title:   "List By Plan",
 		Description: "ListByPlan parses a signed plan path ID and returns its administrator grant page. Invalid " +
 			"numeric text yields bad request; service failures use shared error mapping, and page " +
 			"metadata is converted to the HTTP response structure. This operation is available through " +
@@ -91,9 +101,11 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/plans/:id/subscriptions", []string{"page", "page_size"}, nil),
 	}),
 	"redeem_codes.batch_delete.create": adminapi.Define(adminapi.Operation{
-		ID:     "redeem_codes.batch_delete.create",
-		Module: "redeem-codes",
-		Title:  "Batch Delete",
+		Access:  adminapi.Delegated,
+		ID:      "redeem_codes.batch_delete.create",
+		TitleZH: "批量删除兑换码",
+		Module:  "redeem-codes",
+		Title:   "Batch Delete",
 		Description: "BatchDelete requires a nonempty record ID sequence and returns the administrator's deleted " +
 			"count. Invalid JSON returns bad request; the concrete administrator permits partial " +
 			"independent deletion, so a successful reply can report fewer deletes than supplied IDs. " +
@@ -107,9 +119,11 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/redeem-codes/batch-delete", []string{}, (*RedeemCodeBatchDeleteRequest)(nil)),
 	}),
 	"redeem_codes.batch_update.create": adminapi.Define(adminapi.Operation{
-		ID:     "redeem_codes.batch_update.create",
-		Module: "redeem-codes",
-		Title:  "Batch Update",
+		Access:  adminapi.Delegated,
+		ID:      "redeem_codes.batch_update.create",
+		TitleZH: "批量修改兑换码",
+		Module:  "redeem-codes",
+		Title:   "Batch Update",
 		Description: "BatchUpdate requires its redemption service, binds IDs and optional fields, and delegates " +
 			"validated changes through that service. Missing configuration or invalid JSON stops first; " +
 			"service errors use shared mapping, and success reports the updated count. Omitted body " +
@@ -123,9 +137,11 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/redeem-codes/batch-update", []string{}, (*billingdto.BatchUpdateRedeemCodesRequest)(nil)),
 	}),
 	"redeem_codes.create_and_redeem.create": adminapi.Define(adminapi.Operation{
-		ID:     "redeem_codes.create_and_redeem.create",
-		Module: "redeem-codes",
-		Title:  "Create And Redeem",
+		Access:  adminapi.Delegated,
+		ID:      "redeem_codes.create_and_redeem.create",
+		TitleZH: "创建并兑换",
+		Module:  "redeem-codes",
+		Title:   "Create And Redeem",
 		Description: "CreateAndRedeem creates a fixed single-use credential when missing and redeems it for the " +
 			"requested recipient. Missing redemption service or invalid request/expiry stops first; " +
 			"omitted type becomes balance, and subscription input requires a positive plan ID before " +
@@ -146,6 +162,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/redeem-codes/create-and-redeem", []string{}, (*CreateAndRedeemCodeRequest)(nil)),
 	}),
 	"redeem_codes.delete": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "redeem_codes.delete",
 		Module:  "redeem-codes",
 		Title:   "Delete redeem code",
@@ -162,6 +179,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/redeem-codes/:id", []string{}, nil),
 	}),
 	"redeem_codes.expire.create": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "redeem_codes.expire.create",
 		Module:  "redeem-codes",
 		Title:   "Expire redeem code",
@@ -178,9 +196,11 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/redeem-codes/:id/expire", []string{}, nil),
 	}),
 	"redeem_codes.export.list": adminapi.Define(adminapi.Operation{
-		ID:     "redeem_codes.export.list",
-		Module: "redeem-codes",
-		Title:  "Export",
+		Access:  adminapi.WithPayment,
+		ID:      "redeem_codes.export.list",
+		TitleZH: "导出兑换码",
+		Module:  "redeem-codes",
+		Title:   "Export",
 		Description: "Export returns the first ten thousand matching credentials as CSV using the same search and " +
 			"sort inputs as List. Sorting defaults to ID descending; finite values use two decimal places " +
 			"and timestamps omit offsets. Service or CSV write/flush failures return before attachment " +
@@ -195,6 +215,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/redeem-codes/export", []string{"search", "sort_by", "sort_order", "status", "type"}, nil),
 	}),
 	"redeem_codes.generate.create": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "redeem_codes.generate.create",
 		Module:  "redeem-codes",
 		Title:   "Generate redeem code",
@@ -214,6 +235,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/redeem-codes/generate", []string{}, (*GenerateRedeemCodesRequest)(nil)),
 	}),
 	"redeem_codes.get": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "redeem_codes.get",
 		Module:  "redeem-codes",
 		Title:   "Get redeem code details",
@@ -229,6 +251,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/redeem-codes/:id", []string{}, nil),
 	}),
 	"redeem_codes.list": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "redeem_codes.list",
 		Module:  "redeem-codes",
 		Title:   "List redeem code records",
@@ -245,6 +268,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/redeem-codes", []string{"page", "page_size", "search", "sort_by", "sort_order", "status", "type"}, nil),
 	}),
 	"redeem_codes.update": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "redeem_codes.update",
 		Module:  "redeem-codes",
 		Title:   "Update redeem code",
@@ -267,9 +291,11 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/redeem-codes/:id", []string{}, (*UpdateRedeemCodeRequest)(nil)),
 	}),
 	"subscriptions.assign.create": adminapi.Define(adminapi.Operation{
-		ID:     "subscriptions.assign.create",
-		Module: "subscriptions",
-		Title:  "Assign",
+		Access:  adminapi.Delegated,
+		ID:      "subscriptions.assign.create",
+		TitleZH: "分配订阅",
+		Module:  "subscriptions",
+		Title:   "Assign",
 		Description: "Assign binds one recipient/plan grant and records the authentication subject ID as assigner " +
 			"metadata. Invalid JSON yields bad request; the route owner supplies authorization, while " +
 			"service errors use shared mapping and success returns the administrator DTO. Omitted body " +
@@ -283,9 +309,11 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/subscriptions/assign", []string{}, (*AssignSubscriptionRequest)(nil)),
 	}),
 	"subscriptions.bulk_assign.create": adminapi.Define(adminapi.Operation{
-		ID:     "subscriptions.bulk_assign.create",
-		Module: "subscriptions",
-		Title:  "Bulk Assign",
+		Access:  adminapi.Delegated,
+		ID:      "subscriptions.bulk_assign.create",
+		TitleZH: "批量分配订阅",
+		Module:  "subscriptions",
+		Title:   "Bulk Assign",
 		Description: "BulkAssign binds the recipient sequence and common grant terms, then returns the service's " +
 			"per-user results. Invalid JSON yields bad request; individual service failures can remain in " +
 			"a successful batch response, and assigner metadata comes from the authentication subject. " +
@@ -299,6 +327,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/subscriptions/bulk-assign", []string{}, (*BulkAssignSubscriptionRequest)(nil)),
 	}),
 	"subscriptions.delete": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "subscriptions.delete",
 		Module:  "subscriptions",
 		Title:   "Revoke subscription",
@@ -315,9 +344,11 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/subscriptions/:id", []string{}, nil),
 	}),
 	"subscriptions.extend.create": adminapi.Define(adminapi.Operation{
-		ID:     "subscriptions.extend.create",
-		Module: "subscriptions",
-		Title:  "Extend",
+		Access:  adminapi.Delegated,
+		ID:      "subscriptions.extend.create",
+		TitleZH: "延长订阅",
+		Module:  "subscriptions",
+		Title:   "Extend",
 		Description: "Extend binds a positive target-day count and invokes SetSubscriptionValidityDays through the " +
 			"administrator command executor. It sets duration from the service's current/pending anchor " +
 			"rather than adding that number of days; payload identity includes the path ID and bound body " +
@@ -333,6 +364,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/subscriptions/:id/extend", []string{}, (*AdjustSubscriptionRequest)(nil)),
 	}),
 	"subscriptions.get": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "subscriptions.get",
 		Module:  "subscriptions",
 		Title:   "Get subscription details",
@@ -349,6 +381,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/subscriptions/:id", []string{}, nil),
 	}),
 	"subscriptions.list": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "subscriptions.list",
 		Module:  "subscriptions",
 		Title:   "List subscription records",
@@ -365,9 +398,11 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/subscriptions", []string{"page", "page_size", "plan_id", "platform", "sort_by", "sort_order", "status", "user_id"}, nil),
 	}),
 	"subscriptions.progress.list": adminapi.Define(adminapi.Operation{
-		ID:     "subscriptions.progress.list",
-		Module: "subscriptions",
-		Title:  "Get Progress",
+		Access:  adminapi.Delegated,
+		ID:      "subscriptions.progress.list",
+		TitleZH: "查看订阅进度",
+		Module:  "subscriptions",
+		Title:   "Get Progress",
 		Description: "GetProgress parses the signed target ID and returns service quota progress. Malformed text " +
 			"yields bad request; every progress-service error is converted to the existing not-found " +
 			"response instead of shared error classification. This operation is available through " +
@@ -380,9 +415,11 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/subscriptions/:id/progress", []string{}, nil),
 	}),
 	"subscriptions.reset_quota.create": adminapi.Define(adminapi.Operation{
-		ID:     "subscriptions.reset_quota.create",
-		Module: "subscriptions",
-		Title:  "Reset Quota",
+		Access:  adminapi.Delegated,
+		ID:      "subscriptions.reset_quota.create",
+		TitleZH: "重置订阅额度",
+		Module:  "subscriptions",
+		Title:   "Reset Quota",
 		Description: "ResetQuota binds window selection and requires at least one selected flag before service " +
 			"mutation. Malformed ID/JSON yields bad request, service failures use shared mapping and the " +
 			"updated grant uses the administrator DTO. Omitted body fields follow the HTTP handler " +
@@ -396,6 +433,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/subscriptions/:id/reset-quota", []string{}, (*ResetSubscriptionQuotaRequest)(nil)),
 	}),
 	"subscriptions.restore.create": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "subscriptions.restore.create",
 		Module:  "subscriptions",
 		Title:   "Restore subscription",
@@ -412,6 +450,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/subscriptions/:id/restore", []string{}, nil),
 	}),
 	"subscriptions.revoke.create": adminapi.Define(adminapi.Operation{
+		Access:  adminapi.Delegated,
 		ID:      "subscriptions.revoke.create",
 		Module:  "subscriptions",
 		Title:   "Revoke subscription",
@@ -428,9 +467,11 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Input:       adminapi.Arguments("/api/v1/admin/subscriptions/:id/revoke", []string{}, nil),
 	}),
 	"users.subscriptions.list": adminapi.Define(adminapi.Operation{
-		ID:     "users.subscriptions.list",
-		Module: "users",
-		Title:  "List By User",
+		Access:  adminapi.Delegated,
+		ID:      "users.subscriptions.list",
+		TitleZH: "查看用户订阅",
+		Module:  "users",
+		Title:   "List By User",
 		Description: "ListByUser parses a signed user path ID and returns that user's administrator grant views. " +
 			"Invalid text yields bad request; service failures use shared error mapping, and the service " +
 			"supplies status/window normalization before DTO conversion. This operation is available " +

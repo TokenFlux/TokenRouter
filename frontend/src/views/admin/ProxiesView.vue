@@ -118,6 +118,7 @@
               </MotionTransition>
             </div>
             <button
+              v-if="can('proxies.batch_delete.create')"
               @click="openBatchDelete"
               :disabled="selectedCount === 0"
               class="btn btn-danger shrink-0 whitespace-nowrap"
@@ -127,6 +128,7 @@
               {{ t('admin.proxies.batchDeleteAction') }}
             </button>
             <button
+              v-if="can('proxies.create')"
               @click="showCreateModal = true"
               class="btn btn-primary shrink-0 whitespace-nowrap"
             >
@@ -354,6 +356,7 @@
             <template #cell-actions="{ row }">
               <div class="flex items-center gap-1">
                 <button
+                  v-if="can('proxies.test.create')"
                   @click="handleTestConnection(row)"
                   :disabled="testingProxyIds.has(row.id)"
                   class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-emerald-50 hover:text-emerald-600 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-emerald-900/20 dark:hover:text-emerald-400"
@@ -369,6 +372,7 @@
                   <span class="text-xs">{{ t('admin.proxies.testConnection') }}</span>
                 </button>
                 <button
+                  v-if="can('proxies.quality_check.create')"
                   @click="handleQualityCheck(row)"
                   :disabled="qualityCheckingProxyIds.has(row.id)"
                   class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors enabled:hover:bg-surface-hover enabled:hover:text-gray-900 disabled:cursor-not-allowed disabled:opacity-50 dark:enabled:hover:text-white"
@@ -384,6 +388,7 @@
                   <span class="text-xs">{{ t('admin.proxies.qualityCheck') }}</span>
                 </button>
                 <button
+                  v-if="can('proxies.update')"
                   @click="handleEdit(row)"
                   class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-surface-hover hover:text-gray-900 dark:hover:text-white"
                 >
@@ -391,6 +396,7 @@
                   <span class="text-xs">{{ t('common.edit') }}</span>
                 </button>
                 <button
+                  v-if="can('proxies.delete')"
                   @click="handleDelete(row)"
                   class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-900/20 dark:hover:text-red-400"
                 >
@@ -644,7 +650,7 @@
             {{ submitting ? t('admin.proxies.creating') : t('common.create') }}
           </button>
           <button
-            v-else
+            v-else-if="can('proxies.batch.create')"
             @click="handleBatchCreate"
             type="button"
             :disabled="submitting || batchParseResult.valid === 0"
@@ -862,6 +868,7 @@
 </template>
 
 <script setup lang="ts">
+import { useAdminPermission } from '@/composables/useAdminPermission'
 import MotionTransition from '@/components/common/MotionTransition.vue'
 import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -924,6 +931,9 @@ import {
 // release their temporary Blob URL after the download click.
 
 // t resolves the current locale messages used by labels, validation, and action notifications.
+// can checks each administrative operation against the current session.
+const can = useAdminPermission()
+
 const { t } = useI18n()
 // appStore displays operation notifications after requests complete or validation prevents the
 // requested action.

@@ -260,3 +260,27 @@ func TestUsageExportCSVWriterAdminColumnsAndDetailedTiming(t *testing.T) {
 func TestPersistentCSVLabel(t *testing.T) {
 	require.Equal(t, "Persistent", formatReasoningEffortMapping(new("persistent"), new("persistent")))
 }
+
+// TestStaffExportColumns verifies that disclosure rights apply to CSV values
+// even after ordinary usage rows have been materialized for the worker.
+func TestStaffExportColumns(t *testing.T) {
+	var buf bytes.Buffer
+	writer, err := newUsageExportCSVWriter(&buf, UsageExportScopeAdmin, UsageExportLocaleEN, "USD", time.UTC)
+	require.NoError(t, err)
+	writer.visibility = &ExportVisibility{}
+	log := UsageLog{IPAddress: new("203.0.113.2"), ProviderStatsCost: new(812.5), ProviderRateMultiplier: new(7.555), UserAgent: new("private-browser")}
+	require.NoError(t, writer.WriteBatch([]UsageLog{log}))
+	rows, err := csv.NewReader(bytes.NewReader(buf.Bytes())).ReadAll()
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	for _, index := range []int{23, 26, 33, 36, 37} {
+		require.Empty(t, rows[1][index])
+	}
+	a := &ExportAccess{UserID: 35}
+	task := &UsageExportTask{CreatedBy: 35, Filters: UsageExportFilters{Visibility: &ExportVisibility{IP: true}}}
+	require.False(t, a.permits(task))
+	a.Columns.IP = true
+	require.True(t, a.permits(task))
+	task.CreatedBy++
+	require.False(t, a.permits(task))
+}

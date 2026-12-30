@@ -31,6 +31,11 @@ const api = vi.hoisted(() => ({
   approveConfirmation: vi.fn(),
   downloadFile: vi.fn(),
 }))
+// These workflows exercise a signed-in super administrator.
+vi.mock('@/stores/auth', () => ({
+  useAuthStore: () => ({ isAdmin: true, user: { role: 'admin' } }),
+}))
+
 vi.mock('@/api/admin/mcp', () => api)
 // Route fixtures select incoming confirmation or file workflows before mounting the page.
 const route = reactive({ name: 'AdminMCP', query: {} as Record<string, string> })

@@ -28,6 +28,11 @@ const {
   mockShowWarning: vi.fn(),
 }))
 
+// These workflows exercise a signed-in super administrator.
+vi.mock('@/stores/auth', () => ({
+  useAuthStore: () => ({ isAdmin: true, user: { role: 'admin' } }),
+}))
+
 vi.mock('@/api/admin/payment', () => {
   const paymentAPI = {
     getOrders: (...args: unknown[]) => mockGetOrders(...args),
