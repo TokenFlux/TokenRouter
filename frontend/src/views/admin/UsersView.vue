@@ -271,20 +271,26 @@
               class="flex max-w-xs flex-wrap items-center gap-1"
               :title="row.admin_role_names?.join(' · ')"
             >
-              <span v-if="row.role === 'admin'" class="badge badge-purple">{{
-                t('admin.users.roles.admin')
-              }}</span>
-              <span v-else-if="!row.admin_role_names?.length" class="badge badge-gray">{{
-                t('admin.users.roles.user')
-              }}</span>
+              <span
+                v-if="row.role === 'admin'"
+                class="badge badge-purple ring-1 ring-inset ring-purple-200 dark:ring-purple-400/30"
+                >{{ t('admin.users.roles.admin') }}</span
+              >
+              <span
+                v-else-if="!row.admin_role_names?.length"
+                class="badge badge-gray ring-1 ring-inset ring-black/10 dark:ring-dark-500"
+                >{{ t('admin.users.roles.user') }}</span
+              >
               <span
                 v-for="name in row.admin_role_names?.slice(0, 2)"
                 :key="name"
-                class="badge badge-primary"
+                class="badge badge-primary ring-1 ring-inset ring-primary-300 dark:ring-primary-400/30"
               >
                 <span class="max-w-36 truncate">{{ name }}</span>
               </span>
-              <span v-if="row.admin_role_names?.length > 2" class="badge badge-gray"
+              <span
+                v-if="row.admin_role_names?.length > 2"
+                class="badge badge-gray ring-1 ring-inset ring-black/10 dark:ring-dark-500"
                 >+{{ row.admin_role_names.length - 2 }}</span
               >
             </div>

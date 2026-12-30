@@ -18,7 +18,7 @@
           <button
             v-for="(ids, key) in directory?.templates"
             :key="key"
-            class="card group flex flex-col items-start gap-2 p-4 text-left transition-colors hover:border-primary-400 focus-visible:ring-2 focus-visible:ring-primary-500"
+            class="card text-link-area flex flex-col items-start gap-2 p-4 text-left transition-colors duration-fast hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-primary-500"
             @click="create(String(key), ids)"
           >
             <span class="flex w-full items-center justify-between gap-3">
@@ -104,21 +104,33 @@
                 >{{ role.description }}</p
               >
             </div>
-            <div class="flex items-center gap-4 text-sm text-gray-500 dark:text-dark-400">
-              <span>{{ t('admin.roles.members', { n: role.members }) }}</span>
-              <span>{{ t('admin.roles.count', { n: role.permissions.length }) }}</span>
+            <div class="flex flex-wrap items-center gap-2 whitespace-nowrap">
+              <span class="badge badge-gray">{{
+                t('admin.roles.members', { n: role.members })
+              }}</span>
+              <span class="badge badge-gray">{{
+                t('admin.roles.count', { n: role.permissions.length })
+              }}</span>
             </div>
-            <div class="flex gap-2">
-              <button class="btn btn-secondary btn-sm" @click="edit(role)">{{
-                t('common.edit')
-              }}</button>
+            <div class="flex items-center gap-1">
               <button
-                class="btn btn-secondary btn-sm"
+                type="button"
+                class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-surface-hover hover:text-gray-900 dark:hover:text-white"
+                @click="edit(role)"
+              >
+                <Icon name="edit" size="sm" />
+                <span class="text-xs">{{ t('common.edit') }}</span>
+              </button>
+              <button
+                type="button"
+                class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors enabled:hover:bg-red-50 enabled:hover:text-red-600 disabled:cursor-not-allowed disabled:opacity-50 dark:enabled:hover:bg-red-900/20 dark:enabled:hover:text-red-400"
                 :disabled="!!role.members"
                 :title="role.members ? t('admin.roles.inUse') : t('common.delete')"
                 @click="deleting = role"
-                >{{ t('common.delete') }}</button
               >
+                <Icon name="trash" size="sm" :animate-on-hover="!role.members" />
+                <span class="text-xs">{{ t('common.delete') }}</span>
+              </button>
             </div>
           </div>
         </div>

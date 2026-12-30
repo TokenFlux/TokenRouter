@@ -17,8 +17,8 @@ vi.mock('@/api/admin/roles', () => ({
     roles: [
       { id: 3, builtin: 'user', name: 'User', permissions: [] },
       { id: 4, builtin: 'admin', name: 'Super administrator', permissions: [] },
-      { id: 1, name: 'Support', permissions: ['users.list'] },
-      { id: 2, name: 'Finance', permissions: ['users.list', 'payment.orders.list'] },
+      { id: 1, name: 'Support', members: 1, permissions: ['users.list'] },
+      { id: 2, name: 'Finance', members: 0, permissions: ['users.list', 'payment.orders.list'] },
     ],
     templates,
     permissions: [
@@ -63,11 +63,13 @@ const global = {
 }
 
 describe('role editor', () => {
-  it('distinguishes each template icon in both themes', async () => {
+  it('activates the link from each template card and distinguishes its icon in both themes', async () => {
     const view = mount(RolesView, { global })
     await flushPromises()
-    const badges = view.findAll('button.group .rounded-control')
-    expect(badges).toHaveLength(5)
+    const cards = view.findAll('button.text-link-area')
+    expect(cards).toHaveLength(5)
+    for (const card of cards) expect(card.get('.text-link').text()).toBe('admin.roles.use')
+    const badges = cards.map((card) => card.get('.rounded-control'))
     for (const prefix of ['bg-', 'text-', 'dark:bg-', 'dark:text-']) {
       const colors = badges.map((b) => b.classes().find((c) => c.startsWith(prefix)))
       expect(colors).not.toContain(undefined)
@@ -78,7 +80,7 @@ describe('role editor', () => {
   it('edits a copy and keeps protected permissions disabled', async () => {
     const view = mount(RolesView, { global })
     await flushPromises()
-    await view.get('button.group').trigger('click')
+    await view.get('button.text-link-area').trigger('click')
     expect(view.get('input[value="roles.create"]').attributes('disabled')).toBeDefined()
     await view.get('input[value="payment.orders.list"]').setValue(true)
     const submit = view.findAll('button').find((b) => b.text() === 'common.save')
@@ -88,6 +90,21 @@ describe('role editor', () => {
       expect.objectContaining({ permissions: ['users.list', 'payment.orders.list'] }),
     )
     expect(templates.support).toEqual(['users.list'])
+    view.unmount()
+  })
+  it('labels row actions and keeps deletion disabled for roles with members', async () => {
+    const view = mount(RolesView, { global })
+    await flushPromises()
+    const buttons = view.findAll('button')
+    const edits = buttons.filter((button) => button.text() === 'common.edit')
+    const deletes = buttons.filter((button) => button.text() === 'common.delete')
+    expect(edits).toHaveLength(2)
+    expect(deletes).toHaveLength(2)
+    expect(edits[0].get('icon-stub').attributes('name')).toBe('edit')
+    expect(deletes[0].get('icon-stub').attributes('name')).toBe('trash')
+    expect(deletes[0].attributes('disabled')).toBeDefined()
+    expect(deletes[0].attributes('title')).toBe('admin.roles.inUse')
+    expect(deletes[1].attributes('disabled')).toBeUndefined()
     view.unmount()
   })
   it('protects both built-ins and keeps custom roles when promoting a user', async () => {
