@@ -116,7 +116,7 @@ OpenAI OAuth 的 Images 生成和编辑由 Responses 工具承载。请求沿用
 <a id="special_operations"></a>
 ## 独立搜索与压缩
 
-- 独立搜索用 `ir.SearchRequest` 表达查询和工具选项，`ir.SearchOutput` 分开保存回答与来源。Grok Web 和 X 搜索只允许工具来源或引用中出现的 URL，回答中的结构化结果只能补充已验证来源。X 搜索保留账号、时间与显式关闭的媒体理解选项。
+- 独立搜索用 `ir.SearchRequest` 表达查询和工具选项，`ir.SearchOutput` 分开保存回答与来源。Grok Web 和 X 搜索只允许工具来源或引用中出现的 URL，回答中的结构化结果只能补充已验证来源。X 搜索保留账号、时间与显式关闭的媒体理解选项。独立搜索按条目解码，异常的推理、工具或引用条目不影响其他有效来源。
 - PAT Alpha Search 将命令、设置和近期输入按各自的上限编入提示，发生截断时分别记录 `search_input_truncated`。优先拼接 SSE 文本增量，缺失时取终态正文。引用在全流去重。独立搜索的计次规则由入口保留。
 - Grok Compact 在已适配工具的历史后增加摘要消息。上游使用非流式 Responses 请求，禁用存储和工具调用，要求返回加密推理。响应经 IR 取最后一段有效密文，按顺序拼接可见摘要。缺密文时返回失败。
 - 下一轮将压缩条目转换为推理密文和可选摘要上下文，保留其他历史与用量原文。失效密文沿用[同号恢复](../interfaces/grok_upstream.md#协议与转发规则)。原生 OpenAI 压缩仍按[远程压缩协议](../interfaces/openai_upstream.md#远程压缩协议)处理。

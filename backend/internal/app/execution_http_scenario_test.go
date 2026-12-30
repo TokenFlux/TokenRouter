@@ -35,6 +35,12 @@ type matrixHTTP struct {
 func (r executionRoute) executeHTTP(t *testing.T) {
 	spec := r.httpSpec(t)
 	r.checkHTTP(t, spec)
+	if r.Operation == capability.WebSearch || r.Operation == capability.XSearch {
+		t.Run("unrelated_output", func(t *testing.T) {
+			spec.reply = strings.Replace(spec.reply, `"output":[`, `"output":[{"type":"reasoning","content":"ignored"},`, 1)
+			r.checkHTTP(t, spec)
+		})
+	}
 	if r.Operation.IsImage() && r.ClientProtocol != r.UpstreamProtocol {
 		t.Run("stream", func(t *testing.T) {
 			if r.ClientProtocol == protocol.ProtocolGeminiGenerateContent {

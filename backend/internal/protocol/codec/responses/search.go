@@ -63,49 +63,74 @@ func EncodeSearch(req ir.SearchRequest, mode SearchMode) ([]byte, error) {
 	return json.Marshal(body, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
 }
 
-// DecodeSearch accepts only sources from hosted tool calls and annotations
-// on actual output text, never links printed in a generated answer.
+// DecodeSearch validates the envelope once, then decodes each independent
+// item by kind. A malformed sibling cannot suppress valid tool evidence.
 func DecodeSearch(body []byte) ir.SearchOutput {
 	var raw struct {
-		Output []struct {
-			Type   string `json:"type"`
-			Action struct {
-				Sources []ir.SearchSource `json:"sources"`
-			} `json:"action"`
-			Content []struct {
-				Type        string `json:"type"`
-				Text        string `json:"text"`
-				Annotations []struct {
-					Type  string `json:"type"`
-					URL   string `json:"url"`
-					Title string `json:"title"`
-				} `json:"annotations"`
-			} `json:"content"`
-		} `json:"output"`
+		Output []jsontext.Value `json:"output"`
 	}
 	var out ir.SearchOutput
 	if json.Unmarshal(body, &raw) != nil {
 		return out
 	}
-	for _, item := range raw.Output {
+	for _, value := range raw.Output {
+		var item struct {
+			Type    string         `json:"type"`
+			Action  jsontext.Value `json:"action"`
+			Content jsontext.Value `json:"content"`
+		}
+		if json.Unmarshal(value, &item) != nil {
+			continue
+		}
 		switch item.Type {
 		case "web_search_call", "x_search_call":
-			out.Sources = append(out.Sources, item.Action.Sources...)
-		case "message":
-			for _, p := range item.Content {
-				if p.Type != "output_text" {
-					continue
-				}
-				out.Text = append(out.Text, p.Text)
-				for _, a := range p.Annotations {
-					if a.Type == "url_citation" || a.Type == "web" {
-						out.Sources = append(out.Sources, ir.SearchSource{URL: a.URL, Title: a.Title})
-					}
+			var action struct {
+				Sources []jsontext.Value `json:"sources"`
+			}
+			if item.Action.Kind() != '{' || json.Unmarshal(item.Action, &action) != nil {
+				continue
+			}
+			for _, rawSource := range action.Sources {
+				var source ir.SearchSource
+				if json.Unmarshal(rawSource, &source) == nil && source.URL != "" {
+					out.Sources = append(out.Sources, source)
 				}
 			}
+		case "message":
+			decodeSearchMessage(item.Content, &out)
 		}
 	}
 	return out
+}
+
+// Only output_text annotations can contribute citations. URLs embedded in
+// the text itself are untrusted, even if they resemble search results.
+func decodeSearchMessage(content jsontext.Value, out *ir.SearchOutput) {
+	var parts []jsontext.Value
+	if content.Kind() != '[' || json.Unmarshal(content, &parts) != nil {
+		return
+	}
+	for _, rawPart := range parts {
+		var part struct {
+			Type        string           `json:"type"`
+			Text        string           `json:"text"`
+			Annotations []jsontext.Value `json:"annotations"`
+		}
+		if json.Unmarshal(rawPart, &part) != nil || part.Type != "output_text" {
+			continue
+		}
+		out.Text = append(out.Text, part.Text)
+		for _, rawCitation := range part.Annotations {
+			var a struct {
+				Type  string `json:"type"`
+				URL   string `json:"url"`
+				Title string `json:"title"`
+			}
+			if json.Unmarshal(rawCitation, &a) == nil && (a.Type == "url_citation" || a.Type == "web") && a.URL != "" {
+				out.Sources = append(out.Sources, ir.SearchSource{URL: a.URL, Title: a.Title})
+			}
+		}
+	}
 }
 
 // DecodeSearchStream tolerates unrelated or malformed notifications while

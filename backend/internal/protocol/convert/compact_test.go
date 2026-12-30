@@ -35,3 +35,12 @@ func TestCompactRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, next, again)
 }
+
+// TestCompactStrictReasoning keeps the compact contract independent of
+// standalone search's handling of irrelevant output items.
+func TestCompactStrictReasoning(t *testing.T) {
+	_, _, err := CompactResponse([]byte(`{"output":[{"type":"reasoning","content":"visible","encrypted_content":"token"}]}`), func() string { return "1" })
+	require.Error(t, err)
+	_, err = CompactReplay([]byte(`{"input":[{"type":"compaction","encrypted_content":"token","summary":"text"}]}`))
+	require.Error(t, err)
+}
