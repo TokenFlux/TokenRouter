@@ -114,7 +114,6 @@ func TestEmailOAuthCallbackExistingEmailLogsInWhenInvitationEnabled(t *testing.T
 		SetEmail("existing@example.com").
 		SetUsername("existing").
 		SetPasswordHash("hash").
-		SetRole(identity.RoleUser).
 		SetStatus(billing.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)
@@ -298,7 +297,6 @@ func TestCompleteEmailOAuthRegistrationUsesAffiliateCodeFromPendingSession(t *te
 		SetEmail("inviter@example.com").
 		SetUsername("inviter").
 		SetPasswordHash("hash").
-		SetRole(identity.RoleUser).
 		SetStatus(billing.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)

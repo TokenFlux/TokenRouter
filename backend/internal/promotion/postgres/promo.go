@@ -459,7 +459,7 @@ func promoUserView(u *dbent.User) *promotion.UserView {
 		ID:                         u.ID,
 		Email:                      u.Email,
 		Username:                   u.Username,
-		Role:                       u.Role,
+		Role:                       u.AccountRole(),
 		Balance:                    u.Balance,
 		FrozenBalance:              u.FrozenBalance,
 		Concurrency:                u.Concurrency,

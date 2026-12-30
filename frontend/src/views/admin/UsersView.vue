@@ -13,10 +13,14 @@
             />
             <FilterDropdown
               :active-count="activeFilterCount"
-              @open="loadAllGroups"
+              @open="loadFilterOptions"
               @reset="resetFilters"
             >
-              <FilterField :label="t('admin.users.columns.role')" icon="user">
+              <FilterField
+                v-if="can('users.roles.get')"
+                :label="t('admin.users.columns.role')"
+                icon="user"
+              >
                 <FilterOptions
                   v-model="filters.role"
                   :options="roleOptions"
@@ -201,7 +205,7 @@
           selectable
           :selected-keys="selectedIds"
           :selection-label="getUserSelectionLabel"
-          :actions-count="7"
+          :actions-count="3"
           :server-side-sort="true"
           default-sort-key="created_at"
           default-sort-order="desc"
@@ -225,10 +229,7 @@
                 size-class="h-8 w-8"
               />
 
-              <!-- The 32-pixel line matches the avatar height while the email baseline remains available for mobile-card label alignment. -->
-              <span class="self-baseline font-medium leading-8 text-gray-900 dark:text-white">{{
-                value
-              }}</span>
+              <span class="self-baseline font-medium leading-8 text-ink">{{ value }}</span>
             </div>
           </template>
 
@@ -265,10 +266,28 @@
             </div>
           </template>
 
-          <template #cell-role="{ value }">
-            <span :class="['badge', value === 'admin' ? 'badge-purple' : 'badge-gray']">
-              {{ t('admin.users.roles.' + value) }}
-            </span>
+          <template #cell-role="{ row }">
+            <div
+              class="flex max-w-xs flex-wrap items-center gap-1"
+              :title="row.admin_role_names?.join(' · ')"
+            >
+              <span v-if="row.role === 'admin'" class="badge badge-purple">{{
+                t('admin.users.roles.admin')
+              }}</span>
+              <span v-else-if="!row.admin_role_names?.length" class="badge badge-gray">{{
+                t('admin.users.roles.user')
+              }}</span>
+              <span
+                v-for="name in row.admin_role_names?.slice(0, 2)"
+                :key="name"
+                class="badge badge-primary"
+              >
+                <span class="max-w-36 truncate">{{ name }}</span>
+              </span>
+              <span v-if="row.admin_role_names?.length > 2" class="badge badge-gray"
+                >+{{ row.admin_role_names.length - 2 }}</span
+              >
+            </div>
           </template>
 
           <template #cell-groups="{ row }">
@@ -573,16 +592,6 @@
           <template #cell-actions="{ row }">
             <div class="flex items-center gap-1">
               <button
-                v-if="can('users.roles.update') && row.role !== 'admin'"
-                type="button"
-                class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 hover:bg-surface-hover dark:text-dark-400"
-                @click="roleUser = row"
-              >
-                <Icon name="shieldCheck" size="sm" /><span class="text-xs">{{
-                  t('admin.roles.assign')
-                }}</span>
-              </button>
-              <button
                 v-if="can('users.notes.update') && !can('users.update')"
                 type="button"
                 class="btn btn-secondary btn-sm"
@@ -616,15 +625,7 @@
               </button>
 
               <button
-                v-if="
-                  [
-                    'users.api_keys.list',
-                    'users.update',
-                    'users.balance.create',
-                    'users.balance_history.list',
-                    'users.delete',
-                  ].some(can)
-                "
+                v-if="hasAccountActions || hasBalanceActions || canDeleteUser(row)"
                 @click="openActionMenu(row, $event)"
                 class="action-menu-trigger flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-surface-hover hover:text-gray-900 dark:hover:text-white"
                 :class="{
@@ -666,11 +667,24 @@
       <MotionTransition name="dropdown-fade">
         <div
           v-if="activeMenuId !== null && menuPosition"
-          class="action-menu action-menu-content w-48 overflow-hidden"
-          :style="{ top: menuPosition.top + 'px', left: menuPosition.left + 'px' }"
+          class="action-menu action-menu-content overflow-y-auto"
+          :style="menuPosition"
         >
           <template v-for="user in users" :key="user.id">
             <template v-if="user.id === activeMenuId">
+              <button
+                v-if="can('users.roles.update')"
+                type="button"
+                class="dropdown-item"
+                @click="
+                  roleUser = user;
+                  closeActionMenu();
+                "
+              >
+                <Icon name="shieldCheck" size="sm" class="text-gray-400" />
+                {{ t('admin.roles.assign') }}
+              </button>
+
               <button
                 v-if="can('users.api_keys.list')"
                 @click="
@@ -695,7 +709,10 @@
                 {{ t('admin.users.groups') }}
               </button>
 
-              <div class="my-1 border-t border-gray-100 dark:border-dark-700"></div>
+              <div
+                v-if="hasAccountActions && hasBalanceActions"
+                class="my-1 border-t border-gray-100 dark:border-dark-700"
+              ></div>
 
               <button
                 v-if="can('users.balance.create')"
@@ -733,10 +750,13 @@
                 {{ t('admin.users.balanceHistory') }}
               </button>
 
-              <div class="my-1 border-t border-gray-100 dark:border-dark-700"></div>
+              <div
+                v-if="canDeleteUser(user) && (hasAccountActions || hasBalanceActions)"
+                class="my-1 border-t border-gray-100 dark:border-dark-700"
+              ></div>
 
               <button
-                v-if="can('users.delete') && user.role !== 'admin'"
+                v-if="canDeleteUser(user)"
                 @click="
                   handleDelete(user);
                   closeActionMenu();
@@ -760,7 +780,13 @@
       @confirm="confirmDelete"
       @cancel="showDeleteDialog = false"
     />
-    <UserRolesDialog v-if="roleUser" :user="roleUser" :key="roleUser.id" @close="roleUser = null" />
+    <UserRolesDialog
+      v-if="roleUser"
+      :user="roleUser"
+      :key="roleUser.id"
+      @saved="loadUsers"
+      @close="roleUser = null"
+    />
     <BaseDialog
       :show="!!noteUser"
       :title="t('admin.roles.notes')"
@@ -834,11 +860,12 @@ import { useAdminPermission } from '@/composables/useAdminPermission'
 import MotionTransition from '@/components/common/MotionTransition.vue'
 import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { updateUserNotes } from '@/api/admin/roles'
+import { getRoleDirectory, updateUserNotes } from '@/api/admin/roles'
 import UserRolesDialog from '@/components/admin/user/UserRolesDialog.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import { useAppStore } from '@/stores/app'
 import { useAnchoredPanel } from '@/composables/useAnchoredPanel'
+import { getFloatingPanelPosition } from '@/utils/floatingPanel'
 import { normalizeTablePageSize } from '@/utils/tablePreferences'
 import { usePersistedTableColumns } from '@/composables/usePersistedTableColumns'
 import { useBalanceDisplay } from '@/composables/useBalanceDisplay'
@@ -854,7 +881,7 @@ import type { AdminGroup } from '@/api/groups.types'
 import type { UserAttributeDefinition } from '@/api/admin/userAttributes.types'
 import type { BatchUserUsageStats } from '@/api/admin/dashboard'
 import type { Column } from '@/components/common/table/types'
-import type { UserRole } from '@/api/identity.types'
+import type { AdminRole } from '@/api/admin/roles.types'
 import type { FilterOption } from '@/components/common/filterPanel'
 import { SEARCH_DEBOUNCE_MS } from '@/constants/ui'
 import { useTimeoutFn } from '@vueuse/core'
@@ -993,7 +1020,9 @@ const allColumns = computed<Column[]>(() => [
   { key: 'username', label: t('admin.users.columns.username'), sortable: true },
   { key: 'notes', label: t('admin.users.columns.notes'), sortable: false },
   ...attributeColumns.value,
-  { key: 'role', label: t('admin.users.columns.role'), sortable: true },
+  ...(can('users.roles.get')
+    ? [{ key: 'role', label: t('admin.users.columns.role'), sortable: true }]
+    : []),
   { key: 'groups', label: t('admin.users.columns.groups'), sortable: false },
   { key: 'subscriptions', label: t('admin.users.columns.subscriptions'), sortable: false },
   { key: 'balance', label: t('admin.users.columns.balance'), sortable: true },
@@ -1222,11 +1251,33 @@ const { panelStyle: columnPanelStyle } = useAnchoredPanel(columnDropdownRef, sho
   widthRem: 12,
 })
 
-// Role and status use the empty string when the checked row is selected again.
+// Load role choices only when the super administrator opens the filter panel.
+const roleChoices = ref<AdminRole[]>([])
+async function loadFilterOptions() {
+  void loadAllGroups()
+  if (!can('users.roles.get')) return
+  try {
+    roleChoices.value = (await getRoleDirectory()).roles
+    if (filters.role && !roleChoices.value.some((role) => role.id === filters.role)) {
+      filters.role = ''
+      applyFilter()
+    }
+  } catch {
+    appStore.showError(t('admin.roles.failed'))
+  }
+}
 const roleOptions = computed<FilterOption[]>(() => [
   { value: '', label: t('admin.users.allRoles') },
-  { value: 'admin', label: t('admin.users.admin'), icon: 'shield' },
-  { value: 'user', label: t('admin.users.user'), icon: 'user' },
+  ...roleChoices.value.map((role): FilterOption => ({
+    value: role.id,
+    label:
+      role.builtin === 'user'
+        ? t('admin.roles.baseOnly')
+        : role.builtin
+          ? t('admin.users.roles.' + role.builtin)
+          : role.name,
+    icon: role.builtin === 'user' ? 'user' : 'shield',
+  })),
 ])
 const statusOptions = computed<FilterOption[]>(() => [
   { value: '', label: t('admin.users.allStatus') },
@@ -1259,7 +1310,7 @@ const apiKeyGroupFilterOptions = computed(() =>
 const FILTER_VALUES_KEY = 'user-filter-values'
 function emptyFilters() {
   return {
-    role: '' as UserRole | '',
+    role: '' as number | '',
     status: '' as 'active' | 'disabled' | '',
     group: '',
     apiKeyGroup: null as number | null,
@@ -1289,7 +1340,8 @@ function loadSavedFilters() {
   try {
     const saved = JSON.parse(localStorage.getItem(FILTER_VALUES_KEY) || 'null')
     if (!saved) return
-    if (saved.role === 'admin' || saved.role === 'user') filters.role = saved.role
+    if (can('users.roles.get') && Number.isSafeInteger(saved.role) && saved.role > 0)
+      filters.role = saved.role
     if (saved.status === 'active' || saved.status === 'disabled') filters.status = saved.status
     if (typeof saved.group === 'string') filters.group = saved.group
     if (Number.isSafeInteger(saved.apiKeyGroup) && saved.apiKeyGroup > 0)
@@ -1593,73 +1645,40 @@ const refreshCurrentPageSecondaryData = () => {
   void loadUsersSecondaryData(userIds, undefined, seq)
 }
 
-// The active menu identifier and viewport coordinates describe one floating user-action
-// menu at a time.
+// The trigger and dividers follow the same permissions as the visible menu items.
+const canDeleteUser = (user: AdminUser) => user.role !== 'admin' && can('users.delete')
+const hasAccountActions = computed(
+  () => can('users.roles.update') || can('users.api_keys.list') || can('users.update'),
+)
+const hasBalanceActions = computed(
+  () => can('users.balance.create') || can('users.balance_history.list'),
+)
+
 const activeMenuId = ref<number | null>(null)
-const menuPosition = ref<{
-  top: number // viewport top pixels
-  left: number // viewport left pixels
-} | null>(null)
+const menuPosition = ref<Record<string, string> | null>(null)
 
-// openActionMenu toggles a user action menu using the row trigger and viewport. Narrow
-// screens center around the trigger with vertical flipping, while wider screens
-// position near the pointer and clamp to available space.
-const openActionMenu = (user: AdminUser, e: MouseEvent) => {
-  if (activeMenuId.value === user.id) {
+// Anchor to the trigger for both keyboard and pointer activation. The number
+// of available actions varies by account, so constrain the actual menu height.
+const openActionMenu = (user: AdminUser, event: MouseEvent) => {
+  const trigger = event.currentTarget
+  if (activeMenuId.value === user.id || !(trigger instanceof HTMLElement)) {
     closeActionMenu()
-  } else {
-    const target = e.currentTarget as HTMLElement
-    if (!target) {
-      closeActionMenu()
-      return
-    }
-
-    const rect = target.getBoundingClientRect()
-    // The position calculation reserves the menu footprint and viewport padding
-    // before clamping the floating action panel around its trigger.
-    const menuWidth = 200
-    const menuHeight = 240
-    const padding = 8
-    const viewportWidth = window.innerWidth
-    const viewportHeight = window.innerHeight
-
-    let left, top
-
-    // Below the desktop breakpoint, anchor around the trigger and flip vertically
-    // when necessary so the action panel stays within the viewport.
-    if (viewportWidth < 768) {
-      left = Math.max(
-        padding,
-        Math.min(rect.left + rect.width / 2 - menuWidth / 2, viewportWidth - menuWidth - padding),
-      )
-
-      top = rect.bottom + 4
-
-      // When the preferred placement exceeds available height, adjust the panel
-      // before publishing coordinates so its actions remain reachable inside the
-      // viewport.
-      if (top + menuHeight > viewportHeight - padding) {
-        top = rect.top - menuHeight - 4
-        // If neither vertical side fits, clamp to the viewport inset so the panel
-        // begins at a visible coordinate.
-        if (top < padding) {
-          top = padding
-        }
-      }
-    } else {
-      left = Math.max(padding, Math.min(e.clientX - menuWidth, viewportWidth - menuWidth - padding))
-      top = e.clientY
-      // When the preferred placement exceeds available height, adjust the panel
-      // before publishing coordinates so its actions remain reachable inside the
-      // viewport.
-      if (top + menuHeight > viewportHeight - padding) {
-        top = viewportHeight - menuHeight - padding
-      }
-    }
-
-    menuPosition.value = { top, left }
-    activeMenuId.value = user.id
+    return
   }
+  const position = getFloatingPanelPosition(
+    trigger.getBoundingClientRect(),
+    window.innerWidth,
+    window.innerHeight,
+    { maxWidth: 192, viewportPadding: 8, gap: 4 },
+  )
+  menuPosition.value = {
+    top: position.top === null ? 'auto' : `${position.top}px`,
+    bottom: position.bottom === null ? 'auto' : `${position.bottom}px`,
+    left: `${position.left}px`,
+    width: `${position.width}px`,
+    maxHeight: `${position.maxHeight}px`,
+  }
+  activeMenuId.value = user.id
 }
 
 // closeActionMenu clears the active user action menu and its coordinates.
@@ -1791,14 +1810,18 @@ const loadUsers = async () => {
       pagination.page,
       pagination.page_size,
       {
-        role: filters.role || undefined,
+        role_id: (can('users.roles.get') && filters.role) || undefined,
         status: filters.status || undefined,
         search: searchQuery.value || undefined,
         group_name: filters.group || undefined,
         api_key_group_id: filters.apiKeyGroup ?? undefined,
         attributes: Object.keys(attributes).length ? attributes : undefined,
         include_subscriptions: true,
-        sort_by: sortState.sort_by,
+        include_admin_roles: can('users.roles.get'),
+        sort_by:
+          sortState.sort_by === 'role' && can('users.roles.get')
+            ? 'admin_roles'
+            : sortState.sort_by,
         sort_order: sortState.sort_order,
       },
       { signal },
@@ -2093,9 +2116,9 @@ const handleWithdrawFromHistory = () => {
   }
 }
 
-// handleScroll closes the floating user menu when captured scrolling changes its
-// position.
-const handleScroll = () => {
+// Scrolling inside a short menu must not dismiss it before the last item is reachable.
+const handleScroll = (event: Event) => {
+  if (event.target instanceof Element && event.target.closest('.action-menu-content')) return
   closeActionMenu()
 }
 
@@ -2111,6 +2134,7 @@ onMounted(async () => {
   // removes these same function references and scroll capture mode.
   document.addEventListener('click', handleClickOutside)
   window.addEventListener('scroll', handleScroll, true)
+  window.addEventListener('resize', closeActionMenu)
 })
 
 // Remove global listeners and cancel search/list work during teardown so detached
@@ -2118,6 +2142,7 @@ onMounted(async () => {
 onUnmounted(() => {
   document.removeEventListener('click', handleClickOutside)
   window.removeEventListener('scroll', handleScroll, true)
+  window.removeEventListener('resize', closeActionMenu)
   abortController?.abort()
 })
 </script>

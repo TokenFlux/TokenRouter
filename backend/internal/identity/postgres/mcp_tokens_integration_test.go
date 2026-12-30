@@ -30,7 +30,7 @@ type mcpAccountReader struct {
 // GetByID reads the account fields consulted by MCP administrator admission.
 func (r mcpAccountReader) GetByID(ctx context.Context, id int64) (*identity.User, error) {
 	user := &identity.User{}
-	err := r.db.QueryRowContext(ctx, `SELECT id,role,status FROM users WHERE id=$1 AND deleted_at IS NULL`, id).Scan(&user.ID, &user.Role, &user.Status)
+	err := r.db.QueryRowContext(ctx, `SELECT id,account_role(id),status FROM users WHERE id=$1 AND deleted_at IS NULL`, id).Scan(&user.ID, &user.Role, &user.Status)
 	return user, err
 }
 
@@ -41,8 +41,7 @@ func (r mcpAccountReader) GetByID(ctx context.Context, id int64) (*identity.User
 func TestMCPTokenPersistenceAndLiveAuthorization(t *testing.T) {
 	db := postgrescontainer.New(t)
 	ctx := t.Context()
-	var userID int64
-	require.NoError(t, db.QueryRowContext(ctx, `INSERT INTO users(email,password_hash,role,status) VALUES ('mcp-fixture@example.invalid','fixture','admin','active') RETURNING id`).Scan(&userID))
+	userID := postgrescontainer.CreateAdmin(t, db, "mcp-fixture@example.invalid")
 	repo := NewMCPTokenStore(db)
 	cipher, err := crypto.NewAESEncryptor(bytes.Repeat([]byte{42}, 32))
 	require.NoError(t, err)
@@ -79,13 +78,12 @@ func TestMCPTokenPersistenceAndLiveAuthorization(t *testing.T) {
 	require.True(t, current.Allows("groups.list"))
 	require.True(t, current.SkipBrowserConfirmation)
 	require.True(t, current.RedactToolResults)
-	_, backupErr := db.ExecContext(ctx, `INSERT INTO users(email,password_hash,role,status) VALUES ('other-admin@example.invalid','fixture','admin','active')`)
-	require.NoError(t, backupErr)
-	_, err = db.ExecContext(ctx, `UPDATE users SET role='user' WHERE id=$1`, userID)
+	postgrescontainer.CreateAdmin(t, db, "other-admin@example.invalid")
+	_, err = db.ExecContext(ctx, `SELECT set_super_admin($1,false)`, userID)
 	require.NoError(t, err)
 	_, _, err = service.Authenticate(ctx, credential)
 	require.ErrorIs(t, err, identity.ErrMCPTokenInvalid)
-	_, err = db.ExecContext(ctx, `UPDATE users SET role='admin' WHERE id=$1`, userID)
+	_, err = db.ExecContext(ctx, `SELECT set_super_admin($1,true)`, userID)
 	require.NoError(t, err)
 	// Restoring administrator status must never reactivate the old credential.
 	_, _, err = service.Authenticate(ctx, credential)
@@ -140,8 +138,7 @@ func TestMCPTokenPersistenceAndLiveAuthorization(t *testing.T) {
 func TestMCPTokenUpdateRejectsStaleConfiguration(t *testing.T) {
 	db := postgrescontainer.New(t)
 	ctx := t.Context()
-	var userID int64
-	require.NoError(t, db.QueryRowContext(ctx, `INSERT INTO users(email,password_hash,role,status) VALUES ('mcp-version@example.invalid','fixture','admin','active') RETURNING id`).Scan(&userID))
+	userID := postgrescontainer.CreateAdmin(t, db, "mcp-version@example.invalid")
 	repo := NewMCPTokenStore(db)
 	cipher, err := crypto.NewAESEncryptor(bytes.Repeat([]byte{21}, 32))
 	require.NoError(t, err)

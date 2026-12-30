@@ -62,8 +62,8 @@ ALTER TABLE users
 
 	var userID int64
 	require.NoError(t, tx.QueryRowContext(ctx, `
-INSERT INTO users (email, password_hash, role, status, balance, concurrency)
-VALUES ('oidc-demo-subject@oidc-connect.invalid', 'hash', 'user', 'active', 0, 1)
+INSERT INTO users (email, password_hash, status, balance, concurrency)
+VALUES ('oidc-demo-subject@oidc-connect.invalid', 'hash', 'active', 0, 1)
 RETURNING id`).Scan(&userID))
 
 	_, err = tx.ExecContext(ctx, string(migration109SQL))

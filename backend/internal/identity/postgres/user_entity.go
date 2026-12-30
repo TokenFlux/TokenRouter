@@ -44,7 +44,7 @@ func UserFromEntity(u *dbent.User) *identitycore.User {
 		Username:                   u.Username,
 		Notes:                      u.Notes,
 		PasswordHash:               u.PasswordHash,
-		Role:                       u.Role,
+		Role:                       u.AccountRole(),
 		Balance:                    u.Balance,
 		BalanceRechargeMultiplier:  u.BalanceRechargeMultiplier,
 		FrozenBalance:              u.FrozenBalance,

@@ -270,6 +270,9 @@ func (h *AdminUserHandler[K]) SetRoles(c *gin.Context) {
 		httpx.ErrorFrom(c, err)
 		return
 	}
+	if h.Invalidator != nil {
+		h.Invalidator.InvalidateAuthCacheByUserID(c.Request.Context(), id)
+	}
 	recordAccessChange(c, "user", id, previous.RoleIDs, in.RoleIDs)
 	httpx.Success(c, gin.H{"id": id})
 }

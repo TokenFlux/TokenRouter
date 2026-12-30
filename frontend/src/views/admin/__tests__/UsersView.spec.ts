@@ -27,11 +27,26 @@ const {
   getBatchUserAttributes: vi.fn<typeof fetchBatchUserAttributes>(),
 }))
 
-// These workflows exercise a signed-in super administrator.
-vi.mock('@/stores/auth', () => ({
-  useAuthStore: () => ({ isAdmin: true, user: { role: 'admin' } }),
+// Most workflows run as a super administrator. Permission tests select a limited viewer.
+const viewer = vi.hoisted(() => ({
+  isAdmin: true,
+  user: {
+    role: 'user',
+    admin_access: { permissions: ['users.list', 'users.balance_history.list'] },
+  },
 }))
+vi.mock('@/stores/auth', () => ({ useAuthStore: () => viewer }))
 
+vi.mock('@/api/admin/roles', () => ({
+  getRoleDirectory: async () => ({
+    roles: [
+      { id: 10, builtin: 'user' },
+      { id: 11, builtin: 'admin' },
+      { id: 12, name: 'Support' },
+    ],
+  }),
+  updateUserNotes: vi.fn(),
+}))
 vi.mock('@/api/admin', () => ({
   adminAPI: {
     users: {
@@ -124,6 +139,11 @@ const mountUsersView = () =>
         },
         UserCreateModal: true,
         UserEditModal: true,
+        UserRolesDialog: {
+          props: ['user'],
+          emits: ['saved', 'close'],
+          template: `<button data-test="role-dialog" @click="$emit('saved'); $emit('close')">{{ user.email }}</button>`,
+        },
         BulkEditUserModal: BulkEditUserModalStub,
         UserPlatformQuotaModal: true,
         UserApiKeysModal: true,
@@ -242,6 +262,7 @@ describe('admin UsersView', () => {
   beforeEach(() => {
     vi.useRealTimers()
     localStorage.clear()
+    viewer.isAdmin = true
 
     listUsers.mockReset()
     getAllGroups.mockReset()
@@ -264,6 +285,66 @@ describe('admin UsersView', () => {
 
   afterEach(() => {
     vi.useRealTimers()
+  })
+
+  it('opens role assignment only from More for both built-in and custom roles', async () => {
+    listUsers.mockResolvedValue({
+      items: [
+        createAdminUser({ id: 1, role: 'admin', email: 'admin@example.com' }),
+        createAdminUser({ id: 2, email: 'staff@example.com' }),
+      ],
+      total: 2,
+      page: 1,
+      page_size: 20,
+      pages: 1,
+    })
+    const wrapper = mountUsersView()
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('admin.roles.assign')
+    const [adminMenu, staffMenu] = wrapper.findAll('.action-menu-trigger')
+    await adminMenu.trigger('click')
+    expect(wrapper.get('.action-menu-content').text()).toContain('admin.roles.assign')
+    await staffMenu.trigger('click')
+    const assign = wrapper.get('.action-menu-content button')
+    expect(assign.text()).toBe('admin.roles.assign')
+    await assign.trigger('click')
+    expect(wrapper.find('.action-menu-content').exists()).toBe(false)
+    expect(wrapper.get('[data-test="role-dialog"]').text()).toBe('staff@example.com')
+    expect(listUsers.mock.calls[0][2].include_admin_roles).toBe(true)
+    listUsers.mockResolvedValueOnce({
+      items: [
+        createAdminUser({
+          id: 2,
+          email: 'staff@example.com',
+          admin_role_names: ['Support', 'Finance', 'Observer'],
+        }),
+      ],
+      total: 1,
+      page: 1,
+      page_size: 20,
+      pages: 1,
+    })
+    await wrapper.get('[data-test="role-dialog"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('admin.users.roles.user')
+    const roles = wrapper.get('[title="Support · Finance · Observer"]')
+    expect(roles.text()).toContain('Support')
+    expect(roles.text()).toContain('Finance')
+    expect(roles.text()).toContain('+1')
+    wrapper.unmount()
+  })
+
+  it('keeps role assignment out of a delegated user’s More menu', async () => {
+    viewer.isAdmin = false
+    const wrapper = mountUsersView()
+    await flushPromises()
+    expect(listUsers.mock.calls[0][2].include_admin_roles).toBe(false)
+    expect(wrapper.get('[data-test="columns"]').text().split(',')).not.toContain('role')
+    await wrapper.get('.action-menu-trigger').trigger('click')
+    const menu = wrapper.get('.action-menu-content')
+    expect(menu.text()).toBe('admin.users.balanceHistory')
+    expect(wrapper.text()).not.toContain('admin.roles.assign')
+    wrapper.unmount()
   })
 
   // Legacy visibility preferences must not put fields back on the toolbar.
@@ -296,7 +377,8 @@ describe('admin UsersView', () => {
       'Retired',
     ])
     await keyword.setValue('alice')
-    await fields[0].get('[data-value="admin"]').trigger('click')
+    expect(fields[0].get('[data-value="11"]').text()).toContain('admin.users.roles.admin')
+    await fields[0].get('[data-value="12"]').trigger('click')
     await fields[1].get('[data-value="disabled"]').trigger('click')
     await fields[2].get('input').setValue('Excl')
     await fields[2].get('[data-value="Excl"]').trigger('click')
@@ -304,7 +386,7 @@ describe('admin UsersView', () => {
     expect(trigger.text()).toBe('4')
     expect(listUsers.mock.calls.at(-1)?.[2]).toMatchObject({
       search: 'alice',
-      role: 'admin',
+      role_id: 12,
       status: 'disabled',
       group_name: 'Excl',
       api_key_group_id: 3,
@@ -313,7 +395,7 @@ describe('admin UsersView', () => {
     expect(trigger.text()).toBe('')
     expect(listUsers.mock.calls.at(-1)?.[2]).toMatchObject({
       search: 'alice',
-      role: undefined,
+      role_id: undefined,
       status: undefined,
       group_name: undefined,
       api_key_group_id: undefined,
@@ -334,7 +416,7 @@ describe('admin UsersView', () => {
     localStorage.setItem(
       'user-filter-values',
       JSON.stringify({
-        role: 'user',
+        role: 10,
         attributes: { 7: '0', 8: 'gold', 9: 'retired' },
       }),
     )

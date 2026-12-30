@@ -89,7 +89,7 @@ func userEntityToKeyView(u *dbent.User) *identity.User {
 		Username:                   u.Username,
 		Notes:                      u.Notes,
 		PasswordHash:               u.PasswordHash,
-		Role:                       u.Role,
+		Role:                       u.AccountRole(),
 		Balance:                    u.Balance,
 		FrozenBalance:              u.FrozenBalance,
 		Concurrency:                u.Concurrency,

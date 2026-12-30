@@ -112,6 +112,7 @@ func provideIdentityAdminHTTP(admin *identity.UserAdmin, keys *apikey.Admin, con
 		return identityhttp.EnforceStepUp(c, totp, users, settings)
 	})
 	handler.Roles = roles
+	handler.Invalidator = admin.Invalidator
 	handler.Operations = mcp.Operations
 	return handler
 }

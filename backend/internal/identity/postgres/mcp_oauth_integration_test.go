@@ -34,8 +34,7 @@ func TestMCPOAuthSaveGrantConcurrentCreationAndRevocation(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	repo := NewMCPOAuthStore(db)
-	var userID int64
-	require.NoError(t, db.QueryRowContext(ctx, `INSERT INTO users(email,password_hash,role,status) VALUES ('oauth-locks@example.invalid','fixture','admin','active') RETURNING id`).Scan(&userID))
+	userID := postgrescontainer.CreateAdmin(t, db, "oauth-locks@example.invalid")
 	client := &identity.MCPOAuthClient{ID: "concurrent-client", Name: "Concurrent consent"}
 	first, err := db.BeginTx(ctx, nil)
 	require.NoError(t, err)
@@ -124,8 +123,7 @@ func TestMCPOAuthCleanupRetainsConcurrentRotation(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	repo := NewMCPOAuthStore(db)
-	var userID int64
-	require.NoError(t, db.QueryRowContext(ctx, `INSERT INTO users(email,password_hash,role,status) VALUES ('oauth-cleanup@example.invalid','fixture','admin','active') RETURNING id`).Scan(&userID))
+	userID := postgrescontainer.CreateAdmin(t, db, "oauth-cleanup@example.invalid")
 	var grant *identity.MCPOAuthGrant
 	require.NoError(t, repo.Transaction(ctx, func(ctx context.Context) error {
 		var err error
@@ -239,10 +237,8 @@ func TestMCPOAuthAdministratorAdmissionUsesTransaction(t *testing.T) {
 	repo := NewMCPOAuthStore(db)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	_, backupErr := db.ExecContext(ctx, `INSERT INTO users(email,password_hash,role,status) VALUES ('other-admin@example.invalid','fixture','admin','active')`)
-	require.NoError(t, backupErr)
-	var userID int64
-	require.NoError(t, db.QueryRowContext(ctx, `INSERT INTO users(email,password_hash,role,status) VALUES ('oauth-admission@example.invalid','fixture','admin','active') RETURNING id`).Scan(&userID))
+	postgrescontainer.CreateAdmin(t, db, "other-admin@example.invalid")
+	userID := postgrescontainer.CreateAdmin(t, db, "oauth-admission@example.invalid")
 	require.NoError(t, repo.Transaction(ctx, func(ctx context.Context) error {
 		for _, state := range []struct {
 			role    string // current account global role
@@ -256,7 +252,11 @@ func TestMCPOAuthAdministratorAdmissionUsesTransaction(t *testing.T) {
 			{role: "admin", status: "active", deleted: true},
 			{role: "admin", status: "active", allowed: true},
 		} {
-			_, err := repo.query(ctx).ExecContext(ctx, `UPDATE users SET role=$2,status=$3,deleted_at=CASE WHEN $4 THEN NOW() ELSE NULL END WHERE id=$1`, userID, state.role, state.status, state.deleted)
+			_, err := repo.query(ctx).ExecContext(ctx, `UPDATE users SET status=$2,deleted_at=CASE WHEN $3 THEN NOW() ELSE NULL END WHERE id=$1`, userID, state.status, state.deleted)
+			require.NoError(t, err)
+			if !state.deleted {
+				_, err = repo.query(ctx).ExecContext(ctx, "SELECT set_super_admin($1,$2)", userID, state.role == "admin")
+			}
 			require.NoError(t, err)
 			allowed, err := repo.IsAdministrator(ctx, userID)
 			require.NoError(t, err)

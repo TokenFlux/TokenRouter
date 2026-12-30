@@ -9,8 +9,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 )
 
-// admin_roles.go defines delegated management access independently of the
-// account's global role, gateway capabilities and team membership.
+// admin_roles.go defines built-in and custom site roles, independent of
+// gateway capabilities and team membership.
 
 const (
 	// Data permissions only widen fields on an independently authorized action.
@@ -26,12 +26,14 @@ const (
 // AdminAccess is the current union of concrete grants for an account.
 type AdminAccess struct {
 	Version     int64    `json:"version"`
-	RoleIDs     []int64  `json:"role_ids"`
+	RoleIDs     []int64  `json:"role_ids"` // assignable roles, excluding the mandatory base
+	SuperAdmin  bool     `json:"super_admin,omitempty"`
 	Permissions []string `json:"permissions"`
 }
 
 // AdminRole contains explicit grants. Templates are copied, never linked.
 type AdminRole struct {
+	Builtin     string   `json:"builtin,omitempty"` // stable key for immutable system roles
 	ID          int64    `json:"id"`
 	Name        string   `json:"name"`
 	Description string   `json:"description"`
@@ -55,22 +57,26 @@ type AdminAccessReader interface {
 type AdminRoleStore interface {
 	AdminAccessReader
 	AdminRoles(context.Context) ([]AdminRole, error)
+	AdminRoleNames(context.Context, []int64) (map[int64][]string, error)
 	SaveAdminRole(context.Context, int64, AdminRole) (int64, error)
 	DeleteAdminRole(context.Context, int64, int64, int64) error
 	AssignAdminRoles(context.Context, int64, int64, AdminAssignment) error
 }
 
-// Allows checks an exact action, never a module prefix.
-func (a AdminAccess) Allows(action string) bool { return slices.Contains(a.Permissions, action) }
+// Allows applies the built-in administrator grant or an exact custom grant.
+func (a AdminAccess) Allows(action string) bool {
+	return a.SuperAdmin || slices.Contains(a.Permissions, action)
+}
 
 // CanEnter requires an actionable permission. Data flags alone have no entrypoint.
 func (a AdminAccess) CanEnter() bool {
-	return slices.ContainsFunc(a.Permissions, func(id string) bool { return !strings.HasPrefix(id, "data.") })
+	return a.SuperAdmin || slices.ContainsFunc(a.Permissions, func(id string) bool { return !strings.HasPrefix(id, "data.") })
 }
 
 // Intersect restricts delegation to the current credential.
 func (a AdminAccess) Intersect(ids []string) AdminAccess {
 	out := a
+	out.SuperAdmin = false
 	out.Permissions = make([]string, 0, len(ids))
 	for _, id := range ids {
 		if a.Allows(id) {

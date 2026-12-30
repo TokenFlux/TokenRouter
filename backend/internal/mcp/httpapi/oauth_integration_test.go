@@ -91,8 +91,7 @@ func newOAuthFixture(t *testing.T) *oauthFixture {
 	t.Helper()
 	base := newMCPFixture(t)
 	db := postgrescontainer.New(t)
-	var id int64
-	require.NoError(t, db.QueryRow(`INSERT INTO users(email,password_hash,role,status) VALUES('oauth@example.invalid','unused','admin','active') RETURNING id`).Scan(&id))
+	id := postgrescontainer.CreateAdmin(t, db, "oauth@example.invalid")
 	router, ok := base.handler.router.(*gin.Engine)
 	require.True(t, ok)
 	server := httptest.NewUnstartedServer(router)
@@ -460,8 +459,7 @@ func TestOAuthRevocationFailureRollsBack(t *testing.T) {
 // never restore the revoked access and refresh credentials for either token hint.
 func TestOAuthRevocationDuringAdmissionDenial(t *testing.T) {
 	f := newOAuthFixture(t)
-	_, backupErr := f.db.ExecContext(t.Context(), `INSERT INTO users(email,password_hash,role,status) VALUES ('other-admin@example.invalid','fixture','admin','active')`)
-	require.NoError(t, backupErr)
+	postgrescontainer.CreateAdmin(t, f.db, "other-admin@example.invalid")
 	for _, denial := range []string{"disabled", "expired", "demoted"} {
 		for _, kind := range []string{"access_token", "refresh_token"} {
 			t.Run(denial+"/"+kind, func(t *testing.T) {
@@ -481,11 +479,11 @@ func TestOAuthRevocationDuringAdmissionDenial(t *testing.T) {
 				var updated *identity.MCPOAuthGrant
 				if denial == "demoted" {
 					f.accounts.role.Store(identity.RoleUser)
-					_, err = f.db.ExecContext(t.Context(), `UPDATE users SET role='user' WHERE id=$1`, f.userID)
+					_, err = f.db.ExecContext(t.Context(), `SELECT set_super_admin($1,false)`, f.userID)
 					require.NoError(t, err)
 					t.Cleanup(func() {
 						f.accounts.role.Store(identity.RoleAdmin)
-						_, restoreErr := f.db.Exec(`UPDATE users SET role='admin' WHERE id=$1`, f.userID)
+						_, restoreErr := f.db.Exec(`SELECT set_super_admin($1,true)`, f.userID)
 						require.NoError(t, restoreErr)
 					})
 				} else {
@@ -510,7 +508,7 @@ func TestOAuthRevocationDuringAdmissionDenial(t *testing.T) {
 				require.Equal(t, http.StatusOK, response.StatusCode)
 				if denial == "demoted" {
 					f.accounts.role.Store(identity.RoleAdmin)
-					_, err = f.db.ExecContext(t.Context(), `UPDATE users SET role='admin' WHERE id=$1`, f.userID)
+					_, err = f.db.ExecContext(t.Context(), `SELECT set_super_admin($1,true)`, f.userID)
 					require.NoError(t, err)
 				} else {
 					input.Enabled = true

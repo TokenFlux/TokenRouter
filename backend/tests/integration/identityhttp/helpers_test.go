@@ -972,7 +972,6 @@ func (r *oauthPendingFlowUserRepo) Create(ctx context.Context, user *identitycor
 		SetUsername(user.Username).
 		SetNotes(user.Notes).
 		SetPasswordHash(user.PasswordHash).
-		SetRole(user.Role).
 		SetBalance(user.Balance).
 		SetConcurrency(user.Concurrency).
 		SetStatus(user.Status).
@@ -1043,7 +1042,6 @@ func (r *oauthPendingFlowUserRepo) Update(ctx context.Context, user *identitycor
 		SetUsername(user.Username).
 		SetNotes(user.Notes).
 		SetPasswordHash(user.PasswordHash).
-		SetRole(user.Role).
 		SetBalance(user.Balance).
 		SetConcurrency(user.Concurrency).
 		SetStatus(user.Status).
@@ -1444,7 +1442,7 @@ func oauthPendingFlowServiceUser(entity *dbent.User) *identitycore.User {
 		Username:            entity.Username,
 		Notes:               entity.Notes,
 		PasswordHash:        entity.PasswordHash,
-		Role:                entity.Role,
+		Role:                entity.AccountRole(),
 		Balance:             entity.Balance,
 		Concurrency:         entity.Concurrency,
 		Status:              entity.Status,

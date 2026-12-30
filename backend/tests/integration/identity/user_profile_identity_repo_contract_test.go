@@ -95,7 +95,6 @@ func (s *UserProfileIdentityRepoSuite) mustCreateUser(label string) *dbent.User 
 	user, err := s.client.User.Create().
 		SetEmail(fmt.Sprintf("%s-%d@example.com", label, time.Now().UnixNano())).
 		SetPasswordHash("test-password-hash").
-		SetRole("user").
 		SetStatus("active").
 		Save(s.ctx)
 	s.Require().NoError(err)

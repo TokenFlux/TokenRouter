@@ -105,7 +105,6 @@ func (s *APIKeyRepoSuite) mustCreateUser(email string) *identity.User {
 		SetEmail(email).
 		SetPasswordHash("test-password-hash").
 		SetStatus(billing.StatusActive).
-		SetRole(identity.RoleUser).
 		Save(s.ctx)
 	s.Require().NoError(err, "create user")
 	return identitypostgres.UserFromEntity(u)

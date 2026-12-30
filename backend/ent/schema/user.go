@@ -1,16 +1,19 @@
 package schema
 
 import (
+	"context"
 	"fmt"
 
 	"entgo.io/ent"
 	"entgo.io/ent/dialect"
 	"entgo.io/ent/dialect/entsql"
+	"entgo.io/ent/dialect/sql"
 	"entgo.io/ent/schema"
 	"entgo.io/ent/schema/edge"
 	"entgo.io/ent/schema/field"
 	"entgo.io/ent/schema/index"
 
+	"github.com/TokenFlux/TokenRouter/ent/intercept"
 	"github.com/TokenFlux/TokenRouter/ent/schema/mixins"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 )
@@ -44,7 +47,7 @@ func (User) Mixin() []ent.Mixin {
 }
 
 // Fields describes account identity, wallet, limits, profile, and notification
-// preferences. Generated Ent inserts start active with the user role, five
+// preferences. Generated Ent inserts start active with five
 // concurrent requests, and zero wallet amounts. Signup-source validation accepts
 // the seven supported authentication source names exactly.
 func (User) Fields() []ent.Field {
@@ -59,10 +62,6 @@ func (User) Fields() []ent.Field {
 		field.String("password_hash").
 			MaxLen(255).
 			NotEmpty(),
-		// Global account role.
-		field.String("role").
-			MaxLen(20).
-			Default(identity.RoleUser),
 		// balance and frozen_balance distinguish spendable wallet funds from
 		// task reservations. Task reservation subtracts from balance and adds
 		// to frozen_balance; release returns the reserved amount, and capture
@@ -226,4 +225,20 @@ func (User) Indexes() []ent.Index {
 		index.Fields("status"),
 		index.Fields("deleted_at"),
 	}
+}
+
+// Interceptors derives the legacy role in the same snapshot as the account.
+// Scalar queries and traversals must keep their original column shape.
+func (User) Interceptors() []ent.Interceptor {
+	return []ent.Interceptor{intercept.Func(func(ctx context.Context, q intercept.Query) error {
+		switch ent.QueryFromContext(ctx).Op {
+		case ent.OpQueryAll, ent.OpQueryOnly, ent.OpQueryFirst:
+			q.WhereP(func(s *sql.Selector) {
+				if s.Dialect() == dialect.Postgres {
+					s.AppendSelectExprAs(sql.Raw("account_role("+s.C("id")+")"), "account_role")
+				}
+			})
+		}
+		return nil
+	})}
 }

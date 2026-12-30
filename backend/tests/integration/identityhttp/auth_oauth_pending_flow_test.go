@@ -119,7 +119,6 @@ func TestExchangePendingOAuthCompletionPreviewThenFinalizeAppliesAdoptionDecisio
 		SetEmail("linuxdo-123@linuxdo-connect.invalid").
 		SetUsername("legacy-name").
 		SetPasswordHash("hash").
-		SetRole(identitycore.RoleUser).
 		SetStatus(billing.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)
@@ -236,7 +235,6 @@ func TestExchangePendingOAuthCompletionSkipsInvalidAvatarAdoptionWithoutBlocking
 		SetEmail("invalid-avatar@example.com").
 		SetUsername("legacy-name").
 		SetPasswordHash("hash").
-		SetRole(identitycore.RoleUser).
 		SetStatus(billing.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)
@@ -314,7 +312,6 @@ func TestExchangePendingOAuthCompletionBindCurrentUserPreviewThenFinalizeBindsId
 		SetEmail("bind-target@example.com").
 		SetUsername("legacy-name").
 		SetPasswordHash("hash").
-		SetRole(identitycore.RoleUser).
 		SetStatus(billing.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)
@@ -436,7 +433,6 @@ func TestExchangePendingOAuthCompletionBindCurrentUserOwnershipConflict(t *testi
 		SetEmail("bind-conflict-target@example.com").
 		SetUsername("target-user").
 		SetPasswordHash("hash").
-		SetRole(identitycore.RoleUser).
 		SetStatus(billing.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)
@@ -445,7 +441,6 @@ func TestExchangePendingOAuthCompletionBindCurrentUserOwnershipConflict(t *testi
 		SetEmail("bind-conflict-owner@example.com").
 		SetUsername("owner-user").
 		SetPasswordHash("hash").
-		SetRole(identitycore.RoleUser).
 		SetStatus(billing.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)
@@ -528,7 +523,6 @@ func TestExchangePendingOAuthCompletionLoginFalseFalseBindsIdentityWithoutAdopti
 		SetEmail("login-false@example.com").
 		SetUsername("legacy-name").
 		SetPasswordHash("hash").
-		SetRole(identitycore.RoleUser).
 		SetStatus(billing.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)
@@ -607,7 +601,6 @@ func TestExchangePendingOAuthCompletionLoginReassignsExistingDecisionIdentityRef
 		SetEmail("login-reassign@example.com").
 		SetUsername("legacy-name").
 		SetPasswordHash("hash").
-		SetRole(identitycore.RoleUser).
 		SetStatus(billing.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)
@@ -721,7 +714,6 @@ func TestExchangePendingOAuthCompletionLoginWithoutDecisionStillBindsIdentity(t 
 		SetEmail("login-nodecision@example.com").
 		SetUsername("legacy-name").
 		SetPasswordHash("hash").
-		SetRole(identitycore.RoleUser).
 		SetStatus(billing.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)
@@ -789,7 +781,6 @@ func TestExchangePendingOAuthCompletionExistingLoginWithSuggestedProfileSkipsAdo
 		SetEmail("existing-login@example.com").
 		SetUsername("existing-login-user").
 		SetPasswordHash("hash").
-		SetRole(identitycore.RoleUser).
 		SetStatus(billing.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)
@@ -895,7 +886,6 @@ func TestExchangePendingOAuthCompletionBlocksBackendModeBeforeReturningTokenPayl
 		SetEmail("blocked@example.com").
 		SetUsername("blocked-user").
 		SetPasswordHash("hash").
-		SetRole(identitycore.RoleUser).
 		SetStatus(billing.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)
@@ -949,7 +939,6 @@ func TestExchangePendingOAuthCompletionRejectsDisabledTargetUser(t *testing.T) {
 		SetEmail("disabled-linked@example.com").
 		SetUsername("disabled-linked-user").
 		SetPasswordHash("hash").
-		SetRole(identitycore.RoleUser).
 		SetStatus(identitycore.StatusDisabled).
 		Save(ctx)
 	require.NoError(t, err)
@@ -1007,7 +996,6 @@ func TestExchangePendingOAuthCompletionChoiceStateDoesNotBindIdentity(t *testing
 		SetEmail("victim@example.com").
 		SetUsername("victim-user").
 		SetPasswordHash("hash").
-		SetRole(identitycore.RoleUser).
 		SetStatus(billing.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)
@@ -1244,7 +1232,6 @@ func TestCreateOIDCOAuthAccountExistingEmailReturnsChoicePendingSessionState(t *
 		SetEmail("owner@example.com").
 		SetUsername("owner-user").
 		SetPasswordHash("hash").
-		SetRole(identitycore.RoleUser).
 		SetStatus(billing.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)
@@ -1323,7 +1310,6 @@ func TestCreateOIDCOAuthAccountExistingEmailNormalizesLegacySpacingAndCase(t *te
 		SetEmail(" Owner@Example.com ").
 		SetUsername("owner-user").
 		SetPasswordHash("hash").
-		SetRole(identitycore.RoleUser).
 		SetStatus(billing.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)
@@ -1442,7 +1428,6 @@ func TestSendPendingOAuthVerifyCodeExistingEmailReturnsBindLoginState(t *testing
 		SetEmail("owner@example.com").
 		SetUsername("owner-user").
 		SetPasswordHash("hash").
-		SetRole(identitycore.RoleUser).
 		SetStatus(billing.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)
@@ -1607,7 +1592,6 @@ func TestCreateOIDCOAuthAccountRollsBackCreatedUserWhenBindingFails(t *testing.T
 		SetEmail("inviter@example.com").
 		SetUsername("inviter").
 		SetPasswordHash("hash").
-		SetRole(identitycore.RoleUser).
 		SetStatus(billing.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)
@@ -1617,7 +1601,6 @@ func TestCreateOIDCOAuthAccountRollsBackCreatedUserWhenBindingFails(t *testing.T
 		SetEmail("owner@example.com").
 		SetUsername("owner-user").
 		SetPasswordHash("hash").
-		SetRole(identitycore.RoleUser).
 		SetStatus(billing.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)
@@ -1783,7 +1766,6 @@ func TestBindOIDCOAuthLoginBindsExistingUserAndConsumesSession(t *testing.T) {
 		SetEmail("owner@example.com").
 		SetUsername("owner-user").
 		SetPasswordHash(passwordHash).
-		SetRole(identitycore.RoleUser).
 		SetStatus(billing.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)
@@ -1860,7 +1842,6 @@ func TestBindOIDCOAuthLoginBlocksBackendModeBeforeTokenIssue(t *testing.T) {
 		SetEmail("owner@example.com").
 		SetUsername("owner-user").
 		SetPasswordHash(passwordHash).
-		SetRole(identitycore.RoleUser).
 		SetStatus(billing.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)
@@ -1925,7 +1906,6 @@ func TestBindOIDCOAuthLoginRejectsInvalidPasswordWithoutConsumingSession(t *test
 		SetEmail("owner@example.com").
 		SetUsername("owner-user").
 		SetPasswordHash(passwordHash).
-		SetRole(identitycore.RoleUser).
 		SetStatus(billing.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)
@@ -1993,7 +1973,6 @@ func TestBindOIDCOAuthLoginReclaimsIdentityOwnedBySoftDeletedUser(t *testing.T) 
 		SetEmail("old-owner@example.com").
 		SetUsername("old-owner").
 		SetPasswordHash(oldOwnerHash).
-		SetRole(identitycore.RoleUser).
 		SetStatus(billing.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)
@@ -2016,7 +1995,6 @@ func TestBindOIDCOAuthLoginReclaimsIdentityOwnedBySoftDeletedUser(t *testing.T) 
 		SetEmail("owner@example.com").
 		SetUsername("owner-user").
 		SetPasswordHash(newOwnerHash).
-		SetRole(identitycore.RoleUser).
 		SetStatus(billing.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)
@@ -2084,7 +2062,6 @@ func TestBindOIDCOAuthLoginAppliesFirstBindGrantOnce(t *testing.T) {
 		SetPasswordHash(passwordHash).
 		SetBalance(5).
 		SetConcurrency(2).
-		SetRole(identitycore.RoleUser).
 		SetStatus(billing.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)
@@ -2184,7 +2161,6 @@ func TestResolvePendingOAuthTargetUserIDNormalizesLegacySpacingAndCase(t *testin
 		SetEmail(" Owner@Example.com ").
 		SetUsername("owner-user").
 		SetPasswordHash("hash").
-		SetRole(identitycore.RoleUser).
 		SetStatus(billing.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)
@@ -2232,7 +2208,6 @@ func TestBindOIDCOAuthLoginReturns2FAChallengeWhenUserHasTotp(t *testing.T) {
 		SetEmail("owner@example.com").
 		SetUsername("owner-user").
 		SetPasswordHash(passwordHash).
-		SetRole(identitycore.RoleUser).
 		SetStatus(billing.StatusActive).
 		SetTotpEnabled(true).
 		SetTotpSecretEncrypted(secret).
@@ -2332,7 +2307,6 @@ func TestLogin2FACompletesPendingOAuthBindAndConsumesSession(t *testing.T) {
 		SetPasswordHash(passwordHash).
 		SetBalance(1.5).
 		SetConcurrency(4).
-		SetRole(identitycore.RoleUser).
 		SetStatus(billing.StatusActive).
 		SetTotpEnabled(true).
 		SetTotpSecretEncrypted(secret).

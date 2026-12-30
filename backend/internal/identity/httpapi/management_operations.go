@@ -418,7 +418,8 @@ var ManagementOperations = map[string]*adminapi.Operation{
 			"notes, API key, and exact positive decimal user ID lookup. Supports dynamic custom attribute " +
 			"filters via attr[<positive_id>] query parameters and sorting by balance_recharge_multiplier. " +
 			"Unsupported API-key group IDs are ignored, and failed concurrency reads leave the account " +
-			"page available. This operation is available through read_operation.",
+			"page available. Only super administrator JWT sessions may request include_admin_roles, role_id or admin_roles sorting. " +
+			"This operation is available through read_operation.",
 		Method:      "GET",
 		Path:        "/api/v1/admin/users",
 		ReadOnly:    true,
@@ -426,7 +427,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		BrowserPath: "/admin/users",
 		Input: adminapi.ArgumentsWithQueryPatterns(
 			"/api/v1/admin/users",
-			[]string{"api_key_group_id", "group_name", "include_subscriptions", "page", "page_size", "role", "search", "sort_by", "sort_order", "status"},
+			[]string{"api_key_group_id", "group_name", "include_admin_roles", "include_subscriptions", "page", "page_size", "role", "role_id", "search", "sort_by", "sort_order", "status"},
 			map[string]*jsonschema.Schema{`^attr\[[1-9][0-9]*\]$`: {Type: "string", Description: "Filter accounts matching custom user attribute definition ID."}},
 			nil,
 		),

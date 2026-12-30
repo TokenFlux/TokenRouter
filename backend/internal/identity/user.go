@@ -73,7 +73,7 @@ type User struct {
 	AvatarByteSize int     // bytes
 	AvatarSHA256   string  // hexadecimal avatar content digest
 	PasswordHash   string  // stored bcrypt password hash
-	Role           string  // stored global account role
+	Role           string  // built-in role projected from memberships
 	Balance        float64 // available account balance in USD
 	FrozenBalance  float64 // held account balance in USD
 	Concurrency    int     // concurrent request allowance
@@ -156,14 +156,14 @@ type User struct {
 // authorization.
 type Principal struct {
 	UserID int64  // authenticated local account identifier
-	Role   string // current global account role
+	Role   string // current built-in role
 	// SessionID identifies the JWT session or the browser session that
 	// approved an MCP dispatch. Unconfirmed dispatches have no session.
 	SessionID      string
 	CredentialKind string // jwt, api_key, or mcp_token
 }
 
-// IsAdmin reports whether the stored global role equals the administrator
+// IsAdmin reports whether the projected built-in role equals the administrator
 // label.
 func (u *User) IsAdmin() bool {
 	return u.Role == RoleAdmin

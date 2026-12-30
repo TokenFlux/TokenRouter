@@ -18,6 +18,7 @@ import (
 	keydto "github.com/TokenFlux/TokenRouter/internal/apikey/httpapi/dto"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
+	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	routingdto "github.com/TokenFlux/TokenRouter/internal/routing/httpapi/dto"
 )
@@ -34,6 +35,12 @@ import (
 // Gin subject, making required step-up return unauthorized while ordinary
 // account edits reach the stub. Search cases inspect the service input after
 // the handler rune cap, including ASCII and multibyte text.
+
+// roleNameReader records the page batches requested by the list handler.
+type roleNameReader struct {
+	identity.AdminRoleStore
+	batches [][]int64
+}
 
 // adminUserFixture supplies controlled account and key results while recording
 // administrator handler inputs.
@@ -334,6 +341,54 @@ func TestUserHandlerBindAuthIdentityMapsRequest(t *testing.T) {
 	require.Equal(t, "subject-123", adminSvc.boundAuthIdentity.ProviderSubject)
 	require.Nil(t, adminSvc.boundAuthIdentity.Channel)
 	require.Equal(t, float64(12), adminSvc.boundAuthIdentity.Metadata["report_id"])
+}
+
+func (r *roleNameReader) AdminRoleNames(_ context.Context, ids []int64) (map[int64][]string, error) {
+	r.batches = append(r.batches, ids)
+	return map[int64][]string{7: {"Finance", "Support"}}, nil
+}
+
+// TestUserListRoleNames verifies that the optional role summary is scoped
+// to interactive super administrators, independently of users.list grants.
+func TestUserListRoleNames(t *testing.T) {
+	users := newAdminUserStub()
+	users.users = []identity.User{{ID: 5, Role: identity.RoleUser}, {ID: 7, Role: identity.RoleUser}}
+	handler := newAdminUserTestHandler(users)
+	roles := &roleNameReader{}
+	handler.Roles = roles
+	list := func(actor, kind, query string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodGet, "/api/v1/admin/users"+query, nil)
+		authctx.SetPrincipal(c, identity.Principal{UserID: 1, Role: actor, CredentialKind: kind}, 1, "")
+		handler.List(c)
+		return w
+	}
+	const query = "?include_admin_roles=true"
+	require.Equal(t, http.StatusForbidden, list(identity.RoleUser, "jwt", "?role_id=1").Code)
+	require.Equal(t, http.StatusForbidden, list(identity.RoleAdmin, "mcp_token", "?sort_by=ADMIN_ROLES").Code)
+	require.Equal(t, http.StatusBadRequest, list(identity.RoleAdmin, "jwt", "?role_id=0").Code)
+	require.Equal(t, http.StatusBadRequest, list(identity.RoleAdmin, "jwt", "?role_id=1&role=user").Code)
+	require.Equal(t, http.StatusForbidden, list(identity.RoleUser, "jwt", query).Code)
+	require.Equal(t, http.StatusForbidden, list(identity.RoleAdmin, "mcp_token", query).Code)
+	require.NotContains(t, list(identity.RoleAdmin, "jwt", "").Body.String(), "admin_role_names")
+	require.Empty(t, roles.batches)
+	page := list(identity.RoleAdmin, "jwt", query)
+	require.Equal(t, http.StatusOK, page.Code)
+	require.Equal(t, [][]int64{{5, 7}}, roles.batches)
+	var result struct {
+		Data struct {
+			Items []struct {
+				Role           string   `json:"role"`
+				AdminRoleNames []string `json:"admin_role_names"`
+			} `json:"items"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(page.Body.Bytes(), &result))
+	require.Len(t, result.Data.Items, 2)
+	require.Nil(t, result.Data.Items[0].AdminRoleNames)
+	require.Equal(t, identity.RoleUser, result.Data.Items[1].Role)
+	require.Equal(t, []string{"Finance", "Support"}, result.Data.Items[1].AdminRoleNames)
 }
 
 // TestUserHandlerListIncludesActivityFieldsAndSortParams supplies distinct

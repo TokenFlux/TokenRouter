@@ -19,6 +19,7 @@ export interface AdminUser extends User {
   // Current concurrent requests returned by the administrator user list; other user
   // endpoints omit this observation.
   current_concurrency?: number // Current concurrent request count.
+  admin_role_names?: string[] // Assigned role labels in the super administrator's user list.
 }
 
 // UpdateUserRequest supplies administrative changes to account access, balances, and

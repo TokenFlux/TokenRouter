@@ -358,9 +358,12 @@ RequestLogger
 
 ### 管理角色与授权
 
-- `GET /api/v1/auth/me` 在普通账号资料的 `admin_access` 中返回当前 `role_ids`、`permissions` 和 `version`。管理页面按操作 ID 判断入口，无授权记录的账号省略该字段，客户端视为空集合。
-- 超级管理员访问 `GET /api/v1/admin/roles` 查看五套模板、权限目录和角色，`POST` 新建角色，`PUT /:id` 更新，`DELETE /:id?version=…` 删除无成员角色。保留操作拒绝写入岗位。
-- `GET /api/v1/admin/users/:id/roles` 读取成员授权版本和并集，`PUT` 用 `role_ids` 与 `version` 整体替换角色。版本过期返回 409。写备注单独使用 `PUT /api/v1/admin/users/:id/notes`，只接受 `notes`。
+- `GET /api/v1/auth/me` 在非超级管理员资料的 `admin_access` 中返回当前 `role_ids`、`permissions` 和 `version`。管理页面按操作 ID 判断入口，无授权记录的账号省略该字段，客户端视为空集合。
+- 超级管理员的 JWT 会话可向 `GET /api/v1/admin/users` 传入 `include_admin_roles=true`，批量返回该页账号的自定义角色名称 `admin_role_names`。未分配时省略。传入 `role_id` 按实际角色筛选，普通用户选项只匹配没有其他角色的账号。`sort_by=admin_roles` 按角色名排序。岗位账号和 MCP 凭据使用这些选项返回 403。
+- 兼容字段 `role` 和旧筛选、排序仍使用内置角色推导的 `admin` 或 `user`。`role_id` 与 `role` 不可同时筛选。旧创建和更新接口的 `role` 只设置超级管理员资格，保留自定义角色。
+- 超级管理员访问 `GET /api/v1/admin/roles` 查看五套模板、权限目录和角色。内置角色带 `builtin=user|admin`，权限由系统定义。`POST` 新建自定义角色，`PUT /:id` 更新，`DELETE /:id?version=…` 删除无成员的自定义角色。保留操作拒绝写入岗位。
+- `GET /api/v1/admin/users/:id/roles` 返回授权版本、`super_admin` 标志（为真时）、自定义权限并集和可分配的 `role_ids`。后者包含已选的超级管理员及自定义角色，不含固定的普通用户。`PUT` 用 `role_ids` 与 `version` 整体替换，空数组仅保留基础角色。版本过期返回 409。
+- 写备注单独使用 `PUT /api/v1/admin/users/:id/notes`，只接受 `notes`。
 
 ### 备份与系统维护
 

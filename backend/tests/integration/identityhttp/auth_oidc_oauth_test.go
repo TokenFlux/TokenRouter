@@ -257,7 +257,6 @@ func TestOIDCOAuthCallbackCreatesLoginPendingSessionForExistingIdentityUser(t *t
 		SetEmail(identitycore.OIDCSyntheticEmailFromIdentityKey(identitycore.OIDCIdentityKey(cfg.IssuerURL, "oidc-subject-login"))).
 		SetUsername("legacy-user").
 		SetPasswordHash("hash").
-		SetRole(identitycore.RoleUser).
 		SetStatus(billing.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)
@@ -331,7 +330,6 @@ func TestOIDCOAuthCallbackRejectsDisabledExistingIdentityUser(t *testing.T) {
 		SetEmail(identitycore.OIDCSyntheticEmailFromIdentityKey(identitycore.OIDCIdentityKey(cfg.IssuerURL, "oidc-disabled-subject"))).
 		SetUsername("disabled-user").
 		SetPasswordHash("hash").
-		SetRole(identitycore.RoleUser).
 		SetStatus(identitycore.StatusDisabled).
 		Save(ctx)
 	require.NoError(t, err)
@@ -391,7 +389,6 @@ func TestOIDCOAuthCallbackCreatesBindPendingSessionForCompatEmailUser(t *testing
 		SetEmail("legacy@example.com").
 		SetUsername("legacy-user").
 		SetPasswordHash("hash").
-		SetRole(identitycore.RoleUser).
 		SetStatus(billing.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)
@@ -464,7 +461,6 @@ func TestOIDCOAuthCallbackAllowsCompatEmailBindWhenUpstreamEmailIsUnverified(t *
 		SetEmail("owner@example.com").
 		SetUsername("owner-user").
 		SetPasswordHash("hash").
-		SetRole(identitycore.RoleUser).
 		SetStatus(billing.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)
@@ -572,7 +568,6 @@ func TestOIDCOAuthCallbackCreatesBindPendingSessionForCurrentUser(t *testing.T) 
 		SetEmail("current@example.com").
 		SetUsername("current-user").
 		SetPasswordHash("hash").
-		SetRole(identitycore.RoleUser).
 		SetStatus(billing.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)
@@ -711,7 +706,6 @@ func TestCompleteOIDCOAuthRegistrationRejectsAdoptExistingUserSession(t *testing
 		SetEmail("owner@example.com").
 		SetUsername("owner-user").
 		SetPasswordHash("hash").
-		SetRole(identitycore.RoleUser).
 		SetStatus(billing.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)
@@ -897,7 +891,6 @@ func TestCompleteOIDCOAuthRegistrationRejectsIdentityOwnershipConflictBeforeUser
 		SetEmail("owner@example.com").
 		SetUsername("owner-user").
 		SetPasswordHash("hash").
-		SetRole(identitycore.RoleUser).
 		SetStatus(billing.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)

@@ -343,8 +343,8 @@ export default {
       "Are you sure you want to delete user '{email}'? This action cannot be undone.",
     searchPlaceholder: 'Search by ID, email, username, notes, or API key...',
     searchUsers: 'Search by ID, email, username, notes, or API key',
-    roleFilter: 'Role Filter',
-    allRoles: 'All Roles',
+    roleFilter: 'Role filter',
+    allRoles: 'All roles',
     allStatus: 'All Status',
     allGroups: 'All Groups',
     searchGroups: 'Search groups...',
@@ -568,7 +568,7 @@ export default {
     totalRecharged: 'Total Recharged',
     roles: {
       admin: 'Super administrator',
-      user: 'User',
+      user: 'Regular user',
     },
     // Settings Dropdowns
     columnSettings: 'Column Settings',

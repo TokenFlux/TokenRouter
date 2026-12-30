@@ -41,20 +41,20 @@ func TestAuthIdentityLegacyExternalBackfillMigration(t *testing.T) {
 
 	var linuxDoUserID int64
 	require.NoError(t, tx.QueryRowContext(ctx, `
-INSERT INTO users (email, password_hash, role, status, balance, concurrency)
-VALUES ('legacy-linuxdo@example.com', 'hash', 'user', 'active', 0, 1)
+INSERT INTO users (email, password_hash, status, balance, concurrency)
+VALUES ('legacy-linuxdo@example.com', 'hash', 'active', 0, 1)
 RETURNING id`).Scan(&linuxDoUserID))
 
 	var wechatUnionUserID int64
 	require.NoError(t, tx.QueryRowContext(ctx, `
-INSERT INTO users (email, password_hash, role, status, balance, concurrency)
-VALUES ('legacy-wechat-union@example.com', 'hash', 'user', 'active', 0, 1)
+INSERT INTO users (email, password_hash, status, balance, concurrency)
+VALUES ('legacy-wechat-union@example.com', 'hash', 'active', 0, 1)
 RETURNING id`).Scan(&wechatUnionUserID))
 
 	var wechatOpenIDOnlyUserID int64
 	require.NoError(t, tx.QueryRowContext(ctx, `
-INSERT INTO users (email, password_hash, role, status, balance, concurrency)
-VALUES ('legacy-wechat-openid@example.com', 'hash', 'user', 'active', 0, 1)
+INSERT INTO users (email, password_hash, status, balance, concurrency)
+VALUES ('legacy-wechat-openid@example.com', 'hash', 'active', 0, 1)
 RETURNING id`).Scan(&wechatOpenIDOnlyUserID))
 
 	// Seed a synthetic OpenID separately from its legacy table row. The
@@ -223,26 +223,26 @@ func TestAuthIdentityLegacyExternalMigrations_ChainHandlesMalformedAndNonObjectM
 
 	var linuxDoMalformedUserID int64
 	require.NoError(t, tx.QueryRowContext(ctx, `
-INSERT INTO users (email, password_hash, role, status, balance, concurrency)
-VALUES ('legacy-linuxdo-malformed@example.com', 'hash', 'user', 'active', 0, 1)
+INSERT INTO users (email, password_hash, status, balance, concurrency)
+VALUES ('legacy-linuxdo-malformed@example.com', 'hash', 'active', 0, 1)
 RETURNING id`).Scan(&linuxDoMalformedUserID))
 
 	var linuxDoArrayUserID int64
 	require.NoError(t, tx.QueryRowContext(ctx, `
-INSERT INTO users (email, password_hash, role, status, balance, concurrency)
-VALUES ('legacy-linuxdo-array@example.com', 'hash', 'user', 'active', 0, 1)
+INSERT INTO users (email, password_hash, status, balance, concurrency)
+VALUES ('legacy-linuxdo-array@example.com', 'hash', 'active', 0, 1)
 RETURNING id`).Scan(&linuxDoArrayUserID))
 
 	var wechatUnionArrayUserID int64
 	require.NoError(t, tx.QueryRowContext(ctx, `
-INSERT INTO users (email, password_hash, role, status, balance, concurrency)
-VALUES ('legacy-wechat-array@example.com', 'hash', 'user', 'active', 0, 1)
+INSERT INTO users (email, password_hash, status, balance, concurrency)
+VALUES ('legacy-wechat-array@example.com', 'hash', 'active', 0, 1)
 RETURNING id`).Scan(&wechatUnionArrayUserID))
 
 	var wechatOpenIDArrayUserID int64
 	require.NoError(t, tx.QueryRowContext(ctx, `
-INSERT INTO users (email, password_hash, role, status, balance, concurrency)
-VALUES ('legacy-wechat-openid-array@example.com', 'hash', 'user', 'active', 0, 1)
+INSERT INTO users (email, password_hash, status, balance, concurrency)
+VALUES ('legacy-wechat-openid-array@example.com', 'hash', 'active', 0, 1)
 RETURNING id`).Scan(&wechatOpenIDArrayUserID))
 
 	var linuxDoMalformedLegacyID int64
@@ -409,8 +409,8 @@ func TestAuthIdentityLegacyExternalSafetyMigration_ReportsConflictsAndDowngrades
 	} {
 		var userID int64
 		require.NoError(t, tx.QueryRowContext(ctx, `
-INSERT INTO users (email, password_hash, role, status, balance, concurrency)
-VALUES ($1, 'hash', 'user', 'active', 0, 1)
+INSERT INTO users (email, password_hash, status, balance, concurrency)
+VALUES ($1, 'hash', 'active', 0, 1)
 RETURNING id`, email).Scan(&userID))
 		userIDs = append(userIDs, userID)
 	}
@@ -627,26 +627,26 @@ func TestAuthIdentityLegacyExternalBackfillMigration_SkipsAmbiguousCanonicalSubj
 
 	var linuxDoFirstUserID int64
 	require.NoError(t, tx.QueryRowContext(ctx, `
-INSERT INTO users (email, password_hash, role, status, balance, concurrency)
-VALUES ('legacy-linuxdo-ambiguous-a@example.com', 'hash', 'user', 'active', 0, 1)
+INSERT INTO users (email, password_hash, status, balance, concurrency)
+VALUES ('legacy-linuxdo-ambiguous-a@example.com', 'hash', 'active', 0, 1)
 RETURNING id`).Scan(&linuxDoFirstUserID))
 
 	var linuxDoSecondUserID int64
 	require.NoError(t, tx.QueryRowContext(ctx, `
-INSERT INTO users (email, password_hash, role, status, balance, concurrency)
-VALUES ('legacy-linuxdo-ambiguous-b@example.com', 'hash', 'user', 'active', 0, 1)
+INSERT INTO users (email, password_hash, status, balance, concurrency)
+VALUES ('legacy-linuxdo-ambiguous-b@example.com', 'hash', 'active', 0, 1)
 RETURNING id`).Scan(&linuxDoSecondUserID))
 
 	var wechatFirstUserID int64
 	require.NoError(t, tx.QueryRowContext(ctx, `
-INSERT INTO users (email, password_hash, role, status, balance, concurrency)
-VALUES ('legacy-wechat-ambiguous-a@example.com', 'hash', 'user', 'active', 0, 1)
+INSERT INTO users (email, password_hash, status, balance, concurrency)
+VALUES ('legacy-wechat-ambiguous-a@example.com', 'hash', 'active', 0, 1)
 RETURNING id`).Scan(&wechatFirstUserID))
 
 	var wechatSecondUserID int64
 	require.NoError(t, tx.QueryRowContext(ctx, `
-INSERT INTO users (email, password_hash, role, status, balance, concurrency)
-VALUES ('legacy-wechat-ambiguous-b@example.com', 'hash', 'user', 'active', 0, 1)
+INSERT INTO users (email, password_hash, status, balance, concurrency)
+VALUES ('legacy-wechat-ambiguous-b@example.com', 'hash', 'active', 0, 1)
 RETURNING id`).Scan(&wechatSecondUserID))
 
 	require.NoError(t, tx.QueryRowContext(ctx, `
@@ -758,26 +758,26 @@ func TestAuthIdentityLegacyExternalMigrations_ReportAmbiguousCanonicalSubjectsWi
 
 	var linuxDoFirstUserID int64
 	require.NoError(t, tx.QueryRowContext(ctx, `
-INSERT INTO users (email, password_hash, role, status, balance, concurrency)
-VALUES ('legacy-linuxdo-conflict-a@example.com', 'hash', 'user', 'active', 0, 1)
+INSERT INTO users (email, password_hash, status, balance, concurrency)
+VALUES ('legacy-linuxdo-conflict-a@example.com', 'hash', 'active', 0, 1)
 RETURNING id`).Scan(&linuxDoFirstUserID))
 
 	var linuxDoSecondUserID int64
 	require.NoError(t, tx.QueryRowContext(ctx, `
-INSERT INTO users (email, password_hash, role, status, balance, concurrency)
-VALUES ('legacy-linuxdo-conflict-b@example.com', 'hash', 'user', 'active', 0, 1)
+INSERT INTO users (email, password_hash, status, balance, concurrency)
+VALUES ('legacy-linuxdo-conflict-b@example.com', 'hash', 'active', 0, 1)
 RETURNING id`).Scan(&linuxDoSecondUserID))
 
 	var wechatFirstUserID int64
 	require.NoError(t, tx.QueryRowContext(ctx, `
-INSERT INTO users (email, password_hash, role, status, balance, concurrency)
-VALUES ('legacy-wechat-conflict-a@example.com', 'hash', 'user', 'active', 0, 1)
+INSERT INTO users (email, password_hash, status, balance, concurrency)
+VALUES ('legacy-wechat-conflict-a@example.com', 'hash', 'active', 0, 1)
 RETURNING id`).Scan(&wechatFirstUserID))
 
 	var wechatSecondUserID int64
 	require.NoError(t, tx.QueryRowContext(ctx, `
-INSERT INTO users (email, password_hash, role, status, balance, concurrency)
-VALUES ('legacy-wechat-conflict-b@example.com', 'hash', 'user', 'active', 0, 1)
+INSERT INTO users (email, password_hash, status, balance, concurrency)
+VALUES ('legacy-wechat-conflict-b@example.com', 'hash', 'active', 0, 1)
 RETURNING id`).Scan(&wechatSecondUserID))
 
 	var linuxDoFirstLegacyID int64
@@ -905,14 +905,14 @@ ALTER COLUMN report_type TYPE VARCHAR(40);
 
 	var oidcSyntheticUserID int64
 	require.NoError(t, tx.QueryRowContext(ctx, `
-INSERT INTO users (email, password_hash, role, status, balance, concurrency)
-VALUES ('oidc-before-121@oidc-connect.invalid', 'hash', 'user', 'active', 0, 1)
+INSERT INTO users (email, password_hash, status, balance, concurrency)
+VALUES ('oidc-before-121@oidc-connect.invalid', 'hash', 'active', 0, 1)
 RETURNING id`).Scan(&oidcSyntheticUserID))
 
 	var linuxdoLegacyUserID int64
 	require.NoError(t, tx.QueryRowContext(ctx, `
-INSERT INTO users (email, password_hash, role, status, balance, concurrency)
-VALUES ('legacy-linuxdo-before-121@example.com', 'hash', 'user', 'active', 0, 1)
+INSERT INTO users (email, password_hash, status, balance, concurrency)
+VALUES ('legacy-linuxdo-before-121@example.com', 'hash', 'active', 0, 1)
 RETURNING id`).Scan(&linuxdoLegacyUserID))
 
 	var invalidMetadataLegacyID int64

@@ -24,8 +24,8 @@ func TestExactUserLookupCannotMatchNotesOrKeys(t *testing.T) {
 	store := NewUserStore(client, db)
 	service := identity.NewUserService(store, nil, nil, nil, nil)
 	var live, deleted int64
-	require.NoError(t, db.QueryRowContext(t.Context(), `INSERT INTO users(email,password_hash,username,notes,role,status) VALUES('Lookup@Example.Invalid','hash','ExactName','private-note-fragment','user','active') RETURNING id`).Scan(&live))
-	require.NoError(t, db.QueryRowContext(t.Context(), `INSERT INTO users(email,password_hash,username,role,status,deleted_at) VALUES('deleted@example.invalid','hash','DeletedName','user','active',$1) RETURNING id`, time.Now()).Scan(&deleted))
+	require.NoError(t, db.QueryRowContext(t.Context(), `INSERT INTO users(email,password_hash,username,notes,status) VALUES('Lookup@Example.Invalid','hash','ExactName','private-note-fragment','active') RETURNING id`).Scan(&live))
+	require.NoError(t, db.QueryRowContext(t.Context(), `INSERT INTO users(email,password_hash,username,status,deleted_at) VALUES('deleted@example.invalid','hash','DeletedName','active',$1) RETURNING id`, time.Now()).Scan(&deleted))
 	_, err := db.ExecContext(t.Context(), `INSERT INTO api_keys(user_id,key,name) VALUES($1,'sk-key-fragment','fixture')`, live)
 	require.NoError(t, err)
 	for _, name := range []string{"private-note-fragment", "key-fragment", "Exact", "%", "exactname"} {

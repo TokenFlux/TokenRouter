@@ -127,7 +127,6 @@ func TestGoogleOneTapLogsInExistingUser(t *testing.T) {
 		SetEmail("existing@example.com").
 		SetUsername("existing").
 		SetPasswordHash("hash").
-		SetRole(identity.RoleUser).
 		SetStatus(billing.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)
@@ -168,7 +167,6 @@ func TestGoogleOneTapRejectsDisabledExistingUser(t *testing.T) {
 		SetEmail("disabled@example.com").
 		SetUsername("disabled").
 		SetPasswordHash("hash").
-		SetRole(identity.RoleUser).
 		SetStatus(identity.StatusDisabled).
 		Save(ctx)
 	require.NoError(t, err)

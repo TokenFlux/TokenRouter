@@ -250,7 +250,6 @@ func TestAuthServiceLoginDefersLastLoginTouchUntilRecordSuccessfulLogin(t *testi
 	user, err := client.User.Create().
 		SetEmail("login@example.com").
 		SetPasswordHash(passwordHash).
-		SetRole(identitycore.RoleUser).
 		SetStatus(identitycore.StatusActive).
 		SetBalance(1).
 		SetConcurrency(1).
@@ -358,7 +357,6 @@ func TestAuthServiceLogin_DoesNotApplyEmailFirstBindDefaultsWhenBackfillingLegac
 		SetPasswordHash(passwordHash).
 		SetBalance(1.5).
 		SetConcurrency(2).
-		SetRole(identitycore.RoleUser).
 		SetStatus(identitycore.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)
@@ -423,7 +421,6 @@ func TestAuthServiceLogin_DoesNotApplyMergedEmailFirstBindDefaultsWhenBackfillin
 		SetPasswordHash(passwordHash).
 		SetBalance(1.5).
 		SetConcurrency(2).
-		SetRole(identitycore.RoleUser).
 		SetStatus(identitycore.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)
@@ -465,7 +462,6 @@ func TestAuthServiceLogin_DoesNotApplyEmailFirstBindDefaultsWhenIdentityAlreadyE
 		SetPasswordHash(passwordHash).
 		SetBalance(2).
 		SetConcurrency(3).
-		SetRole(identitycore.RoleUser).
 		SetStatus(identitycore.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)
@@ -516,7 +512,6 @@ func TestAuthServiceLogin_DoesNotRetryEmailFirstBindDefaultsForBackfilledEmailId
 		SetPasswordHash(passwordHash).
 		SetBalance(1.5).
 		SetConcurrency(2).
-		SetRole(identitycore.RoleUser).
 		SetStatus(identitycore.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)

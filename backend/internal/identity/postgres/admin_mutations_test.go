@@ -46,7 +46,6 @@ func TestAdminServiceBindUserAuthIdentityCreatesCanonicalAndChannelBinding(t *te
 	user, err := client.User.Create().
 		SetEmail("bind-target@example.com").
 		SetPasswordHash("hash").
-		SetRole(identitycore.RoleUser).
 		SetStatus(billing.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)
@@ -110,7 +109,6 @@ func TestAdminServiceBindUserAuthIdentityRejectsOtherOwner(t *testing.T) {
 	owner, err := client.User.Create().
 		SetEmail("owner@example.com").
 		SetPasswordHash("hash").
-		SetRole(identitycore.RoleUser).
 		SetStatus(billing.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)
@@ -118,7 +116,6 @@ func TestAdminServiceBindUserAuthIdentityRejectsOtherOwner(t *testing.T) {
 	target, err := client.User.Create().
 		SetEmail("target@example.com").
 		SetPasswordHash("hash").
-		SetRole(identitycore.RoleUser).
 		SetStatus(billing.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)
@@ -152,7 +149,6 @@ func TestAdminServiceBindUserAuthIdentityIsIdempotentForSameUser(t *testing.T) {
 	user, err := client.User.Create().
 		SetEmail("same-user@example.com").
 		SetPasswordHash("hash").
-		SetRole(identitycore.RoleUser).
 		SetStatus(billing.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)
@@ -200,7 +196,6 @@ func TestAdminServiceBindUserAuthIdentityReusesLegacyWeChatAliasRecords(t *testi
 	user, err := client.User.Create().
 		SetEmail("wechat-alias@example.com").
 		SetPasswordHash("hash").
-		SetRole(identitycore.RoleUser).
 		SetStatus(billing.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)
@@ -288,7 +283,6 @@ func TestAdminServiceBindUserAuthIdentityRejectsInvalidProviderType(t *testing.T
 	user, err := client.User.Create().
 		SetEmail("invalid-provider@example.com").
 		SetPasswordHash("hash").
-		SetRole(identitycore.RoleUser).
 		SetStatus(billing.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)

@@ -41,8 +41,8 @@ func TestUserListSearchAndActivityOrder(t *testing.T) {
 	ctx := context.Background()
 	ids := make([]int64, 4)
 	for i := range ids {
-		err := db.QueryRow(`INSERT INTO users(email,password_hash,username,notes,role,status)
-			VALUES($1,'hash',$2,$3,'user','active') RETURNING id`, fmt.Sprintf("user%d@test.local", i), fmt.Sprintf("测试%d", i), `literal %_\ Mixed`).Scan(&ids[i])
+		err := db.QueryRow(`INSERT INTO users(email,password_hash,username,notes,status)
+			VALUES($1,'hash',$2,$3,'active') RETURNING id`, fmt.Sprintf("user%d@test.local", i), fmt.Sprintf("测试%d", i), `literal %_\ Mixed`).Scan(&ids[i])
 		require.NoError(t, err)
 	}
 	_, err := db.Exec(`INSERT INTO api_keys(user_id,key,name,deleted_at) VALUES
@@ -132,7 +132,7 @@ func TestUserListSearchAndActivityOrder(t *testing.T) {
 	require.NoError(t, err)
 	_, err = db.Exec("INSERT INTO user_attribute_values(user_id,attribute_id,value) VALUES($1,$2,'match')", ids[0], attributeID)
 	require.NoError(t, err)
-	_, err = db.Exec("UPDATE users SET role='admin' WHERE id=$1", ids[0])
+	_, err = db.Exec("SELECT set_super_admin($1,true)", ids[0])
 	require.NoError(t, err)
 	_, err = db.Exec("UPDATE users SET status='disabled' WHERE id=$1", ids[1])
 	require.NoError(t, err)

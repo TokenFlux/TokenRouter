@@ -297,13 +297,21 @@ func TestProcessModes(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "config.yaml"), data, 0o600))
 		return dir, []string{"CONFIG_FILE=" + filepath.Join(dir, "config.yaml"), "PGAPPNAME=test-" + mode}
 	}
+	// Keep one administrator throughout the fixture, including between process runs.
+	var id int64
+	email := "test-jwtgen@example.com"
+	require.NoError(t, fixture.db.QueryRow("INSERT INTO users(email,password_hash) VALUES($1,'fixture') RETURNING id", email).Scan(&id))
+	_, err = fixture.db.Exec("SELECT set_super_admin($1,true)", id)
+	require.NoError(t, err)
 	// Seed administrator concurrency values 5, 12, and 30 before each start;
 	// both standard and simple modes must leave those persisted values unchanged.
 	for _, mode := range []string{"standard", "simple"} {
 		t.Run(mode+"-sigterm", func(t *testing.T) {
 			administrators := make(map[int64]int)
 			for _, concurrency := range []int{5, 12, 30} {
-				row, createErr := fixture.client.User.Create().SetEmail(fmt.Sprintf("upgrade-%s-%d@example.test", mode, concurrency)).SetPasswordHash("hash").SetRole("admin").SetConcurrency(concurrency).Save(ctx)
+				row, createErr := fixture.client.User.Create().SetEmail(fmt.Sprintf("upgrade-%s-%d@example.test", mode, concurrency)).SetPasswordHash("hash").SetConcurrency(concurrency).Save(ctx)
+				require.NoError(t, createErr)
+				_, createErr = fixture.db.Exec("SELECT set_super_admin($1,true)", row.ID)
 				require.NoError(t, createErr)
 				administrators[row.ID] = concurrency
 				t.Cleanup(func() { require.NoError(t, fixture.client.User.DeleteOneID(row.ID).Exec(context.Background())) })
@@ -478,12 +486,6 @@ func TestProcessModes(t *testing.T) {
 		build.Dir = backendRoot
 		data, e := build.CombinedOutput()
 		require.NoError(t, e, string(data))
-		var id int64
-		email := "test-jwtgen@example.com"
-		require.NoError(t, fixture.db.QueryRow("INSERT INTO users(email,password_hash,role,status) VALUES($1,'fixture','admin','active') RETURNING id", email).Scan(&id))
-		// Remove the temporary administrator on return so later process cases
-		// cannot select this fixture user or inherit its identity state.
-		defer func() { _, e := fixture.db.Exec("DELETE FROM users WHERE id=$1", id); require.NoError(t, e) }()
 		var secret string
 		require.NoError(t, fixture.db.QueryRow("SELECT value FROM security_secrets WHERE key='jwt_secret'").Scan(&secret))
 		for _, args := range [][]string{nil, {"-email", email}} {

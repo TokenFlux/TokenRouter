@@ -70,7 +70,7 @@ func TestGetByKeyForAuthLoadsUnavailableFallbackGroupID(t *testing.T) {
 		user.FieldEmail,
 		user.FieldUsername,
 		user.FieldStatus,
-		user.FieldRole,
+		"account_role",
 		user.FieldBalance,
 		user.FieldConcurrency,
 		user.FieldBalanceNotifyEnabled,

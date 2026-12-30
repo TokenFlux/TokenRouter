@@ -101,6 +101,7 @@ type UserAdministration interface {
 type AdminUserHandler[K any] struct {
 	idempotencyhttp.Executor // administrator idempotent JSON writer
 
+	Invalidator  identity.AdminInvalidator    // publishes changed built-in role projections
 	Roles        identity.AdminRoleStore      // role and credential mutation boundary
 	Operations   func() []*adminapi.Operation // mounted catalogue after router construction
 	adminService UserAdministration           // administrator account operation service
@@ -117,11 +118,12 @@ type AdminUserHandler[K any] struct {
 	stepUp func(*gin.Context) bool // requested administrator-role verification callback
 }
 
-// UserWithConcurrency adds the current observed request concurrency to
-// administrator account data.
+// UserWithConcurrency extends the user list with live concurrency and
+// optional custom role labels alongside the built-in role projection.
 type UserWithConcurrency[K any] struct {
-	dto.AdminUser[K]       // administrator account response data
-	CurrentConcurrency int `json:"current_concurrency"` // observed occupied request count
+	dto.AdminUser[K]            // administrator account response data
+	CurrentConcurrency int      `json:"current_concurrency"`        // observed occupied request count
+	AdminRoleNames     []string `json:"admin_role_names,omitempty"` // explicitly assigned staff roles
 }
 
 // CreateUserRequest carries administrator-created account credentials, limits,
@@ -277,6 +279,16 @@ func adminID(c *gin.Context) int64 {
 // unsupported API-key group IDs are ignored, and failed concurrency reads
 // leave the account page available.
 func (h *AdminUserHandler[K]) List(c *gin.Context) {
+	// A users.list grant alone must not expose other staff members' assignments.
+	includeRoles := response.ParseBoolQueryWithDefault(c.Query("include_admin_roles"), false)
+	sortBy := strings.ToLower(strings.TrimSpace(c.DefaultQuery("sort_by", "created_at")))
+	if includeRoles || c.Query("role_id") != "" || sortBy == "admin_roles" {
+		actor, ok := authctx.GetPrincipal(c)
+		if !ok || actor.Role != identity.RoleAdmin || actor.CredentialKind != "jwt" {
+			response.Forbidden(c, "Only super administrator sessions can list role assignments")
+			return
+		}
+	}
 	page, pageSize := response.ParsePagination(c)
 
 	search := c.Query("search")
@@ -298,7 +310,14 @@ func (h *AdminUserHandler[K]) List(c *gin.Context) {
 			filters.APIKeyGroupID = id
 		}
 	}
-	sortBy := c.DefaultQuery("sort_by", "created_at")
+	if raw := c.Query("role_id"); raw != "" {
+		id, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || id <= 0 || filters.Role != "" {
+			response.BadRequest(c, "Expected one positive role ID")
+			return
+		}
+		filters.RoleID = id
+	}
 	sortOrder := c.DefaultQuery("sort_order", "desc")
 	if raw, ok := c.GetQuery("include_subscriptions"); ok {
 		includeSubscriptions := response.ParseBoolQueryWithDefault(raw, true)
@@ -319,12 +338,26 @@ func (h *AdminUserHandler[K]) List(c *gin.Context) {
 		loadInfo, _ = h.concurrency(c.Request.Context(), users)
 	}
 
+	var roleNames map[int64][]string
+	if includeRoles && len(users) > 0 {
+		ids := make([]int64, len(users))
+		for i := range users {
+			ids[i] = users[i].ID
+		}
+		roleNames, err = h.Roles.AdminRoleNames(c.Request.Context(), ids)
+		if err != nil {
+			response.ErrorFrom(c, err)
+			return
+		}
+	}
+
 	out := make([]UserWithConcurrency[K], len(users))
 	for i := range users {
 		out[i] = UserWithConcurrency[K]{
-			AdminUser: *h.userResponse(&users[i]),
+			AdminUser:          *h.userResponse(&users[i]),
+			AdminRoleNames:     roleNames[users[i].ID],
+			CurrentConcurrency: loadInfo[users[i].ID],
 		}
-		out[i].CurrentConcurrency = loadInfo[users[i].ID]
 	}
 
 	response.Paginated(c, out, total, page, pageSize)

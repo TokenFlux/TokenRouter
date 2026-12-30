@@ -249,7 +249,6 @@ func TestUserRepositoryGetByEmailReportsNormalizedEmailConflict(t *testing.T) {
 		SetEmail("Conflict@Example.com").
 		SetUsername("conflict-user-1").
 		SetPasswordHash("hash").
-		SetRole(identity.RoleUser).
 		SetStatus(identity.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)
@@ -258,7 +257,6 @@ func TestUserRepositoryGetByEmailReportsNormalizedEmailConflict(t *testing.T) {
 		SetEmail(" conflict@example.com ").
 		SetUsername("conflict-user-2").
 		SetPasswordHash("hash").
-		SetRole(identity.RoleUser).
 		SetStatus(identity.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)
@@ -795,7 +793,6 @@ func TestUserServiceGetByIDConsolidatesPostgresReadAndPreservesNullSlices(t *tes
 			SetEmail("uncommitted@example.com").
 			SetUsername("tx-only-user").
 			SetPasswordHash("hash").
-			SetRole(identity.RoleUser).
 			SetStatus(identity.StatusActive).
 			Save(ctx)
 		require.NoError(t, err)

@@ -112,7 +112,7 @@ func userSummaryFromEntity(u *dbent.User) *billing.UserSummary {
 		ID:                         u.ID,
 		Email:                      u.Email,
 		Username:                   u.Username,
-		Role:                       u.Role,
+		Role:                       u.AccountRole(),
 		Balance:                    u.Balance,
 		FrozenBalance:              u.FrozenBalance,
 		Concurrency:                u.Concurrency,

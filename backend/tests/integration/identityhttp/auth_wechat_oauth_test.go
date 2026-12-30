@@ -413,7 +413,6 @@ func TestWeChatOAuthCallbackCreatesLoginPendingSessionForExistingIdentityUserWit
 		SetEmail(identitycore.WeChatSyntheticEmail("union-456")).
 		SetUsername("wechat-existing-user").
 		SetPasswordHash("hash").
-		SetRole(identitycore.RoleUser).
 		SetStatus(billing.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)
@@ -502,7 +501,6 @@ func TestWeChatOAuthCallbackRejectsDisabledExistingIdentityUser(t *testing.T) {
 		SetEmail(identitycore.WeChatSyntheticEmail("union-disabled")).
 		SetUsername("disabled-user").
 		SetPasswordHash("hash").
-		SetRole(identitycore.RoleUser).
 		SetStatus(identitycore.StatusDisabled).
 		Save(ctx)
 	require.NoError(t, err)
@@ -748,7 +746,6 @@ func TestWeChatOAuthCallbackBindUsesUnionCanonicalIdentityAcrossChannels(t *test
 				SetEmail("current@example.com").
 				SetUsername("current-user").
 				SetPasswordHash("hash").
-				SetRole(identitycore.RoleUser).
 				SetStatus(billing.StatusActive).
 				Save(context.Background())
 			require.NoError(t, err)
@@ -839,7 +836,6 @@ func TestWeChatOAuthCallbackBindRejectsCanonicalOwnershipConflict(t *testing.T) 
 		SetEmail("owner@example.com").
 		SetUsername("owner").
 		SetPasswordHash("hash").
-		SetRole(identitycore.RoleUser).
 		SetStatus(billing.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)
@@ -848,7 +844,6 @@ func TestWeChatOAuthCallbackBindRejectsCanonicalOwnershipConflict(t *testing.T) 
 		SetEmail("current@example.com").
 		SetUsername("current").
 		SetPasswordHash("hash").
-		SetRole(identitycore.RoleUser).
 		SetStatus(billing.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)
@@ -927,7 +922,6 @@ func TestWeChatOAuthCallbackBindRejectsChannelOwnershipConflict(t *testing.T) {
 		SetEmail("owner@example.com").
 		SetUsername("owner").
 		SetPasswordHash("hash").
-		SetRole(identitycore.RoleUser).
 		SetStatus(billing.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)
@@ -936,7 +930,6 @@ func TestWeChatOAuthCallbackBindRejectsChannelOwnershipConflict(t *testing.T) {
 		SetEmail("current@example.com").
 		SetUsername("current").
 		SetPasswordHash("hash").
-		SetRole(identitycore.RoleUser).
 		SetStatus(billing.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)
@@ -1026,7 +1019,6 @@ func TestWeChatOAuthCallbackBindRejectsLegacyProviderKeyOwnershipConflict(t *tes
 		SetEmail("owner@example.com").
 		SetUsername("owner").
 		SetPasswordHash("hash").
-		SetRole(identitycore.RoleUser).
 		SetStatus(billing.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)
@@ -1035,7 +1027,6 @@ func TestWeChatOAuthCallbackBindRejectsLegacyProviderKeyOwnershipConflict(t *tes
 		SetEmail("current@example.com").
 		SetUsername("current").
 		SetPasswordHash("hash").
-		SetRole(identitycore.RoleUser).
 		SetStatus(billing.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)
@@ -1313,7 +1304,6 @@ func TestWeChatOAuthCallbackRepairsLegacyOpenIDOnlyIdentity(t *testing.T) {
 		SetEmail("legacy@example.com").
 		SetUsername("legacy-user").
 		SetPasswordHash("hash").
-		SetRole(identitycore.RoleUser).
 		SetStatus(billing.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)
@@ -1402,7 +1392,6 @@ func TestCompleteWeChatOAuthRegistrationRejectsAdoptExistingUserSession(t *testi
 		SetEmail("owner@example.com").
 		SetUsername("owner-user").
 		SetPasswordHash("hash").
-		SetRole(identitycore.RoleUser).
 		SetStatus(billing.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)
@@ -1552,7 +1541,6 @@ func TestWeChatOAuthCallbackRepairsLegacyProviderKeyCanonicalIdentity(t *testing
 		SetEmail("legacy@example.com").
 		SetUsername("legacy-user").
 		SetPasswordHash("hash").
-		SetRole(identitycore.RoleUser).
 		SetStatus(billing.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)

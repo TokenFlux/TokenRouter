@@ -67,9 +67,14 @@ func (s *UserSubscriptionRepoSuite) mustCreateUser(email string, role string) *i
 		SetEmail(email).
 		SetPasswordHash("test-password-hash").
 		SetStatus(billing.StatusActive).
-		SetRole(role).
 		Save(s.ctx)
 	s.Require().NoError(err, "create user")
+	if role == identity.RoleAdmin {
+		_, err = s.client.ExecContext(s.ctx, "SELECT set_super_admin($1,true)", user.ID)
+		s.Require().NoError(err)
+		user, err = s.client.User.Get(s.ctx, user.ID)
+		s.Require().NoError(err)
+	}
 	return identitypostgres.UserFromEntity(user)
 }
 

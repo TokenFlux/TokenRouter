@@ -7,6 +7,8 @@ import (
 	"errors"
 	"slices"
 
+	"github.com/lib/pq"
+
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 )
@@ -16,8 +18,9 @@ import (
 
 const (
 	accessSQL = `SELECT COALESCE(v.version,0),
-   to_json(ARRAY(SELECT role_id FROM user_admin_roles WHERE user_id=u.id ORDER BY role_id)),
-   to_json(admin_grants_for(u.id)) FROM users u
+   to_json(ARRAY(SELECT b.role_id FROM user_admin_roles b JOIN admin_roles r ON r.id=b.role_id
+        WHERE b.user_id=u.id AND r.builtin IS DISTINCT FROM 'user' ORDER BY b.role_id)),
+   to_json(admin_grants_for(u.id)),account_role(u.id)='admin' FROM users u
    LEFT JOIN admin_access_versions v ON v.user_id=u.id WHERE u.id=$1 AND u.deleted_at IS NULL`
 )
 
@@ -37,7 +40,7 @@ func (r *UserStore) AdminAccess(ctx context.Context, id int64) (identity.AdminAc
 func readAccess(ctx context.Context, db roleReader, id int64) (identity.AdminAccess, error) {
 	var a identity.AdminAccess
 	var roles, permissions []byte
-	err := db.QueryRowContext(ctx, accessSQL, id).Scan(&a.Version, &roles, &permissions)
+	err := db.QueryRowContext(ctx, accessSQL, id).Scan(&a.Version, &roles, &permissions, &a.SuperAdmin)
 	if errors.Is(err, sql.ErrNoRows) {
 		return a, apperror.NotFound("USER_NOT_FOUND", "User not found")
 	}
@@ -51,12 +54,40 @@ func readAccess(ctx context.Context, db roleReader, id int64) (identity.AdminAcc
 	return a, err
 }
 
+// AdminRoleNames loads only display names for the accounts on one page.
+// The ordering matches the assignment dialog, including after a rename.
+func (r *UserStore) AdminRoleNames(ctx context.Context, ids []int64) (map[int64][]string, error) {
+	names := make(map[int64][]string)
+	if len(ids) == 0 {
+		return names, nil
+	}
+	rows, err := r.sql.QueryContext(ctx, `
+        SELECT b.user_id, r.name
+        FROM user_admin_roles b
+        JOIN admin_roles r ON r.id = b.role_id
+        WHERE b.user_id = ANY($1) AND r.builtin IS NULL
+        ORDER BY b.user_id, lower(r.name), r.id`, pq.Array(ids))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var id int64
+		var name string
+		if err := rows.Scan(&id, &name); err != nil {
+			return nil, err
+		}
+		names[id] = append(names[id], name)
+	}
+	return names, rows.Err()
+}
+
 // AdminRoles returns member counts without disclosing account details.
 func (r *UserStore) AdminRoles(ctx context.Context) ([]identity.AdminRole, error) {
-	rows, err := r.sql.QueryContext(ctx, `SELECT id,name,description,version,
+	rows, err := r.sql.QueryContext(ctx, `SELECT id,name,description,version,COALESCE(builtin,''),
   (SELECT count(*) FROM user_admin_roles WHERE role_id=r.id),
   to_json(ARRAY(SELECT permission FROM admin_role_permissions WHERE role_id=r.id ORDER BY permission))
-  FROM admin_roles r ORDER BY lower(name),id`)
+  FROM admin_roles r ORDER BY builtin DESC NULLS LAST,lower(name),id`)
 	if err != nil {
 		return nil, err
 	}
@@ -65,7 +96,7 @@ func (r *UserStore) AdminRoles(ctx context.Context) ([]identity.AdminRole, error
 	for rows.Next() {
 		var role identity.AdminRole
 		var raw []byte
-		if err = rows.Scan(&role.ID, &role.Name, &role.Description, &role.Version, &role.Members, &raw); err != nil {
+		if err = rows.Scan(&role.ID, &role.Name, &role.Description, &role.Version, &role.Builtin, &role.Members, &raw); err != nil {
 			return nil, err
 		}
 		if err = json.Unmarshal(raw, &role.Permissions); err != nil {
@@ -85,7 +116,7 @@ func (r *UserStore) SaveAdminRole(ctx context.Context, actor int64, role identit
 				return err
 			}
 		} else {
-			result, err := tx.ExecContext(ctx, `UPDATE admin_roles SET name=$2,description=$3,version=version+1,updated_at=now() WHERE id=$1 AND version=$4`, role.ID, role.Name, role.Description, role.Version)
+			result, err := tx.ExecContext(ctx, `UPDATE admin_roles SET name=$2,description=$3,version=version+1,updated_at=now() WHERE id=$1 AND builtin IS NULL AND version=$4`, role.ID, role.Name, role.Description, role.Version)
 			if err != nil {
 				return err
 			}
@@ -115,7 +146,7 @@ func (r *UserStore) SaveAdminRole(ctx context.Context, actor int64, role identit
 // DeleteAdminRole refuses to silently detach members.
 func (r *UserStore) DeleteAdminRole(ctx context.Context, actor, id, version int64) error {
 	return r.roleMutation(ctx, actor, func(tx *sql.Tx) error {
-		result, err := tx.ExecContext(ctx, `DELETE FROM admin_roles WHERE id=$1 AND version=$2 AND NOT EXISTS(SELECT 1 FROM user_admin_roles WHERE role_id=$1)`, id, version)
+		result, err := tx.ExecContext(ctx, `DELETE FROM admin_roles WHERE id=$1 AND builtin IS NULL AND version=$2 AND NOT EXISTS(SELECT 1 FROM user_admin_roles WHERE role_id=$1)`, id, version)
 		if err != nil {
 			return err
 		}
@@ -132,16 +163,13 @@ func (r *UserStore) AssignAdminRoles(ctx context.Context, actor, id int64, input
 	slices.Sort(input.RoleIDs)
 	ids := slices.Compact(input.RoleIDs)
 	return r.roleMutation(ctx, actor, func(tx *sql.Tx) error {
-		var role string
-		err := tx.QueryRowContext(ctx, "SELECT role FROM users WHERE id=$1 AND deleted_at IS NULL FOR UPDATE", id).Scan(&role)
+		var target int64
+		err := tx.QueryRowContext(ctx, "SELECT id FROM users WHERE id=$1 AND deleted_at IS NULL FOR UPDATE", id).Scan(&target)
 		if errors.Is(err, sql.ErrNoRows) {
 			return apperror.NotFound("USER_NOT_FOUND", "User not found")
 		}
 		if err != nil {
 			return err
-		}
-		if role != identity.RoleUser {
-			return apperror.Forbidden("SUPER_ADMIN_PROTECTED", "Super administrators cannot receive delegated roles")
 		}
 		prev, err := readAccess(ctx, tx, id)
 		if err != nil {
@@ -153,23 +181,28 @@ func (r *UserStore) AssignAdminRoles(ctx context.Context, actor, id int64, input
 		if slices.Equal(ids, prev.RoleIDs) {
 			return nil
 		}
-		if _, err = tx.ExecContext(ctx, "DELETE FROM user_admin_roles WHERE user_id=$1", id); err != nil {
+		var count int
+		var promote bool
+		if err = tx.QueryRowContext(ctx, `SELECT count(*),COALESCE(bool_or(builtin='admin'),false)
+            FROM admin_roles WHERE id=ANY($1) AND builtin IS DISTINCT FROM 'user'`, pq.Array(ids)).Scan(&count, &promote); err != nil {
 			return err
 		}
-		raw, err := json.Marshal(ids)
-		if err != nil {
-			return err
-		}
-		result, err := tx.ExecContext(ctx, `INSERT INTO user_admin_roles(user_id,role_id) SELECT $1,id FROM admin_roles WHERE id IN (SELECT value::bigint FROM jsonb_array_elements_text($2::jsonb))`, id, string(raw))
-		if err != nil {
-			return err
-		}
-		n, err := result.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if n != int64(len(ids)) {
+		if count != len(ids) {
 			return staleRole()
+		}
+		if actor == id && !promote {
+			return apperror.Forbidden("SELF_DEMOTION", "Cannot remove your own super administrator role")
+		}
+		// Preserve unchanged memberships. An intermediate demotion would also
+		// discard credential grants that still belong to the final union.
+		if _, err = tx.ExecContext(ctx, `DELETE FROM user_admin_roles b USING admin_roles r
+            WHERE b.user_id=$1 AND b.role_id=r.id AND r.builtin IS DISTINCT FROM 'user'
+              AND NOT (b.role_id=ANY($2))`, id, pq.Array(ids)); err != nil {
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, `INSERT INTO user_admin_roles(user_id,role_id)
+            SELECT $1,unnest($2::bigint[]) ON CONFLICT DO NOTHING`, id, pq.Array(ids)); err != nil {
+			return err
 		}
 		_, err = tx.ExecContext(ctx, "SELECT reconcile_admin_grants($1)", id)
 		return err
@@ -190,7 +223,7 @@ func (r *UserStore) roleMutation(ctx context.Context, actor int64, fn func(*sql.
 		return err
 	}
 	var permitted bool
-	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE id=$1 AND role='admin' AND status='active' AND deleted_at IS NULL)`, actor).Scan(&permitted); err != nil {
+	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE id=$1 AND account_role(id)='admin' AND status='active' AND deleted_at IS NULL)`, actor).Scan(&permitted); err != nil {
 		return err
 	}
 	if !permitted {

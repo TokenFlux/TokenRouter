@@ -149,8 +149,8 @@ func TestPaymentCurrencyExchangeRatesMigration(t *testing.T) {
 
 	var userID int64
 	require.NoError(t, db.QueryRowContext(ctx, `
-		INSERT INTO users (email, username, password_hash, role, status, balance, concurrency, created_at, updated_at)
-		VALUES ('kwd@example.com', 'kwd', 'hash', 'user', 'active', 0, 5, NOW(), NOW())
+		INSERT INTO users (email, username, password_hash, status, balance, concurrency, created_at, updated_at)
+		VALUES ('kwd@example.com', 'kwd', 'hash', 'active', 0, 5, NOW(), NOW())
 		RETURNING id
 	`).Scan(&userID))
 	var kwdPayAmount float64

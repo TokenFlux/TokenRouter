@@ -84,7 +84,7 @@ const (
 	u.deleted_at,
 	u.email,
 	u.password_hash,
-	u.role,
+	account_role(u.id),
 	u.balance,
 	u.frozen_balance,
 	u.balance_recharge_multiplier,
@@ -562,9 +562,6 @@ func queryCurrentUserByIDSQL(
 	if passwordHash.Valid {
 		entUser.PasswordHash = passwordHash.String
 	}
-	if role.Valid {
-		entUser.Role = role.String
-	}
 	if balance.Valid {
 		entUser.Balance = balance.Float64
 	}
@@ -637,6 +634,9 @@ func queryCurrentUserByIDSQL(
 	}
 
 	out := UserFromEntity(&entUser)
+	if role.Valid {
+		out.Role = role.String
+	}
 	// Keep empty group subqueries as nil slices rather than allocated empty
 	// slices so /api/v1/auth/me and user DTOs continue marshaling null.
 	if len(allowedGroups) > 0 {
@@ -1132,7 +1132,20 @@ func (r *UserStore) ListWithFilters(ctx context.Context, params pagination.Pagin
 		q = q.Where(dbuser.StatusEQ(filters.Status))
 	}
 	if filters.Role != "" {
-		q = q.Where(dbuser.RoleEQ(filters.Role))
+		q = q.Where(builtinRoleFilter(filters.Role))
+	}
+	if filters.RoleID > 0 {
+		q = q.Where(func(s *entsql.Selector) {
+			b := entsql.Table("user_admin_roles")
+			r := entsql.Table("admin_roles")
+			matches := entsql.Select(b.C("user_id")).From(b).Join(r).On(b.C("role_id"), r.C("id")).
+				Where(entsql.EQ(b.C("role_id"), filters.RoleID))
+			extra := entsql.Table("user_admin_roles").As("extra")
+			matches.Where(entsql.Or(entsql.NEQ(r.C("builtin"), identitycore.RoleUser), entsql.IsNull(r.C("builtin")),
+				entsql.NotExists(entsql.Select(extra.C("user_id")).From(extra).Where(entsql.And(
+					entsql.ColumnsEQ(extra.C("user_id"), b.C("user_id")), entsql.ColumnsNEQ(extra.C("role_id"), b.C("role_id")))))))
+			s.Where(entsql.In(s.C(dbuser.FieldID), matches))
+		})
 	}
 	if filters.Search != "" {
 		q = q.Where(identityUserSearch(filters.Search))
@@ -1293,6 +1306,15 @@ func parseIdentityUserSearchID(search string) (int64, bool) {
 	return id, true
 }
 
+// builtinRoleFilter preserves the binary filter of older API clients.
+func builtinRoleFilter(role string) predicate.User {
+	return func(s *entsql.Selector) {
+		s.Where(entsql.P(func(b *entsql.Builder) {
+			b.WriteString("account_role(").Ident(s.C(dbuser.FieldID)).WriteString(") = ").Arg(role)
+		}))
+	}
+}
+
 // IdentityUserListOrder returns the selected field order with an ID tie break
 // in the same direction. Unknown fields select ID; last_active_at and personal
 // recharge rates place nulls last in either direction. Last_used_at delegates
@@ -1315,9 +1337,19 @@ func IdentityUserListOrder(params pagination.PaginationParams) []func(*entsql.Se
 	case "username":
 		field = dbuser.FieldUsername
 		defaultField = false
-	case "role":
-		field = dbuser.FieldRole
-		defaultField = false
+	case "role", "admin_roles":
+		return []func(*entsql.Selector){func(s *entsql.Selector) {
+			id := s.C(dbuser.FieldID)
+			expr := "account_role(" + id + ")"
+			if sortBy == "admin_roles" {
+				expr = "(SELECT string_agg(lower(r.name), ',' ORDER BY r.builtin NULLS LAST,lower(r.name)) FROM user_admin_roles b JOIN admin_roles r ON r.id=b.role_id WHERE b.user_id=" + id + " AND r.builtin IS DISTINCT FROM 'user')"
+			}
+			if sortOrder == pagination.SortOrderAsc {
+				s.OrderExpr(entsql.Raw(expr + " ASC NULLS LAST")).OrderBy(id)
+			} else {
+				s.OrderExpr(entsql.Raw(expr + " DESC NULLS LAST")).OrderBy(entsql.Desc(id))
+			}
+		}}
 	case "balance_recharge_multiplier":
 		field = dbuser.FieldBalanceRechargeMultiplier
 		defaultField = false
@@ -2029,7 +2061,7 @@ func (r *UserStore) RemoveGroupFromUserAllowedGroups(ctx context.Context, userID
 func (r *UserStore) GetFirstAdmin(ctx context.Context) (*identitycore.User, error) {
 	m, err := r.client.User.Query().
 		Where(
-			dbuser.RoleEQ(identitycore.RoleAdmin),
+			builtinRoleFilter(identitycore.RoleAdmin),
 			dbuser.StatusEQ(identitycore.StatusActive),
 		).
 		Order(dbent.Asc(dbuser.FieldID)).
@@ -2318,9 +2350,6 @@ func (r *UserStore) IdentityUpdateWithClient(ctx context.Context, client *dbent.
 	if fields.PasswordHash {
 		updateOp = updateOp.SetPasswordHash(userIn.PasswordHash)
 	}
-	if fields.Role {
-		updateOp = updateOp.SetRole(userIn.Role)
-	}
 	if fields.Concurrency {
 		updateOp = updateOp.SetConcurrency(userIn.Concurrency)
 	}
@@ -2370,6 +2399,11 @@ func (r *UserStore) IdentityUpdateWithClient(ctx context.Context, client *dbent.
 	if fields.BalanceNotifyExtraEmails {
 		updateOp = updateOp.SetBalanceNotifyExtraEmails(contact.MarshalNotifyEmails(userIn.BalanceNotifyExtraEmails))
 	}
+	if fields.Role {
+		if _, err := client.ExecContext(ctx, "SELECT set_super_admin($1,$2)", userIn.ID, userIn.IsAdmin()); err != nil {
+			return nil, err
+		}
+	}
 	return updateOp.Save(ctx)
 }
 
@@ -2383,7 +2417,6 @@ func (r *UserStore) IdentityCreateWithClient(ctx context.Context, client *dbent.
 		SetUsername(userIn.Username).
 		SetNotes(userIn.Notes).
 		SetPasswordHash(userIn.PasswordHash).
-		SetRole(userIn.Role).
 		SetConcurrency(userIn.Concurrency).
 		SetStatus(userIn.Status).
 		SetSignupSource(IdentityUserSignupSourceOrDefault(userIn.SignupSource)).
@@ -2393,7 +2426,11 @@ func (r *UserStore) IdentityCreateWithClient(ctx context.Context, client *dbent.
 		SetNillableBalanceRechargeMultiplier(userIn.BalanceRechargeMultiplier).
 		SetAPIKeyLimit(userIn.APIKeyLimit)
 	billingpostgres.ApplyInitialUserFunds(createOp, billing.InitialUserFunds{Balance: userIn.Balance})
-	return createOp.Save(ctx)
+	created, err := createOp.Save(ctx)
+	if err == nil && userIn.IsAdmin() {
+		_, err = client.ExecContext(ctx, "SELECT set_super_admin($1,true)", created.ID)
+	}
+	return created, err
 }
 
 // IdentityUserSignupSourceOrDefault returns a supported trimmed lowercase

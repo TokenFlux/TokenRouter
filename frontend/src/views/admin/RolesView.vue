@@ -23,9 +23,11 @@
           >
             <span class="flex w-full items-center justify-between gap-3">
               <span
-                class="rounded-control bg-primary-50 p-2 text-primary-700 dark:bg-primary-900/30 dark:text-primary-300"
-                ><Icon :name="icons[String(key)] ?? 'shieldCheck'" size="md"
-              /></span>
+                class="rounded-control p-2"
+                :class="templateIcons[key]?.tone ?? 'bg-surface-badge text-ink'"
+              >
+                <Icon :name="templateIcons[key]?.name ?? 'shieldCheck'" size="md" />
+              </span>
               <span class="text-xs text-gray-500 dark:text-dark-400">{{
                 t('admin.roles.count', { n: ids.length })
               }}</span>
@@ -36,6 +38,36 @@
             }}</span>
             <span class="mt-1 text-sm text-link">{{ t('admin.roles.use') }}</span>
           </button>
+        </div>
+      </section>
+      <section v-if="builtins.length">
+        <h2 class="mb-3 text-base font-semibold text-ink">{{ t('admin.roles.builtin') }}</h2>
+        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div v-for="role in builtins" :key="role.id" class="card flex items-start gap-3 p-4">
+            <span
+              class="rounded-control p-2"
+              :class="
+                role.builtin === 'admin'
+                  ? 'bg-violet-100 text-violet-700 dark:bg-violet-400/10 dark:text-violet-300'
+                  : 'bg-sky-100 text-sky-700 dark:bg-sky-400/10 dark:text-sky-300'
+              "
+            >
+              <Icon :name="role.builtin === 'admin' ? 'shieldCheck' : 'user'" size="md" />
+            </span>
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center justify-between gap-2">
+                <h3 class="font-medium text-ink">{{ t('admin.users.roles.' + role.builtin) }}</h3>
+                <span class="text-xs text-ink-secondary">{{
+                  t(role.builtin === 'user' ? 'admin.roles.allAccounts' : 'admin.roles.members', {
+                    n: role.members,
+                  })
+                }}</span>
+              </div>
+              <p class="mt-1 text-sm text-ink-secondary">{{
+                t('admin.roles.builtinHint.' + role.builtin)
+              }}</p>
+            </div>
+          </div>
         </div>
       </section>
       <section>
@@ -243,16 +275,35 @@ const deleting = ref<AdminRole | null>(null)
 const roleQuery = ref('')
 const query = ref('')
 const selectedOnly = ref(false)
-const icons: Record<string, IconName> = {
-  support: 'users',
-  finance: 'creditCard',
-  operations: 'server',
-  marketing: 'bell',
-  observer: 'chart',
+// Template colors follow the stable template keys, independent of list order and locale.
+const templateIcons: Record<string, { name: IconName; tone: string }> = {
+  support: {
+    name: 'users',
+    tone: 'bg-rose-50 text-rose-600 dark:bg-rose-500/15 dark:text-rose-400',
+  },
+  finance: {
+    name: 'creditCard',
+    tone: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-400',
+  },
+  operations: {
+    name: 'server',
+    tone: 'bg-sky-50 text-sky-700 dark:bg-sky-500/15 dark:text-sky-400',
+  },
+  marketing: {
+    name: 'bell',
+    tone: 'bg-amber-50 text-amber-700 dark:bg-amber-500/15 dark:text-amber-400',
+  },
+  observer: {
+    name: 'chart',
+    tone: 'bg-violet-50 text-violet-700 dark:bg-violet-500/15 dark:text-violet-400',
+  },
 }
+const builtins = computed(() => directory.value?.roles.filter((role) => role.builtin) ?? [])
 const roles = computed(() =>
-  (directory.value?.roles ?? []).filter((role) =>
-    (role.name + ' ' + role.description).toLowerCase().includes(roleQuery.value.toLowerCase()),
+  (directory.value?.roles ?? []).filter(
+    (role) =>
+      !role.builtin &&
+      (role.name + ' ' + role.description).toLowerCase().includes(roleQuery.value.toLowerCase()),
   ),
 )
 const chosen = computed(() => new Set(draft.value?.permissions))

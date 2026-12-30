@@ -107,7 +107,7 @@ func (s *MCPOAuthStore) Transaction(ctx context.Context, fn func(context.Context
 // remains possible when every connection in the pool already serves an exchange.
 func (s *MCPOAuthStore) IsAdministrator(ctx context.Context, userID int64) (bool, error) {
 	var allowed bool
-	err := s.query(ctx).QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE id=$1 AND (role='admin' OR 'mcp.use'=ANY(admin_grants_for(id))) AND status='active' AND deleted_at IS NULL)`, userID).Scan(&allowed)
+	err := s.query(ctx).QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE id=$1 AND (account_role(id)='admin' OR 'mcp.use'=ANY(admin_grants_for(id))) AND status='active' AND deleted_at IS NULL)`, userID).Scan(&allowed)
 	return allowed, err
 }
 

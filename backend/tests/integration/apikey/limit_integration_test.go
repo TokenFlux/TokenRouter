@@ -14,7 +14,6 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
-	"github.com/TokenFlux/TokenRouter/internal/identity"
 )
 
 // A user with one remaining credential slot can receive overlapping creation
@@ -41,7 +40,6 @@ func TestAPIKeyRepository_CreateSerializesLastAvailableSlot(t *testing.T) {
 	user, err := integrationEntClient.User.Create().
 		SetEmail(email).
 		SetPasswordHash("test-password-hash").
-		SetRole(identity.RoleUser).
 		SetStatus(billing.StatusActive).
 		SetAPIKeyLimit(1).
 		Save(ctx)

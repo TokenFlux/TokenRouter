@@ -59,7 +59,6 @@ func mustCreateAPIKeyRepoUser(t *testing.T, ctx context.Context, client *dbent.C
 	u, err := client.User.Create().
 		SetEmail(email).
 		SetPasswordHash("test-password-hash").
-		SetRole(identity.RoleUser).
 		SetStatus(billing.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)

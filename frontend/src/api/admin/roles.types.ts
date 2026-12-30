@@ -11,6 +11,7 @@ export interface RolePermission {
 }
 
 export interface AdminRole {
+  builtin?: 'user' | 'admin' // Stable key for a protected, localized system role.
   id: number
   name: string
   description: string

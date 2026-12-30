@@ -78,7 +78,6 @@ func mustCreateUser(t *testing.T, client *dbent.Client, u *identity.User) *ident
 	create := client.User.Create().
 		SetEmail(u.Email).
 		SetPasswordHash(u.PasswordHash).
-		SetRole(u.Role).
 		SetStatus(u.Status).
 		SetBalance(u.Balance).
 		SetConcurrency(u.Concurrency).
@@ -94,6 +93,10 @@ func mustCreateUser(t *testing.T, client *dbent.Client, u *identity.User) *ident
 	created, err := create.Save(ctx)
 	require.NoError(t, err, "create user")
 
+	if u.IsAdmin() {
+		_, err = client.ExecContext(ctx, "SELECT set_super_admin($1,true)", created.ID)
+		require.NoError(t, err)
+	}
 	u.ID = created.ID
 	u.CreatedAt = created.CreatedAt
 	u.UpdatedAt = created.UpdatedAt

@@ -36,7 +36,7 @@ func CreateInitialAdmin(ctx context.Context, db *sql.DB, input identity.InitialA
 	if err := db.QueryRowContext(ctx, "SELECT COUNT(1) FROM users").Scan(&total); err != nil {
 		return false, "", err
 	}
-	if err := db.QueryRowContext(ctx, "SELECT COUNT(1) FROM users WHERE role = $1", identity.RoleAdmin).Scan(&admins); err != nil {
+	if err := db.QueryRowContext(ctx, "SELECT COUNT(1) FROM users WHERE account_role(id) = $1", identity.RoleAdmin).Scan(&admins); err != nil {
 		return false, "", err
 	}
 	create, reason := identity.DecideAdminBootstrap(total, admins)
@@ -54,7 +54,12 @@ func CreateInitialAdmin(ctx context.Context, db *sql.DB, input identity.InitialA
 	if err := user.SetPassword(input.Password); err != nil {
 		return false, "", err
 	}
-	_, err := db.ExecContext(ctx, `INSERT INTO users (email,password_hash,role,balance,concurrency,status,created_at,updated_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, user.Email, user.PasswordHash, user.Role, user.Balance, user.Concurrency, user.Status, user.CreatedAt, user.UpdatedAt)
+	_, err := db.ExecContext(ctx, `WITH created AS (
+        INSERT INTO users (email,password_hash,balance,concurrency,status,created_at,updated_at)
+        VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id
+    ) INSERT INTO user_admin_roles(user_id,role_id)
+      SELECT created.id,r.id FROM created CROSS JOIN admin_roles r WHERE r.builtin='admin'`,
+		user.Email, user.PasswordHash, user.Balance, user.Concurrency, user.Status, user.CreatedAt, user.UpdatedAt)
 	if err != nil {
 		return false, "", err
 	}

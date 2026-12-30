@@ -61,7 +61,6 @@ func TestAuthPendingIdentityService_CreatePendingSessionStoresSeparatedState(t *
 	targetUser, err := client.User.Create().
 		SetEmail("pending-target@example.com").
 		SetPasswordHash("hash").
-		SetRole(identity.RoleUser).
 		SetStatus(identity.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)
@@ -175,7 +174,6 @@ func TestAuthPendingIdentityService_UpsertAdoptionDecision(t *testing.T) {
 	user, err := client.User.Create().
 		SetEmail("adoption@example.com").
 		SetPasswordHash("hash").
-		SetRole(identity.RoleUser).
 		SetStatus(identity.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)
@@ -233,7 +231,6 @@ func TestAuthPendingIdentityService_UpsertAdoptionDecision_ReassignsExistingIden
 	user, err := client.User.Create().
 		SetEmail("adoption-reassign@example.com").
 		SetPasswordHash("hash").
-		SetRole(identity.RoleUser).
 		SetStatus(identity.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)
@@ -303,7 +300,6 @@ func TestAuthPendingIdentityService_UpsertAdoptionDecision_IsIdempotentUnderConc
 	user, err := client.User.Create().
 		SetEmail("adoption-concurrent@example.com").
 		SetPasswordHash("hash").
-		SetRole(identity.RoleUser).
 		SetStatus(identity.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)
@@ -418,7 +414,6 @@ func TestAuthPendingIdentityService_UpsertAdoptionDecision_ClearsLegacyNullSessi
 	user, err := client.User.Create().
 		SetEmail("legacy-null-session@example.com").
 		SetPasswordHash("hash").
-		SetRole(identity.RoleUser).
 		SetStatus(identity.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)

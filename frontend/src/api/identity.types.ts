@@ -45,7 +45,8 @@ export interface UserProfileSourceContext {
 // AdminAccess contains effective operations and the revision used for assignment edits.
 export interface AdminAccess {
   version: number
-  role_ids: number[]
+  role_ids: number[] // Assignable memberships, excluding the mandatory base role.
+  super_admin?: boolean
   permissions: string[]
 }
 

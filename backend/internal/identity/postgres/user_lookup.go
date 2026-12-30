@@ -44,7 +44,7 @@ func (r *UserStore) LookupUsersExact(ctx context.Context, input identity.UserLoo
 	if err != nil {
 		return nil, err
 	}
-	rows, err := executor.QueryContext(ctx, `SELECT u.id,COALESCE(u.email,''),COALESCE(u.username,''),COALESCE(u.role,''),COALESCE(u.status,''),u.created_at,u.last_active_at,
+	rows, err := executor.QueryContext(ctx, `SELECT u.id,COALESCE(u.email,''),COALESCE(u.username,''),account_role(u.id),COALESCE(u.status,''),u.created_at,u.last_active_at,
 COALESCE(u.signup_source,''),COALESCE(a.url,'') FROM users u
 LEFT JOIN user_avatars a ON a.user_id=u.id
 WHERE u.deleted_at IS NULL AND `+condition+` ORDER BY u.id LIMIT 100`, argument)

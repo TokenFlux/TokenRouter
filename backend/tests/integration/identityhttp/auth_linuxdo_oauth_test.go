@@ -212,7 +212,6 @@ func TestLinuxDoOAuthBindStartAcceptsAccessTokenCookie(t *testing.T) {
 		SetEmail("bind-cookie@example.com").
 		SetUsername("bind-cookie-user").
 		SetPasswordHash("hash").
-		SetRole(identitycore.RoleUser).
 		SetStatus(billing.StatusActive).
 		Save(context.Background())
 	require.NoError(t, err)
@@ -222,7 +221,7 @@ func TestLinuxDoOAuthBindStartAcceptsAccessTokenCookie(t *testing.T) {
 		Email:        user.Email,
 		Username:     user.Username,
 		PasswordHash: user.PasswordHash,
-		Role:         user.Role,
+		Role:         user.AccountRole(),
 		Status:       user.Status,
 	})
 	require.NoError(t, err)
@@ -320,7 +319,6 @@ func TestLinuxDoOAuthCallbackCreatesLoginPendingSessionForExistingIdentityUser(t
 		SetEmail(identitycore.OAuthLinuxDoSyntheticEmail("321")).
 		SetUsername("legacy-user").
 		SetPasswordHash("hash").
-		SetRole(identitycore.RoleUser).
 		SetStatus(billing.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)
@@ -416,7 +414,6 @@ func TestLinuxDoOAuthCallbackRejectsDisabledExistingIdentityUser(t *testing.T) {
 		SetEmail(identitycore.OAuthLinuxDoSyntheticEmail("654")).
 		SetUsername("disabled-user").
 		SetPasswordHash("hash").
-		SetRole(identitycore.RoleUser).
 		SetStatus(identitycore.StatusDisabled).
 		Save(ctx)
 	require.NoError(t, err)
@@ -494,7 +491,6 @@ func TestLinuxDoOAuthCallbackCreatesBindPendingSessionForCompatEmailUser(t *test
 		SetEmail(" Legacy@Example.com ").
 		SetUsername("legacy-user").
 		SetPasswordHash("hash").
-		SetRole(identitycore.RoleUser).
 		SetStatus(billing.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)
@@ -858,7 +854,6 @@ func TestLinuxDoOAuthCallbackCreatesBindPendingSessionForCurrentUser(t *testing.
 		SetEmail("current@example.com").
 		SetUsername("current-user").
 		SetPasswordHash("hash").
-		SetRole(identitycore.RoleUser).
 		SetStatus(billing.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)
@@ -995,7 +990,6 @@ func TestCompleteLinuxDoOAuthRegistrationRejectsAdoptExistingUserSession(t *test
 		SetEmail("owner@example.com").
 		SetUsername("owner-user").
 		SetPasswordHash("hash").
-		SetRole(identitycore.RoleUser).
 		SetStatus(billing.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)
@@ -1180,7 +1174,6 @@ func TestCompleteLinuxDoOAuthRegistrationRejectsIdentityOwnershipConflictBeforeU
 		SetEmail("owner@example.com").
 		SetUsername("owner-user").
 		SetPasswordHash("hash").
-		SetRole(identitycore.RoleUser).
 		SetStatus(billing.StatusActive).
 		Save(ctx)
 	require.NoError(t, err)

@@ -68,3 +68,13 @@ func New(t *testing.T) *sql.DB {
 	require.NoError(t, postgresinfra.ApplyMigrations(ctx, db, migrations.FS))
 	return db
 }
+
+// CreateAdmin inserts an active site administrator in a migrated test database.
+func CreateAdmin(t *testing.T, db *sql.DB, email string) int64 {
+	t.Helper()
+	var id int64
+	require.NoError(t, db.QueryRowContext(t.Context(), `INSERT INTO users(email,password_hash) VALUES($1,'fixture') RETURNING id`, email).Scan(&id))
+	_, err := db.ExecContext(t.Context(), "SELECT set_super_admin($1,true)", id)
+	require.NoError(t, err)
+	return id
+}
