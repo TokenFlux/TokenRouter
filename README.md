@@ -31,6 +31,10 @@ TokenRouter is an open source unified LLM gateway. It puts model services from A
 
 <img src="assets/screenshots/models-dark.jpg" alt="TokenRouter Model Marketplace · Dark mode" width="1600" />
 
+### API Keys
+
+<img src="assets/screenshots/api-keys-dark.jpg" alt="TokenRouter API Keys · Dark mode" width="1600" />
+
 <details>
 <summary>Light mode screenshots</summary>
 
@@ -41,6 +45,10 @@ TokenRouter is an open source unified LLM gateway. It puts model services from A
 ### Model Marketplace
 
 <img src="assets/screenshots/models-light.jpg" alt="TokenRouter Model Marketplace · Light mode" width="1600" />
+
+### API Keys
+
+<img src="assets/screenshots/api-keys-light.jpg" alt="TokenRouter API Keys · Light mode" width="1600" />
 
 </details>
 

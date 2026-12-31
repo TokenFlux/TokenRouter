@@ -31,6 +31,10 @@ TokenRouter 是一个开源的大模型统一网关。它把 Anthropic、OpenAI�
 
 <img src="assets/screenshots/models-dark.jpg" alt="TokenRouter 模型广场 · 深色模式" width="1600" />
 
+### API 密钥
+
+<img src="assets/screenshots/api-keys-dark.jpg" alt="TokenRouter API 密钥 · 深色模式" width="1600" />
+
 <details>
 <summary>浅色模式截图</summary>
 
@@ -41,6 +45,10 @@ TokenRouter 是一个开源的大模型统一网关。它把 Anthropic、OpenAI�
 ### 模型广场
 
 <img src="assets/screenshots/models-light.jpg" alt="TokenRouter 模型广场 · 浅色模式" width="1600" />
+
+### API 密钥
+
+<img src="assets/screenshots/api-keys-light.jpg" alt="TokenRouter API 密钥 · 浅色模式" width="1600" />
 
 </details>
 
