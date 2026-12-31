@@ -31,7 +31,7 @@
     </header>
 
     <main v-content-reveal="route.path" class="mx-auto max-w-4xl px-4 py-8 sm:px-6 lg:py-10">
-      <ContentSkeleton v-if="loading" variant="article" :rows="4" class="min-h-80 py-6" />
+      <ContentSkeleton v-if="loading" variant="article" :rows="4" class="min-h-80" />
 
       <section
         v-else-if="loadError"

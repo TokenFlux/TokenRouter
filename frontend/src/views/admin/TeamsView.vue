@@ -248,7 +248,7 @@
       width="wide"
       @close="closeDetails"
     >
-      <ContentSkeleton v-if="detailsLoading" variant="detail" :rows="6" class="py-4" />
+      <ContentSkeleton v-if="detailsLoading" variant="detail" :rows="6" />
       <div v-else-if="detailsTeam" class="space-y-6">
         <div
           class="flex flex-wrap items-center justify-between gap-3 rounded-control border border-gray-200 bg-surface-subtle px-4 py-3 dark:border-dark-700"

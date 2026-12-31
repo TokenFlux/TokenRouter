@@ -334,7 +334,7 @@
         <div class="p-4">
           <div
             v-if="tasksInitialLoading && tasks.length === 0"
-            class="space-y-2"
+            class="space-y-2.5"
             aria-busy="true"
             data-testid="export-tasks-skeleton"
           >

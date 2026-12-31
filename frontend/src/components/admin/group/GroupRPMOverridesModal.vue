@@ -149,7 +149,7 @@
                   <th class="w-10 px-2 py-2"></th>
                 </tr>
               </thead>
-              <TableSkeletonBody v-if="loading" :columns="7" cell-class="px-3 py-2" />
+              <TableSkeletonBody v-if="loading" :columns="7" cell-class="px-3 py-2 last:px-2" />
               <tbody v-else class="divide-y divide-black/6 bg-surface dark:divide-dark-700">
                 <tr
                   v-for="entry in paginatedLocalEntries"

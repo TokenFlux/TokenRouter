@@ -6,7 +6,7 @@
     @close="emit('update:show', false)"
   >
     <!-- Loading details -->
-    <ContentSkeleton v-if="loading" variant="detail" :rows="8" class="p-6" />
+    <ContentSkeleton v-if="loading" variant="detail" :rows="8" />
 
     <!-- Retrieval failure -->
     <div v-else-if="loadError" class="py-8 text-center text-sm text-red-500">

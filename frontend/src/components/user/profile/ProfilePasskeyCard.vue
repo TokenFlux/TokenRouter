@@ -56,7 +56,7 @@
           </form>
         </Collapse>
 
-        <ContentSkeleton v-if="loading" variant="list" :rows="3" class="py-4" />
+        <ContentSkeleton v-if="loading" variant="list" :rows="3" />
 
         <div v-else-if="credentials.length === 0" class="empty-state empty-state-compact">
           <Icon name="key" size="lg" class="empty-state-icon" />

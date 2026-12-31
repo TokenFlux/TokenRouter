@@ -31,7 +31,13 @@
     </template>
 
     <div>
-      <ContentSkeleton v-if="loading && !providers.length" variant="list" :rows="3" class="py-4" />
+      <ContentSkeleton
+        v-if="loading && !providers.length"
+        variant="list"
+        :rows="3"
+        list-class="space-y-3"
+        row-class="gap-3 rounded-control border border-gray-200 px-4 py-2.5 dark:border-dark-600"
+      />
 
       <VueDraggable
         v-if="providers.length"

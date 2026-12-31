@@ -23,7 +23,7 @@
       </div>
 
       <!-- Catalog loading feedback. -->
-      <ContentSkeleton v-if="loading" variant="form" :rows="4" class="py-4" />
+      <ContentSkeleton v-if="loading" variant="form" :rows="4" />
 
       <div v-else class="space-y-6">
         <!-- Exclusive group access. -->

@@ -6,7 +6,7 @@
     @close="handleClose"
   >
     <div class="space-y-4">
-      <ContentSkeleton v-if="loading" variant="detail" :rows="4" class="py-4" />
+      <ContentSkeleton v-if="loading" variant="detail" :rows="4" />
 
       <EmptyState
         v-else-if="!isActive"

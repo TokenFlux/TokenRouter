@@ -4,7 +4,7 @@
       <!-- Loading -->
       <div
         v-if="loading"
-        class="space-y-4"
+        class="space-y-6"
         role="status"
         :aria-label="t('common.loading')"
         aria-busy="true"
@@ -14,7 +14,11 @@
           <Skeleton variant="circle" :width="80" :height="80" class="mx-auto" />
           <Skeleton width="50%" :height="28" class="mx-auto" />
         </div>
-        <ContentSkeleton variant="detail" :rows="6" class="card p-6" />
+        <ContentSkeleton
+          variant="detail"
+          :rows="6"
+          class="rounded-surface bg-surface p-5 shadow-sm"
+        />
       </div>
       <template v-else>
         <!-- Status Icon -->

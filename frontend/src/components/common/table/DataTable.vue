@@ -1,5 +1,5 @@
 <template>
-  <div v-if="!isDesktopViewport" class="space-y-4" :aria-busy="loading">
+  <div v-if="!isDesktopViewport" class="flex flex-col gap-4" :aria-busy="loading">
     <template v-if="loading">
       <div role="status" :aria-label="t('common.loading')" class="sr-only"></div>
       <div

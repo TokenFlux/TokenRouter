@@ -23,7 +23,7 @@
             <th class="px-4 py-2 text-left">{{ t('admin.proxies.providerNotes') }}</th>
           </tr>
         </thead>
-        <TableSkeletonBody v-if="loading" :columns="3" cell-class="px-3 py-2" />
+        <TableSkeletonBody v-if="loading" :columns="3" cell-class="px-4 py-2" />
         <tbody v-else class="divide-y divide-black/6 bg-surface dark:divide-dark-700">
           <tr v-for="provider in providers" :key="provider.id" class="hover:bg-surface-hover">
             <td class="px-4 py-2 font-medium text-gray-900 dark:text-white">

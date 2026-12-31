@@ -11,7 +11,7 @@
         v-if="loading"
         :columns="4 + Number(showProviderCost) + Number(showStandardCost)"
         :rows="3"
-        cell-class="px-3 py-2"
+        :cell-class="showStandardCost ? 'py-1 first:pl-6 last:pr-1' : 'py-1 first:pl-6'"
       />
       <tbody v-else>
         <tr

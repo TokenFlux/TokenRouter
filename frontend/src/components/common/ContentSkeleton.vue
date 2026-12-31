@@ -19,10 +19,14 @@ withDefaults(
   defineProps<{
     variant?: 'list' | 'form' | 'detail' | 'article' /* visual presentation variant */
     rows?: number /* placeholder row count */
+    listClass?: string /* Dividers or gaps between list rows. */
+    rowClass?: string /* Row padding, spacing and optional card frame. */
   }>(),
   {
     variant: 'list',
     rows: 3,
+    listClass: 'divide-y divide-gray-100 dark:divide-dark-700',
+    rowClass: 'gap-4 py-4 first:pt-0 last:pb-0',
   },
 )
 
@@ -59,8 +63,8 @@ const { t } = useI18n()
         <Skeleton width="70%" :height="16" />
       </div>
     </div>
-    <div v-else class="divide-y divide-gray-100 dark:divide-dark-700" aria-hidden="true">
-      <div v-for="row in rows" :key="row" class="flex items-center gap-4 py-4 first:pt-0 last:pb-0">
+    <div v-else :class="listClass" aria-hidden="true">
+      <div v-for="row in rows" :key="row" class="flex items-center" :class="rowClass">
         <Skeleton :width="36" :height="36" class="shrink-0" />
         <div class="min-w-0 flex-1 space-y-3">
           <Skeleton width="60%" :height="16" />

@@ -146,7 +146,7 @@
       width="normal"
       @close="overviewDialog = false"
     >
-      <ContentSkeleton v-if="overviewLoading" variant="detail" :rows="6" class="py-4" />
+      <ContentSkeleton v-if="overviewLoading" variant="detail" :rows="6" />
       <div v-else-if="selectedOverview" class="space-y-4">
         <div
           class="rounded-surface border border-gray-100 bg-surface-subtle p-4 dark:border-dark-700"

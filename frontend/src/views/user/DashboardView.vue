@@ -37,11 +37,16 @@
             "
             :aria-busy="subscriptionStore.initialLoading"
           >
-            <div v-if="subscriptionStore.initialLoading" class="space-y-4 p-6">
-              <Skeleton width="40%" :height="24" />
-              <Skeleton width="60%" :height="16" />
-              <Skeleton :height="32" />
-              <Skeleton :height="32" />
+            <div v-if="subscriptionStore.initialLoading" aria-hidden="true">
+              <div class="card-header flex items-center justify-between gap-2">
+                <Skeleton width="40%" :height="28" />
+                <Skeleton :width="64" :height="12" />
+              </div>
+              <div class="space-y-3 px-6 py-4">
+                <Skeleton width="60%" :height="20" />
+                <Skeleton :height="36" />
+                <Skeleton :height="36" />
+              </div>
             </div>
             <UserDashboardSubscriptions v-else :plans="plans" />
           </section>

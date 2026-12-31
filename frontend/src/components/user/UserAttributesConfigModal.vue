@@ -18,7 +18,13 @@
       </div>
 
       <!-- Loading State -->
-      <ContentSkeleton v-if="loading" variant="list" :rows="3" class="py-4" />
+      <ContentSkeleton
+        v-if="loading"
+        variant="list"
+        :rows="3"
+        list-class="space-y-2"
+        row-class="gap-3 rounded-surface border border-gray-200 bg-surface p-3 dark:border-dark-600"
+      />
 
       <!-- Empty State -->
       <div v-else-if="attributes.length === 0" class="empty-state">

@@ -103,7 +103,7 @@
           v-if="loading"
           :columns="4 + Number(showProviderCost) + Number(showStandardCost)"
           :rows="4"
-          cell-class="py-2"
+          cell-class="py-1.5"
         />
         <tbody v-else>
           <template v-for="model in displayModelStats" :key="model.model">
@@ -206,7 +206,7 @@
             <th class="pb-2 text-right">{{ t('admin.dashboard.spendingRankingSpend') }}</th>
           </tr>
         </thead>
-        <TableSkeletonBody v-if="rankingLoading" :columns="4" :rows="4" cell-class="py-2" />
+        <TableSkeletonBody v-if="rankingLoading" :columns="4" :rows="4" cell-class="py-1.5" />
         <tbody v-else>
           <tr
             v-for="(item, index) in rankingDisplayItems"

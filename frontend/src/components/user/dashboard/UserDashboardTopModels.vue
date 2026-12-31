@@ -21,14 +21,18 @@
     </div>
 
     <!-- Reserve the visible ranking rows while the first model request is pending. -->
-    <div v-if="!modelsLoaded" class="space-y-4" aria-hidden="true">
-      <div v-for="row in TOP_MODEL_COUNT" :key="row" class="space-y-2 px-2">
-        <div class="flex items-center gap-2">
+    <div v-if="!modelsLoaded" class="flex flex-col gap-1" aria-hidden="true">
+      <div v-for="row in TOP_MODEL_COUNT" :key="row" class="space-y-2 p-2">
+        <div class="flex h-5 items-center gap-2">
+          <Skeleton :width="16" :height="12" />
           <Skeleton :width="16" :height="16" />
-          <Skeleton width="55%" :height="16" />
-          <Skeleton :width="48" :height="16" class="ml-auto" />
+          <Skeleton width="55%" :height="14" />
+          <Skeleton :width="48" :height="14" class="ml-auto" />
         </div>
-        <Skeleton width="100%" :height="4" />
+        <div class="flex h-4 items-center gap-2 pl-6">
+          <Skeleton class="min-w-0 flex-1" :height="4" />
+          <Skeleton :width="48" :height="12" />
+        </div>
       </div>
     </div>
 

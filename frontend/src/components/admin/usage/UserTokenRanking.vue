@@ -51,7 +51,11 @@
             </th>
           </tr>
         </thead>
-        <TableSkeletonBody v-if="loading" :columns="sortableColumns.length + 2" />
+        <TableSkeletonBody
+          v-if="loading"
+          :columns="sortableColumns.length + 2"
+          cell-class="px-4 py-3 sm:first:px-6"
+        />
         <tbody v-else class="divide-y divide-black/6 bg-surface dark:divide-dark-700">
           <tr v-if="items.length === 0">
             <td :colspan="sortableColumns.length + 2">

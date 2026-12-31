@@ -652,7 +652,7 @@
               <TableSkeletonBody
                 v-if="logsLoading && !logs.length"
                 :columns="10"
-                cell-class="px-5 py-3"
+                cell-class="px-5 py-4"
               />
               <tbody v-else class="divide-y divide-black/6 bg-surface dark:divide-dark-700">
                 <tr v-if="logs.length === 0 && !recordsError">
@@ -833,7 +833,7 @@
               <TableSkeletonBody
                 v-if="logsLoading && !cyberWarnings.length"
                 :columns="8"
-                cell-class="px-5 py-3"
+                cell-class="px-5 py-4"
               />
               <tbody v-else class="divide-y divide-black/6 bg-surface dark:divide-dark-700">
                 <tr v-if="cyberWarnings.length === 0 && !recordsError">

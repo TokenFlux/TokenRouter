@@ -10,14 +10,14 @@
       <div
         v-if="loading"
         data-testid="announcement-timeline-loading"
-        class="space-y-5 py-4"
+        class="space-y-1"
         role="status"
         :aria-label="t('common.loading')"
         aria-busy="true"
       >
         <div v-for="row in 3" :key="row" class="flex items-start gap-4" aria-hidden="true">
-          <Skeleton variant="circle" :width="12" :height="12" class="shrink-0" />
-          <div class="min-w-0 flex-1 space-y-3">
+          <Skeleton variant="circle" :width="12" :height="12" class="mt-4 shrink-0" />
+          <div class="min-w-0 flex-1 space-y-3 px-3 py-4">
             <Skeleton width="65%" :height="16" />
             <Skeleton width="90%" :height="12" />
             <Skeleton width="35%" :height="12" />

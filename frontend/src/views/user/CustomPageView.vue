@@ -6,7 +6,7 @@
           v-if="loading"
           variant="article"
           :rows="4"
-          class="h-full overflow-hidden p-6"
+          class="h-full overflow-hidden p-6 md:p-10"
         />
 
         <div v-else-if="!menuItem" class="flex h-full items-center justify-center p-10 text-center">

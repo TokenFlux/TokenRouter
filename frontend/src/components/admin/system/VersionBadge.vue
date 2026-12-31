@@ -72,7 +72,7 @@
 
           <div class="p-4">
             <!-- Loading state -->
-            <ContentSkeleton v-if="loading" variant="detail" :rows="4" class="py-4" />
+            <ContentSkeleton v-if="loading" variant="detail" :rows="4" />
 
             <!-- Content -->
             <template v-else>
@@ -286,7 +286,6 @@
                         v-else-if="rollbackVersionsLoading"
                         variant="list"
                         :rows="3"
-                        class="py-4"
                       />
 
                       <!-- Version loading failure and retry action. -->

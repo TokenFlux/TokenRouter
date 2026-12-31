@@ -351,6 +351,10 @@
 
 数据尚未返回时，在内容位置渲染骨架，保留页头、筛选工具栏、卡片外框和已知文字（表头、移动卡字段名、设置页签），避免加载期间展示误导性的零值或“暂无数据”。通用骨架用 `Skeleton.vue` 与 `.skeleton`（减少动画关闭脉动），装饰块加 `aria-hidden`，容器标明加载标签与 `aria-busy`。
 
+骨架与实际内容保持相同的外部间距。当 `sr-only` 加载提示与骨架同级时，容器用 flex 或 grid 的 `gap-*`，避免 `space-y-*` 把读屏提示计为第一项，给首个可见元素额外添加上边距。
+
+列表骨架与数据行共用父容器的留白。使用 `ContentSkeleton` 时，默认列表首尾不加留白，独立卡片或通栏行通过 `list-class` 和 `row-class` 指定行间距、分隔线和行内边距。原生表格的 `TableSkeletonBody` 通过 `cell-class` 对齐数据单元格。
+
 | 组件 / 场景 | 加载策略 |
 | --- | --- |
 | 整页与通用组件 | `DashboardSkeleton`、`SettingsSkeleton`、`ModelMarketplaceSkeleton`、`ChartSkeleton`、`ContentSkeleton`、`DataTable` 骨架、`TableSkeletonBody`（保留实际表头并同步可见列数） |

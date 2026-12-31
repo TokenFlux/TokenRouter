@@ -256,7 +256,7 @@ onBeforeUnmount(() => {
 
 <template>
   <BaseDialog :show="show" :title="t('admin.plugins.upload')" width="wide" @close="close">
-    <div class="space-y-5">
+    <div class="flex flex-col gap-5">
       <input
         ref="input"
         type="file"

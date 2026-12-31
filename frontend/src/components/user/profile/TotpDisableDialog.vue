@@ -16,7 +16,7 @@
     </div>
 
     <!-- Loading verification method -->
-    <ContentSkeleton v-if="methodLoading" variant="form" :rows="2" class="py-4" />
+    <ContentSkeleton v-if="methodLoading" variant="form" :rows="2" />
 
     <form v-else @submit.prevent="handleDisable" class="space-y-4">
       <!-- Email verification -->

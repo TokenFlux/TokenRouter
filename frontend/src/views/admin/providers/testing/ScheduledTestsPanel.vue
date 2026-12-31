@@ -142,7 +142,13 @@
       </Collapse>
 
       <!-- Loading State -->
-      <ContentSkeleton v-if="loading" variant="list" :rows="3" class="py-4" />
+      <ContentSkeleton
+        v-if="loading"
+        variant="list"
+        :rows="3"
+        list-class="space-y-3"
+        row-class="gap-3 rounded-surface border border-gray-200 bg-surface px-4 py-3 dark:border-dark-600"
+      />
 
       <!-- Empty State -->
       <EmptyState
@@ -376,7 +382,13 @@
               </div>
 
               <!-- Results Loading -->
-              <ContentSkeleton v-if="loadingResults" variant="list" :rows="3" class="py-4" />
+              <ContentSkeleton
+                v-if="loadingResults"
+                variant="list"
+                :rows="3"
+                list-class="space-y-2"
+                row-class="gap-3 rounded-surface border border-gray-100 bg-surface-subtle p-3 dark:border-dark-700"
+              />
 
               <!-- No Results -->
               <EmptyState

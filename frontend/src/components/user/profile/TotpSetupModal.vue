@@ -13,7 +13,7 @@
     <!-- Step 0: Identity Verification -->
     <div v-if="step === 0" v-content-reveal class="space-y-6">
       <!-- Loading verification method -->
-      <ContentSkeleton v-if="methodLoading" variant="form" :rows="2" class="py-4" />
+      <ContentSkeleton v-if="methodLoading" variant="form" :rows="2" />
 
       <template v-else>
         <!-- Email verification -->

@@ -318,82 +318,81 @@
             </div>
           </div>
         </div>
+      </template>
 
-        <div class="space-y-4">
-          <div class="card p-4">
-            <div class="time-controls flex flex-wrap items-center justify-between gap-2">
-              <div class="flex min-w-0 items-center gap-2">
-                <span
-                  class="time-control-label text-sm font-medium text-gray-700 dark:text-gray-300"
-                  >{{ t('admin.dashboard.timeRange') }}:</span
-                >
-                <DateRangePicker
-                  v-model:start-date="startDate"
-                  v-model:end-date="endDate"
-                  @change="onDateRangeChange"
-                />
-              </div>
-              <div class="flex shrink-0 items-center gap-2">
-                <span
-                  class="time-control-label text-sm font-medium text-gray-700 dark:text-gray-300"
-                  >{{ t('admin.dashboard.granularity') }}:</span
-                >
-                <div class="w-28">
-                  <Select
-                    v-model="granularity"
-                    :options="granularityOptions"
-                    @change="loadChartData"
-                  />
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            <ModelDistributionChart
-              :model-stats="modelStats"
-              :enable-ranking-view="can('dashboard.users_ranking.list')"
-              :ranking-items="rankingItems"
-              :ranking-total-actual-cost="rankingTotalActualCost"
-              :ranking-total-requests="rankingTotalRequests"
-              :ranking-total-tokens="rankingTotalTokens"
-              :loading="chartsLoading"
-              :ranking-loading="rankingLoading"
-              :ranking-error="rankingError"
-              :start-date="startDate"
-              :end-date="endDate"
-              @ranking-click="goToUserUsage"
-            />
-            <TokenUsageTrend
-              :trend-data="trendData"
-              :loading="chartsLoading"
-              :granularity="granularity"
-            />
-          </div>
-
-          <div v-if="can('dashboard.users_trend.list')" class="card p-4">
-            <h3 class="mb-4 text-sm font-semibold text-gray-900 dark:text-white">
-              {{ t('admin.dashboard.recentUsage') }} (Top 12)
-            </h3>
-            <div class="h-64">
-              <ChartSkeleton v-if="userTrendLoading" height="100%" />
-              <Line
-                v-else-if="userTrendChartData"
-                :data="userTrendChartData"
-                :options="lineOptions"
-                :plugins="linePlugins"
-              />
-              <div
-                v-else
-                class="flex h-full flex-col items-center justify-center gap-2 text-sm text-gray-500 dark:text-dark-400"
+      <!-- Keep the filters mounted so their localized labels wrap identically during loading. -->
+      <div v-if="loading || stats" class="space-y-4" :inert="!stats || undefined">
+        <div class="card p-4">
+          <div class="time-controls flex flex-wrap items-center justify-between gap-2">
+            <div class="flex min-w-0 items-center gap-2">
+              <span class="time-control-label text-sm font-medium text-gray-700 dark:text-gray-300"
+                >{{ t('admin.dashboard.timeRange') }}:</span
               >
-                <Icon name="chart" size="lg" class="text-gray-300 dark:text-dark-600" />
-                <span>{{ t('admin.dashboard.noDataAvailable') }}</span>
+              <DateRangePicker
+                v-model:start-date="startDate"
+                v-model:end-date="endDate"
+                @change="onDateRangeChange"
+              />
+            </div>
+            <div class="flex shrink-0 items-center gap-2">
+              <span class="time-control-label text-sm font-medium text-gray-700 dark:text-gray-300"
+                >{{ t('admin.dashboard.granularity') }}:</span
+              >
+              <div class="w-28">
+                <Select
+                  v-model="granularity"
+                  :options="granularityOptions"
+                  @change="loadChartData"
+                />
               </div>
             </div>
           </div>
         </div>
-      </template>
+
+        <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <ModelDistributionChart
+            :model-stats="modelStats"
+            :enable-ranking-view="can('dashboard.users_ranking.list')"
+            :ranking-items="rankingItems"
+            :ranking-total-actual-cost="rankingTotalActualCost"
+            :ranking-total-requests="rankingTotalRequests"
+            :ranking-total-tokens="rankingTotalTokens"
+            :loading="loading || chartsLoading"
+            :ranking-loading="loading || rankingLoading"
+            :ranking-error="rankingError"
+            :start-date="startDate"
+            :end-date="endDate"
+            @ranking-click="goToUserUsage"
+          />
+          <TokenUsageTrend
+            :trend-data="trendData"
+            :loading="loading || chartsLoading"
+            :granularity="granularity"
+          />
+        </div>
+
+        <div v-if="can('dashboard.users_trend.list')" class="card p-4">
+          <h3 class="mb-4 text-sm font-semibold text-gray-900 dark:text-white">
+            {{ t('admin.dashboard.recentUsage') }} (Top 12)
+          </h3>
+          <div class="h-64">
+            <ChartSkeleton v-if="loading || userTrendLoading" height="100%" />
+            <Line
+              v-else-if="userTrendChartData"
+              :data="userTrendChartData"
+              :options="lineOptions"
+              :plugins="linePlugins"
+            />
+            <div
+              v-else
+              class="flex h-full flex-col items-center justify-center gap-2 text-sm text-gray-500 dark:text-dark-400"
+            >
+              <Icon name="chart" size="lg" class="text-gray-300 dark:text-dark-600" />
+              <span>{{ t('admin.dashboard.noDataAvailable') }}</span>
+            </div>
+          </div>
+        </div>
+      </div>
       <LoadErrorState
         v-else
         class="card"

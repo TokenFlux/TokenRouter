@@ -175,7 +175,7 @@
               <TableSkeletonBody
                 v-if="loading"
                 :columns="showFinalRate ? 8 : 7"
-                cell-class="px-3 py-2"
+                cell-class="px-3 py-2 last:px-2"
               />
               <tbody v-else class="divide-y divide-black/6 bg-surface dark:divide-dark-700">
                 <tr

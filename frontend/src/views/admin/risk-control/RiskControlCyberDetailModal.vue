@@ -61,7 +61,7 @@
         </div>
       </div>
 
-      <ContentSkeleton v-if="loading" variant="article" :rows="2" class="py-4" />
+      <ContentSkeleton v-if="loading" variant="article" :rows="2" />
 
       <div v-else class="space-y-4">
         <div class="flex flex-wrap items-center justify-between gap-3">

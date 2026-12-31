@@ -32,7 +32,7 @@
         </div>
       </div>
       <div class="max-h-64 divide-y divide-gray-200 overflow-y-auto dark:divide-dark-600">
-        <p v-if="loading" class="input-hint p-4">
+        <p v-if="loading" class="px-4 py-3 text-xs text-ink-secondary">
           {{ t('admin.groups.modelsList.loading') }}
         </p>
         <EmptyState

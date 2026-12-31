@@ -103,6 +103,25 @@ describe('DataTable', () => {
     expect(release).toHaveBeenCalledWith('change', listen.mock.calls[0][1])
   })
 
+  // Sibling margins would count the screen reader status as a card and push
+  // the first skeleton below the top of the list.
+  it('spaces only visible mobile rows while loading and after data arrives', async () => {
+    stubMobileMatchMedia()
+    const wrapper = mount(DataTable, {
+      props: { columns: [{ key: 'name', label: 'Name' }], data: [], loading: true },
+    })
+
+    const list = wrapper.get('[aria-busy]')
+    expect(list.get('[role="status"]').attributes('aria-label')).toBe('common.loading')
+    expect(list.classes()).toEqual(expect.arrayContaining(['flex', 'flex-col', 'gap-4']))
+    expect(list.classes()).not.toContain('space-y-4')
+
+    await wrapper.setProps({ loading: false, data: [{ id: 1, name: 'Example' }] })
+    expect(list.find('[role="status"]').exists()).toBe(false)
+    expect(list.classes()).toContain('gap-4')
+    wrapper.unmount()
+  })
+
   // A pending mobile table shares field headings with its loaded cards. Values
   // and interactive selection only appear once the parent supplies the result.
   it('keeps the mobile card labels visible while row values load', async () => {

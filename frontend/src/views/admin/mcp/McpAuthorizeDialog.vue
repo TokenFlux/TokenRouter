@@ -7,7 +7,7 @@
     @close="close"
     @after-leave="emit('after-leave')"
   >
-    <div class="space-y-5" :aria-busy="loading || submitting">
+    <div class="flex flex-col gap-5" :aria-busy="loading || submitting">
       <span v-if="loading" class="sr-only" role="status">{{ t('common.loading') }}</span>
       <p
         v-if="error"
@@ -98,7 +98,7 @@
       </template>
       <button
         v-if="error && !review"
-        class="btn btn-secondary"
+        class="btn btn-secondary self-start"
         type="button"
         :disabled="loading"
         @click="load"

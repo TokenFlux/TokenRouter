@@ -38,16 +38,19 @@ const { t } = useI18n()
         ]"
       >
         <div
-          class="flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 pb-4 dark:border-dark-700"
+          class="flex flex-wrap items-center gap-2 border-b border-gray-100 pb-4 dark:border-dark-700"
         >
-          <div class="flex flex-wrap items-center gap-2">
-            <div v-if="!fullscreen" class="h-9 w-9 skeleton rounded-control"></div>
-            <div v-if="!fullscreen" class="h-9 w-9 skeleton rounded-control"></div>
+          <div v-if="fullscreen" class="h-8 w-24 skeleton rounded-compact"></div>
+          <template v-else>
+            <div class="h-9 w-9 skeleton rounded-full"></div>
+            <div class="h-9 w-9 skeleton rounded-control"></div>
+          </template>
+          <div class="order-last flex h-5 w-full items-center md:order-none md:w-auto">
             <div class="h-4 w-24 skeleton rounded-compact"></div>
           </div>
           <div class="ml-auto flex flex-wrap items-center gap-2">
-            <div v-if="!fullscreen" class="h-9 w-24 skeleton rounded-control"></div>
-            <div v-if="!fullscreen" class="h-9 w-20 skeleton rounded-control"></div>
+            <div v-if="!fullscreen" class="h-9 w-9 skeleton rounded-control sm:w-24"></div>
+            <div v-if="!fullscreen" class="h-9 w-9 skeleton rounded-control sm:w-20"></div>
             <div class="h-9 w-9 skeleton rounded-control"></div>
           </div>
         </div>
@@ -55,7 +58,11 @@ const { t } = useI18n()
         <OpsOverviewGrid class="mt-4">
           <template #health><div class="h-14 skeleton rounded-control"></div></template>
           <template #metrics>
-            <div v-for="i in 4" :key="i" class="h-20 skeleton rounded-control"></div>
+            <div v-for="i in 4" :key="i" class="flex flex-col gap-1">
+              <div class="h-5 w-2/3 skeleton rounded-compact"></div>
+              <div class="h-7 w-1/2 skeleton rounded-compact sm:h-8"></div>
+              <div class="h-4 skeleton rounded-compact"></div>
+            </div>
           </template>
           <template #traffic><div class="h-28 skeleton rounded-control"></div></template>
           <template #latency
@@ -74,31 +81,16 @@ const { t } = useI18n()
       <!-- Row: Concurrency + Throughput (matches OpsDashboard.vue) -->
       <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <div
-          :class="[
-            'min-h-[360px] rounded-surface bg-surface shadow-sm ring-1 ring-gray-900/5 dark:ring-dark-700 xl:col-span-1',
-            props.fullscreen ? 'p-8' : 'p-6',
-          ]"
+          v-for="i in 3"
+          :key="i"
+          class="flex h-[360px] flex-col gap-4 rounded-surface bg-surface p-6 shadow-sm ring-1 ring-gray-900/5 dark:ring-dark-700"
+          :class="{ 'sm:col-span-2': i === 3 }"
         >
-          <div class="h-4 w-44 max-w-full skeleton rounded-compact"></div>
-          <div class="mt-6 h-72 skeleton rounded-surface"></div>
-        </div>
-        <div
-          :class="[
-            'min-h-[360px] rounded-surface bg-surface shadow-sm ring-1 ring-gray-900/5 dark:ring-dark-700 xl:col-span-1',
-            props.fullscreen ? 'p-8' : 'p-6',
-          ]"
-        >
-          <div class="h-4 w-44 max-w-full skeleton rounded-compact"></div>
-          <div class="mt-6 h-72 skeleton rounded-surface"></div>
-        </div>
-        <div
-          :class="[
-            'min-h-[360px] rounded-surface bg-surface shadow-sm ring-1 ring-gray-900/5 dark:ring-dark-700 sm:col-span-2',
-            props.fullscreen ? 'p-8' : 'p-6',
-          ]"
-        >
-          <div class="h-4 w-56 skeleton rounded-compact"></div>
-          <div class="mt-6 h-72 skeleton rounded-surface"></div>
+          <div
+            class="h-5 max-w-full skeleton rounded-compact"
+            :class="i === 3 ? 'w-56' : 'w-44'"
+          ></div>
+          <div class="flex-1 skeleton rounded-surface"></div>
         </div>
       </div>
 
@@ -107,22 +99,16 @@ const { t } = useI18n()
         <div
           v-for="i in 3"
           :key="i"
-          :class="[
-            'rounded-surface bg-surface shadow-sm ring-1 ring-gray-900/5 dark:ring-dark-700',
-            props.fullscreen ? 'p-8' : 'p-6',
-          ]"
+          class="rounded-surface bg-surface p-6 shadow-sm ring-1 ring-gray-900/5 dark:ring-dark-700"
         >
           <div class="h-4 w-44 max-w-full skeleton rounded-compact"></div>
-          <div class="mt-6 h-56 skeleton rounded-surface"></div>
+          <div class="mt-4 h-56 skeleton rounded-surface"></div>
         </div>
       </div>
 
       <!-- Alert Events -->
       <div
-        :class="[
-          'rounded-surface bg-surface shadow-sm ring-1 ring-gray-900/5 dark:ring-dark-700',
-          props.fullscreen ? 'p-8' : 'p-6',
-        ]"
+        class="rounded-surface bg-surface p-6 shadow-sm ring-1 ring-gray-900/5 dark:ring-dark-700"
       >
         <div class="flex items-center justify-between gap-2">
           <div class="min-w-0 flex-1 space-y-1">

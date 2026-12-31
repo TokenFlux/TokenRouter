@@ -298,7 +298,12 @@
       width="wide"
       @close="showUsagesDialog = false"
     >
-      <ContentSkeleton v-if="usagesLoading" :rows="4" class="py-4" />
+      <ContentSkeleton
+        v-if="usagesLoading"
+        :rows="4"
+        list-class="space-y-3"
+        row-class="gap-3 rounded-control border border-gray-200 p-3 dark:border-dark-600"
+      />
       <EmptyState v-else-if="usages.length === 0" compact :title="t('admin.promo.noUsages')" />
       <div v-else class="space-y-3">
         <div

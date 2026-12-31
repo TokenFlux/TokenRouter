@@ -220,7 +220,7 @@
       :close-on-click-outside="true"
       @close="detailVisible = false"
     >
-      <ContentSkeleton v-if="detailLoading" variant="detail" :rows="8" class="py-4" />
+      <ContentSkeleton v-if="detailLoading" variant="detail" :rows="8" class="py-2" />
 
       <div v-else-if="detail" class="space-y-5 py-2">
         <div

@@ -76,7 +76,7 @@
           v-if="loading"
           :columns="4 + Number(showStandardCost)"
           :rows="4"
-          cell-class="py-2"
+          cell-class="py-1.5"
         />
         <tbody v-else>
           <template v-for="item in displayEndpointStats" :key="item.endpoint">

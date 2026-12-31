@@ -151,11 +151,15 @@ describe('admin DashboardView', () => {
     await flushPromises()
     expect(wrapper.find('[data-testid="dashboard-skeleton"]').exists()).toBe(true)
     expect(wrapper.text()).not.toContain('admin.dashboard.apiKeys')
+    const filters = wrapper.get('.time-controls').element
+    expect(filters.closest('[inert]')).not.toBeNull()
 
     resolveSnapshot({ stats: createDashboardStats(), trend: [], models: [] })
     await flushPromises()
     expect(wrapper.find('[data-testid="dashboard-skeleton"]').exists()).toBe(false)
     expect(wrapper.text()).toContain('admin.dashboard.apiKeys')
+    expect(wrapper.get('.time-controls').element).toBe(filters)
+    expect(filters.closest('[inert]')).toBeNull()
     wrapper.unmount()
   })
 

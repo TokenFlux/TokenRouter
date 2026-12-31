@@ -93,7 +93,9 @@
             v-if="loadingHistory && history.length === 0"
             variant="list"
             :rows="4"
-            class="p-6"
+            class="px-4 sm:px-6"
+            list-class="divide-y divide-black/6 dark:divide-dark-700"
+            row-class="gap-3 py-3 sm:gap-4"
           />
 
           <ul

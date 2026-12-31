@@ -29,7 +29,7 @@
       </span>
     </div>
 
-    <ContentSkeleton v-if="loading" variant="form" :rows="3" class="py-4" />
+    <ContentSkeleton v-if="loading" variant="form" :rows="3" />
     <template v-else>
       <SettingsNotice v-if="!state.encryption_key_configured" tone="warning">
         {{ t('admin.providers.ollamaCloud.encryptionKeyRequired') }}

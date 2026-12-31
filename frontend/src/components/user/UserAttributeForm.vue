@@ -79,7 +79,7 @@
   </div>
 
   <!-- Loading State -->
-  <ContentSkeleton v-else-if="loading" variant="form" :rows="3" class="py-4" />
+  <ContentSkeleton v-else-if="loading" variant="form" :rows="3" />
 </template>
 
 <script setup lang="ts">
