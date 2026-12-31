@@ -16,9 +16,8 @@ import "github.com/TokenFlux/TokenRouter/internal/site"
 // so callers keep them stable while preparing the batch.
 func (s *Snapshot) SiteAdminSettings() site.AdminSettings {
 	return site.AdminSettings{
-		APIBaseURL:                  s.APIBaseURL,
 		ContactInfo:                 s.ContactInfo,
-		CustomEndpoints:             s.CustomEndpoints,
+		APIEndpoints:                s.APIEndpoints,
 		CustomMenuItems:             s.CustomMenuItems,
 		DocURL:                      s.DocURL,
 		FooterLinks:                 s.FooterLinks,
@@ -49,9 +48,8 @@ func (s *Snapshot) SiteAdminSettings() site.AdminSettings {
 // the supplied value's references, allowing display, partial merging, and
 // persistence callers to read that representation without copying nested values.
 func (s *Snapshot) ApplySiteAdminSettings(value site.AdminSettings) {
-	s.APIBaseURL = value.APIBaseURL
 	s.ContactInfo = value.ContactInfo
-	s.CustomEndpoints = value.CustomEndpoints
+	s.APIEndpoints = value.APIEndpoints
 	s.CustomMenuItems = value.CustomMenuItems
 	s.DocURL = value.DocURL
 	s.FooterLinks = value.FooterLinks

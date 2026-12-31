@@ -84,8 +84,10 @@ export default {
     description: 'Manage your API keys and access tokens',
     searchPlaceholder: 'Search name or key...',
     endpoints: {
-      title: 'API Endpoints',
-      default: 'Default',
+      choose: 'Select an API endpoint',
+      confirm: 'Use this address',
+      unavailable: 'Could not load API endpoints. Please retry.',
+      title: 'API Endpoint',
       copied: 'Copied',
       copiedHint: 'Copied to clipboard',
       clickToCopy: 'Click to copy this endpoint',
@@ -400,12 +402,9 @@ export default {
     ccSwitchNotInstalled:
       'CC-Switch is not installed or the protocol handler is not registered. Please install CC-Switch first or manually copy the API key.',
     ccsClientSelect: {
-      title: 'Select Client',
-      description: 'Please select the client type to import to CC-Switch:',
-      claudeCode: 'Claude Code',
-      claudeCodeDesc: 'Import as Claude Code configuration',
-      geminiCli: 'Gemini CLI',
-      geminiCliDesc: 'Import as Gemini CLI configuration',
+      title: 'Import to CC Switch',
+      client: 'Client',
+      confirm: 'Import',
     },
     // Quota and expiration
     quotaLimit: 'Quota Limit',

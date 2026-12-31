@@ -900,9 +900,6 @@ export default {
       siteSubtitleEn: '站点副标题（英文）',
       siteSubtitleEnPlaceholder:
         'No need to manage multiple subscriptions. Access Claude, GPT, Gemini and more with a single API key',
-      apiBaseUrl: 'API 端点地址',
-      apiBaseUrlHint: '用于"使用密钥"和"导入到 CC Switch"，留空则使用当前站点地址',
-      apiBaseUrlPlaceholder: 'https://api.example.com',
       tablePreferencesTitle: '通用表格设置',
       tablePreferencesDescription: '设置后台与用户侧表格组件的默认分页行为',
       tableDefaultPageSize: '默认每页条数',
@@ -916,15 +913,20 @@ export default {
       tablePageSizeOptionsFormatError:
         '可选每页条数格式无效，请输入 {min}-{max} 之间的整数并用英文逗号分隔',
       usageRankingLimitRangeError: '用量排行显示数量必须在 {min}-{max} 之间',
-      customEndpoints: {
-        title: '自定义端点',
-        description: '添加额外的 API 端点地址，用户可在「API Keys」页面快速复制',
+      apiEndpoints: {
+        invalidName: '端点 #{n} 的名称须为 1–50 个字符。',
+        invalidDescription: '端点 #{n} 的介绍最多 200 个字符。',
+        invalidAddress:
+          '端点 #{n} 的地址须为 HTTP(S) 地址或同站路径，最多 2048 字节，不能包含凭据、查询参数或片段。',
+        title: 'API 端点',
+        description:
+          '密钥页按列表顺序展示端点。配置多条时，用户每次接入都需选择。留空时隐藏列表，客户端配置使用当前站点。',
         itemLabel: '端点 #{n}',
         name: '名称',
         namePlaceholder: '如：OpenAI Compatible',
         endpointUrl: '端点地址',
-        endpointUrlHint: '填写用户可从 API Keys 页面复制的完整接口地址。',
-        endpointUrlPlaceholder: 'https://api2.example.com',
+        endpointUrlHint: '支持完整的 HTTP(S) 地址或同站路径（如 /proxy/v1）。',
+        endpointUrlPlaceholder: 'https://api.example.com/v1',
         descriptionLabel: '介绍',
         descriptionPlaceholder: '如：支持 OpenAI 格式请求',
         add: '添加端点',

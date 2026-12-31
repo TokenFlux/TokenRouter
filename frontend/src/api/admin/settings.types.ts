@@ -1,7 +1,7 @@
 import type { LocalizedUpdate } from '@/i18n/content'
 import type { CreativeOperation } from '../creative'
 import type {
-  CustomEndpoint,
+  APIEndpoint,
   CustomMenuItem,
   FooterLinkGroup,
   LoginAgreementDocument,
@@ -295,7 +295,6 @@ export interface SystemSettings extends AuthSourceDefaultFields {
   site_favicon_ready?: boolean // A PNG is published for the custom logo.
   site_share_image: string // Saved cover image data URL.
   site_subtitle: string // Configured site subtitle.
-  api_base_url: string // API base URL.
   contact_info: string // Configured contact info.
   doc_url: string // Configured doc url.
   home_content: string // Configured home content.
@@ -310,7 +309,7 @@ export interface SystemSettings extends AuthSourceDefaultFields {
   usage_ranking_show_actual_cost: boolean // Usage ranking show actual cost.
   backend_mode_enabled: boolean // Backend mode enabled.
   custom_menu_items: CustomMenuItem[] // Custom menu items.
-  custom_endpoints: CustomEndpoint[] // Configured custom endpoints.
+  api_endpoints: APIEndpoint[] // Ordered API endpoints.
   footer_links: FooterLinkGroup[] // Configured footer links.
   footer_text: string // Configured footer text.
   home_featured_models: string[] // Home featured models.
@@ -591,7 +590,6 @@ export interface UpdateSettingsRequest extends AuthSourceDefaultFields {
   site_favicon?: string // Derived PNG data URL for the submitted logo.
   site_share_image?: string // Uploaded cover; empty removes it.
   site_subtitle?: string // Requested site subtitle.
-  api_base_url?: string // API base URL.
   contact_info?: string // Requested contact info.
   doc_url?: string // Requested doc url.
   home_content?: string // Requested home content.
@@ -606,7 +604,7 @@ export interface UpdateSettingsRequest extends AuthSourceDefaultFields {
   usage_ranking_show_actual_cost?: boolean // Usage ranking show actual cost.
   backend_mode_enabled?: boolean // Backend mode enabled.
   custom_menu_items?: CustomMenuItem[] // Custom menu items.
-  custom_endpoints?: CustomEndpoint[] // Requested custom endpoints.
+  api_endpoints?: APIEndpoint[] // Replacement API endpoints.
   footer_links?: FooterLinkGroup[] // Requested footer links.
   footer_text?: string // Requested footer text.
   home_featured_models?: string[] // Home featured models.

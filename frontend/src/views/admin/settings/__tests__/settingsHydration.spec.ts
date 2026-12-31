@@ -31,6 +31,7 @@ describe('createSettingsHydration', () => {
     const { applyUpdatedSettings } = createSettingsHydration(form, {
       acceptExchangeRates: vi.fn(),
       general: {
+        acceptEndpoints: vi.fn(),
         tablePageSizeOptionsInput,
         formatTablePageSizeOptions: (items: number[]) => items.join(','),
       },

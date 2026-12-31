@@ -472,9 +472,6 @@ func DiffSettings(before *composite.Snapshot, after *composite.Snapshot, beforeA
 	if before.SiteSubtitle != after.SiteSubtitle {
 		changed = append(changed, "site_subtitle")
 	}
-	if before.APIBaseURL != after.APIBaseURL {
-		changed = append(changed, "api_base_url")
-	}
 	if before.ContactInfo != after.ContactInfo {
 		changed = append(changed, "contact_info")
 	}
@@ -574,8 +571,8 @@ func DiffSettings(before *composite.Snapshot, after *composite.Snapshot, beforeA
 	if before.CustomMenuItems != after.CustomMenuItems {
 		changed = append(changed, "custom_menu_items")
 	}
-	if before.CustomEndpoints != after.CustomEndpoints {
-		changed = append(changed, "custom_endpoints")
+	if before.APIEndpoints != after.APIEndpoints {
+		changed = append(changed, "api_endpoints")
 	}
 	if before.FooterLinks != after.FooterLinks {
 		changed = append(changed, "footer_links")

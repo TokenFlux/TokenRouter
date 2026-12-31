@@ -22,9 +22,9 @@ export interface CustomMenuItem {
   sort_order: number // Display sorting position.
 }
 
-// CustomEndpoint advertises a named API endpoint with localized explanatory text.
-export interface CustomEndpoint {
-  id?: string // Record string identifier.
+// APIEndpoint advertises a named API endpoint with localized explanatory text.
+export interface APIEndpoint {
+  id: string // Record string identifier.
   localization?: LocalizedUpdate<{
     name: string // Record display name.
     description: string // Human-readable record description.
@@ -114,7 +114,6 @@ export interface PublicSettings {
   site_share_image_height?: number // Cover height in pixels.
   frontend_url?: string // Configured frontend base URL.
   site_subtitle: string // Site subtitle text.
-  api_base_url: string // Public API base URL.
   contact_info: string // Site contact details.
   doc_url: string // Site documentation URL.
   home_content: string // Homepage content markup.
@@ -137,7 +136,7 @@ export interface PublicSettings {
   usage_ranking_show_requests?: boolean // Request count column visibility.
   usage_ranking_show_actual_cost?: boolean // Actual spending column visibility.
   custom_menu_items: CustomMenuItem[] // Configured navigation destinations.
-  custom_endpoints: CustomEndpoint[] // Advertised API endpoints.
+  api_endpoints: APIEndpoint[] | null // Null indicates unavailable endpoint data.
   footer_links?: FooterLinkGroup[] // Footer destination groups.
   footer_text?: string // Additional footer text.
   home_featured_models?: string[] // Featured homepage model identifiers.

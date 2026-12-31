@@ -411,19 +411,6 @@
     </SettingsSection>
 
     <SettingsSection>
-      <div>
-        <label for="api-base-url" class="input-label">{{
-          t('admin.settings.site.apiBaseUrl')
-        }}</label>
-        <input
-          id="api-base-url"
-          v-model="form.api_base_url"
-          type="text"
-          class="input font-mono text-sm"
-          :placeholder="t('admin.settings.site.apiBaseUrlPlaceholder')"
-        />
-        <p class="input-hint">{{ t('admin.settings.site.apiBaseUrlHint') }}</p>
-      </div>
       <div class="grid gap-4 md:grid-cols-2">
         <div>
           <LocalizedEditor
@@ -449,40 +436,36 @@
 
     <SettingsSection>
       <RuleListEditor
-        :items="form.custom_endpoints"
+        :items="form.api_endpoints"
         variant="card"
         title-style="section"
-        :title="t('admin.settings.site.customEndpoints.title')"
-        :hint="t('admin.settings.site.customEndpoints.description')"
-        :item-label="
-          (index) => t('admin.settings.site.customEndpoints.itemLabel', { n: index + 1 })
-        "
-        :add-label="t('admin.settings.site.customEndpoints.add')"
-        test-id="custom-endpoints"
+        :title="t('admin.settings.site.apiEndpoints.title')"
+        :hint="t('admin.settings.site.apiEndpoints.description')"
+        :item-label="(index) => t('admin.settings.site.apiEndpoints.itemLabel', { n: index + 1 })"
+        :add-label="t('admin.settings.site.apiEndpoints.add')"
+        test-id="api-endpoints"
+        :max="11"
+        reorderable
         @add="addEndpoint"
         @remove="removeEndpoint"
+        @move="moveEndpoint"
       >
         <template #row="{ item: ep, index: epIndex }">
-          <div class="grid gap-4 sm:grid-cols-2">
-            <!--
-              Publish localized sources with their envelopes so endpoint previews and bulk
-              serialization read the same edited name and description.
-            -->
+          <div class="space-y-4">
             <LocalizedFieldsEditor
-              class="sm:col-span-2"
               layout="grid gap-4 sm:grid-cols-2"
               :model-value="ep.localization"
               :source="{ name: ep.name, description: ep.description }"
               :fields="[
                 {
                   key: 'name',
-                  label: t('admin.settings.site.customEndpoints.name'),
-                  placeholder: t('admin.settings.site.customEndpoints.namePlaceholder'),
+                  label: t('admin.settings.site.apiEndpoints.name'),
+                  placeholder: t('admin.settings.site.apiEndpoints.namePlaceholder'),
                 },
                 {
                   key: 'description',
-                  label: t('admin.settings.site.customEndpoints.descriptionLabel'),
-                  placeholder: t('admin.settings.site.customEndpoints.descriptionPlaceholder'),
+                  label: t('admin.settings.site.apiEndpoints.descriptionLabel'),
+                  placeholder: t('admin.settings.site.apiEndpoints.descriptionPlaceholder'),
                 },
               ]"
               @update:model-value="
@@ -494,19 +477,21 @@
               "
             />
             <div>
-              <label :for="`custom-endpoint-${epIndex}-url`" class="input-label">
-                {{ t('admin.settings.site.customEndpoints.endpointUrl') }}
+              <label :for="`api-endpoint-${epIndex}-url`" class="input-label">
+                {{ t('admin.settings.site.apiEndpoints.endpointUrl') }}
               </label>
               <input
-                :id="`custom-endpoint-${epIndex}-url`"
-                :aria-describedby="`custom-endpoint-${epIndex}-url-hint`"
-                v-model="ep.endpoint"
-                type="url"
+                :id="`api-endpoint-${epIndex}-url`"
+                :aria-describedby="`api-endpoint-${epIndex}-url-hint`"
+                v-model.trim="ep.endpoint"
+                type="text"
+                inputmode="url"
+                spellcheck="false"
                 class="input font-mono text-sm"
-                :placeholder="t('admin.settings.site.customEndpoints.endpointUrlPlaceholder')"
+                :placeholder="t('admin.settings.site.apiEndpoints.endpointUrlPlaceholder')"
               />
-              <p :id="`custom-endpoint-${epIndex}-url-hint`" class="input-hint">{{
-                t('admin.settings.site.customEndpoints.endpointUrlHint')
+              <p :id="`api-endpoint-${epIndex}-url-hint`" class="input-hint">{{
+                t('admin.settings.site.apiEndpoints.endpointUrlHint')
               }}</p>
             </div>
           </div>
@@ -911,6 +896,7 @@ const {
   moveMenuItem,
   addEndpoint,
   removeEndpoint,
+  moveEndpoint,
   addFooterLink,
   addFooterGroup,
   applyDefaultFooterLinks,

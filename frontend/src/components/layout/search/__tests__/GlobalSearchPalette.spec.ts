@@ -48,6 +48,9 @@ vi.mock('vue-router', () => ({
 }))
 vi.mock('@/stores/app', () => ({
   useAppStore: () => ({
+    get apiEndpoints() {
+      return settings.api_endpoints
+    },
     get cachedPublicSettings() {
       return settings
     },
@@ -189,6 +192,28 @@ afterEach(() => {
 })
 
 describe('GlobalSearchPalette suggestions', () => {
+  // The copy action follows the same ordered site data as the keys toolbar.
+  it('only offers to copy a configured API endpoint', async () => {
+    await mountPalette()
+    await type('endpoint')
+    expect(optionKeys().some((key) => key.startsWith('action:copyApiUrl'))).toBe(false)
+    settings.api_endpoints = [
+      { id: 'east', name: 'East', endpoint: 'https://east.example/v1', description: '' },
+      { id: 'west', name: 'West', endpoint: 'https://west.example/v1', description: '' },
+    ]
+    await nextTick()
+    expect(optionKeys()).toEqual(
+      expect.arrayContaining(['action:copyApiUrl:east', 'action:copyApiUrl:west']),
+    )
+    const west = wrapper!.get('[data-result-key="action:copyApiUrl:west"]')
+    expect(west.text()).toContain('West')
+    expect(west.text()).toContain('https://west.example/v1')
+    await type('west.example')
+    expect(optionKeys()).toEqual(['action:copyApiUrl:west'])
+    await press('Enter')
+    expect(state.copy).toHaveBeenCalledWith('https://west.example/v1')
+  })
+
   // Before typing, the palette lists recent visits, featured models, and common pages.
   // A featured model already listed as recent is not repeated, and the input has focus.
   it('shows recent, featured, and common sections before typing', async () => {

@@ -159,7 +159,7 @@ func TestSettingsResponseFieldsAndPaymentErrors(t *testing.T) {
 					snapshot := &composite.Snapshot{}
 					fillSettingsResponseScalars(snapshot)
 					snapshot.CustomMenuItems = `[{"id":"menu-1","label":"Help","icon_svg":"","url":"/help","visibility":"user","sort_order":2}]`
-					snapshot.CustomEndpoints = `[{"id":"endpoint-1","name":"API","endpoint":"https://api.example.com","description":"Example"}]`
+					snapshot.APIEndpoints = `[{"id":"endpoint-1","name":"API","endpoint":"https://api.example.com","description":"Example"}]`
 					snapshot.FooterLinks = `[{"id":"group-1","title":"Links","links":[{"id":"link-1","label":"Help","url":"/help"}]}]`
 					snapshot.HomeFeaturedModels = `["example-model"]`
 					snapshot.ResponsesWS = json.RawMessage(`{"read_timeout_seconds":45}`)
@@ -290,7 +290,7 @@ func assertSettingsResponseFields(t *testing.T, data map[string]json.RawMessage,
 			}
 		case "LoginAgreementDocuments":
 			expected = []any{}
-		case "CustomMenuItems", "CustomEndpoints", "FooterLinks", "HomeFeaturedModels":
+		case "CustomMenuItems", "APIEndpoints", "FooterLinks", "HomeFeaturedModels":
 			expected = json.RawMessage(settingsValue.FieldByName(field.Name).String())
 		case "PaymentBaseCurrency":
 			expected = payment.EffectiveBaseCurrency()
@@ -469,7 +469,7 @@ func TestSettingsFieldOwnership(t *testing.T) {
 		delete(owners, name)
 		count++
 	}
-	require.Equal(t, 291, count, "HTTP 字段变化需要同步字段登记")
+	require.Equal(t, 290, count, "HTTP 字段变化需要同步字段登记")
 	require.Empty(t, owners, "参与者不应声明不存在的输入字段")
 }
 
@@ -2356,4 +2356,39 @@ func TestSettingsFaviconAtomicSave(t *testing.T) {
 	save(map[string]any{"site_logo": ""}, http.StatusOK)
 	require.False(t, site.FaviconReady(repo.values))
 	require.Empty(t, repo.values[site.SettingKeySiteFavicon])
+}
+
+// TestAPIEndpointUpdates exercises the full HTTP ownership and normalization
+// pipeline. An omitted list never reaches storage, including on unrelated edits.
+func TestAPIEndpointUpdates(t *testing.T) {
+	const key = site.SettingKeyAPIEndpoints
+	h, repo := newStepUpSwitchTestHandler(t, map[string]string{})
+	rows := []map[string]string{
+		{"id": "east", "name": "East", "endpoint": " /proxy/v1 "},
+		{"id": "west", "name": "West", "endpoint": "/proxy/v1"},
+	}
+	rec := doUpdateSettings(t, h, map[string]any{key: rows}, nil)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var result struct {
+		Data settingsdto.SystemSettings `json:"data"` // normalized values
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &result))
+	require.Len(t, result.Data.APIEndpoints, 2)
+	require.Equal(t, "/proxy/v1", result.Data.APIEndpoints[0].Endpoint)
+	require.Equal(t, "west", result.Data.APIEndpoints[1].ID)
+	stored := repo.values[key]
+	require.NotEmpty(t, stored)
+	rec = doUpdateSettings(t, h, map[string]any{"site_name": "changed"}, nil)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.NotContains(t, repo.lastUpdates, key)
+	require.Equal(t, stored, repo.values[key])
+	for _, bad := range []any{nil, []map[string]string{rows[0], rows[0]}, []map[string]string{{"name": "bad", "endpoint": "//bad.example"}}} {
+		rec = doUpdateSettings(t, h, map[string]any{"site_name": "rejected", key: bad}, nil)
+		require.Equal(t, http.StatusBadRequest, rec.Code)
+		require.Equal(t, "changed", repo.values["site_name"])
+		require.Equal(t, stored, repo.values[key])
+	}
+	rec = doUpdateSettings(t, h, map[string]any{key: []any{}}, nil)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Equal(t, "[]", repo.values[key])
 }

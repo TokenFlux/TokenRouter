@@ -32,9 +32,9 @@
           >{{ segment.text }}</span
         >
       </span>
-      <span v-if="idSegments" class="search-row-secondary block truncate font-mono">
+      <span v-if="detailSegments" class="search-row-secondary block truncate font-mono">
         <span
-          v-for="(segment, index) in idSegments"
+          v-for="(segment, index) in detailSegments"
           :key="index"
           :class="{ 'search-row-match': segment.matched }"
           >{{ segment.text }}</span
@@ -132,17 +132,17 @@ const TOKENS_PER_MILLION = 1_000_000
 // item is the row's search item, read by the template and the derived display values.
 const item = computed(() => props.ranked.item)
 
-// titleSegments highlights the title when field 0 matched; idSegments shows the model ID
-// as a second line unless it repeats the display name, highlighting it when field 1
-// matched.
+// Highlight the visible title and the model ID or endpoint URL on the second line.
 const titleSegments = computed<TextSegment[]>(() => {
   const match = props.ranked.match
   return highlightSegments(item.value.title, match?.field === 0 ? match.ranges : [])
 })
-const idSegments = computed<TextSegment[] | null>(() => {
-  if (item.value.kind !== 'model' || item.value.model.id === item.value.title) return null
+const detailSegments = computed<TextSegment[] | null>(() => {
+  const row = item.value
+  const detail = row.kind === 'model' ? row.model.id : row.kind === 'action' ? row.address : null
+  if (!detail || detail === row.title) return null
   const match = props.ranked.match
-  return highlightSegments(item.value.model.id, match?.field === 1 ? match.ranges : [])
+  return highlightSegments(detail, match?.field === 1 ? match.ranges : [])
 })
 
 // formatTokenSide formats one per-token amount per million tokens, or a dash when the

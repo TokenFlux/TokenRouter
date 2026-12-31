@@ -295,20 +295,20 @@ func (s *SettingRepoSuite) TestSetMultiple_WithEmptyValues() {
 		"site_name":     "Sub2api",
 		"site_subtitle": "Subscription to API",
 		"site_logo":     "", // no uploaded logo
-		"api_base_url":  "", // no API base URL
+		"frontend_url":  "", // no frontend URL
 		"contact_info":  "", // no contact information
 		"doc_url":       "", // no documentation URL
 	}
 
 	s.Require().NoError(s.repo.SetMultiple(s.ctx, settings), "SetMultiple with empty values should succeed")
 
-	result, err := s.repo.GetMultiple(s.ctx, []string{"site_name", "site_subtitle", "site_logo", "api_base_url", "contact_info", "doc_url"})
+	result, err := s.repo.GetMultiple(s.ctx, []string{"site_name", "site_subtitle", "site_logo", "frontend_url", "contact_info", "doc_url"})
 	s.Require().NoError(err, "GetMultiple after SetMultiple with empty values")
 
 	s.Require().Equal("Sub2api", result["site_name"])
 	s.Require().Equal("Subscription to API", result["site_subtitle"])
 	s.Require().Equal("", result["site_logo"], "empty site_logo should be preserved")
-	s.Require().Equal("", result["api_base_url"], "empty api_base_url should be preserved")
+	s.Require().Equal("", result["frontend_url"], "empty frontend_url should be preserved")
 	s.Require().Equal("", result["contact_info"], "empty contact_info should be preserved")
 	s.Require().Equal("", result["doc_url"], "empty doc_url should be preserved")
 }

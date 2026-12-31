@@ -64,7 +64,7 @@ TokenRouter 在 `/mcp` 提供 Streamable HTTP MCP，支持专用访问令牌与�
 
 OAuth 直接复用站点的 `frontend_url`（后台非空值优先，未填用部署配置 `site.frontend_url`），须为 HTTPS origin 且不含路径、用户信息、查询或片段（回环 HTTP 仅用于本地开发），尾部根斜杠规范化。
 
-没有单独的 OAuth 地址或覆盖配置，`api_base_url`、请求 Host 和代理头不参与生成。有效地址自动启用 OAuth；缺失或无效时状态接口说明原因、协议请求拒绝准入、手工 Token 继续工作。
+没有单独的 OAuth 地址或覆盖配置，模型 API 端点、请求 Host 和代理头不参与生成。有效地址自动启用 OAuth；缺失或无效时状态接口说明原因、协议请求拒绝准入、手工 Token 继续工作。
 
 每次 OAuth 请求和稳定授权检查读取当前站点地址（同次协议交换使用固定快照），读取设置失败拒绝准入。修改前端 origin 后，旧地址的授权码、access token、refresh token 和待授权请求不能用于新地址，应用列表提示需要重新连接。
 
@@ -180,7 +180,7 @@ bearer_token_env_var = "TOKENROUTER_MCP_TOKEN"
 
 OAuth 客户端填写同一个 `/mcp` 地址，走上文的发现和浏览器授权流程。
 
-浏览器 Origin 须命中明确配置的 CORS origin 或站点公共 URL，`*` 不作为允许来源；原生客户端可省略 Origin。配置 `frontend_url` 后，浏览器接续返回对应公开站点完整链接；未配置时返回同站路径，由客户端按 MCP 来源解析。
+跨域预检由全局 CORS 处理。MCP 实际请求的 Origin 须匹配明确列出的 CORS 来源、站点前端地址或 OAuth 签发地址。`*` 与模型 API 端点均不授予来源权限。原生客户端可省略 Origin，令牌校验仍然必需。配置 `frontend_url` 后，浏览器接续返回对应公开站点完整链接；未配置时返回同站路径，由客户端按 MCP 来源解析。
 
 ### 限流、配额与迁移
 

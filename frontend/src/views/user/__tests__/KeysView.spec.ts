@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
-import { nextTick } from 'vue'
+import { nextTick, shallowRef } from 'vue'
 
+import type { PublicSettings } from '@/api/settings.types'
+import { resolveAPIEndpoints } from '@/utils/apiEndpoints'
 import type { ApiKey } from '@/api/keys.types'
 import GroupBadge from '@/components/common/GroupBadge.vue'
 import GroupOptionItem from '@/components/common/GroupOptionItem.vue'
@@ -145,12 +147,6 @@ vi.mock('@/api/keys', () => ({
   },
 }))
 
-vi.mock('@/api/auth', () => ({
-  authAPI: {
-    getPublicSettings,
-  },
-}))
-
 vi.mock('@/api/usage', () => ({
   usageAPI: {
     getDashboardApiKeysUsage,
@@ -164,8 +160,19 @@ vi.mock('@/api/groups', () => ({
   },
 }))
 
+// Mirror the store's publication step so pending and failed reads are observable.
+const saved = shallowRef<PublicSettings | null>(null)
 vi.mock('@/stores/app', () => ({
   useAppStore: () => ({
+    get cachedPublicSettings() {
+      return saved.value
+    },
+    get apiEndpoints() {
+      return resolveAPIEndpoints(saved.value?.api_endpoints)
+    },
+    async fetchPublicSettings() {
+      saved.value = await getPublicSettings()
+    },
     showError,
     showSuccess,
   }),
@@ -399,7 +406,6 @@ const mountView = async (settle = true) => {
         Icon: IconStub,
         UseKeyModal: true,
         TfCliImportDialog: TfCliImportDialogStub,
-        EndpointPopover: true,
         Teleport: true,
       },
     },
@@ -439,6 +445,7 @@ describe('user KeysView column settings', () => {
     localStorage.clear()
 
     listKeys.mockReset()
+    saved.value = null
     getPublicSettings.mockReset()
     getDashboardApiKeysUsage.mockReset()
     getAvailableGroups.mockReset()
@@ -472,6 +479,34 @@ describe('user KeysView column settings', () => {
     isCurrentStep.mockReturnValue(false)
     createKey.mockResolvedValue(createApiKey())
     updateKey.mockResolvedValue(createApiKey())
+  })
+
+  // Only the dialogs should ever see the site-origin fallback.
+  it('未配置端点时隐藏端点行', async () => {
+    getPublicSettings.mockResolvedValueOnce({ api_endpoints: [] })
+    const wrapper = await mountView()
+    expect(wrapper.findComponent({ name: 'EndpointPopover' }).exists()).toBe(false)
+    expect(wrapper.getComponent({ name: 'UseKeyModal' }).props('endpoints')).toEqual([])
+    wrapper.unmount()
+  })
+
+  // Both dialogs receive every address including resolved site paths.
+  it('按配置顺序展示端点并把完整列表交给两个弹窗', async () => {
+    const rows = [
+      { id: 'east', name: '华东', endpoint: 'https://east.example/v1', description: '' },
+      { id: 'south', name: '华南', endpoint: '/proxy/v1', description: '' },
+    ]
+    getPublicSettings.mockResolvedValueOnce({ api_endpoints: rows })
+    const wrapper = await mountView()
+    const expected = [rows[0], { ...rows[1], endpoint: window.location.origin + '/proxy/v1' }]
+    const popover = wrapper.getComponent({ name: 'EndpointPopover' })
+    expect(popover.props('endpoints')).toEqual(expected)
+    expect(popover.text()).toContain('华东|https://east.example/v1')
+    expect(popover.findAll('code')).toHaveLength(2)
+    for (const name of ['UseKeyModal', 'KeyCcSwitchImportModal']) {
+      expect(wrapper.getComponent({ name }).props('endpoints')).toEqual(expected)
+    }
+    wrapper.unmount()
   })
 
   // The usage endpoint returns different daily and thirty-day charged costs. The test

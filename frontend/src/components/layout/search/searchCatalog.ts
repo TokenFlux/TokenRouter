@@ -57,6 +57,7 @@ export interface PageSearchItem extends SearchItemBase {
 // ActionSearchItem runs an operation such as switching the theme or signing out.
 export interface ActionSearchItem extends SearchItemBase {
   kind: 'action'
+  address?: string // Copyable URL shown under an endpoint name.
   icon: IconName // Registered action icon.
   run: () => void | Promise<unknown> // Performs the action.
 }
@@ -118,11 +119,12 @@ const ACTION_KEYWORDS: Record<string, readonly string[]> = {
 }
 
 // searchFields lists an item's match fields with visible text first, so bestMatch
-// reports field 0 for the title and, for models, field 1 for the model ID.
+// reports field 0 for the title, and field 1 for a model ID or API address.
 function searchFields(item: SearchItem): string[] {
   if (item.kind === 'model') {
     return [item.title, item.model.id, ...item.keywords]
   }
+  if (item.kind === 'action' && item.address) return [item.title, item.address, ...item.keywords]
   return [item.title, ...item.keywords]
 }
 
@@ -266,13 +268,6 @@ export function useSearchCatalog(modelEntries: Ref<readonly ModelSearchEntry[]>)
     })
   })
 
-  // copyApiUrl copies the advertised API base URL, falling back to this site's origin as
-  // the keys page does when no public base URL is configured.
-  function copyApiUrl() {
-    const baseUrl = appStore.cachedPublicSettings?.api_base_url || window.location.origin
-    void copyToClipboard(baseUrl)
-  }
-
   // logout signs out and returns to the login page. A rejected logout request is logged
   // and still followed by navigation, matching the header account menu.
   async function logout() {
@@ -286,7 +281,7 @@ export function useSearchCatalog(modelEntries: Ref<readonly ModelSearchEntry[]>)
 
   // actions lists account operations in display order. Creating a key needs the account
   // pages, signing out needs a session, and switching language offers every locale
-  // other than the current one; theme and API address actions are always available.
+  // other than the current one. Only advertised addresses can be copied.
   const actions = computed<ActionSearchItem[]>(() => {
     const items: ActionSearchItem[] = []
     const action = (name: string, title: string, icon: IconName, run: ActionSearchItem['run']) =>
@@ -323,7 +318,19 @@ export function useSearchCatalog(modelEntries: Ref<readonly ModelSearchEntry[]>)
         run: () => setLocale(option.code),
       })
     }
-    action('copyApiUrl', t('globalSearch.actions.copyApiUrl'), 'copy', copyApiUrl)
+    for (const { id, name, endpoint } of appStore.apiEndpoints ?? []) {
+      items.push({
+        kind: 'action',
+        key: 'action:copyApiUrl:' + id,
+        title: t('globalSearch.actions.copyApiUrl') + ' · ' + name,
+        address: endpoint,
+        keywords: ACTION_KEYWORDS.copyApiUrl,
+        icon: 'copy',
+        run: () => {
+          void copyToClipboard(endpoint)
+        },
+      })
+    }
     if (isAuthenticated.value) {
       action('logout', t('nav.logout'), 'logout', logout)
     }

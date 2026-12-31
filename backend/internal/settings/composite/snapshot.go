@@ -192,7 +192,6 @@ type Snapshot struct {
 	SiteLogo                    string                          // site logo reference text
 	SiteShareImage              string                          `json:"site_share_image"` // Saved cover image data URL.
 	SiteSubtitle                string                          // source site subtitle text
-	APIBaseURL                  string                          // displayed gateway API address
 	ContactInfo                 string                          // source administrator contact text
 	DocURL                      string                          // source documentation destination text
 	HomeContent                 string                          // source custom homepage content
@@ -208,7 +207,7 @@ type Snapshot struct {
 	UsageRankingShowRequests    bool                            // ranking request metric visibility
 	UsageRankingShowActualCost  bool                            // ranking cost metric visibility
 	CustomMenuItems             string                          // saved custom menu JSON
-	CustomEndpoints             string                          // saved custom endpoint JSON
+	APIEndpoints                string                          // ordered API endpoint JSON
 	FooterLinks                 string                          // saved footer group JSON
 	FooterText                  string                          // source footer display text
 	HomeFeaturedModels          string                          // saved featured model JSON

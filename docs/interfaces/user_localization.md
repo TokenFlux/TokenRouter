@@ -45,7 +45,7 @@
 | 内容 | 存储与管理入口 | 用户展示入口 |
 | --- | --- | --- |
 | 站点名称、标题、副标题、分享文案、联系说明、文档/购买链接、首页、页脚文字 | `site_texts`；综合设置 | 首页、认证页、公共设置、HTML 注入 |
-| 菜单、页脚分组及链接、自定义接口名称与说明 | 各设置 JSON 稳定条目及 `localization`；综合设置 | 导航、页脚、Key 使用说明 |
+| 菜单、页脚分组及链接、[API 端点](configuration.md#site_link_addresses)名称与说明 | 各设置 JSON 稳定条目及 `localization`；综合设置 | 导航、页脚、API 密钥页 |
 | 协议标题与正文 | `login_agreement_documents`；综合设置 | 公开协议页、登录与协议确认弹窗 |
 | Markdown 页面与图片 | `pages/` 目录；文件维护 | 用户自定义页面 |
 | 公告标题与正文 | `announcements.localization`；公告管理 | 公告列表、弹窗 |

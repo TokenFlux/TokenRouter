@@ -64,7 +64,7 @@ func TestNotificationUnsubscribeLinksUseFrontendURL(t *testing.T) {
 					ctx := t.Context()
 					repo := mailtest.NewMemorySettings()
 					require.NoError(t, repo.SetMultiple(ctx, map[string]string{
-						"api_base_url":                 "https://api.example/v1",
+						"api_endpoints":                `[{"id":"api","name":"API","endpoint":"https://api.example/v1","description":""}]`,
 						settings.SettingKeyFrontendURL: tc.stored,
 					}))
 					sender := &localeDelivery{}

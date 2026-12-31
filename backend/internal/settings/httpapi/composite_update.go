@@ -37,6 +37,7 @@ import (
 	runtimesettings "github.com/TokenFlux/TokenRouter/internal/settings"
 	"github.com/TokenFlux/TokenRouter/internal/settings/composite"
 	settingsdto "github.com/TokenFlux/TokenRouter/internal/settings/httpapi/dto"
+	"github.com/TokenFlux/TokenRouter/internal/site"
 	"github.com/TokenFlux/TokenRouter/internal/site/content"
 	"github.com/TokenFlux/TokenRouter/internal/usage"
 )
@@ -195,6 +196,16 @@ func (h *Handler) UpdateSettings(c *gin.Context) {
 		return
 	}
 	// Reject obsolete clients before merging any other setting, even for null and false.
+	for _, old := range []string{"api_base_url", "custom_endpoints"} {
+		if _, exists := sentFields[old]; exists {
+			httpx.ErrorWithDetails(c, http.StatusBadRequest, "Use api_endpoints instead.", "REMOVED_SETTING_FIELD", map[string]string{"field": old, "replacement": "api_endpoints"})
+			return
+		}
+	}
+	if raw, sent := sentFields["api_endpoints"]; sent && string(raw) == "null" {
+		httpx.BadRequest(c, "API endpoints must be an array. Use [] to clear the list.")
+		return
+	}
 	for _, replacement := range billing.APICostGuardFields() {
 		old := "chat_cost_guard_" + strings.TrimPrefix(replacement, "api_cost_guard_")
 		if _, exists := sentFields[old]; exists {
@@ -1130,9 +1141,14 @@ func (h *Handler) UpdateSettings(c *gin.Context) {
 		return
 	}
 
-	customEndpointsJSON, ok := prepareCustomEndpoints(c, req.CustomEndpoints, previousSettings.CustomEndpoints)
-	if !ok {
-		return
+	apiEndpointsJSON := previousSettings.APIEndpoints
+	if req.APIEndpoints != nil {
+		raw, err := site.EncodeAPIEndpoints(req.APIEndpoints)
+		if err != nil {
+			httpx.BadRequest(c, err.Error())
+			return
+		}
+		apiEndpointsJSON = raw
 	}
 
 	footerLinksJSON, ok := prepareFooterLinks(c, req.FooterLinks, previousSettings.FooterLinks)
@@ -1387,7 +1403,6 @@ func (h *Handler) UpdateSettings(c *gin.Context) {
 		SiteLogo:                               req.SiteLogo,
 		SiteShareImage:                         req.SiteShareImage,
 		SiteSubtitle:                           req.SiteSubtitle,
-		APIBaseURL:                             req.APIBaseURL,
 		ContactInfo:                            req.ContactInfo,
 		DocURL:                                 req.DocURL,
 		HomeContent:                            req.HomeContent,
@@ -1403,7 +1418,7 @@ func (h *Handler) UpdateSettings(c *gin.Context) {
 		UsageRankingShowRequests:               usageRanking.ShowRequests,
 		UsageRankingShowActualCost:             usageRanking.ShowActualCost,
 		CustomMenuItems:                        customMenuJSON,
-		CustomEndpoints:                        customEndpointsJSON,
+		APIEndpoints:                           apiEndpointsJSON,
 		FooterLinks:                            footerLinksJSON,
 		FooterText:                             footerText,
 		HomeFeaturedModels:                     homeFeaturedModelsJSON,
@@ -2106,62 +2121,6 @@ func prepareCustomMenuItems(c *gin.Context, input *[]content.CustomMenuItem, pre
 		customMenuJSON = string(menuBytes)
 	}
 	return customMenuJSON, true
-}
-
-// prepareCustomEndpoints validates endpoint entries and returns their settings
-// JSON, retaining previous JSON for nil input. URL checks trim whitespace while
-// serialization retains the supplied strings, and false reports an HTTP error
-// already written for the first invalid field.
-func prepareCustomEndpoints(c *gin.Context, input *[]content.CustomEndpoint, previous string) (string, bool) {
-	// Bound endpoint counts and untrimmed text before producing their saved JSON records.
-	const (
-		maxCustomEndpoints        = 10
-		maxEndpointNameLen        = 50
-		maxEndpointURLLen         = 2048
-		maxEndpointDescriptionLen = 200
-	)
-
-	customEndpointsJSON := previous
-	if input != nil {
-		endpoints := *input
-		if len(endpoints) > maxCustomEndpoints {
-			httpx.BadRequest(c, "Too many custom endpoints (max 10)")
-			return "", false
-		}
-		for _, ep := range endpoints {
-			if strings.TrimSpace(ep.Name) == "" {
-				httpx.BadRequest(c, "Custom endpoint name is required")
-				return "", false
-			}
-			if len(ep.Name) > maxEndpointNameLen {
-				httpx.BadRequest(c, "Custom endpoint name is too long (max 50 characters)")
-				return "", false
-			}
-			if strings.TrimSpace(ep.Endpoint) == "" {
-				httpx.BadRequest(c, "Custom endpoint URL is required")
-				return "", false
-			}
-			if len(ep.Endpoint) > maxEndpointURLLen {
-				httpx.BadRequest(c, "Custom endpoint URL is too long (max 2048 characters)")
-				return "", false
-			}
-			if err := authconfig.ValidateAbsoluteHTTPURL(strings.TrimSpace(ep.Endpoint)); err != nil {
-				httpx.BadRequest(c, "Custom endpoint URL must be an absolute http(s) URL")
-				return "", false
-			}
-			if len(ep.Description) > maxEndpointDescriptionLen {
-				httpx.BadRequest(c, "Custom endpoint description is too long (max 200 characters)")
-				return "", false
-			}
-		}
-		endpointBytes, err := json.Marshal(endpoints)
-		if err != nil {
-			httpx.BadRequest(c, "Failed to serialize custom endpoints")
-			return "", false
-		}
-		customEndpointsJSON = string(endpointBytes)
-	}
-	return customEndpointsJSON, true
 }
 
 // prepareFooterLinks validates footer groups and returns their settings JSON,

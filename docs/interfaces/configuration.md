@@ -8,7 +8,7 @@
 - [进程配置来源](#configuration_sources)：文件查找顺序、加载管线和各模块启动参数。
   - [配置版本与自动升级](#config_versioning)：v1 至 v4 升级、备份写回与离线迁移命令。
   - [显式环境引用](#config_env_references)：`${VAR}` 语法、告警规则和环境变量清单。
-  - [站点链接与客户端 API 地址](#site_link_addresses)：`frontend_url`、OAuth 回调与 `api_base_url` 的分工。
+  - [站点链接与客户端 API 地址](#site_link_addresses)：`frontend_url`、OAuth 回调与有序 API 端点列表的分工。
   - [已退役和改名的键](#retired_and_renamed_keys)：v2 移除或改名的配置项速查。
 - [首次初始化](#首次初始化)：setup 锁定规则、自动/交互安装和 JWT secret 引导。
 - [数据库运行时设置](#runtime_settings)：热更新策略、保存事务和各功能域运行时参数。
@@ -217,9 +217,16 @@ database:
 | 地址来源 | 适用场景 | 解析与回退规则 |
 | --- | --- | --- |
 | `frontend_url` | 邮件链接、退订链接 | 数据库非空值优先，其次部署配置 `site.frontend_url`。退订链接每次生成时保留路径前缀并追加 `/api/v1/settings/email-unsubscribe`（公开入口须转发至后端）；两处均空时保留相对链接。 |
-| 请求公开 origin | 微信登录与支付 OAuth 自动回调 | 使用当前请求公开 origin 拼接固定 `/api/v1/auth/oauth/...`，不读 `frontend_url` 或 `api_base_url`，反向代理负责可信 Host 与协议头；微信登录显式回调配置优先。此设计避免分域或带路径前缀时状态 Cookie 错位。 |
+| 请求公开 origin | 微信登录与支付 OAuth 自动回调 | 使用当前请求公开 origin 拼接固定 `/api/v1/auth/oauth/...`，不读 `frontend_url` 或模型端点，反向代理负责可信 Host 与协议头；微信登录显式回调配置优先。此设计避免分域或带路径前缀时状态 Cookie 错位。 |
 | 浏览器 `VITE_API_BASE_URL` | 管理页 LinuxDo/GitHub/Google/微信/OIDC 回调建议 | 默认 `/api/v1`，相对路径按当前浏览器 origin 解析；不覆盖已填回调字段。自定义反代路径时需保持对外回调路径和 Cookie Path 一致。 |
-| `api_base_url` | 客户端接入展示与配置导出 | 可含模型 API 的 `/v1` 前缀，不参与站点链接和 OAuth 回调生成。修改上述地址不重写已发邮件或已存回调。 |
+| `api_endpoints` | 密钥页、全局搜索与客户端接入 | 唯一有序端点列表，最多 11 条。次序只控制展示，端点不影响邮件、OAuth 或 [MCP 来源](mcp_management.md#client_setup)。 |
+
+每条记录包含稳定的 `id`、`name`、`endpoint` 和 `description`。名称和说明按 [运营内容版本](user_localization.md#content_owners) 编辑。同址条目可以独立命名。公开响应和 HTML 注入共用解析结果，移除翻译编辑数据。
+
+- 地址允许完整 HTTP(S) URL 或单斜杠开头的同站路径。禁止跨站路径、反斜杠、内嵌凭据、查询串和片段。路径原样保存，浏览器按当前 origin 解析。同站路径如 `/proxy/v1`，分域部署应填写完整地址。
+- 管理设置省略字段保留原值，`[]` 清空，提交数组整体替换。拒绝 `null`、无效地址和重复 ID，整批失败不写入。升级和旧字段移除见[升级说明](../operations/upgrade_notes.md#api_endpoints)。
+- 密钥页与全局搜索仅展示配置的条目。成功读取空列表时，“使用密钥”和 CC Switch 导入使用当前站点。单项自动使用并展示地址，多项每次打开都需明确选择。设置加载失败须重试，禁止将失败当作空列表。
+- 复制保留解析后的地址。导出移除末尾的 `/v1` 或 `/v1beta` 再按客户端补版本，保留部署路径。CC Switch 余额查询在同一部署路径后追加 `/v1/usage`。tf CLI 维持[页面来源校验](tf_cli_web_import.md#字段映射)。
 
 ### MCP OAuth
 

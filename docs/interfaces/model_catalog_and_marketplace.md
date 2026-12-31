@@ -73,7 +73,7 @@
 
 - 用户可见的分组目录返回 `models: string[]` 和 `model_protocols: Record<string, ProtocolID[]>`（各模型当前可请求的客户端入口），两者只用于控制台展示和配置生成，请求时仍执行权限与资格校验。
 - Key 列表内嵌分组缺少目录时，前端按分组 ID 复用可见分组列表。`/api/v1/groups/available` 的 `include_models` 默认为 `true`，使用记录和仪表盘筛选传 `false` 以跳过模型、协议和属性解析。
-- Claude Code、Codex、Gemini、Grok、OpenCode 和 CC Switch 的导出按所选客户端协议与实际模型生成：存在 `model_protocols` 时按其过滤，目录为空时不虚构示例。
+- Claude Code、Codex、Gemini、Grok、OpenCode 和 CC Switch 的导出使用[选定的 API 端点](configuration.md#site_link_addresses)，按客户端协议与实际模型生成：存在 `model_protocols` 时按其过滤，目录为空时不虚构示例。
 - 导出遇到 Key 级映射（见[统一匹配规则](../domains/routing_and_billing.md#model_id_patterns)）时按一跳目标整理模型和协议，复合 Key 示例加回绑定前缀；导出不会按品牌或模型名追加 `/antigravity` 等强制平台路径，`tf` CLI 回环协议保持原格式。
 
 <a id="codex_model_catalog"></a>

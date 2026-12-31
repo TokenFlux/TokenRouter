@@ -39,14 +39,68 @@ const mixedGroup = {
 // create mounts client setup with a supplied group or the mixed-protocol fixture. Dialog and
 // selection controls are stubbed while the production component generates the displayed
 // configuration content.
-const create = (group: Group | null = mixedGroup) =>
+const east = { id: 'east', name: 'East', endpoint: 'https://api.example.com/v1', description: '' }
+const west = {
+  id: 'west',
+  name: 'West',
+  endpoint: 'https://api.example.com/proxy/v1beta',
+  description: '',
+}
+const create = (group: Group | null = mixedGroup, endpoints: (typeof east)[] | null = [east]) =>
   mount(UseKeyModal, {
-    props: { show: true, apiKey: 'sk-example', baseUrl: 'https://api.example.com/v1', group },
+    props: { show: true, apiKey: 'sk-example', endpoints, group },
     global: {
       stubs: { BaseDialog: { template: '<div><slot /></div>' }, Select: true, Toggle: true },
     },
   })
 describe('按客户端能力配置 Key', () => {
+  // A failed load must not generate any credentials. A confirmed empty
+  // collection uses the site, and a single item displays the selected URL.
+  it('只有确认空列表才回退到当前站点', async () => {
+    const wrapper = create(mixedGroup, null)
+    expect(wrapper.find('pre').exists()).toBe(false)
+    expect(wrapper.text()).toContain('keys.endpoints.unavailable')
+    await wrapper.setProps({ endpoints: [] })
+    expect(wrapper.get('pre').text()).toContain(window.location.origin)
+    wrapper.unmount()
+    const single = create()
+    expect(single.get('[data-testid="client-endpoint"]').text()).toContain(east.endpoint)
+    single.unmount()
+  })
+
+  // Reordered rows retain the selected ID. Closing, changing the credential
+  // or replacing a URL invalidates both files and the optional catalog action.
+  it('每次打开、多线路切换密钥及地址变更都要重新选择', async () => {
+    const wrapper = create(mixedGroup, [east, west])
+    await wrapper.findAll('[role="tab"]')[1].trigger('click')
+    const catalog = '[data-testid="copy-codex-catalog"]'
+    const pick = async () => {
+      wrapper.getComponent(Select).vm.$emit('update:modelValue', 'west')
+      await nextTick()
+    }
+    expect(wrapper.find('pre').exists()).toBe(false)
+    expect(wrapper.find(catalog).exists()).toBe(false)
+    await pick()
+    expect(wrapper.get('pre').text()).toContain('https://api.example.com/proxy/v1"')
+    expect(wrapper.find(catalog).exists()).toBe(true)
+    await wrapper.setProps({ endpoints: [{ ...west, name: 'New name' }, east] })
+    expect(wrapper.get('pre').text()).toContain('https://api.example.com/proxy/v1"')
+    await wrapper.setProps({ show: false })
+    await wrapper.setProps({ show: true })
+    expect(wrapper.find('pre').exists()).toBe(false)
+    await pick()
+    await wrapper.setProps({ apiKey: 'other-test-key' })
+    expect(wrapper.find('pre').exists()).toBe(false)
+    await pick()
+    await wrapper.setProps({ endpoints: [{ ...west, endpoint: 'https://changed.example/v1' }] })
+    expect(wrapper.find('pre').exists()).toBe(false)
+    await wrapper.get('[data-testid="client-endpoint"] button').trigger('click')
+    expect(wrapper.get('pre').text()).toContain('https://changed.example/v1')
+    await wrapper.setProps({ endpoints: [] })
+    expect(wrapper.find('pre').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   // A key without a bound group opens the setup modal. The test protects the group-selection
   // explanation and prevents generation of configuration from absent capabilities.
   it('未绑定分组时提示选组，不生成配置', () => {
@@ -79,8 +133,7 @@ describe('按客户端能力配置 Key', () => {
   // The optional compatibility line uses the same deployment prefix and never
   // includes the credential or changes the normal generated configuration.
   it('单独复制旧版 Codex 兼容地址并保留部署前缀', async () => {
-    const wrapper = create()
-    await wrapper.setProps({ baseUrl: 'https://api.example.com/proxy/v1/' })
+    const wrapper = create(mixedGroup, [west])
     const selector = '[data-testid="copy-codex-catalog"]'
     expect(wrapper.find(selector).exists()).toBe(false)
     await wrapper.findAll('[role="tab"]')[1].trigger('click')

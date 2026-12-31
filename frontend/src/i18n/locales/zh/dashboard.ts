@@ -84,8 +84,10 @@ export default {
     description: '管理您的 API 密钥和访问令牌',
     searchPlaceholder: '搜索名称或Key...',
     endpoints: {
+      choose: '请选择接入端点',
+      confirm: '确认使用',
+      unavailable: '暂时无法获取端点，请重试。',
       title: 'API 端点',
-      default: '默认',
       copied: '已复制',
       copiedHint: '已复制到剪贴板',
       clickToCopy: '点击可复制此端点',
@@ -378,12 +380,9 @@ export default {
     ccSwitchNotInstalled:
       'CC-Switch 未安装或协议处理程序未注册。请先安装 CC-Switch 或手动复制 API 密钥。',
     ccsClientSelect: {
-      title: '选择客户端',
-      description: '请选择您要导入到 CC-Switch 的客户端类型：',
-      claudeCode: 'Claude Code',
-      claudeCodeDesc: '导入为 Claude Code 配置',
-      geminiCli: 'Gemini CLI',
-      geminiCliDesc: '导入为 Gemini CLI 配置',
+      title: '导入到 CC Switch',
+      client: '客户端',
+      confirm: '确认导入',
     },
     // Quota and expiration
     quotaLimit: '额度限制',

@@ -68,7 +68,7 @@ func TestProvideNotificationResolvesFrontendURL(t *testing.T) {
 			server := testkit.StartSMTPServer(t)
 			repo := &notificationFrontendSettings{MemorySettings: testkit.NewMemorySettings(), failFrontend: tc.failRead}
 			require.NoError(t, repo.SetMultiple(ctx, server.Settings()))
-			require.NoError(t, repo.SetMultiple(ctx, map[string]string{"api_base_url": "https://api.example/v1", "frontend_url": tc.stored}))
+			require.NoError(t, repo.SetMultiple(ctx, map[string]string{"api_endpoints": `[{"id":"api","name":"API","endpoint":"https://api.example/v1","description":""}]`, "frontend_url": tc.stored}))
 			store := settings.New(repo)
 			cfg := &config.Config{Site: config.SiteConfig{FrontendURL: tc.deployment}}
 			mailer := provideMailer(store)

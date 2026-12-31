@@ -82,7 +82,7 @@ func TestWeChatAuthorizationCallbacksPreserveBrowserCookies(t *testing.T) {
 			t.Run(flow.name+"/"+frontend, func(t *testing.T) {
 				values := wechatOAuthTestSettings(flow.mode, "wx-app", "wx-secret", "https://console.example.com/auth/wechat/callback")
 				values[identitycore.SettingKeyWeChatConnectRedirectURL] = ""
-				values["api_base_url"] = "https://models.example.com/v1"
+				values["api_endpoints"] = `[{"id":"api","name":"API","endpoint":"https://models.example.com/v1","description":""}]`
 				values["frontend_url"] = frontend
 				handler, client := newWeChatOAuthTestHandlerWithSettings(t, false, values)
 				// This flow leaves no asynchronous profile task. Close its SQLite client

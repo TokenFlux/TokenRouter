@@ -19,6 +19,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/site/content"
 )
 
+// composite_update_test.go exercises request validation and partial settings preparation.
+
 // navigationSettingsSource supplies prior values and captures the handler's
 // prepared snapshot before persistence. Its embedded interface fails unexpected
 // dependency calls, keeping these tests focused on input preparation.
@@ -138,7 +140,7 @@ func TestUpdateSettingsNavigationFirstError(t *testing.T) {
 		},
 		{
 			name:    "menu before endpoints",
-			payload: map[string]any{"custom_menu_items": []map[string]any{{}}, "custom_endpoints": []map[string]any{{}}},
+			payload: map[string]any{"custom_menu_items": []map[string]any{{}}, "api_endpoints": []map[string]any{{}}},
 			message: "Custom menu item label is required",
 		},
 		{
@@ -178,22 +180,22 @@ func TestUpdateSettingsNavigationFirstError(t *testing.T) {
 		},
 		{
 			name:    "endpoints before footer",
-			payload: map[string]any{"custom_menu_items": []map[string]any{validMenu}, "custom_endpoints": []map[string]any{{}}, "footer_links": []map[string]any{{}}},
-			message: "Custom endpoint name is required",
+			payload: map[string]any{"custom_menu_items": []map[string]any{validMenu}, "api_endpoints": []map[string]any{{}}, "footer_links": []map[string]any{{}}},
+			message: "API endpoint 1: name is required",
 		},
 		{
-			name:    "endpoint URL before description",
-			payload: map[string]any{"custom_endpoints": []map[string]any{{"name": "API", "endpoint": "md:docs", "description": strings.Repeat("a", 201)}}},
-			message: "Custom endpoint URL must be an absolute http(s) URL",
+			name:    "endpoint URL scheme",
+			payload: map[string]any{"api_endpoints": []map[string]any{{"name": "API", "endpoint": "md:docs"}}},
+			message: "API endpoint 1: expected an HTTP(S) URL or a site-relative path",
 		},
 		{
 			name:    "endpoint counts raw URL bytes",
-			payload: map[string]any{"custom_endpoints": []map[string]any{{"name": "API", "endpoint": "https://example.com" + strings.Repeat(" ", 2048)}}},
-			message: "Custom endpoint URL is too long (max 2048 characters)",
+			payload: map[string]any{"api_endpoints": []map[string]any{{"name": "API", "endpoint": "https://example.com" + strings.Repeat(" ", 2048)}}},
+			message: "API endpoint 1: URL is too long (max 2048 bytes)",
 		},
 		{
 			name:    "footer before featured models",
-			payload: map[string]any{"custom_endpoints": []map[string]any{validEndpoint}, "footer_links": []map[string]any{{}}, "home_featured_models": []string{""}},
+			payload: map[string]any{"api_endpoints": []map[string]any{validEndpoint}, "footer_links": []map[string]any{{}}, "home_featured_models": []string{""}},
 			message: "Footer link group title is required",
 		},
 		{
@@ -240,13 +242,13 @@ func TestUpdateSettingsNavigationPreparedValues(t *testing.T) {
 			payload := map[string]any{}
 			switch mode {
 			case "null":
-				payload = map[string]any{"custom_menu_items": nil, "custom_endpoints": nil, "footer_links": nil}
+				payload = map[string]any{"custom_menu_items": nil, "footer_links": nil}
 			case "empty":
-				payload = map[string]any{"custom_menu_items": []any{}, "custom_endpoints": []any{}, "footer_links": []any{}}
+				payload = map[string]any{"custom_menu_items": []any{}, "api_endpoints": []any{}, "footer_links": []any{}}
 			case "populated":
 				payload = map[string]any{
 					"custom_menu_items": []content.CustomMenuItem{{ID: "menu", Label: " Docs ", URL: " md:docs ", Visibility: "user"}, {Label: "API", URL: "https://example.com", Visibility: "admin"}},
-					"custom_endpoints":  []content.CustomEndpoint{{Name: " API ", Endpoint: " https://example.com ", Description: " Description "}},
+					"api_endpoints":     []content.APIEndpoint{{ID: "item", Name: " API ", Endpoint: "https://example.com", Description: " Description "}},
 					"footer_links":      []content.FooterLinkGroup{{Title: " Links ", Links: []content.FooterLink{{Label: " Docs ", URL: " //example.com/docs "}, {Label: "API", URL: "https://example.com" + strings.Repeat(" ", 2048)}}}},
 				}
 			}
@@ -256,11 +258,11 @@ func TestUpdateSettingsNavigationPreparedValues(t *testing.T) {
 			switch mode {
 			case "omitted", "null":
 				require.Equal(t, source.previous.CustomMenuItems, source.prepared.CustomMenuItems)
-				require.Equal(t, source.previous.CustomEndpoints, source.prepared.CustomEndpoints)
+				require.Equal(t, source.previous.APIEndpoints, source.prepared.APIEndpoints)
 				require.Equal(t, source.previous.FooterLinks, source.prepared.FooterLinks)
 			case "empty":
 				require.Equal(t, "[]", source.prepared.CustomMenuItems)
-				require.Equal(t, "[]", source.prepared.CustomEndpoints)
+				require.Equal(t, "[]", source.prepared.APIEndpoints)
 				require.Equal(t, "[]", source.prepared.FooterLinks)
 			case "populated":
 				var menus []content.CustomMenuItem
@@ -269,7 +271,7 @@ func TestUpdateSettingsNavigationPreparedValues(t *testing.T) {
 				require.Equal(t, " Docs ", menus[0].Label)
 				require.Equal(t, "md:docs", menus[0].URL)
 				require.Regexp(t, `^[a-f0-9]{16}$`, menus[1].ID)
-				for key, raw := range map[string]string{"custom_endpoints": source.prepared.CustomEndpoints, "footer_links": source.prepared.FooterLinks} {
+				for key, raw := range map[string]string{"api_endpoints": source.prepared.APIEndpoints, "footer_links": source.prepared.FooterLinks} {
 					expected, err := json.Marshal(payload[key])
 					require.NoError(t, err)
 					require.JSONEq(t, string(expected), raw)
@@ -317,12 +319,28 @@ func TestPrepareCustomMenuItemsRetainsRequestAliases(t *testing.T) {
 	require.Regexp(t, `^[a-f0-9]{16}$`, items[2].ID)
 }
 
+// TestUpdateSettingsEndpointContract rejects legacy fields even in mixed
+// writes and distinguishes a null list from an explicit empty replacement.
+func TestUpdateSettingsEndpointContract(t *testing.T) {
+	for _, field := range []string{"api_base_url", "custom_endpoints"} {
+		rec, src := runNavigationSettingsUpdate(t, map[string]any{field: nil, "api_endpoints": []any{}})
+		require.Equal(t, http.StatusBadRequest, rec.Code)
+		require.Contains(t, rec.Body.String(), "REMOVED_SETTING_FIELD")
+		require.Contains(t, rec.Body.String(), "api_endpoints")
+		require.Nil(t, src.prepared)
+	}
+	for _, rows := range []any{nil, []map[string]string{{"id": "a", "name": "A", "endpoint": "/v1"}, {"id": "a", "name": "B", "endpoint": "/v1"}}} {
+		rec, src := runNavigationSettingsUpdate(t, map[string]any{"api_endpoints": rows})
+		require.Equal(t, http.StatusBadRequest, rec.Code)
+		require.Nil(t, src.prepared)
+	}
+}
+
 // TestPrepareNavigationPreservesNilAndEmptySlices exercises pointer presence
-// separately from slice contents. All three preparers retain absent input and
+// separately from slice contents. Both preparers retain absent input and
 // distinguish a supplied nil slice from a supplied empty slice when encoding JSON.
 func TestPrepareNavigationPreservesNilAndEmptySlices(t *testing.T) {
 	var menus []content.CustomMenuItem
-	var endpoints []content.CustomEndpoint
 	var footer []content.FooterLinkGroup
 	cases := []struct {
 		name    string                                  // navigation collection under test
@@ -333,12 +351,6 @@ func TestPrepareNavigationPreservesNilAndEmptySlices(t *testing.T) {
 				return prepareCustomMenuItems(ctx, &menus, "previous")
 			}
 			return prepareCustomMenuItems(ctx, nil, "previous")
-		}},
-		{"endpoints", func(ctx *gin.Context, supplied bool) (string, bool) {
-			if supplied {
-				return prepareCustomEndpoints(ctx, &endpoints, "previous")
-			}
-			return prepareCustomEndpoints(ctx, nil, "previous")
 		}},
 		{"footer", func(ctx *gin.Context, supplied bool) (string, bool) {
 			if supplied {
@@ -359,7 +371,6 @@ func TestPrepareNavigationPreservesNilAndEmptySlices(t *testing.T) {
 		})
 	}
 	menus = []content.CustomMenuItem{}
-	endpoints = []content.CustomEndpoint{}
 	footer = []content.FooterLinkGroup{}
 	for _, tc := range cases {
 		t.Run(tc.name+" empty", func(t *testing.T) {
@@ -378,7 +389,7 @@ func runNavigationSettingsUpdate(t *testing.T, payload map[string]any) (*httptes
 	t.Helper()
 	source := &navigationSettingsSource{
 		store:    settings.New(nil),
-		previous: &composite.Snapshot{CustomMenuItems: "stored-menu", CustomEndpoints: "stored-endpoints", FooterLinks: "stored-footer"},
+		previous: &composite.Snapshot{CustomMenuItems: "stored-menu", APIEndpoints: "stored-endpoints", FooterLinks: "stored-footer"},
 	}
 	body, err := json.Marshal(payload)
 	require.NoError(t, err)

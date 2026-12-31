@@ -6,25 +6,41 @@
     @close="emit('close')"
   >
     <div class="space-y-4">
-      <p class="text-sm text-gray-600 dark:text-gray-400">
-        {{ t('keys.ccsClientSelect.description') }}
-      </p>
-      <Select v-model="ccClient" :options="ccClientOptions" />
-      <Select
-        v-model="ccModel"
-        :options="ccModelOptions"
-        searchable
-        :placeholder="t('keys.useKeyModal.selectModel')"
-      />
-      <p v-if="!ccModelOptions.length" class="input-hint">{{ t('keys.useKeyModal.noModels') }}</p>
-      <button type="button" class="btn btn-primary" :disabled="!ccModel" @click="handleConfirm">
-        {{ t('common.confirm') }}
-      </button>
+      <ClientEndpointPicker v-model="selectedId" :endpoints="endpoints" />
+      <div>
+        <label class="input-label" :for="clientId">{{ t('keys.ccsClientSelect.client') }}</label>
+        <Select
+          :id="clientId"
+          v-model="ccClient"
+          :aria-label="t('keys.ccsClientSelect.client')"
+          :options="ccClientOptions"
+        />
+      </div>
+      <div>
+        <label class="input-label" :for="modelId">{{ t('keys.useKeyModal.model') }}</label>
+        <Select
+          :id="modelId"
+          v-model="ccModel"
+          :aria-label="t('keys.useKeyModal.model')"
+          :options="ccModelOptions"
+          searchable
+          :placeholder="t('keys.useKeyModal.selectModel')"
+        />
+        <p v-if="!ccModelOptions.length" class="input-hint">{{ t('keys.useKeyModal.noModels') }}</p>
+      </div>
     </div>
     <template #footer>
-      <div class="flex justify-end">
+      <div class="flex justify-end gap-2">
         <button type="button" class="btn btn-secondary" @click="emit('close')">
           {{ t('common.cancel') }}
+        </button>
+        <button
+          type="button"
+          class="btn btn-primary"
+          :disabled="!ccModel || !baseUrl"
+          @click="handleConfirm"
+        >
+          {{ t('keys.ccsClientSelect.confirm') }}
         </button>
       </div>
     </template>
@@ -32,15 +48,16 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from 'vue'
+import { computed, onUnmounted, ref, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Select from '@/components/common/Select.vue'
+import ClientEndpointPicker from '@/components/keys/ClientEndpointPicker.vue'
+import { useClientEndpoint, type EndpointList } from '@/composables/useClientEndpoint'
 import { useBalanceDisplay } from '@/composables/useBalanceDisplay'
 import { useAppStore } from '@/stores/app'
 import type { Group } from '@/api/groups.types'
 import type { ApiKey } from '@/api/keys.types'
-import type { PublicSettings } from '@/api/settings.types'
 import {
   buildCcSwitchImportDeeplink,
   buildCcSwitchUsageScript,
@@ -63,7 +80,8 @@ import { resolveKeyGroupWithModels } from './keysPresentation'
 const props = defineProps<{
   keyRow: ApiKey | null // Target API key selected for CC-Switch import or null when closed.
   groups: Group[] // Loaded routing groups supplying allowed protocols and models.
-  publicSettings: PublicSettings | null // Public site settings supplying base URL and site name.
+  endpoints: EndpointList // Resolved addresses shared with client setup.
+  siteName?: string // Provider label in the imported configuration.
 }>()
 
 const emit = defineEmits<{
@@ -72,8 +90,14 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 const appStore = useAppStore()
+const { selectedId, baseUrl } = useClientEndpoint(
+  () => props.keyRow?.key ?? null,
+  () => props.endpoints,
+)
 const { balanceUnitName } = useBalanceDisplay()
 
+const clientId = useId()
+const modelId = useId()
 const ccClient = ref<CcSwitchClientType>('claude')
 const ccModel = ref('')
 let focusProbeTimer: ReturnType<typeof setTimeout> | null = null
@@ -128,10 +152,9 @@ watch(
  * executeCcsImport opens the CC-Switch custom protocol deeplink and probes
  * document focus after 100ms to hint when the desktop handler is not installed.
  */
-const executeCcsImport = (row: ApiKey, clientType: CcSwitchClientType) => {
-  const baseUrl = props.publicSettings?.api_base_url || window.location.origin
+const executeCcsImport = (row: ApiKey, clientType: CcSwitchClientType, baseUrl: string) => {
   const usageScript = buildCcSwitchUsageScript(baseUrl, balanceUnitName.value)
-  const providerName = (props.publicSettings?.site_name || 'tokenrouter').trim() || 'tokenrouter'
+  const providerName = props.siteName?.trim() || 'tokenrouter'
   const deeplink = buildCcSwitchImportDeeplink({
     baseUrl,
     model: ccModel.value,
@@ -162,9 +185,13 @@ const executeCcsImport = (row: ApiKey, clientType: CcSwitchClientType) => {
  * closes the dialog.
  */
 const handleConfirm = () => {
-  if (props.keyRow && ccModelOptions.value.some((option) => option.value === ccModel.value)) {
-    executeCcsImport(props.keyRow, ccClient.value)
-  }
+  if (
+    !props.keyRow ||
+    !baseUrl.value ||
+    !ccModelOptions.value.some((option) => option.value === ccModel.value)
+  )
+    return
+  executeCcsImport(props.keyRow, ccClient.value, baseUrl.value)
   emit('close')
 }
 

@@ -627,7 +627,6 @@ const baseSettingsResponse = {
   site_title_en: '',
   site_subtitle_zh: '',
   site_subtitle_en: '',
-  api_base_url: '',
   contact_info: '',
   doc_url: '',
   home_content: '',
@@ -636,7 +635,7 @@ const baseSettingsResponse = {
   table_page_size_options: [10, 20, 50, 100],
   backend_mode_enabled: false,
   custom_menu_items: [],
-  custom_endpoints: [],
+  api_endpoints: [],
   frontend_url: '',
   smtp_host: '',
   smtp_port: 587,
@@ -988,6 +987,103 @@ describe('admin SettingsView payment visible method controls', () => {
     })
     fetchPublicSettings.mockResolvedValue(undefined)
     adminSettingsFetch.mockResolvedValue(undefined)
+  })
+
+  // Adding a route validates the address without forcing absolute URLs.
+  it('saves site paths and omits unchanged endpoints from unrelated updates', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+    const editor = wrapper.get('[data-testid="api-endpoints"]')
+    expect(editor.find('input').exists()).toBe(false)
+    await editor.get('[data-testid="api-endpoints-add"]').trigger('click')
+    await editor.get('input[id$="-name"]').setValue('Gateway')
+    await editor.get('input[inputmode="url"]').setValue('//other.example/v1')
+    await saveFromSaveBar(wrapper)
+    expect(updateSettings).not.toHaveBeenCalled()
+    await editor.get('input[inputmode="url"]').setValue(' /proxy/v1 ')
+    await saveFromSaveBar(wrapper)
+    const payload = updateSettings.mock.calls[0][0]
+    expect(payload.api_endpoints).toMatchObject([
+      {
+        id: expect.any(String),
+        name: 'Gateway',
+        endpoint: '/proxy/v1',
+        localization: { source: { name: 'Gateway' } },
+      },
+    ])
+    expect(payload).not.toHaveProperty('api_base_url')
+    expect(payload).not.toHaveProperty('custom_endpoints')
+    await wrapper.get('#table-default-page-size').setValue('50')
+    await saveFromSaveBar(wrapper)
+    expect(updateSettings.mock.calls[1][0]).not.toHaveProperty('api_endpoints')
+  })
+
+  // Changing an endpoint never changes the saved footer. The template also
+  // leaves API destinations out when administrators explicitly apply it.
+  it('keeps footer links independent of the endpoint editor', async () => {
+    const links = [
+      { title: 'Docs', links: [{ label: 'Manual', url: 'https://example.com/manual' }] },
+    ]
+    getSettings.mockResolvedValueOnce({
+      ...baseSettingsResponse,
+      footer_links: links,
+      api_endpoints: [
+        { id: 'primary', name: 'Connection', endpoint: 'https://api.example/v1', description: '' },
+      ],
+    })
+    const wrapper = mountView()
+    await flushPromises()
+    await wrapper.get('#api-endpoint-0-url').setValue('/proxy/v1')
+    await saveFromSaveBar(wrapper)
+    expect(updateSettings.mock.calls[0][0].footer_links).toEqual(links)
+    const button = wrapper
+      .findAll('button')
+      .find((node) => node.text().includes('admin.settings.homeFooter.useDefault'))
+    expect(button).toBeDefined()
+    await button!.trigger('click')
+    await saveFromSaveBar(wrapper)
+    const footer = JSON.stringify(updateSettings.mock.calls[1][0].footer_links)
+    expect(footer).toContain('/models')
+    expect(footer).not.toContain('/proxy/v1')
+    expect(updateSettings.mock.calls[1][0]).not.toHaveProperty('api_endpoints')
+  })
+
+  // Stable IDs and localization follow rows even if the destination is shared.
+  it('edits, reorders and clears same-address API entries', async () => {
+    const west = {
+      id: 'west',
+      name: 'West',
+      endpoint: 'https://example.com/v1',
+      description: 'West region',
+    }
+    getSettings.mockResolvedValueOnce({
+      ...baseSettingsResponse,
+      api_endpoints: [{ ...west, id: 'east', name: 'East' }, west],
+    })
+    const wrapper = mountView()
+    await flushPromises()
+    const editor = wrapper.get('[data-testid="api-endpoints"]')
+    const rows = () => editor.findAll('[data-testid="api-endpoints-row"]')
+    expect(wrapper.find('#api-base-url').exists()).toBe(false)
+    expect(rows()).toHaveLength(2)
+    await rows()[0].get('input[id$="-name"]').setValue('Renamed')
+    await rows()[0].get('input[id$="-description"]').setValue('East region')
+    await editor.get('[data-testid="api-endpoints-move-up-1"]').trigger('click')
+    await saveFromSaveBar(wrapper)
+    expect(updateSettings.mock.calls[0][0].api_endpoints).toMatchObject([
+      west,
+      {
+        id: 'east',
+        name: 'Renamed',
+        endpoint: west.endpoint,
+        localization: { source: { name: 'Renamed', description: 'East region' } },
+      },
+    ])
+    await editor.get('[data-testid="api-endpoints-remove-0"]').trigger('click')
+    await editor.get('[data-testid="api-endpoints-remove-0"]').trigger('click')
+    await saveFromSaveBar(wrapper)
+    expect(updateSettings.mock.calls[1][0]).toMatchObject({ api_endpoints: [] })
+    expect(rows()).toHaveLength(0)
   })
 
   // Older responses omit the thresholds. The draft uses site defaults and
@@ -3485,7 +3581,7 @@ describe('admin SettingsView security tab controls', () => {
       })
       await picker.trigger('change')
       expect(completeDecode).toBeDefined()
-      await wrapper.get('#api-base-url').setValue('https://changed.example')
+      await wrapper.get('[data-testid="api-endpoints-add"]').trigger('click')
       let finishReload!: (value: typeof baseSettingsResponse) => void
       getSettings.mockReturnValueOnce(
         new Promise((resolve) => {

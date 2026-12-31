@@ -5,6 +5,7 @@ import { getLocale } from '@/i18n'
 import { useI18n } from 'vue-i18n'
 import type { UsageRankingSortBy } from '@/api/usage.types'
 import type { MarketplaceGroup } from '@/api/marketplace.types'
+import { useDirtyTracker } from '@/composables/useDirtyTracker'
 import { useBalanceDisplay } from '@/composables/useBalanceDisplay'
 import { getMarketplaceModels } from '@/api/marketplace'
 import type { SettingsForm } from './settingsState'
@@ -31,11 +32,10 @@ import { tablePageSizeMin, tablePageSizeMax } from './settingsDefaults'
  */
 export type GeneralSettingsForm = Pick<
   SettingsForm,
-  | 'api_base_url'
   | 'backend_mode_enabled'
   | 'balance_icon_svg'
   | 'balance_unit_symbol'
-  | 'custom_endpoints'
+  | 'api_endpoints'
   | 'custom_menu_items'
   | 'default_locale'
   | 'doc_url'
@@ -77,6 +77,9 @@ export function useGeneralSettings(form: GeneralSettingsForm) {
   // content and the language of generated default footer labels.
   const { t, locale } = useI18n()
   const favicon = useSiteFavicon(form)
+  // Unrelated saves must not overwrite another administrator's endpoint edits.
+  const endpointTracker = useDirtyTracker({ endpoints: () => form.api_endpoints })
+  const endpointsDirty = computed(() => endpointTracker.isDirty('endpoints'))
 
   // The page hydrates this text separately and validates it before updating
   // numeric page-size options in the shared settings draft.
@@ -205,7 +208,7 @@ export function useGeneralSettings(form: GeneralSettingsForm) {
    * editable value.
    */
   function addEndpoint() {
-    form.custom_endpoints.push({
+    form.api_endpoints.push({
       id: newContentID(),
       name: '',
       endpoint: '',
@@ -215,10 +218,17 @@ export function useGeneralSettings(form: GeneralSettingsForm) {
   }
 
   /**
-   * removeEndpoint removes the custom endpoint at the supplied list index.
+   * removeEndpoint removes the endpoint at the supplied list index.
    */
   function removeEndpoint(index: number) {
-    form.custom_endpoints.splice(index, 1)
+    form.api_endpoints.splice(index, 1)
+  }
+
+  // moveEndpoint preserves the whole localized record when changing display and export order.
+  function moveEndpoint(from: number, to: number) {
+    const items = form.api_endpoints
+    if (!items[from] || !items[to]) return
+    items.splice(to, 0, ...items.splice(from, 1))
   }
 
   /**
@@ -274,7 +284,6 @@ export function useGeneralSettings(form: GeneralSettingsForm) {
         title: zh ? '开发者' : 'Developer',
         links: [
           ...(form.doc_url ? [{ label: zh ? '文档' : 'Documentation', url: form.doc_url }] : []),
-          ...(form.api_base_url ? [{ label: 'API Base URL', url: form.api_base_url }] : []),
         ],
       },
       {
@@ -469,7 +478,10 @@ export function useGeneralSettings(form: GeneralSettingsForm) {
     removeMenuItem,
     moveMenuItem,
     addEndpoint,
+    endpointsDirty,
+    acceptEndpoints: () => endpointTracker.markClean(),
     removeEndpoint,
+    moveEndpoint,
     addFooterLink,
     addFooterGroup,
     applyDefaultFooterLinks,

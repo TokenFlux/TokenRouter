@@ -53,26 +53,20 @@ type CustomMenuItem struct {
 	Localization *locale.Update[NavigationCopy] `json:"localization,omitempty"`
 }
 
-// EndpointCopy contains the name and description of a copyable API endpoint.
+// EndpointCopy groups the translatable parts of a connection address.
 type EndpointCopy struct {
 	Name        string `json:"name"`        // displayed endpoint name
-	Description string `json:"description"` // displayed endpoint explanation
+	Description string `json:"description"` // optional explanation
 }
 
-// CustomEndpoint identifies a copyable endpoint with one address shared across languages.
-type CustomEndpoint struct {
-	// Resolution describes the chosen Name and Description for public reads;
-	// PrepareNavigation removes this read metadata before producing stored endpoint JSON.
-	Resolution *locale.Resolution `json:"localization_resolution,omitempty"`
-	// ID matches endpoint translation updates; ParseEndpoints synthesizes missing
-	// values from the entry position and Endpoint in legacy stored JSON.
-	ID          string `json:"id"`
-	Name        string `json:"name"`        // displayed endpoint name
-	Endpoint    string `json:"endpoint"`    // shared API address
-	Description string `json:"description"` // displayed endpoint explanation
-	// Localization updates Name and Description together; the Endpoint address
-	// remains the shared value used by copy actions for every language.
-	Localization *locale.Update[EndpointCopy] `json:"localization,omitempty"`
+// APIEndpoint keeps the address separate from administrator-authored translations.
+type APIEndpoint struct {
+	ID           string                       `json:"id"`                                // stable record identity
+	Name         string                       `json:"name"`                              // source or resolved label
+	Endpoint     string                       `json:"endpoint"`                          // absolute HTTP(S) URL or root-relative path
+	Description  string                       `json:"description"`                       // source or resolved explanation
+	Localization *locale.Update[EndpointCopy] `json:"localization,omitempty"`            // editor only
+	Resolution   *locale.Resolution           `json:"localization_resolution,omitempty"` // display only
 }
 
 // FooterLinkGroup contains one column of footer links with a separately translated title.
@@ -130,27 +124,6 @@ func ParseMenus(raw string) []CustomMenuItem {
 	for i := range items {
 		if items[i].ID == "" {
 			items[i].ID = legacyItemID("menu", i, items[i].Label)
-		}
-	}
-	return items
-}
-
-// ParseEndpoints returns decoded endpoints with identifiers for entries lacking stored IDs.
-// Decoder errors are discarded, and the remaining decoded slice supplies the
-// result. Entries that already have IDs keep them.
-//
-// Legacy endpoint identities use the endpoint kind, position, and Endpoint
-// address. Name and Description can then be localized as one copy independently
-// of that address. Editing an address or moving an entry before saving its ID
-// can change the synthesized identity used by later translation matching.
-func ParseEndpoints(raw string) []CustomEndpoint {
-	items := []CustomEndpoint{}
-	// Decoding errors leave any populated entries available to the caller;
-	// the content preparation path performs its own duplicate-ID and translation checks afterward.
-	_ = json.Unmarshal([]byte(raw), &items)
-	for i := range items {
-		if items[i].ID == "" {
-			items[i].ID = legacyItemID("endpoint", i, items[i].Endpoint)
 		}
 	}
 	return items

@@ -41,9 +41,8 @@ const (
 
 	// Public display keys identify site-owned values copied by InputSource's
 	// allowlist and interpreted here; cross-module keys live in internal/settings.
-	SettingKeyAPIBaseURL                  = "api_base_url"
 	SettingKeyContactInfo                 = "contact_info"
-	SettingKeyCustomEndpoints             = "custom_endpoints"
+	SettingKeyAPIEndpoints                = "api_endpoints"
 	SettingKeyCustomMenuItems             = "custom_menu_items"
 	SettingKeyDocURL                      = "doc_url"
 	SettingKeyFooterLinks                 = "footer_links"
@@ -277,7 +276,6 @@ func (s *PublicService) GetPublicSettings(ctx context.Context) (*PublicSettings,
 		SiteShareImageHeight:        cover.Height,
 		FrontendURL:                 settings[settingscore.SettingKeyFrontendURL],
 		SiteSubtitle:                settings[SettingKeySiteSubtitle],
-		APIBaseURL:                  settings[SettingKeyAPIBaseURL],
 		ContactInfo:                 settings[SettingKeyContactInfo],
 		DocURL:                      settings[SettingKeyDocURL],
 		HomeContent:                 settings[SettingKeyHomeContent],
@@ -293,7 +291,7 @@ func (s *PublicService) GetPublicSettings(ctx context.Context) (*PublicSettings,
 		UsageRankingShowRequests:    usageRanking.ShowRequests,
 		UsageRankingShowActualCost:  usageRanking.ShowActualCost,
 		CustomMenuItems:             settings[SettingKeyCustomMenuItems],
-		CustomEndpoints:             settings[SettingKeyCustomEndpoints],
+		APIEndpoints:                publicEndpoints(settings[SettingKeyAPIEndpoints], locale.FromContext(ctx)),
 		FooterLinks:                 settings[SettingKeyFooterLinks],
 		FooterText:                  settings[SettingKeyFooterText],
 		HomeFeaturedModels:          settings[SettingKeyHomeFeaturedModels],
@@ -604,7 +602,6 @@ func (s *PublicService) GetPublicSettingsForInjection(ctx context.Context) (any,
 		SiteShareImageHeight                int                                  `json:"site_share_image_height"`                 // cover height in pixels
 		FrontendURL                         string                               `json:"frontend_url"`                            // configured frontend base URL
 		SiteSubtitle                        string                               `json:"site_subtitle,omitempty"`                 // resolved branding subtitle
-		APIBaseURL                          string                               `json:"api_base_url,omitempty"`                  // advertised API base
 		ContactInfo                         string                               `json:"contact_info,omitempty"`                  // resolved contact details
 		DocURL                              string                               `json:"doc_url,omitempty"`                       // resolved documentation link
 		HomeContent                         string                               `json:"home_content,omitempty"`                  // resolved homepage content
@@ -620,7 +617,7 @@ func (s *PublicService) GetPublicSettingsForInjection(ctx context.Context) (any,
 		UsageRankingShowRequests            bool                                 `json:"usage_ranking_show_requests"`             // display request counts
 		UsageRankingShowActualCost          bool                                 `json:"usage_ranking_show_actual_cost"`          // display charged cost
 		CustomMenuItems                     json.RawMessage                      `json:"custom_menu_items"`                       // filtered menu JSON
-		CustomEndpoints                     json.RawMessage                      `json:"custom_endpoints"`                        // resolved endpoint JSON
+		APIEndpoints                        []sitecontent.APIEndpoint            `json:"api_endpoints"`                           // localized connection addresses
 		FooterLinks                         json.RawMessage                      `json:"footer_links"`                            // resolved footer JSON
 		FooterText                          string                               `json:"footer_text,omitempty"`                   // resolved footer text
 		HomeFeaturedModels                  json.RawMessage                      `json:"home_featured_models"`                    // featured model JSON
@@ -699,7 +696,6 @@ func (s *PublicService) GetPublicSettingsForInjection(ctx context.Context) (any,
 		SiteShareImageHeight:                settings.SiteShareImageHeight,
 		FrontendURL:                         settings.FrontendURL,
 		SiteSubtitle:                        settings.SiteSubtitle,
-		APIBaseURL:                          settings.APIBaseURL,
 		ContactInfo:                         settings.ContactInfo,
 		DocURL:                              settings.DocURL,
 		HomeContent:                         settings.HomeContent,
@@ -715,7 +711,7 @@ func (s *PublicService) GetPublicSettingsForInjection(ctx context.Context) (any,
 		UsageRankingShowRequests:            settings.UsageRankingShowRequests,
 		UsageRankingShowActualCost:          settings.UsageRankingShowActualCost,
 		CustomMenuItems:                     FilterUserVisibleMenuItems(settings.CustomMenuItems),
-		CustomEndpoints:                     SafeRawJSONArray(settings.CustomEndpoints),
+		APIEndpoints:                        settings.APIEndpoints,
 		FooterLinks:                         SafeRawJSONArray(settings.FooterLinks),
 		FooterText:                          settings.FooterText,
 		HomeFeaturedModels:                  SafeRawJSONArray(settings.HomeFeaturedModels),
@@ -985,7 +981,6 @@ func PublicValueKeys() []string {
 		"balance_low_notify_recharge_url_localized",
 		settingscore.SettingKeySiteTexts,
 		SettingKeyDefaultLocale,
-		SettingKeyAPIBaseURL,
 		settingscore.SettingKeyProviderQuotaNotifyEnabled,
 		settingscore.SettingKeyAffiliateEnabled,
 		settingscore.SettingKeyAliyunCaptchaEnabled,
@@ -1001,7 +996,7 @@ func PublicValueKeys() []string {
 		settingscore.SettingKeyBalanceUnitSymbol,
 		SettingKeyContactInfo,
 		settingscore.SettingKeyCreativeEnabled,
-		SettingKeyCustomEndpoints,
+		SettingKeyAPIEndpoints,
 		SettingKeyCustomMenuItems,
 		SettingKeyDocURL,
 		settingscore.SettingKeyEmailVerifyEnabled,

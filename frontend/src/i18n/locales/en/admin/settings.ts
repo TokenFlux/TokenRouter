@@ -982,10 +982,6 @@ export default {
       siteSubtitleEn: 'Site Subtitle (English)',
       siteSubtitleEnPlaceholder:
         'No need to manage multiple subscriptions. Access Claude, GPT, Gemini and more with a single API key',
-      apiBaseUrl: 'API Base URL',
-      apiBaseUrlPlaceholder: 'https://api.example.com',
-      apiBaseUrlHint:
-        'Used for "Use Key" and "Import to CC Switch". Leave empty to use current site URL.',
       tablePreferencesTitle: 'Global Table Preferences',
       tablePreferencesDescription:
         'Configure default pagination behavior for shared table components',
@@ -1002,16 +998,20 @@ export default {
       tablePageSizeOptionsFormatError:
         'Invalid options format. Enter comma-separated integers between {min} and {max}',
       usageRankingLimitRangeError: 'Usage ranking count must be between {min} and {max}',
-      customEndpoints: {
-        title: 'Custom Endpoints',
+      apiEndpoints: {
+        invalidName: 'Enter a name of 1–50 characters for endpoint #{n}.',
+        invalidDescription: 'The description for endpoint #{n} must be 200 characters or fewer.',
+        invalidAddress:
+          'Endpoint #{n} needs an HTTP(S) URL or site path up to 2048 bytes, without credentials, query parameters or fragments.',
+        title: 'API Endpoints',
         description:
-          'Add additional API endpoint URLs for users to quickly copy on the API Keys page',
+          'API Keys shows these endpoints in order. Users choose a route each time if there are several. An empty list stays hidden and client setup uses the current site.',
         itemLabel: 'Endpoint #{n}',
         name: 'Name',
         namePlaceholder: 'e.g., OpenAI Compatible',
         endpointUrl: 'Endpoint URL',
-        endpointUrlHint: 'Enter the full API URL users can copy from the API Keys page.',
-        endpointUrlPlaceholder: 'https://api2.example.com',
+        endpointUrlHint: 'Enter an HTTP(S) URL or a path on the current site, such as /proxy/v1.',
+        endpointUrlPlaceholder: 'https://api.example.com/v1',
         descriptionLabel: 'Description',
         descriptionPlaceholder: 'e.g., Supports OpenAI format requests',
         add: 'Add Endpoint',

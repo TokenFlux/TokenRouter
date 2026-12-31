@@ -1,85 +1,48 @@
 <script setup lang="ts">
 import HelpTooltip from '@/components/common/HelpTooltip.vue'
 import Icon from '@/components/icons/Icon.vue'
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { onBeforeUnmount, shallowRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useClipboard } from '@/composables/useClipboard'
 import { COPY_FEEDBACK_MS } from '@/constants/ui'
-import type { CustomEndpoint } from '@/api/settings.types'
+import type { APIEndpoint } from '@/api/settings.types'
 
-// EndpointPopover.vue lists named connection addresses for API-key and MCP setup.
-// Each endpoint can be copied with temporary per-URL confirmation, while custom
-// entries retain their names and descriptions. Consumers can hide the external
-// diagnostic link when it does not apply to their connection workflow.
+// EndpointPopover.vue displays named connection addresses in the supplied order
+// with per-row clipboard feedback and optional speed tests.
 
-// The configured API base and custom endpoint records supply the copyable destinations shown
-// for the current key usage flow.
-const props = withDefaults(
+withDefaults(
   defineProps<{
-    apiBaseUrl: string // Default API base URL.
-    customEndpoints: CustomEndpoint[] // Configured alternate endpoint records.
-    // showSpeedTest keeps the external diagnostic link visible by default;
-    // management transports can hide it while retaining the clipboard actions.
-    showSpeedTest?: boolean
+    endpoints: APIEndpoint[] // Copyable addresses with their display names and descriptions.
+    showSpeedTest?: boolean // Management transports omit the external diagnostic link.
   }>(),
   { showSpeedTest: true },
 )
 
-// Clipboard feedback uses translated messages; copiedEndpoint and its reset timer retain the
-// last successfully copied URL for a short visual confirmation.
 const { t } = useI18n()
 const { copyToClipboard } = useClipboard()
-const copiedEndpoint = ref<string | null>(null)
-
+const copied = shallowRef<APIEndpoint | null>(null)
 let copiedResetTimer: number | undefined
+let disposed = false
 
-// allEndpoints places a nonempty default API base before custom endpoints, marking its
-// origin so the popover can distinguish its label and actions.
-const allEndpoints = computed(() => {
-  const items: Array<{
-    name: string // Displayed endpoint label.
-    endpoint: string // Copyable API base URL.
-    description: string // Configured endpoint explanation text.
-    isDefault: boolean // Default API endpoint flag.
-  }> = []
-  if (props.apiBaseUrl) {
-    items.push({
-      name: t('keys.endpoints.title'),
-      endpoint: props.apiBaseUrl,
-      description: '',
-      isDefault: true,
-    })
-  }
-  for (const ep of props.customEndpoints) {
-    items.push({ ...ep, isDefault: false })
-  }
-  return items
-})
-
-// copy sends the selected URL to the clipboard and shows endpoint-specific feedback after
-// success. It replaces the previous reset timer, and disposal clears the handle registered
-// at that moment. A pending clipboard operation can still complete after disposal and
-// register another timer because its continuation has no disposal check.
-async function copy(url: string) {
-  const success = await copyToClipboard(url, t('keys.endpoints.copied'))
-  if (!success) return
-
-  copiedEndpoint.value = url
-  if (copiedResetTimer !== undefined) {
-    window.clearTimeout(copiedResetTimer)
-  }
+// Equal URLs may represent separate named entries. Confirm only the chosen row.
+async function copy(item: APIEndpoint) {
+  const success = await copyToClipboard(item.endpoint, t('keys.endpoints.copied'))
+  if (!success || disposed) return
+  copied.value = item
+  window.clearTimeout(copiedResetTimer)
   copiedResetTimer = window.setTimeout(() => {
-    if (copiedEndpoint.value === url) {
-      copiedEndpoint.value = null
-    }
+    copied.value = null
   }, COPY_FEEDBACK_MS)
 }
 
+// isCopied keeps the indicator on the same ID across reordering but drops it if the address changes.
+function isCopied(item: APIEndpoint) {
+  return copied.value?.id === item.id && copied.value.endpoint === item.endpoint
+}
+
 // tooltipHint selects the copy instruction or confirmation for the hovered endpoint.
-function tooltipHint(endpoint: string): string {
-  return copiedEndpoint.value === endpoint
-    ? t('keys.endpoints.copiedHint')
-    : t('keys.endpoints.clickToCopy')
+function tooltipHint(item: APIEndpoint): string {
+  return isCopied(item) ? t('keys.endpoints.copiedHint') : t('keys.endpoints.clickToCopy')
 }
 
 // speedTestUrl encodes the endpoint into the external HTTP speed-test URL.
@@ -87,29 +50,20 @@ function speedTestUrl(endpoint: string): string {
   return `https://www.tcptest.cn/http/${encodeURIComponent(endpoint)}`
 }
 
-// Clear the currently registered feedback timeout when the popover unmounts. Clipboard
-// operations still awaiting completion can later change the marker and register another timer.
 onBeforeUnmount(() => {
-  if (copiedResetTimer !== undefined) {
-    window.clearTimeout(copiedResetTimer)
-  }
+  disposed = true
+  window.clearTimeout(copiedResetTimer)
 })
 </script>
 
 <template>
-  <div v-if="allEndpoints.length > 0" class="flex flex-wrap gap-2">
+  <div v-if="endpoints.length" class="flex flex-wrap gap-2">
     <div
-      v-for="(item, index) in allEndpoints"
-      :key="index"
-      class="flex items-center gap-1.5 rounded-control border control-surface px-2.5 py-1.5 text-xs"
+      v-for="item in endpoints"
+      :key="item.id"
+      class="flex min-w-0 items-center gap-1.5 rounded-control border control-surface px-2.5 py-1.5 text-xs [overflow-wrap:anywhere]"
     >
       <span class="font-medium text-ink-secondary">{{ item.name }}</span>
-      <span
-        v-if="item.isDefault"
-        class="rounded-compact border border-black/6 bg-surface-subtle px-1 py-px text-xs font-medium leading-tight text-gray-600 dark:border-dark-700 dark:text-dark-300"
-        >{{ t('keys.endpoints.default') }}</span
-      >
-
       <span class="text-gray-300 dark:text-dark-500">|</span>
 
       <!-- Override HelpTooltip's inline icon margin because the chip flex gap already spaces the endpoint from the divider. -->
@@ -120,9 +74,9 @@ onBeforeUnmount(() => {
             class="cursor-pointer font-mono text-link no-underline hover:underline focus-visible:underline"
             role="button"
             tabindex="0"
-            @click="copy(item.endpoint)"
-            @keydown.enter.prevent="copy(item.endpoint)"
-            @keydown.space.prevent="copy(item.endpoint)"
+            @click="copy(item)"
+            @keydown.enter.prevent="copy(item)"
+            @keydown.space.prevent="copy(item)"
             >{{ item.endpoint }}</code
           >
         </template>
@@ -134,7 +88,7 @@ onBeforeUnmount(() => {
             class="text-xs leading-relaxed"
             :class="item.description ? 'text-gray-300 dark:text-dark-300' : ''"
           >
-            {{ tooltipHint(item.endpoint) }}
+            {{ tooltipHint(item) }}
           </p>
         </div>
       </HelpTooltip>
@@ -143,18 +97,18 @@ onBeforeUnmount(() => {
         type="button"
         class="rounded-compact p-0.5 transition-colors hover:bg-surface-hover"
         :class="
-          copiedEndpoint === item.endpoint
+          isCopied(item)
             ? 'text-emerald-500 dark:text-emerald-400'
             : 'text-gray-400 hover:text-gray-900 focus:text-gray-900 dark:text-gray-500 dark:hover:text-white dark:focus:text-white'
         "
-        :aria-label="tooltipHint(item.endpoint)"
-        @click="copy(item.endpoint)"
+        :aria-label="tooltipHint(item)"
+        @click="copy(item)"
       >
         <Icon
           name="check"
           size="xs"
           :animate-on-hover="false"
-          v-if="copiedEndpoint === item.endpoint"
+          v-if="isCopied(item)"
           class="h-3 w-3"
         />
         <Icon name="copy" size="xs" v-else class="h-3 w-3" />

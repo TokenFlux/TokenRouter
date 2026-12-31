@@ -62,7 +62,6 @@ type (
 		SiteShareImageHeight        int                              `json:"site_share_image_height"`         // cover height in pixels
 		FrontendURL                 string                           `json:"frontend_url"`                    // configured frontend base URL
 		SiteSubtitle                string                           `json:"site_subtitle"`                   // resolved branding subtitle
-		APIBaseURL                  string                           `json:"api_base_url"`                    // advertised API base
 		ContactInfo                 string                           `json:"contact_info"`                    // resolved contact details
 		DocURL                      string                           `json:"doc_url"`                         // resolved documentation link
 		HomeContent                 string                           `json:"home_content"`                    // resolved homepage content
@@ -78,7 +77,7 @@ type (
 		UsageRankingShowRequests    bool                             `json:"usage_ranking_show_requests"`     // display request counts
 		UsageRankingShowActualCost  bool                             `json:"usage_ranking_show_actual_cost"`  // display charged cost
 		CustomMenuItems             []content.CustomMenuItem         `json:"custom_menu_items"`               // public navigation entries
-		CustomEndpoints             []content.CustomEndpoint         `json:"custom_endpoints"`                // copyable endpoint entries
+		APIEndpoints                []content.APIEndpoint            `json:"api_endpoints"`                   // copyable endpoint entries
 		FooterLinks                 []content.FooterLinkGroup        `json:"footer_links"`                    // resolved footer columns
 		FooterText                  string                           `json:"footer_text"`                     // resolved footer text
 		HomeFeaturedModels          []string                         `json:"home_featured_models"`            // featured model identifiers

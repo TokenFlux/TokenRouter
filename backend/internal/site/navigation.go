@@ -130,24 +130,22 @@ func PrepareNavigation(key, raw, prior string) (string, error) {
 		}
 		body, err := json.Marshal(items)
 		return string(body), err
-	case SettingKeyCustomEndpoints:
-		old := map[string]content.CustomEndpoint{}
-		for _, item := range content.ParseEndpoints(prior) {
+	case SettingKeyAPIEndpoints:
+		old := map[string]content.APIEndpoint{}
+		for _, item := range ParseAPIEndpoints(prior) {
 			old[item.ID] = item
 		}
-		items := content.ParseEndpoints(raw)
-		seen := map[string]bool{}
+		items := ParseAPIEndpoints(raw)
+		if items == nil {
+			return "", apperror.BadRequest("INVALID_API_ENDPOINTS", "Invalid API endpoints.")
+		}
 		for i := range items {
 			item := &items[i]
 			item.Resolution = nil
-			if seen[item.ID] {
-				return "", apperror.BadRequest("DUPLICATE_CONTENT_ID", "Content ID is duplicated.")
-			}
-			seen[item.ID] = true
 			previous := old[item.ID]
 			copy, err := prepareCopy(previous.Localization, content.EndpointCopy{Name: previous.Name, Description: previous.Description}, item.Localization, func(copy content.EndpointCopy) error {
-				if strings.TrimSpace(copy.Name) == "" {
-					return apperror.BadRequest("ENDPOINT_NAME_REQUIRED", "Endpoint name is required.")
+				if err := validateEndpointCopy(copy); err != nil {
+					return apperror.BadRequest("INVALID_API_ENDPOINT_COPY", err.Error())
 				}
 				return nil
 			})
@@ -218,7 +216,7 @@ func PrepareNavigation(key, raw, prior string) (string, error) {
 // localization content intended for the editor.
 //
 // Non-admin menu and footer copies resolve their caption and URL together;
-// endpoint copies resolve name and description while their address stays shared.
+// the public service resolves endpoint copies separately as a typed list.
 // Group titles and individual links report their own selected languages.
 // Admin-only menu entries keep source display text, and nested footer links
 // clear any old resolution metadata before computing their current selection.
@@ -233,22 +231,10 @@ func ResolveNavigation(values map[string]string, code string) {
 		}
 		item.Localization = nil
 	}
-	// Menu, endpoint, and footer structures contain JSON-compatible content fields.
+	// Menu and footer structures contain JSON-compatible content fields.
 	// Resolution discards marshal errors and rewrites each setting with its serialized display result.
 	data, _ := json.Marshal(menus)
 	values[SettingKeyCustomMenuItems] = string(data)
-	endpoints := content.ParseEndpoints(values[SettingKeyCustomEndpoints])
-	for i := range endpoints {
-		item := &endpoints[i]
-		if item.Localization != nil {
-			copy, actual := item.Localization.Resolve(code)
-			item.Resolution = &actual
-			item.Name, item.Description = copy.Name, copy.Description
-		}
-		item.Localization = nil
-	}
-	data, _ = json.Marshal(endpoints)
-	values[SettingKeyCustomEndpoints] = string(data)
 	groups := content.ParseFooterGroups(values[SettingKeyFooterLinks])
 	for i := range groups {
 		group := &groups[i]

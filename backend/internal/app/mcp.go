@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"net/url"
 	"slices"
@@ -89,13 +88,6 @@ func provideMCPHTTP(oauth *identityprovider.MCPOAuthServer, tokens *identity.MCP
 			}
 		}
 		if store != nil {
-			if value, readErr := store.GetValue(ctx, "api_base_url"); readErr == nil {
-				allowed = appendOrigin(allowed, value)
-			} else if !errors.Is(readErr, settings.ErrSettingNotFound) {
-				// Missing public URL configuration grants no extra browser origin;
-				// skip caching on transient storage errors so recovery is immediate.
-				cacheable = false
-			}
 			if frontendURL, readErr := site.ReadFrontendURLStrict(ctx, store, func() string { return cfg.Site.FrontendURL }); readErr == nil {
 				allowed = appendOrigin(allowed, frontendURL)
 			} else {

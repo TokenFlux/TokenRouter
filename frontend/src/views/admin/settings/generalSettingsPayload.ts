@@ -1,4 +1,5 @@
 import { useI18n } from 'vue-i18n'
+import { resolveEndpointAddress } from '@/utils/apiEndpoints'
 import { useAppStore } from '@/stores/app'
 import {
   tablePageSizeMin,
@@ -53,10 +54,12 @@ export function createGeneralSettingsValidation(
     | 'marketplace_metrics_min_input_tokens'
     | 'frontend_url'
     | 'doc_url'
+    | 'api_endpoints'
   >,
   actions: Pick<
     ReturnType<typeof useGeneralSettings>,
     | 'tablePageSizeOptionsInput'
+    | 'endpointsDirty'
     | 'ensureUsageRankingSortMetricVisible'
     | 'parseTablePageSizeOptionsInput'
   >,
@@ -81,6 +84,27 @@ export function createGeneralSettingsValidation(
    * and clamped time intervals are retained for the save attempt.
    */
   function normalizeDisplaySettings(): boolean {
+    if (actions.endpointsDirty.value) {
+      for (const [index, item] of form.api_endpoints.entries()) {
+        const params = { n: index + 1 }
+        if (!item.name.trim() || [...item.name].length > 50) {
+          appStore.showError(t('admin.settings.site.apiEndpoints.invalidName', params))
+          return false
+        }
+        if ([...item.description].length > 200) {
+          appStore.showError(t('admin.settings.site.apiEndpoints.invalidDescription', params))
+          return false
+        }
+        if (
+          new TextEncoder().encode(item.endpoint).length > 2048 ||
+          !resolveEndpointAddress(item.endpoint)
+        ) {
+          appStore.showError(t('admin.settings.site.apiEndpoints.invalidAddress', params))
+          return false
+        }
+      }
+    }
+
     // Page size and ranking limits use whole counts accepted by their controls.
     // Validate the display inputs before replacing the related draft display values.
     const normalizedTableDefaultPageSize = Math.floor(Number(form.table_default_page_size))
@@ -244,7 +268,6 @@ export function buildGeneralSettingsPayload(
     | 'default_locale'
     | 'site_logo'
     | 'site_share_image'
-    | 'api_base_url'
     | 'backend_mode_enabled'
     | 'hide_ccs_import_button'
     | 'table_default_page_size'
@@ -256,12 +279,12 @@ export function buildGeneralSettingsPayload(
     | 'usage_ranking_show_requests'
     | 'usage_ranking_show_actual_cost'
     | 'custom_menu_items'
-    | 'custom_endpoints'
+    | 'api_endpoints'
     | 'frontend_url'
   >,
   actions: Pick<
     ReturnType<typeof useGeneralSettings>,
-    'normalizeFooterLinksForSave' | 'normalizeHomeFeaturedModelsForSave'
+    'normalizeFooterLinksForSave' | 'normalizeHomeFeaturedModelsForSave' | 'endpointsDirty'
   >,
 ): Pick<
   UpdateSettingsRequest,
@@ -278,7 +301,6 @@ export function buildGeneralSettingsPayload(
   | 'default_locale'
   | 'site_logo'
   | 'site_share_image'
-  | 'api_base_url'
   | 'backend_mode_enabled'
   | 'hide_ccs_import_button'
   | 'table_default_page_size'
@@ -290,7 +312,7 @@ export function buildGeneralSettingsPayload(
   | 'usage_ranking_show_requests'
   | 'usage_ranking_show_actual_cost'
   | 'custom_menu_items'
-  | 'custom_endpoints'
+  | 'api_endpoints'
   | 'footer_links'
   | 'home_featured_models'
   | 'frontend_url'
@@ -320,8 +342,6 @@ export function buildGeneralSettingsPayload(
     site_logo: form.site_logo,
     site_share_image: form.site_share_image,
 
-    api_base_url: form.api_base_url,
-
     backend_mode_enabled: form.backend_mode_enabled,
 
     hide_ccs_import_button: form.hide_ccs_import_button,
@@ -344,7 +364,7 @@ export function buildGeneralSettingsPayload(
 
     custom_menu_items: form.custom_menu_items,
 
-    custom_endpoints: form.custom_endpoints,
+    ...(actions.endpointsDirty.value ? { api_endpoints: form.api_endpoints } : {}),
 
     footer_links: normalizeFooterLinksForSave(),
 

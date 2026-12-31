@@ -1,6 +1,7 @@
 <template>
   <BaseDialog :show="show" :title="t('keys.useKeyModal.title')" width="wide" @close="emit('close')">
     <div class="space-y-4">
+      <ClientEndpointPicker v-model="selectedId" :endpoints="endpoints" />
       <template v-if="compositeGroups?.length">
         <p class="text-sm text-gray-600 dark:text-gray-400">
           {{ t('keys.useKeyModal.compositeDescription') }}
@@ -134,10 +135,11 @@
       </template>
       <details
         v-if="
-          compositeGroups?.some((binding) =>
+          baseUrl &&
+          (compositeGroups?.some((binding) =>
             binding.group?.allowed_protocols?.includes('openai_responses'),
           ) ||
-          (group && activeClient === 'codex' && clients.includes('codex'))
+            (group && activeClient === 'codex' && clients.includes('codex')))
         "
         class="rounded-control border border-gray-200 p-3 dark:border-dark-600"
       >
@@ -168,6 +170,8 @@ import type { ApiKeyCompositeGroup } from '@/api/keys.types'
 import type { Group } from '@/api/groups.types'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Select from '@/components/common/Select.vue'
+import ClientEndpointPicker from './ClientEndpointPicker.vue'
+import { useClientEndpoint, type EndpointList } from '@/composables/useClientEndpoint'
 import Toggle from '@/components/common/Toggle.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { useClipboard } from '@/composables/useClipboard'
@@ -191,16 +195,15 @@ import {
 //
 // Group-level websocket support is combined with model-specific protocol data before
 // enabling that optional mode. Reactive watchers repair client and model selections after
-// capability changes, while reopening resets shell and authentication switches. Generated
-// content uses the configured base URL or page origin, and successful copies display a per-
-// file confirmation whose timer belongs to this modal instance.
+// capability changes, while reopening resets shell and authentication switches. Successful
+// copies display a per-file confirmation whose timer belongs to this modal instance.
 
 // The parent supplies the selected key secret, API base, and group capabilities used to
 // build client setup files for the visible modal.
 const props = defineProps<{
   show: boolean // Setup modal visibility.
   apiKey: string // Selected API-key secret.
-  baseUrl: string // Configured API base URL.
+  endpoints: EndpointList // Current resolved site addresses.
   group?: Group | null // Selected group capability record.
   compositeGroups?: ApiKeyCompositeGroup[] // Composite key group bindings.
 }>()
@@ -211,6 +214,10 @@ const emit = defineEmits<{ close: [] /* Parent dismissal request. */ }>()
 // local selectors determine which client configuration is shown.
 const { t } = useI18n()
 const { copyToClipboard } = useClipboard()
+const { selectedId, baseUrl } = useClientEndpoint(
+  () => (props.show ? props.apiKey : null),
+  () => props.endpoints,
+)
 // Client, model, shell, authentication, and websocket selections drive generated files;
 // copiedIndex and copiedTimer own the latest per-file copy confirmation.
 const activeClient = ref<ClientKind>('claude')
@@ -249,16 +256,17 @@ const websocketAllowed = computed(
       props.group.model_protocols[selectedModel.value]?.includes('openai_responses_websocket')),
 )
 // catalogSetting inherits the provider's origin and path, including deployment prefixes.
-const catalogSetting = computed(() => codexCatalogSetting(props.baseUrl || window.location.origin))
-// files builds configuration only for an available protocol and selected listed model, using
-// the current origin when the configured base URL is empty.
+const catalogSetting = computed(() => (baseUrl.value ? codexCatalogSetting(baseUrl.value) : ''))
+// files builds configuration only for an available protocol and selected listed model.
 const files = computed(() =>
-  protocol.value && modelOptions.value.some((option) => option.value === selectedModel.value)
+  baseUrl.value &&
+  protocol.value &&
+  modelOptions.value.some((option) => option.value === selectedModel.value)
     ? buildClientConfig({
         client: activeClient.value,
         protocol: protocol.value,
         model: selectedModel.value,
-        baseUrl: props.baseUrl || window.location.origin,
+        baseUrl: baseUrl.value,
         apiKey: props.apiKey,
         shell: shell.value,
         attributes: props.group?.model_attributes?.[selectedModel.value],
@@ -295,6 +303,10 @@ watch(
     }
   },
 )
+watch(baseUrl, () => {
+  copiedIndex.value = null
+  clearTimeout(copiedTimer)
+})
 // copyContent copies one generated file and marks its index after clipboard success. It
 // replaces the previous feedback timeout, and component disposal clears the handle already
 // registered. A clipboard completion after disposal can still update the marker and create

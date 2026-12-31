@@ -88,12 +88,18 @@ func (s *countingMCPSettingsFixture) GetValue(ctx context.Context, key string) (
 
 // TestMCPBrowserOriginCachesAndInvalidatesOnUpdate verifies that repeated
 // browser-origin checks reuse the short-TTL cache and invalidate immediately
-// when the settings store publishes an update.
+// when the settings store publishes an update. Publishing an API endpoint
+// alone must not grant its origin access to the management transport.
 func TestMCPBrowserOriginCachesAndInvalidatesOnUpdate(t *testing.T) {
-	base := &mcpSettingsFixture{values: map[string]string{"frontend_url": "https://first.example"}}
+	base := &mcpSettingsFixture{values: map[string]string{
+		"frontend_url":  "https://first.example",
+		"api_base_url":  "https://legacy.example/v1",
+		"api_endpoints": `[{"name":"Public","endpoint":"https://models.example/v1"}]`,
+	}}
 	repo := &countingMCPSettingsFixture{mcpSettingsFixture: base}
 	store := settings.New(repo)
 	cfg := &config.Config{MCPOAuthSigningSecret: strings.Repeat("ab", 32)}
+	cfg.Security.CORS.AllowedOrigins = []string{"https://allowed.example"}
 	oauth := identityprovider.NewMCPOAuthServer(nil, nil, &mcpOAuthFrontend{store: store}, bytes.Repeat([]byte{4}, 32))
 	handler, err := provideMCPHTTP(oauth, nil, nil, nil, nil, nil, nil, store, cfg)
 	require.NoError(t, err)
@@ -111,11 +117,20 @@ func TestMCPBrowserOriginCachesAndInvalidatesOnUpdate(t *testing.T) {
 	require.Equal(t, http.StatusForbidden, send("https://unknown.example"))
 	readsAfterFirst := repo.reads.Load()
 	require.Positive(t, readsAfterFirst)
+	require.Equal(t, http.StatusForbidden, send("https://models.example"))
 	require.Equal(t, http.StatusForbidden, send("https://unknown.example"))
 	require.Equal(t, readsAfterFirst, repo.reads.Load(), "second origin check should hit TTL cache")
+	require.Equal(t, http.StatusForbidden, send("https://legacy.example"))
+	// Explicit CORS entries and native clients still reach credential checks.
+	require.Equal(t, http.StatusUnauthorized, send("https://allowed.example"))
+	require.Equal(t, http.StatusUnauthorized, send(""))
+	readsBeforeUpdate := repo.reads.Load()
 
 	base.values["frontend_url"] = "https://second.example"
+	base.values["api_endpoints"] = "[]"
 	store.NotifyUpdated()
+	require.Equal(t, http.StatusForbidden, send("https://legacy.example"))
+	require.Greater(t, repo.reads.Load(), readsBeforeUpdate, "store update should invalidate origin cache")
+	require.Equal(t, http.StatusForbidden, send("https://models.example"))
 	require.Equal(t, http.StatusUnauthorized, send("https://second.example"))
-	require.Greater(t, repo.reads.Load(), readsAfterFirst, "store update should invalidate origin cache")
 }

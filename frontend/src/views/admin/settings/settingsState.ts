@@ -1,5 +1,5 @@
 import { reactive } from 'vue'
-import type { CustomMenuItem, CustomEndpoint, FooterLinkGroup } from '@/api/settings.types'
+import type { CustomMenuItem, APIEndpoint, FooterLinkGroup } from '@/api/settings.types'
 import { originalContent, type LocalizedUpdate } from '@/i18n/content'
 import { getLocale } from '@/i18n'
 import { normalizeProviderSchedulingThresholdsMap } from './settingsFormHelpers'
@@ -175,7 +175,6 @@ export function createSettingsForm() {
     site_logo: '',
     site_share_image: '',
     site_subtitle: 'Subscription to API Conversion Platform',
-    api_base_url: '',
     contact_info: '',
     doc_url: '',
     home_content: '',
@@ -217,7 +216,7 @@ export function createSettingsForm() {
     usage_ranking_show_requests: true,
     usage_ranking_show_actual_cost: true,
     custom_menu_items: [] as CustomMenuItem[],
-    custom_endpoints: [] as CustomEndpoint[],
+    api_endpoints: [] as APIEndpoint[],
     footer_links: [] as FooterLinkGroup[],
     footer_text: '',
     home_featured_models: [] as string[],

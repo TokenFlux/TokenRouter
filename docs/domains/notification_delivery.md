@@ -31,7 +31,7 @@
 
 - 可退订范围：仅订阅到期提醒、余额不足通知与插件消息允许退订；验证、交易与其他必需事件不可关闭。
 - 退订令牌：含收件人、事件和 365 天有效期，使用持久密钥签名；首次生成密钥时进程内加锁串行，避免并发生成使刚签发令牌失效。
-- 退订链接：优先取库内 `frontend_url`，否则回退 `site.frontend_url`，均空保留 `/api/v1/settings/email-unsubscribe?token=...`（不用 `api_base_url`），见[站点链接与客户端 API 地址](../interfaces/configuration.md#site_link_addresses)。
+- 退订链接：优先取库内 `frontend_url`，否则回退 `site.frontend_url`，均空保留 `/api/v1/settings/email-unsubscribe?token=...`（不使用模型 API 端点），见[站点链接与客户端 API 地址](../interfaces/configuration.md#site_link_addresses)。
 - 语言解析：支持 `en` 与 `zh-Hans`，依次取事件语言 > 账户偏好 > 历史用户偏好 > 邮箱偏好 > 站点默认，站点名、发件人名与充值链接随该语言解析，见[用户侧国际化](../interfaces/user_localization.md#language_selection)。
 
 <a id="notification_coordination"></a>

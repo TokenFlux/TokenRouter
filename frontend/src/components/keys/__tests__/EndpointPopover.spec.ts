@@ -7,8 +7,6 @@ import { nextTick } from 'vue'
 const copyToClipboard = vi.fn().mockResolvedValue(true)
 
 const messages: Record<string, string> = {
-  'keys.endpoints.title': 'API 端点',
-  'keys.endpoints.default': '默认',
   'keys.endpoints.copied': '已复制',
   'keys.endpoints.copiedHint': '已复制到剪贴板',
   'keys.endpoints.clickToCopy': '点击可复制此端点',
@@ -55,16 +53,47 @@ describe('EndpointPopover', () => {
     document.body.innerHTML = ''
   })
 
-  // A configured alternate endpoint includes descriptive text and a copy hint behind the
+  // MCP uses the shared list without the API diagnostics link.
+  it('隐藏空列表，MCP 地址可单独关闭测速入口', async () => {
+    wrapper = mount(EndpointPopover, { props: { endpoints: [], showSpeedTest: false } })
+    expect(wrapper.find('div').exists()).toBe(false)
+    await wrapper.setProps({
+      endpoints: [
+        { id: 'mcp', name: 'MCP', endpoint: 'https://router.example/mcp', description: '' },
+      ],
+    })
+    expect(wrapper.text()).toBe('MCP|https://router.example/mcp')
+    expect(wrapper.find('a').exists()).toBe(false)
+  })
+
+  // Identical URLs remain independent operations when the names differ.
+  it('同址端点只在选中的条目上显示复制反馈', async () => {
+    const endpoints = ['east', 'west'].map((id) => ({
+      id,
+      name: id,
+      endpoint: 'https://api.example/v1',
+      description: '',
+    }))
+    wrapper = mount(EndpointPopover, { props: { endpoints } })
+    await wrapper.findAll('code')[1].trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('button').map((button) => button.attributes('aria-label'))).toEqual([
+      '点击可复制此端点',
+      '已复制到剪贴板',
+    ])
+  })
+
+  // A configured endpoint includes descriptive text and a copy hint behind the
   // shared HelpTooltip trigger. The test protects displaying both lines in the shared
   // tooltip panel on hover while rejecting obsolete native title tooltips.
   it('将说明提示通过共享 HelpTooltip 渲染到 URL 上方而不是旧的 title 图标上', async () => {
     wrapper = mount(EndpointPopover, {
       attachTo: document.body,
       props: {
-        apiBaseUrl: 'https://default.example.com/v1',
-        customEndpoints: [
+        endpoints: [
+          { id: 'main', name: '主线路', endpoint: 'https://api.example.com/v1', description: '' },
           {
+            id: 'backup',
             name: '备用线路',
             endpoint: 'https://backup.example.com/v1',
             description: '自定义说明',
@@ -75,6 +104,10 @@ describe('EndpointPopover', () => {
 
     const endpointButtons = wrapper.findAll('code[role="button"]')
     expect(endpointButtons).toHaveLength(2)
+    expect(wrapper.text()).toBe(
+      '主线路|https://api.example.com/v1备用线路|https://backup.example.com/v1',
+    )
+    expect(wrapper.findAll('a')).toHaveLength(2)
     expect(endpointButtons[0].classes()).toEqual(
       expect.arrayContaining([
         'text-link',
@@ -98,15 +131,16 @@ describe('EndpointPopover', () => {
     expect(tooltips[0].textContent).toContain('点击可复制此端点')
   })
 
-  // A successful clipboard operation follows a URL click while the default endpoint tooltip
+  // A successful clipboard operation follows a URL click while the endpoint tooltip
   // is hovered. The test checks the copied payload and verifies that both the visible shared
   // tooltip and the copy button aria-label switch to the copied confirmation.
   it('点击 URL 后会复制并切换共享提示与按钮标签为已复制提示', async () => {
     wrapper = mount(EndpointPopover, {
       attachTo: document.body,
       props: {
-        apiBaseUrl: 'https://default.example.com/v1',
-        customEndpoints: [],
+        endpoints: [
+          { id: 'main', name: '主线路', endpoint: 'https://api.example.com/v1', description: '' },
+        ],
       },
     })
 
@@ -118,7 +152,7 @@ describe('EndpointPopover', () => {
     await flushPromises()
     await nextTick()
 
-    expect(copyToClipboard).toHaveBeenCalledWith('https://default.example.com/v1', '已复制')
+    expect(copyToClipboard).toHaveBeenCalledWith('https://api.example.com/v1', '已复制')
     expect(visibleTooltips()[0]?.textContent).toContain('已复制到剪贴板')
     expect(wrapper.find('button[aria-label="已复制到剪贴板"]').exists()).toBe(true)
   })

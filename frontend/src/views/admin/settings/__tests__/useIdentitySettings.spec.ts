@@ -44,7 +44,9 @@ async function setupIdentitySettings(
   const { useIdentitySettings } = await import('../useIdentitySettings')
   const form = createSettingsForm()
   form.frontend_url = frontendURL
-  form.api_base_url = 'https://api.example/v1'
+  form.api_endpoints = [
+    { id: 'api', name: 'API', endpoint: 'https://api.example/v1', description: '' },
+  ]
   let controls!: ReturnType<typeof useIdentitySettings>
   mount(
     defineComponent({
@@ -116,7 +118,7 @@ describe('identity callback API entry', () => {
     const { form, controls } = await setupIdentitySettings('https://api.example.com/api/v1')
     form.github_oauth_redirect_url = 'https://custom.example/github'
     const original = callbackSuggestions(controls)
-    form.api_base_url = 'https://changed-models.example/v1'
+    form.api_endpoints[0].endpoint = 'https://changed-models.example/v1'
     form.frontend_url = 'https://updated.example/portal/'
     expect(callbackSuggestions(controls)).toEqual(original)
     expect(form.github_oauth_redirect_url).toBe('https://custom.example/github')

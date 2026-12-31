@@ -62,6 +62,7 @@ export interface SettingsPayloadControllers {
     | 'ensureUsageRankingSortMetricVisible'
     | 'normalizeFooterLinksForSave'
     | 'normalizeHomeFeaturedModelsForSave'
+    | 'endpointsDirty'
     | 'parseTablePageSizeOptionsInput'
   >
   /** agreement supplies document normalization and duplicate-slug detection before the bulk request includes the editable legal documents. */
@@ -99,7 +100,6 @@ export function createSettingsPayload(form: SettingsForm, controllers: SettingsP
   /**
    * Selected controller actions serialize editor drafts after the domain validators accept each phase of the bulk update.
    */
-  const { normalizeFooterLinksForSave, normalizeHomeFeaturedModelsForSave } = controllers.general
   const { registrationEmailSuffixWhitelistTags, normalizeForwardedClientIpHeaders } =
     controllers.security
   const { authSourceDefaults } = controllers.users
@@ -147,10 +147,7 @@ export function createSettingsPayload(form: SettingsForm, controllers: SettingsP
       ...buildSecuritySettingsPayload(form, { registrationEmailSuffixWhitelistTags }),
       ...buildAgreementSettingsPayload(form),
       ...buildUsersSettingsPayload(form, normalizedDefaultSubscriptions),
-      ...buildGeneralSettingsPayload(form, {
-        normalizeFooterLinksForSave,
-        normalizeHomeFeaturedModelsForSave,
-      }),
+      ...buildGeneralSettingsPayload(form, controllers.general),
       ...buildIdentitySettingsPayload(form, wechatStoredMode),
       ...buildGatewaySettingsPayload(form, { normalizeUserPromptReplacementConfigForSave }),
       ...buildFeaturesSettingsPayload(

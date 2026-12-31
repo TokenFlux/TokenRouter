@@ -38,9 +38,8 @@ func SettingsParticipant() settings.Participant {
 		SettingKeySiteShareImage,
 		settings.SettingKeySiteTexts,
 		SettingKeyDefaultLocale,
-		SettingKeyAPIBaseURL,
 		SettingKeyContactInfo,
-		SettingKeyCustomEndpoints,
+		SettingKeyAPIEndpoints,
 		SettingKeyCustomMenuItems,
 		SettingKeyDocURL,
 		SettingKeyFooterLinks,
@@ -107,7 +106,7 @@ func SettingsParticipant() settings.Participant {
 		}
 		// Prepare and compare each submitted navigation setting containing saved
 		// or supplied localization, retaining omitted editor state against its matching stored entry IDs.
-		for key, target := range map[string]*string{SettingKeyCustomMenuItems: &value.CustomMenuItems, SettingKeyCustomEndpoints: &value.CustomEndpoints, SettingKeyFooterLinks: &value.FooterLinks} {
+		for key, target := range map[string]*string{SettingKeyCustomMenuItems: &value.CustomMenuItems, SettingKeyAPIEndpoints: &value.APIEndpoints, SettingKeyFooterLinks: &value.FooterLinks} {
 			if _, sent := input[key]; !sent || !strings.Contains(*target, `"localization"`) && !strings.Contains(current[key], `"localization"`) {
 				continue
 			}

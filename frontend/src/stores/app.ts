@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import type { Toast, ToastType } from '@/types/ui'
 import type { PublicSettings } from '@/api/settings.types'
+import { resolveAPIEndpoints } from '@/utils/apiEndpoints'
 import { getLocale } from '@/i18n'
 import {
   checkUpdates as checkUpdatesAPI,
@@ -43,6 +44,14 @@ export const useAppStore = defineStore('app', () => {
   const contactInfo = ref<string>('')
   const docUrl = ref<string>('')
   const cachedPublicSettings = ref<PublicSettings | null>(null)
+  // Keep stale branding during a refresh, but never use stale addresses for a
+  // credential-bearing export. Undefined means loading and null permits retry.
+  const publicSettingsFailed = ref(false)
+  const apiEndpoints = computed(() => {
+    if (publicSettingsLoading.value) return undefined
+    if (publicSettingsFailed.value) return null
+    return resolveAPIEndpoints(cachedPublicSettings.value?.api_endpoints)
+  })
   let publicSettingsRequest: Promise<PublicSettings | null> | null = null
   let publicSettingsGeneration = 0
 
@@ -228,6 +237,7 @@ export const useAppStore = defineStore('app', () => {
     if (typeof window !== 'undefined') {
       window.__APP_CONFIG__ = { ...config }
     }
+    publicSettingsFailed.value = false
     cachedPublicSettings.value = config
     defaultSiteName.value = config.site_name || 'TokenRouter'
     siteLogo.value = config.site_logo || ''
@@ -254,7 +264,12 @@ export const useAppStore = defineStore('app', () => {
       return Promise.resolve(window.__APP_CONFIG__)
     }
 
-    if (publicSettingsLoaded.value && !force && cachedPublicSettings.value?.locale === language) {
+    if (
+      publicSettingsLoaded.value &&
+      !force &&
+      !publicSettingsFailed.value &&
+      cachedPublicSettings.value?.locale === language
+    ) {
       return Promise.resolve({ ...cachedPublicSettings.value })
     }
 
@@ -262,12 +277,14 @@ export const useAppStore = defineStore('app', () => {
     // Mark the public-settings request active before invoking the API, and clear that
     // flag even when the API throws synchronously.
     publicSettingsLoading.value = true
+    publicSettingsFailed.value = false
     let apiRequest: Promise<PublicSettings>
     try {
       apiRequest = fetchPublicSettingsAPI()
     } catch (error) {
       console.error('Failed to fetch public settings:', error)
       if (currentGeneration === publicSettingsGeneration) {
+        publicSettingsFailed.value = true
         publicSettingsRequest = null
         publicSettingsLoading.value = false
       }
@@ -284,6 +301,7 @@ export const useAppStore = defineStore('app', () => {
         return data
       })
       .catch((error) => {
+        if (currentGeneration === publicSettingsGeneration) publicSettingsFailed.value = true
         // Preserve the last successfully published configuration when the request fails,
         // and resolve null so all joined callers observe the same unavailable result.
         console.error('Failed to fetch public settings:', error)
@@ -327,6 +345,8 @@ export const useAppStore = defineStore('app', () => {
     contactInfo,
     docUrl,
     cachedPublicSettings,
+    apiEndpoints,
+    publicSettingsFailed,
     versionLoaded,
     versionLoading,
     currentVersion,

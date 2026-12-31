@@ -37,7 +37,7 @@ describe('ccswitchImport utils', () => {
     'https://api.example.com/',
     'https://api.example.com/v1',
     'https://api.example.com/v1/',
-    'https://api.example.com/api/v1',
+    'https://api.example.com/v1beta',
   ])('pins the usage script to /v1/usage for base URL %s', (baseUrl) => {
     const usageScript = buildCcSwitchUsageScript(baseUrl, 'USD')
 
@@ -46,6 +46,22 @@ describe('ccswitchImport utils', () => {
     expect(usageScript).toContain('"Authorization": "Bearer {{apiKey}}"')
   })
 
+  // Both generated destinations keep a reverse proxy's deployment prefix.
+  it.each(['/proxy/v1beta', '/proxy/v1/', '/proxy'])('preserves %s in the usage script', (path) => {
+    const baseUrl = 'https://api.example.com' + path
+    const script = buildCcSwitchUsageScript(baseUrl, 'USD')
+    expect(script).toContain('url: "https://api.example.com/proxy/v1/usage"')
+    const params = paramsFromDeeplink(
+      buildCcSwitchImportDeeplink({
+        ...baseInput,
+        baseUrl,
+        clientType: 'codex',
+        usageScript: script,
+      }),
+    )
+    expect(params.get('endpoint')).toBe('https://api.example.com/proxy/v1')
+    expect(decodeBase64Utf8(params.get('usageScript')!)).toBe(script)
+  })
   const baseInput = {
     baseUrl: 'https://api.example.com',
     providerName: 'TokenRouter',

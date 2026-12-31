@@ -1,3 +1,4 @@
+import { gatewayRoot } from './apiEndpoints'
 import { compileModelMapping, normalizeModelSource } from './modelMappingRules'
 import type { ModelAttributes } from '@/api/modelAttributes.types'
 import type { Group } from '@/api/groups.types'
@@ -151,9 +152,6 @@ export function availableClients(protocols: readonly ProtocolID[]): ClientKind[]
  * quote converts a string to the JSON literal used in generated configuration.
  */
 const quote = (value: string) => JSON.stringify(value)
-
-/** gatewayRoot strips an existing API version before constructing provider URLs. */
-const gatewayRoot = (url: string) => url.replace(/\/+$/, '').replace(/\/v1(?:beta)?$/, '')
 
 /** codexCatalogSetting is copied separately so automatic discovery stays the default. */
 export function codexCatalogSetting(baseUrl: string): string {

@@ -189,7 +189,6 @@ type UpdateSettingsRequest struct {
 	// image; an explicitly empty value removes it through the site participant.
 	SiteShareImage      string `json:"site_share_image"`       // Saved cover image data URL.
 	SiteSubtitle        string `json:"site_subtitle"`          // source site subtitle text
-	APIBaseURL          string `json:"api_base_url"`           // displayed gateway API address
 	ContactInfo         string `json:"contact_info"`           // source administrator contact text
 	DocURL              string `json:"doc_url"`                // source documentation destination text
 	HomeContent         string `json:"home_content"`           // source custom homepage content
@@ -211,7 +210,7 @@ type UpdateSettingsRequest struct {
 	UsageRankingShowRequests    *bool                      `json:"usage_ranking_show_requests"`     // ranking request metric visibility
 	UsageRankingShowActualCost  *bool                      `json:"usage_ranking_show_actual_cost"`  // ranking cost metric visibility
 	CustomMenuItems             *[]content.CustomMenuItem  `json:"custom_menu_items"`               // custom administrator menu entries
-	CustomEndpoints             *[]content.CustomEndpoint  `json:"custom_endpoints"`                // custom endpoint description entries
+	APIEndpoints                []content.APIEndpoint      `json:"api_endpoints"`                   // ordered API endpoints
 	FooterLinks                 *[]content.FooterLinkGroup `json:"footer_links"`                    // footer groups and link entries
 	FooterText                  *string                    `json:"footer_text"`                     // source footer display text
 	HomeFeaturedModels          *[]string                  `json:"home_featured_models"`            // ordered featured model identifier list

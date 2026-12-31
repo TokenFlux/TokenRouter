@@ -45,7 +45,6 @@ function createPublicSettings(overrides: Partial<PublicSettings> = {}): PublicSe
     site_name: 'Test Site',
     site_logo: '',
     site_subtitle: '',
-    api_base_url: '',
     contact_info: '',
     doc_url: '',
     home_content: '',
@@ -55,7 +54,7 @@ function createPublicSettings(overrides: Partial<PublicSettings> = {}): PublicSe
     table_default_page_size: 20,
     table_page_size_options: [10, 20, 50, 100],
     custom_menu_items: [],
-    custom_endpoints: [],
+    api_endpoints: [],
     linuxdo_oauth_enabled: false,
     wechat_oauth_enabled: false,
     oidc_oauth_enabled: false,
@@ -218,6 +217,27 @@ describe('useAppStore', () => {
   })
 
   describe('公开设置加载', () => {
+    // A failed refresh keeps the last branding but blocks exports until retry.
+    it('distinguishes pending, unavailable, and empty endpoint lists', async () => {
+      const store = useAppStore()
+      const source = createPublicSettings({
+        api_endpoints: [{ id: 'a', name: 'API', description: '', endpoint: '/v1' }],
+      })
+      vi.mocked(getPublicSettings)
+        .mockResolvedValueOnce(source)
+        .mockRejectedValueOnce(new Error('network'))
+        .mockResolvedValueOnce(createPublicSettings())
+      await store.fetchPublicSettings()
+      expect(store.apiEndpoints?.[0].endpoint).toBe(window.location.origin + '/v1')
+      const refresh = store.fetchPublicSettings(true)
+      expect(store.apiEndpoints).toBeUndefined()
+      await refresh
+      expect(store.apiEndpoints).toBeNull()
+      expect(store.cachedPublicSettings?.site_name).toEqual(source.site_name)
+      await store.fetchPublicSettings(true)
+      expect(store.apiEndpoints).toEqual([])
+    })
+
     // Ordinary concurrent settings calls share one API request, while a forced call
     // starts a new request whose generation supersedes the earlier stale response.
     it('普通并发调用复用同一请求，force 启动新请求并覆盖旧响应', async () => {
@@ -349,7 +369,6 @@ describe('useAppStore', () => {
         site_logo: '/logo.png',
         version: '1.0.0',
         contact_info: 'test@test.com',
-        api_base_url: 'https://api.test.com',
         doc_url: 'https://docs.test.com',
       }
 
@@ -429,7 +448,6 @@ describe('useAppStore', () => {
         site_name: 'Updated Site',
         site_logo: '',
         site_subtitle: '',
-        api_base_url: '',
         contact_info: '',
         doc_url: '',
         home_content: '',
@@ -439,7 +457,7 @@ describe('useAppStore', () => {
         table_default_page_size: 1000,
         table_page_size_options: [20, 100, 1000],
         custom_menu_items: [],
-        custom_endpoints: [],
+        api_endpoints: [],
         linuxdo_oauth_enabled: false,
         backend_mode_enabled: false,
         version: '1.0.0',

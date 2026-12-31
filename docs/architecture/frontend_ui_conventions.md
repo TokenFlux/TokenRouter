@@ -226,7 +226,7 @@
 - 键盘导航：焦点留在输入框，`aria-activedescendant` 标示当前行。`↑`/`↓` 移动，回车打开，`⌘↵`/`Ctrl↵` 复制模型 ID 不关面板，`Tab`/`Shift+Tab` 切“全部/模型/页面/操作”，Esc 先清查询再关闭；输入法组词期间忽略。
 - 结果行与数据源：当前行同 `.menu-item` 悬停态，命中字符用链接品牌色加粗。模型来自模型广场接口经 `utils/marketplaceCatalog.ts` 合并报价，显图标、展示名、等宽 ID 与最低价（多分组加“低至”）。
 - 登录后的侧栏和搜索共用 `components/layout/navigationItems.ts`，按会话权限和功能开关过滤页面后移除空分组和空区域。创作台沿用个人页面的可见性规则，单独排在侧栏首位。个人分组常开，管理区紧随其后，默认收起。新手引导通过 `onboarding-reveal` 展开管理区后定位目标。侧栏排序和折叠不改变全局搜索的管理页优先顺序，分组名可检索，同名页面用区域标签区分。
-- 访客仅可搜索模型广场、登录、注册和文档页面。操作含建 API 密钥、切主题/语言、复制 API 地址、退出；中英文别名在 `components/layout/search/searchCatalog.ts`。
+- 访客仅可搜索模型广场、登录、注册和文档页面。操作含建 API 密钥、切主题/语言、逐条[复制 API 端点](../interfaces/configuration.md#site_link_addresses)（按名称或地址搜索）、退出；中英文别名在 `components/layout/search/searchCatalog.ts`。
 - 空查询与跳转：空查询依次显最近访问（按账号本地最多 5 条）、推荐模型（`home_featured_models`）和常用页面；无结果提供“在模型广场中搜索”。选模型跳 `/models?q=<模型 ID>`（填搜索、清筛选、闪品牌色描边）；建密钥跳 `/keys?create=1`，弹窗后移参。
 
 <a id="settings_form"></a>

@@ -69,7 +69,6 @@ type (
 		SiteShareImageHeight    int                              `json:"site_share_image_height"` // cover height in pixels
 		FrontendURL             string                           `json:"frontend_url"`            // configured frontend base URL
 		SiteSubtitle            string                           // resolved branding subtitle
-		APIBaseURL              string                           // advertised API base
 		ContactInfo             string                           // resolved contact details
 		DocURL                  string                           // resolved documentation link
 		HomeContent             string                           // resolved homepage content
@@ -80,19 +79,19 @@ type (
 		// TableDefaultPageSize and TablePageSizeOptions are normalized for browser
 		// pagination: invalid values use built-in defaults, and valid choices are
 		// deduplicated and sorted before this response is constructed.
-		TableDefaultPageSize        int    // default rows per page
-		TablePageSizeOptions        []int  // selectable page row counts
-		UsageRankingLimit           int    // ranking entry limit
-		UsageRankingEnabled         bool   // ranking display switch
-		UsageRankingSortBy          string // ranking sort metric
-		UsageRankingShowTotalTokens bool   // display total tokens
-		UsageRankingShowRequests    bool   // display request counts
-		UsageRankingShowActualCost  bool   // display charged cost
-		CustomMenuItems             string // resolved menu JSON
-		CustomEndpoints             string // resolved endpoint JSON
-		FooterLinks                 string // resolved footer JSON
-		FooterText                  string // Extra footer text (ICP number etc.)
-		HomeFeaturedModels          string // JSON array of model IDs featured on the home page
+		TableDefaultPageSize        int                   // default rows per page
+		TablePageSizeOptions        []int                 // selectable page row counts
+		UsageRankingLimit           int                   // ranking entry limit
+		UsageRankingEnabled         bool                  // ranking display switch
+		UsageRankingSortBy          string                // ranking sort metric
+		UsageRankingShowTotalTokens bool                  // display total tokens
+		UsageRankingShowRequests    bool                  // display request counts
+		UsageRankingShowActualCost  bool                  // display charged cost
+		CustomMenuItems             string                // resolved menu JSON
+		APIEndpoints                []content.APIEndpoint // localized connection addresses
+		FooterLinks                 string                // resolved footer JSON
+		FooterText                  string                // Extra footer text (ICP number etc.)
+		HomeFeaturedModels          string                // JSON array of model IDs featured on the home page
 
 		LinuxDoOAuthEnabled      bool // LinuxDo login availability
 		DingTalkOAuthEnabled     bool // DingTalk login availability

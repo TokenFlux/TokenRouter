@@ -38,7 +38,7 @@ export interface SettingsHydrationControllers {
   /** general formats page-size text after loaded or saved values replace the shared draft. */
   general: Pick<
     ReturnType<typeof useGeneralSettings>,
-    'tablePageSizeOptionsInput' | 'formatTablePageSizeOptions'
+    'tablePageSizeOptionsInput' | 'formatTablePageSizeOptions' | 'acceptEndpoints'
   >
   /** security synchronizes captcha selection, whitelist tags, and forwarded-header drafts after response application. */
   security: Pick<
@@ -100,6 +100,21 @@ export function createSettingsHydration(
     form.oidc_connect_client_secret = ''
     form.github_oauth_client_secret = ''
     form.google_oauth_client_secret = ''
+  }
+
+  // applyDraftFields retains defaults for missing values and separates editable
+  // endpoint rows from the response before accepting the saved baseline.
+  function applyDraftFields(response: SystemSettings) {
+    for (const [key, value] of Object.entries(response)) {
+      if (key === 'payment_exchange_rate_sync_state' || key === 'api_endpoints') continue
+      if (value !== null && value !== undefined) {
+        ;(form as Record<string, unknown>)[key] = value
+      }
+    }
+    if (Array.isArray(response.api_endpoints)) {
+      form.api_endpoints = response.api_endpoints.map((item) => ({ ...item }))
+      controllers.general.acceptEndpoints()
+    }
   }
 
   /**
@@ -181,13 +196,7 @@ export function createSettingsHydration(
   function applyLoadedSettings(settings: SystemSettings) {
     settings.payment_load_balance_strategy = settings.payment_load_balance_strategy || 'round-robin'
 
-    // Null and omitted server values keep the draft defaults, allowing older
-    // responses to populate known fields while leaving unconfigured controls usable.
-    for (const [key, value] of Object.entries(settings)) {
-      if (key !== 'payment_exchange_rate_sync_state' && value !== null && value !== undefined) {
-        ;(form as Record<string, unknown>)[key] = value
-      }
-    }
+    applyDraftFields(settings)
 
     syncCaptchaProviderSelection()
     form.login_agreement_mode = settings.login_agreement_mode === 'checkbox' ? 'checkbox' : 'modal'
@@ -244,11 +253,7 @@ export function createSettingsHydration(
    * clean baseline.
    */
   function applyUpdatedSettings(updated: SystemSettings) {
-    for (const [key, value] of Object.entries(updated)) {
-      if (key !== 'payment_exchange_rate_sync_state' && value !== null && value !== undefined) {
-        ;(form as Record<string, unknown>)[key] = value
-      }
-    }
+    applyDraftFields(updated)
     applySharedResponseState(updated)
   }
 
