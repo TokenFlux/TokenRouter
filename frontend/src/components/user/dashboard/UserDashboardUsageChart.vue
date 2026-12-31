@@ -86,43 +86,56 @@
             <span class="text-xs text-gray-500 dark:text-dark-400">{{ granularityHint }}</span>
           </div>
           <div
-            class="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-secondary"
+            v-if="isRate"
+            class="ml-auto flex flex-wrap items-center gap-3 text-xs text-ink-secondary"
           >
-            <span
-              v-if="isRate"
-              class="inline-flex items-center gap-2"
-              data-testid="usage-legend-current"
-            >
-              <span class="h-0.5 w-4 rounded-full" :style="{ backgroundColor: rateColor }"></span>
+            <span class="inline-flex items-center gap-1.5" data-testid="usage-legend-current">
+              <span class="h-0.5 w-3 rounded-full" :style="{ backgroundColor: rateColor }"></span>
               {{ t('dashboard.usageChart.currentPeriod') }}
             </span>
-            <template v-else>
-              <component
-                :is="barSeries.length > 1 ? 'button' : 'span'"
-                v-for="series in barSeries"
-                :key="series.key"
-                :type="barSeries.length > 1 ? 'button' : undefined"
-                class="inline-flex min-h-7 min-w-0 max-w-full items-center gap-2 transition-colors duration-fast"
-                :class="[
-                  hiddenSeries.has(series.key) && 'text-ink-muted line-through',
-                  barSeries.length > 1 && 'hover:text-ink',
-                ]"
-                :aria-pressed="barSeries.length > 1 ? !hiddenSeries.has(series.key) : undefined"
-                :data-testid="`usage-series-${series.key}`"
-                :title="series.label"
-                @click="toggleSeries(series.key)"
-              >
-                <span
-                  class="h-2 w-2 shrink-0 rounded-full"
-                  :class="{ 'opacity-30': hiddenSeries.has(series.key) }"
-                  :style="{
-                    backgroundColor: series.color,
-                    backgroundImage: series.key === 'others' ? otherLegendFill : undefined,
-                  }"
-                ></span>
-                <span class="max-w-40 truncate">{{ series.label }}</span>
-              </component>
-            </template>
+            <span
+              v-if="closedAverage !== null"
+              class="inline-flex items-center gap-1.5"
+              data-testid="usage-legend-average"
+            >
+              <span
+                class="w-3 border-t-2 border-dashed border-gray-400 dark:border-dark-400"
+              ></span>
+              {{ t('dashboard.usageChart.average') }}
+              <span class="font-medium tabular-nums text-gray-700 dark:text-dark-200">
+                {{ formatPercent(closedAverage) }}
+              </span>
+            </span>
+          </div>
+          <div
+            v-else
+            class="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-secondary"
+          >
+            <component
+              :is="barSeries.length > 1 ? 'button' : 'span'"
+              v-for="series in barSeries"
+              :key="series.key"
+              :type="barSeries.length > 1 ? 'button' : undefined"
+              class="inline-flex min-h-7 min-w-0 max-w-full items-center gap-2 transition-colors duration-fast"
+              :class="[
+                hiddenSeries.has(series.key) && 'text-ink-muted line-through',
+                barSeries.length > 1 && 'hover:text-ink',
+              ]"
+              :aria-pressed="barSeries.length > 1 ? !hiddenSeries.has(series.key) : undefined"
+              :data-testid="`usage-series-${series.key}`"
+              :title="series.label"
+              @click="toggleSeries(series.key)"
+            >
+              <span
+                class="h-2 w-2 shrink-0 rounded-full"
+                :class="{ 'opacity-30': hiddenSeries.has(series.key) }"
+                :style="{
+                  backgroundColor: series.color,
+                  backgroundImage: series.key === 'others' ? otherLegendFill : undefined,
+                }"
+              ></span>
+              <span class="max-w-40 truncate">{{ series.label }}</span>
+            </component>
           </div>
         </div>
 
@@ -201,17 +214,14 @@
             <span
               v-if="livePoint"
               data-testid="usage-live-point"
-              class="pointer-events-none absolute"
-              :style="{ left: `${livePoint.x}px`, top: `${livePoint.y}px`, color: rateColor }"
+              class="pointer-events-none absolute h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full ring-2 ring-white dark:ring-dark-900"
+              :style="{
+                left: `${livePoint.x}px`,
+                top: `${livePoint.y}px`,
+                backgroundColor: rateColor,
+              }"
               aria-hidden="true"
-            >
-              <span
-                class="live-point-ping absolute -left-1.5 -top-1.5 h-3 w-3 animate-ping rounded-full bg-current opacity-60 motion-reduce:animate-none"
-              ></span>
-              <span
-                class="absolute -left-1 -top-1 h-2 w-2 rounded-full bg-current ring-2 ring-white dark:ring-dark-900"
-              ></span>
-            </span>
+            ></span>
           </template>
         </div>
       </div>
@@ -250,11 +260,7 @@ import UserDashboardTopModels from './UserDashboardTopModels.vue'
 import { useBalanceDisplay } from '@/composables/useBalanceDisplay'
 import { useTrendChart } from '@/components/charts/useTrendChart'
 import { usageTrendArea } from '@/components/charts/usageTrendStyle'
-import {
-  CHART_OTHER_COLOR,
-  CHART_SERIES_COLORS,
-  CHART_TICK_FONT_SIZE,
-} from '@/composables/useChartTheme'
+import { CHART_OTHER_COLOR, CHART_SERIES_COLORS } from '@/composables/useChartTheme'
 import { useCountUp } from '@/composables/useCountUp'
 import { externalTooltipHandler, hideExternalTooltip } from '@/utils/chartExternalTooltip'
 import { formatNumberLocaleString as formatNumber, formatTokensK } from '@/utils/format'
@@ -281,23 +287,13 @@ type BarSeries = {
 
 const CARD_SURFACE = { light: '#FFFFFF', dark: '#0F0F10' }
 const OPEN_SEGMENT_DASH = [4, 4]
-const LABEL_HEIGHT = 18
-const LABEL_PADDING_X = 6
 const REVEAL_MARGIN = 10
 
 // Translations, balance formatting, chart theme, and injected usage state supply the metric
 // cards and their shared trend selection.
 const { t } = useI18n()
 const { formatBalanceAmount } = useBalanceDisplay()
-const {
-  colors: themeColors,
-  isDark,
-  timeAxis,
-  valueAxis,
-  linePlugins,
-  barPlugins,
-  drawAverageLine,
-} = useTrendChart()
+const { isDark, timeAxis, valueAxis, linePlugins, barPlugins, drawAverageLine } = useTrendChart()
 const rateColor = CHART_SERIES_COLORS.cacheHitRate
 const stripe = computed(() => (isDark.value ? OTHER_MODEL_STRIPE.dark : OTHER_MODEL_STRIPE.light))
 const otherBarFill = computed(() => otherModelFill(stripe.value))
@@ -513,8 +509,6 @@ const hasUsage = computed(() =>
 // distinguishable.
 const shortLabel = (date: string): string =>
   activeRange.value.granularity === 'hour' ? date.slice(11, 16) : date.slice(5, 10)
-// axisLabels follows current bucket order, while theme colors below supply the plot line and
-// annotation surface colors.
 const axisLabels = computed(() => current.value.map((point) => shortLabel(point.date)))
 
 const surfaceColor = computed(() => (isDark.value ? CARD_SURFACE.dark : CARD_SURFACE.light))
@@ -669,28 +663,6 @@ const barOptions = computed(() => ({
   animation: reducedMotion.value === 'reduce' ? (false as const) : { duration: CHART_REVEAL_MS },
 }))
 
-// Keep the average label inside the frame even at 0% and 100%.
-function drawAverage(chart: Chart) {
-  const average = closedAverage.value
-  if (average === null || !chart.isDatasetVisible(0)) return
-  const { ctx, chartArea, scales } = chart
-  const y = scales.y.getPixelForValue(average)
-  drawAverageLine(chart, y)
-  ctx.font = `500 ${CHART_TICK_FONT_SIZE + 1}px ${ChartJS.defaults.font.family}`
-  ctx.textBaseline = 'middle'
-  const text = `${t('dashboard.usageChart.average')} · ${formatPercent(average)}`
-  const width = ctx.measureText(text).width + LABEL_PADDING_X * 2
-  const x = chartArea.right - width - 4
-  const top = Math.min(
-    Math.max(y - LABEL_HEIGHT / 2, chartArea.top + 4),
-    chartArea.bottom - LABEL_HEIGHT - 4,
-  )
-  ctx.fillStyle = surfaceColor.value
-  ctx.fillRect(x, top, width, LABEL_HEIGHT)
-  ctx.fillStyle = themeColors.value.muted
-  ctx.fillText(text, x + LABEL_PADDING_X, top + LABEL_HEIGHT / 2)
-}
-
 // revealProgress and revealFrame track the active left-to-right reveal; a completed or
 // reduced-motion reveal uses progress one and no scheduled frame.
 let revealProgress = 1
@@ -717,11 +689,12 @@ const revealPlugin: Plugin<'line'> = {
       ctx.clip()
     }
   },
-  // afterDatasetsDraw paints annotations inside the saved reveal region and restores canvas
-  // state. It pairs with this plugin's beforeDatasetsDraw so later chart drawing is not left
-  // clipped.
+  // Reveal the average guide with the trend before restoring the full canvas.
   afterDatasetsDraw(chart) {
-    drawAverage(chart)
+    const average = closedAverage.value
+    if (average !== null && chart.isDatasetVisible(0)) {
+      drawAverageLine(chart, chart.scales.y.getPixelForValue(average))
+    }
     chart.ctx.restore()
   },
   // afterDraw refreshes the HTML endpoint position after the canvas layout and datasets

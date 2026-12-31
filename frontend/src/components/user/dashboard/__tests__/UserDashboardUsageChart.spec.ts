@@ -635,6 +635,7 @@ describe('UserDashboardUsageChart', () => {
     expect(tooltip.text()).toContain('30')
     expect(tooltip.text()).not.toContain('%')
     expect(tooltip.text()).not.toContain('dashboard.usageChart.series.total')
+    expect(wrapper.find('[data-testid="usage-legend-average"]').exists()).toBe(false)
     await wrapper.get('[data-testid="usage-metric-cacheHitRate"]').trigger('click')
     expect(wrapper.findComponent(Bar).exists()).toBe(false)
     expect(wrapper.find('[role="tooltip"]').exists()).toBe(false)
@@ -657,6 +658,9 @@ describe('UserDashboardUsageChart', () => {
     expect(
       wrapper.get('[data-testid="usage-legend-current"] > span').element.style.backgroundColor,
     ).toBe(swatch.color)
+    const average = wrapper.get('[data-testid="usage-legend-average"]')
+    expect(average.text()).toContain('dashboard.usageChart.average')
+    expect(average.text()).toContain('75.0%')
     const sparkline = wrapper.get('[data-testid="usage-sparkline-cacheHitRate"]')
     expect(sparkline.classes()).toContain('choice-sparkline')
     expect(sparkline.element.style.color).toBe('')
@@ -676,8 +680,6 @@ describe('UserDashboardUsageChart', () => {
       lineTo: vi.fn(),
       stroke: vi.fn(),
       arc: vi.fn(),
-      fillRect: vi.fn(),
-      measureText: () => ({ width: 72 }),
       fillText: vi.fn(),
     }
     const chart = {
@@ -688,9 +690,37 @@ describe('UserDashboardUsageChart', () => {
     }
     line.props('plugins').at(-1).afterDatasetsDraw(chart)
     expect(ctx.arc).not.toHaveBeenCalled()
-    expect(ctx.fillText.mock.calls.map(([text]) => text)).toEqual([
-      'dashboard.usageChart.average · 75.0%',
-    ])
+    expect(ctx.moveTo).toHaveBeenCalledWith(0, 40)
+    expect(ctx.lineTo).toHaveBeenCalledWith(320, 40)
+    expect(ctx.fillText).not.toHaveBeenCalled()
+  })
+
+  it('shows a static endpoint without an average when only the open hour has cache data', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 0, 15, 13, 30))
+    mockMotionEnvironment(true)
+    vi.mocked(usageAPI.getDashboardTrend)
+      .mockResolvedValueOnce(
+        trendOf([{ date: '2026-01-15 13:00', requests: 1, cache_read_tokens: 10 }]),
+      )
+      .mockResolvedValueOnce(trendOf([]))
+    const wrapper = await mountChart()
+    await wrapper.get('[data-testid="usage-metric-cacheHitRate"]').trigger('click')
+    const line = wrapper.getComponent(Line)
+    const rates = line.props('data').datasets[0].data
+    expect(rates.at(-1)).toBe(100)
+    expect(wrapper.find('[data-testid="usage-legend-current"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="usage-legend-average"]').exists()).toBe(false)
+    const points = rates.map((_, index) => ({ x: index * 10, y: 12 }))
+    line
+      .props('plugins')
+      .at(-1)
+      .afterDraw({ getDatasetMeta: () => ({ data: points }) })
+    await wrapper.vm.$nextTick()
+    const endpoint = wrapper.get('[data-testid="usage-live-point"]')
+    expect(endpoint.element.style.left).toBe('130px')
+    expect(endpoint.element.style.top).toBe('12px')
+    expect(wrapper.find('[data-testid="usage-chart-card"] .animate-ping').exists()).toBe(false)
   })
 
   // Models have different token and request rankings in shared dashboard data. The test
