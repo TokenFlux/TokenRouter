@@ -124,7 +124,13 @@ function mountSidebar() {
     attachTo: document.body,
     global: {
       renderStubDefaultSlot: true,
-      stubs: { RouterLink: true, Collapse: false, RetainedContent: false, transition: false },
+      stubs: {
+        RouterLink: true,
+        SidebarCreativeLink: false,
+        Collapse: false,
+        RetainedContent: false,
+        transition: false,
+      },
     },
   })
 }

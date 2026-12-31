@@ -7,17 +7,13 @@
     ]"
   >
     <nav ref="sidebarNavRef" class="sidebar-nav scrollbar-hide">
-      <router-link
+      <SidebarCreativeLink
         v-if="creative"
-        :to="creative.path"
-        class="btn mb-4 w-full bg-ink text-surface-canvas hover:bg-ink/90"
-        :aria-label="creative.label"
-        :title="sidebarCollapsed ? creative.label : undefined"
+        v-bind="creative"
+        :collapsed="sidebarCollapsed"
+        class="mb-4"
         @click="handleMenuItemClick(creative.path)"
-      >
-        <Icon :name="creative.icon" size="sm" class="shrink-0" />
-        <span v-if="!sidebarCollapsed">{{ creative.label }}</span>
-      </router-link>
+      />
 
       <div
         v-for="(area, index) in sidebarAreas"
@@ -120,6 +116,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useOnboardingStore } from '@/stores/onboarding'
 import { sanitizeSvg } from '@/utils/sanitize'
 import { useNavigationItems } from './navigationItems'
+import SidebarCreativeLink from './SidebarCreativeLink.vue'
 
 // AppSidebar.vue groups all authorized management links under one disclosure.
 // Its state survives page changes while personal sections remain visible.
