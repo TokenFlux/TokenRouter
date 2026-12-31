@@ -1696,12 +1696,7 @@
   }
 
   .sidebar-link {
-    @apply flex h-9 items-center gap-3 rounded-control py-1.5;
-    /*
-     * Expanded sidebar links use grid-based horizontal padding; the component's
-     * collapsed-link rule overrides it to center icons in the narrower rail.
-     */
-    @apply px-4;
+    @apply flex h-9 items-center gap-3 rounded-control py-1.5 pl-6 pr-2;
     @apply overflow-hidden;
     @apply text-sm font-medium;
     @apply text-ink-ui;

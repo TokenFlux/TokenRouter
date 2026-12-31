@@ -33,7 +33,7 @@
         <button
           v-if="area.id === 'admin'"
           type="button"
-          class="sidebar-link w-full"
+          class="sidebar-link w-full pr-4"
           :class="{
             'sidebar-link-active': !appStore.adminNavOpen && active?.area === area.id,
             'sidebar-link-collapsed': sidebarCollapsed,
@@ -67,7 +67,7 @@
                 v-for="item in section.items"
                 :key="item.path"
                 :to="item.path"
-                class="sidebar-link pl-6 pr-2"
+                class="sidebar-link"
                 :class="{
                   'sidebar-link-active':
                     active?.path === item.path && (area.id === 'account' || appStore.adminNavOpen),
