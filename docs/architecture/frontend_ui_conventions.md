@@ -93,6 +93,7 @@
 - 复选框：保持原生 `<input type="checkbox">`，由 `style.css` 统一样式（浅色填充 `primary-700`，深色填充 `primary-600`，白色勾选路径描边 1.75，`--motion-fast` 缩放透明过渡，半选显横线）；系统强制配色时回退浏览器原生外观。
 - 文本链接：跳转文字用 `.text-link`（常态浅下划线，悬停/聚焦或外层 `.text-link-area` 激活时过渡为品牌色下划线 `primary-600` / 深色 `primary-500`）；Markdown 容器用 `.text-link-content`。
 - 文字选中与拖拽：原生按钮、`role="button"` 与 `.btn` 禁止文字选中，按钮内图片禁止拖拽；正文、表格数据和输入内容允许选中复制。
+- 账户角色标签：个人资料与用户管理共用 `UserRoleBadge`，管理员用紫色、普通用户用灰色、自定义角色用品牌色，均带 1px 内描边。
 
 <a id="auto_refresh_indicator"></a>
 ### 自动刷新指示

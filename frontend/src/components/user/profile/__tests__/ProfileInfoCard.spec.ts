@@ -86,7 +86,7 @@ function createUser(overrides: Partial<User> = {}): User {
 describe('ProfileInfoCard', () => {
   // An ordinary account record supplies username, email, and role to the overview. The test
   // protects their display and the presence of basic-profile and binding sections.
-  it('renders basic account information inside the new overview shell', () => {
+  it('shows one outlined role badge alongside the profile name', async () => {
     const wrapper = mount(ProfileInfoCard, {
       props: {
         user: createUser(),
@@ -100,9 +100,24 @@ describe('ProfileInfoCard', () => {
 
     expect(wrapper.text()).toContain('alice@example.com')
     expect(wrapper.text()).toContain('alice')
-    expect(wrapper.text()).toContain('User')
+    const hero = wrapper.get('[data-testid="profile-overview-hero"]')
+    expect(hero.findAll('.badge')).toHaveLength(1)
+    expect(hero.get('.badge-gray').text()).toBe('User')
+    expect(hero.get('.badge-gray').classes()).toContain('ring-black/10')
+    await wrapper.setProps({ user: createUser({ role: 'admin' }) })
+    expect(hero.findAll('.badge')).toHaveLength(1)
+    expect(hero.get('.badge-purple').text()).toBe('Administrator')
+    expect(hero.get('.badge-purple').classes()).toEqual(
+      expect.arrayContaining([
+        'ring-1',
+        'ring-inset',
+        'ring-purple-200',
+        'dark:ring-purple-400/30',
+      ]),
+    )
     expect(wrapper.get('[data-testid="profile-basics-panel"]').exists()).toBe(true)
     expect(wrapper.get('[data-testid="profile-auth-bindings-panel"]').exists()).toBe(true)
+    wrapper.unmount()
   })
 
   // The configured balance formatter uses a non-dollar symbol for a numeric account balance.
