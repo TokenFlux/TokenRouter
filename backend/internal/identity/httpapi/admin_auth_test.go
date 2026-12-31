@@ -334,7 +334,7 @@ func (s *stubUserRepo) BatchAddConcurrency(ctx context.Context, userIDs []int64,
 // repository operation in the fixture. The tests configure current-user ID
 // lookup and absent avatar data, so this call exposes an unexpected
 // dependency.
-func (s *stubUserRepo) BatchUpdateLimits(context.Context, []int64, *int, *int) (int, error) {
+func (s *stubUserRepo) BatchUpdateLimits(context.Context, []int64, identity.UserLimitPatch) (int, error) {
 	panic("unexpected BatchUpdateLimits call")
 }
 

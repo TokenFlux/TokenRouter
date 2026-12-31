@@ -13,7 +13,7 @@
         <label
           :id="`${id}-label`"
           :for="`${id}-enabled`"
-          class="cursor-pointer text-sm font-medium text-ink-ui"
+          class="block cursor-pointer text-sm font-medium text-ink-ui"
           >{{ label }}</label
         >
         <p v-if="hint" class="input-hint">{{ hint }}</p>
@@ -45,7 +45,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 
-// BulkApplyField.vue wraps a bulk-edit field with an application checkbox and an editable
+// BulkApplyField.vue wraps a bulk-edit field with an opt-in checkbox and an editable
 // content slot. The parent uses the checked state when building its patch; this wrapper
 // also disables interaction while unchecked or while the caller reports an unmet
 // dependency.

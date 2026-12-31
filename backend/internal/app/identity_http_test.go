@@ -387,7 +387,7 @@ func (s *userHandlerRepoStub) BatchAddConcurrency(context.Context, []int64, int)
 
 // BatchUpdateLimits reports zero affected users without applying the unused
 // patch.
-func (s *userHandlerRepoStub) BatchUpdateLimits(context.Context, []int64, *int, *int) (int, error) {
+func (s *userHandlerRepoStub) BatchUpdateLimits(context.Context, []int64, identitycore.UserLimitPatch) (int, error) {
 	return 0, nil
 }
 

@@ -45,7 +45,7 @@
             v-model.number="form.default_user_rpm_limit"
             type="number"
             min="0"
-            :max="MAX_USER_API_KEY_LIMIT"
+            :max="MAX_USER_LIMIT"
             step="1"
             class="input"
             placeholder="0"
@@ -206,7 +206,7 @@ import SettingsSubpanel from '@/components/common/settings/SettingsSubpanel.vue'
 import { useI18n } from 'vue-i18n'
 import Select from '@/components/common/Select.vue'
 import RuleListEditor from '@/components/common/RuleListEditor.vue'
-import { MAX_USER_API_KEY_LIMIT } from '@/constants/user'
+import { MAX_USER_LIMIT } from '@/constants/user'
 import type { useUsersSettings, UsersSettingsForm } from './useUsersSettings'
 
 /**

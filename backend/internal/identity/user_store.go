@@ -233,11 +233,9 @@ type UserRepository interface {
 	// the returned count describes affected rows rather than the number of
 	// supplied IDs.
 	BatchAddConcurrency(ctx context.Context, userIDs []int64, delta int) (int, error)
-	// BatchUpdateLimits writes nonnil concurrency/RPM pointers for selected
-	// undeleted accounts in one statement. Negative selected values become zero;
-	// empty IDs or two nil pointers return zero without writing, retaining
-	// unselected limits.
-	BatchUpdateLimits(ctx context.Context, userIDs []int64, concurrency, rpmLimit *int) (int, error)
+	// BatchUpdateLimits applies the selected fields to undeleted accounts in
+	// one statement. Omitted fields retain their current values.
+	BatchUpdateLimits(ctx context.Context, userIDs []int64, patch UserLimitPatch) (int, error)
 	// ExistsByEmail checks current account occupancy using the repository's
 	// email lookup predicate. PostgreSQL normalizes trimmed/lowercased address
 	// text; read failures remain errors, and a successful false preflight still

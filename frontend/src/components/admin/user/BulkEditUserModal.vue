@@ -1,87 +1,106 @@
 <template>
-  <BaseDialog
-    :show="show"
-    :title="t('admin.users.bulkLimits.title')"
-    width="normal"
-    @close="emit('close')"
-  >
-    <form id="bulk-edit-user-limits-form" class="space-y-5" @submit.prevent="handleSubmit">
-      <p class="text-sm font-medium text-gray-700 dark:text-gray-300">
-        {{ t('admin.users.bulkLimits.selectedCount', { count: selectedIds.length }) }}
+  <BaseDialog :show="show" :title="t('admin.users.bulkLimits.title')" width="normal" @close="close">
+    <template #subtitle>
+      <p class="mt-1 text-xs text-ink-secondary">
+        {{ t('admin.users.bulkLimits.subtitle', { count: selectedIds.length }) }}
       </p>
-
-      <div
-        class="divide-y divide-gray-200 border-y border-gray-200 dark:divide-dark-700 dark:border-dark-700"
-      >
-        <div class="space-y-3 py-4">
-          <div class="flex items-center justify-between gap-4">
-            <label for="bulk-concurrency" class="input-label mb-0">
-              {{ t('admin.users.columns.concurrency') }}
-            </label>
-            <Toggle
-              v-model="enableConcurrency"
-              :aria-label="t('admin.users.bulkLimits.enableConcurrency')"
-              data-test="enable-concurrency"
-            />
-          </div>
+    </template>
+    <form
+      id="bulk-edit-user-limits-form"
+      novalidate
+      class="space-y-4"
+      :inert="submitting || undefined"
+      @submit.prevent="handleSubmit"
+    >
+      <div class="grid gap-4 sm:grid-cols-2">
+        <BulkApplyField
+          v-for="field in limits"
+          :id="'bulk-' + field.id"
+          :key="field.key"
+          v-model="field.enabled"
+          :label="t(field.label)"
+          :apply-testid="'enable-' + field.id"
+          :class="{ 'sm:col-span-2': !canEditRate && field.key === 'api_key_limit' }"
+          plain
+        >
           <input
-            v-if="enableConcurrency"
-            id="bulk-concurrency"
-            v-model="concurrencyValue"
+            :id="'bulk-' + field.id"
+            v-model="field.value"
             type="number"
             min="0"
+            :max="MAX_USER_LIMIT"
             step="1"
             class="input"
-            data-test="concurrency-input"
+            :class="{ 'input-error': invalidLimit(field) }"
+            :aria-invalid="invalidLimit(field)"
+            :disabled="!field.enabled"
+            :aria-labelledby="'bulk-' + field.id + '-label'"
+            :placeholder="t('admin.users.bulkLimits.zeroHint')"
+            :data-test="field.id + '-input'"
           />
-        </div>
+          <p v-if="invalidLimit(field)" class="input-error-text" role="alert">
+            {{ t('admin.users.bulkLimits.invalidLimit', { max: MAX_USER_LIMIT.toLocaleString() }) }}
+          </p>
+        </BulkApplyField>
 
-        <div class="space-y-3 py-4">
-          <div class="flex items-center justify-between gap-4">
-            <label for="bulk-rpm-limit" class="input-label mb-0">
-              {{ t('admin.users.form.rpmLimit') }}
-            </label>
-            <Toggle
-              v-model="enableRPMLimit"
-              :aria-label="t('admin.users.bulkLimits.enableRPMLimit')"
-              data-test="enable-rpm-limit"
-            />
-          </div>
-          <div v-if="enableRPMLimit">
+        <BulkApplyField
+          v-if="canEditRate"
+          id="bulk-recharge-multiplier"
+          v-model="rate.enabled"
+          :label="t('admin.users.columns.balanceRechargeMultiplier')"
+          apply-testid="enable-recharge-multiplier"
+          plain
+        >
+          <input
+            v-if="rate.reset"
+            type="text"
+            class="input"
+            disabled
+            aria-labelledby="bulk-recharge-multiplier-label"
+            :value="t('admin.users.bulkLimits.globalRate')"
+          />
+          <input
+            v-else
+            v-model="rate.value"
+            type="number"
+            step="any"
+            class="input"
+            :class="{ 'input-error': invalidRate }"
+            :aria-invalid="invalidRate"
+            :disabled="!rate.enabled"
+            aria-labelledby="bulk-recharge-multiplier-label"
+            data-test="recharge-multiplier-input"
+            :placeholder="t('admin.users.bulkLimits.ratePlaceholder')"
+          />
+          <p v-if="invalidRate" class="input-error-text" role="alert">
+            {{ t('admin.users.form.balanceRechargeMultiplierInvalid') }}
+          </p>
+          <label class="flex items-center gap-2 text-xs text-ink-ui">
             <input
-              id="bulk-rpm-limit"
-              v-model="rpmLimitValue"
-              type="number"
-              min="0"
-              step="1"
-              class="input"
-              data-test="rpm-limit-input"
+              v-model="rate.reset"
+              type="checkbox"
+              :disabled="!rate.enabled"
+              data-test="reset-recharge-multiplier"
             />
-            <p v-if="parsedRPMLimit === 0" class="input-hint">
-              {{ t('admin.users.bulkLimits.unlimited') }}
-            </p>
-          </div>
-        </div>
+            {{ t('admin.users.bulkLimits.followGlobal') }}
+          </label>
+        </BulkApplyField>
       </div>
-
-      <p v-if="hasInvalidValue" class="text-sm text-red-600 dark:text-red-400">
-        {{ t('admin.users.bulkLimits.nonNegativeInteger') }}
-      </p>
-      <p v-if="selectionTooLarge" class="text-sm text-red-600 dark:text-red-400">
+      <SettingsNotice v-if="selectionTooLarge" tone="error">
         {{ t('admin.users.bulkLimits.selectionLimit', { max: MAX_BATCH_USER_IDS }) }}
-      </p>
+      </SettingsNotice>
     </form>
 
     <template #footer>
-      <div class="flex justify-end gap-3">
-        <button type="button" class="btn btn-secondary" @click="emit('close')">
+      <div class="flex justify-end gap-2">
+        <button type="button" class="btn btn-secondary" :disabled="submitting" @click="close">
           {{ t('common.cancel') }}
         </button>
         <button
           type="submit"
           form="bulk-edit-user-limits-form"
           class="btn btn-primary"
-          :disabled="!canSubmit"
+          :disabled="!changes || submitting"
           data-test="submit"
         >
           {{
@@ -101,167 +120,135 @@ import type { BatchUpdateUserLimitsRequest } from '@/api/admin/users'
 import { useAppStore } from '@/stores/app'
 import { extractApiErrorMessage } from '@/utils/apiError'
 import BaseDialog from '@/components/common/BaseDialog.vue'
-import Toggle from '@/components/common/Toggle.vue'
+import BulkApplyField from '@/components/common/settings/BulkApplyField.vue'
+import SettingsNotice from '@/components/common/settings/SettingsNotice.vue'
+import { MAX_USER_LIMIT } from '@/constants/user'
 
-// BulkEditUserModal.vue edits concurrency and RPM limits for selected users. Each field
-// has a separate enable switch, so untouched limits are omitted from the request.
-// Submission validates nonnegative integers, enforces the selection cap, and asks for
-// overwrite confirmation before calling the batch endpoint.
-//
-// The parser distinguishes omitted, invalid, and numeric values before the
-// enabled-field switches participate in the submission decision. An empty enabled field
-// contributes no update, an invalid enabled field blocks submission, and explicit zero
-// remains a valid value. The final payload copies the selected IDs and includes only
-// fields whose parsed values survived those checks.
+// BulkEditUserModal.vue prepares a sparse patch for explicitly selected users.
+// The confirmation and the write share a snapshot of the IDs and changed fields.
+// Only a deliberate reset can remove a personal recharge rate.
 
-// props supplies dialog visibility and the selected user IDs that become the explicit
-// targets of the batch update.
+interface LimitField {
+  key: 'concurrency' | 'rpm_limit' | 'api_key_limit' // Integer field in the request.
+  id: string // Form control identifier.
+  label: string // Localized field label key.
+  enabled: boolean // Whether to include this field in the patch.
+  value: number | '' // Empty inputs never imply an unlimited cap.
+}
+
 const props = defineProps<{
   show: boolean // Parent-controlled dialog visibility.
-  selectedIds: number[] // Selected user identifiers.
+  selectedIds: number[] // Explicit user identifiers across pages.
+  canEditRate: boolean // Additional account-edit permission for payment terms.
 }>()
-
-// emit reports the affected-user count after a successful batch update and asks the
-// parent to close the dialog afterward.
 const emit = defineEmits<{
   close: [] // Parent closure request.
-  success: [affected: number] // Affected user count.
+  success: [affected: number] // Number of updated users.
 }>()
 
-// The translation and notification services provide confirmation details, validation
-// labels, and success or error feedback for batch limit updates.
+const MAX_BATCH_USER_IDS = 500
 const { t } = useI18n()
 const appStore = useAppStore()
-// enableConcurrency and enableRPMLimit decide which draft fields participate in
-// validation and submission; the draft values stay local until the confirmed request.
-const enableConcurrency = ref(false)
-const enableRPMLimit = ref(false)
-const concurrencyValue = ref<string | number>('')
-const rpmLimitValue = ref<string | number>('')
-// submitting blocks repeated form submission while the confirmed batch request is
-// pending and is cleared after success or failure.
 const submitting = ref(false)
-// MAX_BATCH_USER_IDS caps the selected user IDs accepted by this dialog before any
-// overwrite confirmation or API request occurs.
-const MAX_BATCH_USER_IDS = 500
-
-// parseLimit converts a draft value into a nonnegative integer. Blank text returns
-// undefined for omission, invalid numbers return null for validation, and explicit zero
-// remains an included value.
-const parseLimit = (value: string | number): number | null | undefined => {
-  const trimmed = String(value).trim()
-  if (!trimmed) return undefined
-  const parsed = Number(trimmed)
-  if (!Number.isInteger(parsed) || parsed < 0) return null
-  return parsed
-}
-
-// parsedConcurrency and parsedRPMLimit preserve the parser's omitted, invalid, and
-// numeric states only for enabled fields when deriving validation and request data.
-const parsedConcurrency = computed(() =>
-  enableConcurrency.value ? parseLimit(concurrencyValue.value) : undefined,
-)
-const parsedRPMLimit = computed(() =>
-  enableRPMLimit.value ? parseLimit(rpmLimitValue.value) : undefined,
-)
-// hasInvalidValue rejects enabled fields parsed as null, while hasUpdate requires at
-// least one enabled numeric value for the outgoing batch request.
-const hasInvalidValue = computed(
-  () => parsedConcurrency.value === null || parsedRPMLimit.value === null,
-)
-const hasUpdate = computed(
-  () =>
-    (parsedConcurrency.value !== undefined && parsedConcurrency.value !== null) ||
-    (parsedRPMLimit.value !== undefined && parsedRPMLimit.value !== null),
-)
-// selectionTooLarge checks the selected ID count against the batch limit before
-// canSubmit permits confirmation and submission of the enabled values.
+const limits = ref<LimitField[]>([
+  {
+    key: 'concurrency',
+    id: 'concurrency',
+    label: 'admin.users.columns.concurrency',
+    enabled: false,
+    value: '',
+  },
+  {
+    key: 'rpm_limit',
+    id: 'rpm-limit',
+    label: 'admin.users.form.rpmLimit',
+    enabled: false,
+    value: '',
+  },
+  {
+    key: 'api_key_limit',
+    id: 'api-key-limit',
+    label: 'admin.users.form.apiKeyLimit',
+    enabled: false,
+    value: '',
+  },
+])
+const rate = ref({ enabled: false, reset: false, value: '' as number | '' })
 const selectionTooLarge = computed(() => props.selectedIds.length > MAX_BATCH_USER_IDS)
-// canSubmit combines the selected IDs, enabled fields, parsing results, and pending
-// state to decide whether submission is available. A blank enabled field contributes no
-// update, an invalid enabled field blocks the form, and numeric zero remains a valid
-// update. The same computed decision gates both the button and the submit handler, so
-// direct form submission follows the visible validation state.
-const canSubmit = computed(
-  () =>
-    props.selectedIds.length > 0 &&
-    !selectionTooLarge.value &&
-    hasUpdate.value &&
-    !hasInvalidValue.value &&
-    !submitting.value,
-)
 
-// reset clears both enabled switches, draft values, and pending state when the modal
-// opens.
-const reset = () => {
-  enableConcurrency.value = false
-  enableRPMLimit.value = false
-  concurrencyValue.value = ''
-  rpmLimitValue.value = ''
-  submitting.value = false
+// Blank drafts keep submission disabled without showing errors before typing.
+function invalidLimit({ enabled, value }: LimitField) {
+  return (
+    enabled && value !== '' && (!Number.isInteger(value) || value < 0 || value > MAX_USER_LIMIT)
+  )
 }
 
-// Reset draft switches and values on opening so a previous batch's enabled fields do
-// not silently carry into the next selection.
+const invalidRate = computed(() => {
+  const { enabled, reset, value } = rate.value
+  return enabled && !reset && value !== '' && (!Number.isFinite(value) || value <= 0)
+})
+
+// A checked field must be complete so the server never applies a partial draft.
+const changes = computed(() => {
+  if (!props.selectedIds.length || selectionTooLarge.value) return null
+  const request: BatchUpdateUserLimitsRequest = { user_ids: [...props.selectedIds], all: false }
+  const fields: string[] = []
+  for (const field of limits.value) {
+    if (!field.enabled) continue
+    if (field.value === '' || invalidLimit(field)) return null
+    request[field.key] = field.value
+    fields.push(
+      t('admin.users.bulkLimits.fieldValue', {
+        field: t(field.label),
+        value: field.value === 0 ? t('admin.users.bulkLimits.unlimited') : field.value,
+      }),
+    )
+  }
+  if (props.canEditRate && rate.value.enabled) {
+    const { reset, value } = rate.value
+    if (invalidRate.value || (!reset && value === '')) return null
+    request.balance_recharge_multiplier = reset ? null : Number(value)
+    fields.push(
+      t('admin.users.bulkLimits.fieldValue', {
+        field: t('admin.users.columns.balanceRechargeMultiplier'),
+        value: reset ? t('admin.users.bulkLimits.followGlobal') : value,
+      }),
+    )
+  }
+  return fields.length ? { request, fields } : null
+})
+
 watch(
   () => props.show,
   (show) => {
-    if (show) reset()
+    if (!show) return
+    for (const field of limits.value) {
+      field.enabled = false
+      field.value = ''
+    }
+    rate.value = { enabled: false, reset: false, value: '' }
   },
 )
 
-// handleSubmit builds a request from enabled, valid limits and the current selected
-// IDs. It asks for overwrite confirmation before setting the pending flag and calling
-// the batch endpoint. Cancellation leaves the draft open, while a successful response
-// emits the affected count followed by close. The selected IDs are copied before
-// confirmation so the request retains the targets used to build its confirmation
-// details.
-const handleSubmit = async () => {
-  if (!canSubmit.value) return
+// Keep the selection stable while the server is applying the confirmed changes.
+function close() {
+  if (!submitting.value) emit('close')
+}
 
-  const request: BatchUpdateUserLimitsRequest = {
-    user_ids: [...props.selectedIds], // Explicit update targets.
-    all: false, // All-user update flag.
-  }
-  const fields: string[] = []
-  if (parsedConcurrency.value !== undefined && parsedConcurrency.value !== null) {
-    request.concurrency = parsedConcurrency.value
-    fields.push(
-      t('admin.users.bulkLimits.concurrencyValue', {
-        value: parsedConcurrency.value, // Stored option value.
-      }),
-    )
-  }
-  if (parsedRPMLimit.value !== undefined && parsedRPMLimit.value !== null) {
-    request.rpm_limit = parsedRPMLimit.value
-    fields.push(
-      parsedRPMLimit.value === 0
-        ? t('admin.users.bulkLimits.rpmUnlimitedValue')
-        : t('admin.users.bulkLimits.rpmValue', {
-            value: parsedRPMLimit.value, // Stored option value.
-          }),
-    )
-  }
-
-  const confirmed = window.confirm(
-    t('admin.users.bulkLimits.confirm', {
-      count: props.selectedIds.length, // Displayed affected-record count.
-      fields: fields.join(', '), // Confirmed limit-change descriptions.
-    }),
-  )
-  if (!confirmed) return
+async function handleSubmit() {
+  if (submitting.value || !changes.value) return
+  const { request, fields } = changes.value
+  const message = t('admin.users.bulkLimits.confirm', {
+    count: request.user_ids.length,
+    fields: fields.join('\n'),
+  })
+  if (!window.confirm(message)) return
 
   submitting.value = true
   try {
-    // Wait for the mutation before reporting affected users and closing, so the parent
-    // refresh follows the server's completed batch response.
-    const result = await adminAPI.users.batchUpdateLimits(request)
-    appStore.showSuccess(
-      t('admin.users.bulkLimits.success', {
-        count: result.affected, // Displayed affected-record count.
-      }),
-    )
-    emit('success', result.affected)
+    const { affected } = await adminAPI.users.batchUpdateLimits(request)
+    appStore.showSuccess(t('admin.users.bulkLimits.success', { count: affected }))
+    emit('success', affected)
     emit('close')
   } catch (error: unknown) {
     appStore.showError(extractApiErrorMessage(error, t('admin.users.bulkLimits.failed')))

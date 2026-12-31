@@ -1,6 +1,6 @@
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
-import { MAX_USER_API_KEY_LIMIT } from '@/constants/user'
+import { MAX_USER_LIMIT } from '@/constants/user'
 import { normalizeDefaultSubscriptionSettings } from './settingsFormHelpers'
 import type { useUsersSettings } from './useUsersSettings'
 import type { SettingsForm } from './settingsState'
@@ -45,7 +45,7 @@ export function createUsersSettingsValidation(
 
   /**
    * validateApiKeyLimit accepts a nonblank safe integer between zero and
-   * MAX_USER_API_KEY_LIMIT, inclusive. It writes the numeric value into the draft
+   * MAX_USER_LIMIT, inclusive. It writes the numeric value into the draft
    * after success; invalid input reports an error and leaves the field unchanged.
    */
   function validateApiKeyLimit(): boolean {
@@ -57,7 +57,7 @@ export function createUsersSettingsValidation(
       rawDefaultUserAPIKeyLimit === '' ||
       !Number.isSafeInteger(normalizedDefaultUserAPIKeyLimit) ||
       normalizedDefaultUserAPIKeyLimit < 0 ||
-      normalizedDefaultUserAPIKeyLimit > MAX_USER_API_KEY_LIMIT
+      normalizedDefaultUserAPIKeyLimit > MAX_USER_LIMIT
     ) {
       appStore.showError(t('admin.settings.defaults.defaultUserApiKeyLimitInvalid'))
       return false

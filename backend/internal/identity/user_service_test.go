@@ -504,7 +504,7 @@ func (m *mockUserRepo) RemoveGroupFromAllowedGroups(context.Context, int64) (int
 
 // BatchUpdateLimits returns zero affected accounts for fixture account-limit
 // update requests.
-func (m *mockUserRepo) BatchUpdateLimits(context.Context, []int64, *int, *int) (int, error) {
+func (m *mockUserRepo) BatchUpdateLimits(context.Context, []int64, identity.UserLimitPatch) (int, error) {
 	return 0, nil
 }
 

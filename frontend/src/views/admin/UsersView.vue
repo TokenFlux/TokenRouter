@@ -821,6 +821,7 @@
     <BulkEditUserModal
       :show="showBulkEditModal"
       :selected-ids="selectedIds"
+      :can-edit-rate="can('users.update')"
       @close="showBulkEditModal = false"
       @success="handleBulkLimitsSuccess"
     />

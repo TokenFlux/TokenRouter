@@ -344,17 +344,16 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		TitleZH: "批量修改限额",
 		Module:  "users",
 		Title:   "Batch Update Limits",
-		Description: "BatchUpdateLimits replaces at least one supplied concurrency or RPM limit for selected " +
-			"accounts. Nil fields are omitted and zero remains a requested limit; all mode ignores " +
-			"submitted IDs and enumerates accounts before the service mutation. Omitted body fields " +
-			"follow the HTTP handler defaults; explicit null and empty collections retain their " +
-			"documented meanings. Browser confirmation by the token owner is required.",
+		Description: "BatchUpdateLimits sets concurrency, rpm_limit, api_key_limit or balance_recharge_multiplier. " +
+			"Zero disables an integer limit. Omit fields to retain them. Setting or clearing the recharge multiplier " +
+			"also requires users.update. Supply up to 500 user_ids, or all=true to ignore IDs and update every account. " +
+			"Browser confirmation by the token owner is required.",
 		Method:      "POST",
 		Path:        "/api/v1/admin/users/batch-limits",
 		Sensitive:   true,
 		Response:    "json",
 		BrowserPath: "/admin/users",
-		Input:       adminapi.Arguments("/api/v1/admin/users/batch-limits", []string{}, (*BatchUpdateLimitsRequest)(nil)),
+		Input:       userEditArguments("/api/v1/admin/users/batch-limits", (*BatchUpdateLimitsRequest)(nil)),
 	}),
 	"users.create": adminapi.Define(adminapi.Operation{
 		Access:  adminapi.Delegated,
@@ -488,7 +487,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		StepUpWhen:  administratorRoleStepUp(),
 		Response:    "json",
 		BrowserPath: "/admin/users",
-		Input:       updateUserArguments(),
+		Input:       userEditArguments("/api/v1/admin/users/:id", (*UpdateUserRequest)(nil)),
 	}),
 	"users.usage.list": adminapi.Define(adminapi.Operation{
 		Access:  adminapi.Delegated,
@@ -508,11 +507,10 @@ var ManagementOperations = map[string]*adminapi.Operation{
 	}),
 }
 
-// updateUserArguments describes the raw recharge member's numeric wire shape.
-// Omission retains the override, while explicit null clears it; the account
-// service validates finite positive numbers before persistence.
-func updateUserArguments() *jsonschema.Schema {
-	input := adminapi.Arguments("/api/v1/admin/users/:id", nil, (*UpdateUserRequest)(nil))
+// userEditArguments gives single and batch edits the same nullable numeric
+// schema for the raw recharge field. The service validates its range.
+func userEditArguments(path string, body any) *jsonschema.Schema {
+	input := adminapi.Arguments(path, nil, body)
 	input.Properties["body"].Properties["balance_recharge_multiplier"] = &jsonschema.Schema{
 		Types:       []string{"number", "null"},
 		Description: "Personal balance recharge multiplier. Omit to retain, send null to follow the global rate, or set a finite positive number.",

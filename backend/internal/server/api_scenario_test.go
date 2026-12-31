@@ -2293,7 +2293,7 @@ func (r *stubUserRepo) BatchAddConcurrency(ctx context.Context, userIDs []int64,
 
 // BatchUpdateLimits accepts limit updates and reports zero changed fixture
 // users.
-func (r *stubUserRepo) BatchUpdateLimits(context.Context, []int64, *int, *int) (int, error) {
+func (r *stubUserRepo) BatchUpdateLimits(context.Context, []int64, identity.UserLimitPatch) (int, error) {
 	return 0, nil
 }
 

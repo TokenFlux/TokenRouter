@@ -55,6 +55,8 @@ const batchRequestContractExact: Assert<
       all?: boolean // All-users selection flag.
       concurrency?: number // Concurrent request limit.
       rpm_limit?: number // Configured requests-per-minute limit.
+      api_key_limit?: number // Account-owned key limit.
+      balance_recharge_multiplier?: number | null // Optional personal recharge override.
     }
   >
 > = true

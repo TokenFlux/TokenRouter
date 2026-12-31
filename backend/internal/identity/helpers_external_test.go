@@ -445,7 +445,7 @@ func (s *emailSyncRepoStub) BatchAddConcurrency(context.Context, []int64, int) (
 
 // BatchUpdateLimits returns zero affected accounts for a fixture limit
 // update.
-func (s *emailSyncRepoStub) BatchUpdateLimits(context.Context, []int64, *int, *int) (int, error) {
+func (s *emailSyncRepoStub) BatchUpdateLimits(context.Context, []int64, identity.UserLimitPatch) (int, error) {
 	return 0, nil
 }
 
@@ -727,7 +727,7 @@ func (s *emailNormalizationRepoStub) BatchAddConcurrency(context.Context, []int6
 
 // BatchUpdateLimits panics when batch account-limit writes reach the
 // mailbox-normalization fixture.
-func (s *emailNormalizationRepoStub) BatchUpdateLimits(context.Context, []int64, *int, *int) (int, error) {
+func (s *emailNormalizationRepoStub) BatchUpdateLimits(context.Context, []int64, identity.UserLimitPatch) (int, error) {
 	panic("unexpected BatchUpdateLimits call")
 }
 
@@ -1048,7 +1048,7 @@ func (s *userRepoStub) BatchAddConcurrency(ctx context.Context, userIDs []int64,
 
 // BatchUpdateLimits panics when batch account-limit writes reach the
 // authentication-account fixture.
-func (s *userRepoStub) BatchUpdateLimits(context.Context, []int64, *int, *int) (int, error) {
+func (s *userRepoStub) BatchUpdateLimits(context.Context, []int64, identity.UserLimitPatch) (int, error) {
 	panic("unexpected BatchUpdateLimits call")
 }
 

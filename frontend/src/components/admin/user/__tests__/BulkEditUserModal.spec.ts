@@ -45,6 +45,7 @@ const mountModal = () =>
   mount(BulkEditUserModal, {
     props: {
       show: true, // Parent-controlled dialog visibility.
+      canEditRate: true, // Allow editing personal rates.
       selectedIds: [4, 7], // Selected user identifiers.
     }, // Accepted component props.
     global: {
@@ -79,7 +80,7 @@ describe('BulkEditUserModal', () => {
 
     expect(wrapper.get('[data-test="submit"]').attributes('disabled')).toBeDefined()
 
-    await wrapper.get('[data-test="enable-concurrency"]').trigger('click')
+    await wrapper.get('[data-testid="enable-concurrency"]').setValue(true)
     expect(wrapper.get('[data-test="submit"]').attributes('disabled')).toBeDefined()
 
     await wrapper.get('[data-test="concurrency-input"]').setValue('5')
@@ -98,7 +99,7 @@ describe('BulkEditUserModal', () => {
         (_, index) => index + 1,
       ), // Selected user identifiers.
     })
-    await wrapper.get('[data-test="enable-concurrency"]').trigger('click')
+    await wrapper.get('[data-testid="enable-concurrency"]').setValue(true)
     await wrapper.get('[data-test="concurrency-input"]').setValue('5')
 
     expect(wrapper.text()).toContain('admin.users.bulkLimits.selectionLimit')
@@ -112,9 +113,8 @@ describe('BulkEditUserModal', () => {
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
     const wrapper = mountModal()
 
-    await wrapper.get('[data-test="enable-rpm-limit"]').trigger('click')
+    await wrapper.get('[data-testid="enable-rpm-limit"]').setValue(true)
     await wrapper.get('[data-test="rpm-limit-input"]').setValue('0')
-    expect(wrapper.text()).toContain('admin.users.bulkLimits.unlimited')
     await wrapper.get('form').trigger('submit')
     await flushPromises()
 
@@ -124,7 +124,7 @@ describe('BulkEditUserModal', () => {
       rpm_limit: 0, // Requests per minute.
     })
     expect(confirm).toHaveBeenCalledWith(
-      expect.stringContaining('admin.users.bulkLimits.rpmUnlimitedValue'),
+      expect.stringContaining('admin.users.bulkLimits.unlimited'),
     )
     expect(wrapper.emitted('success')).toEqual([[2]])
   })
@@ -136,7 +136,7 @@ describe('BulkEditUserModal', () => {
     vi.spyOn(window, 'confirm').mockReturnValue(true)
     const wrapper = mountModal()
 
-    await wrapper.get('[data-test="enable-concurrency"]').trigger('click')
+    await wrapper.get('[data-testid="enable-concurrency"]').setValue(true)
     await wrapper.get('[data-test="concurrency-input"]').setValue('9')
     await wrapper.get('form').trigger('submit')
     await flushPromises()
@@ -148,18 +148,112 @@ describe('BulkEditUserModal', () => {
     })
   })
 
+  // A mixed patch preserves the unlimited cap and the exact fractional rate.
+  it('confirms and submits selected limits and the recharge rate together', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const wrapper = mountModal()
+    await wrapper.get('[data-testid="enable-api-key-limit"]').setValue(true)
+    await wrapper.get('[data-test="api-key-limit-input"]').setValue('0')
+    await wrapper.get('[data-testid="enable-recharge-multiplier"]').setValue(true)
+    expect(wrapper.get('[data-test="submit"]').attributes('disabled')).toBeDefined()
+    await wrapper.get('[data-test="recharge-multiplier-input"]').setValue('1.25')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(confirm.mock.calls[0][0]).toContain('admin.users.form.apiKeyLimit')
+    expect(confirm.mock.calls[0][0]).toContain('1.25')
+    expect(batchUpdateLimits).toHaveBeenCalledExactlyOnceWith({
+      user_ids: [4, 7],
+      all: false,
+      api_key_limit: 0,
+      balance_recharge_multiplier: 1.25,
+    })
+    wrapper.unmount()
+  })
+
+  it('requires an explicit reset to clear the recharge rate and resets the next draft', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const wrapper = mountModal()
+    await wrapper.get('[data-testid="enable-recharge-multiplier"]').setValue(true)
+    await wrapper.get('form').trigger('submit')
+    expect(confirm).not.toHaveBeenCalled()
+    const reset = wrapper.get('[data-test="reset-recharge-multiplier"]')
+    const rateInput = '[data-test="recharge-multiplier-input"]'
+    await wrapper.get(rateInput).setValue('1.5')
+    await reset.setValue(true)
+    expect(wrapper.find(rateInput).exists()).toBe(false)
+    await reset.setValue(false)
+    expect(wrapper.get<HTMLInputElement>(rateInput).element.value).toBe('1.5')
+    await reset.setValue(true)
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(confirm.mock.calls[0][0]).toContain('admin.users.bulkLimits.followGlobal')
+    expect(batchUpdateLimits).toHaveBeenCalledExactlyOnceWith({
+      user_ids: [4, 7],
+      all: false,
+      balance_recharge_multiplier: null,
+    })
+    await wrapper.setProps({ show: false })
+    await wrapper.setProps({ show: true })
+    expect(
+      wrapper.get<HTMLInputElement>('[data-test="reset-recharge-multiplier"]').element.checked,
+    ).toBe(false)
+    expect(wrapper.get('[data-test="submit"]').attributes('disabled')).toBeDefined()
+    wrapper.unmount()
+  })
+
+  it('omits a rate edit when account edit permission is unavailable', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const wrapper = mountModal()
+    await wrapper.get('[data-testid="enable-recharge-multiplier"]').setValue(true)
+    await wrapper.get('[data-test="recharge-multiplier-input"]').setValue('2')
+    await wrapper.setProps({ canEditRate: false })
+    expect(wrapper.find('[data-testid="enable-recharge-multiplier"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="enable-api-key-limit"]').setValue(true)
+    await wrapper.get('[data-test="api-key-limit-input"]').setValue('25')
+    await wrapper.get('form').trigger('submit')
+    expect(batchUpdateLimits).toHaveBeenCalledExactlyOnceWith({
+      user_ids: [4, 7],
+      all: false,
+      api_key_limit: 25,
+    })
+    wrapper.unmount()
+  })
+
+  it.each([
+    ['api-key-limit', '-1'],
+    ['api-key-limit', '1.5'],
+    ['api-key-limit', '2147483648'],
+    ['recharge-multiplier', '0'],
+    ['recharge-multiplier', '-1'],
+  ])('blocks the whole patch when %s is %s', async (id, value) => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const wrapper = mountModal()
+    await wrapper.get('[data-testid="enable-concurrency"]').setValue(true)
+    await wrapper.get('[data-test="concurrency-input"]').setValue('3')
+    await wrapper.get(`[data-testid="enable-${id}"]`).setValue(true)
+    await wrapper.get(`[data-test="${id}-input"]`).setValue(value)
+    expect(wrapper.get('[data-test="submit"]').attributes('disabled')).toBeDefined()
+    await wrapper.get('form').trigger('submit')
+    expect(confirm).not.toHaveBeenCalled()
+    expect(batchUpdateLimits).not.toHaveBeenCalled()
+    await wrapper.get(`[data-testid="enable-${id}"]`).setValue(false)
+    expect(wrapper.get('[data-test="submit"]').attributes('disabled')).toBeUndefined()
+    wrapper.unmount()
+  })
+
   // A valid concurrency draft reaches the overwrite confirmation but the administrator
   // cancels it. The component must leave the batch mutation spy uncalled after
   // submission settles.
   it('does not call the API when overwrite confirmation is cancelled', async () => {
-    vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
     const wrapper = mountModal()
 
-    await wrapper.get('[data-test="enable-concurrency"]').trigger('click')
+    await wrapper.get('[data-testid="enable-concurrency"]').setValue(true)
     await wrapper.get('[data-test="concurrency-input"]').setValue('9')
     await wrapper.get('form').trigger('submit')
     await flushPromises()
 
+    expect(confirm).toHaveBeenCalledOnce()
     expect(batchUpdateLimits).not.toHaveBeenCalled()
   })
 })

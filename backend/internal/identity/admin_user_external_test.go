@@ -82,15 +82,11 @@ type batchLimitsUserRepoStub struct {
 	// overrides batch limit recording, so unrelated promoted reads or writes
 	// panic if invoked.
 	identity.UserRepository
-	calls   int     // observed batch update count
-	userIDs []int64 // copied selected account identifiers
-	// concurrency and rpmLimit retain independently copied submitted pointers.
-	// Nil preserves omission for its own limit, while a nonnil zero remains an
-	// explicit value recorded before the configured result.
-	concurrency *int  // copied selected concurrency value
-	rpmLimit    *int  // copied selected RPM value
-	affected    int   // configured affected account count
-	err         error // configured batch update error
+	calls    int                     // observed batch update count
+	userIDs  []int64                 // copied selected account identifiers
+	patch    identity.UserLimitPatch // Recorded immutable input.
+	affected int                     // configured affected account count
+	err      error                   // configured batch update error
 }
 
 // batchLimitsInvalidator records account callbacks and rejects credential
@@ -527,27 +523,12 @@ func newBalanceAdminForTest(users *balanceUserRepoStub, records *balanceRedeemRe
 	return identity.NewUserAdmin(d)
 }
 
-// BatchUpdateLimits records a copied ID list and separately copied supplied
-// limit pointers before returning configured count/error. Nil pointers remain
-// omitted, and the fixture changes no accounts, letting tests inspect request
-// selection even on failure.
-func (s *batchLimitsUserRepoStub) BatchUpdateLimits(_ context.Context, userIDs []int64, concurrency, rpmLimit *int) (int, error) {
+// BatchUpdateLimits records the selected fields without changing any users.
+func (s *batchLimitsUserRepoStub) BatchUpdateLimits(_ context.Context, userIDs []int64, patch identity.UserLimitPatch) (int, error) {
 	s.calls++
 	s.userIDs = append([]int64(nil), userIDs...)
-	s.concurrency = cloneBatchLimitValue(concurrency)
-	s.rpmLimit = cloneBatchLimitValue(rpmLimit)
+	s.patch = patch
 	return s.affected, s.err
-}
-
-// cloneBatchLimitValue copies a present integer into fresh pointed-to
-// storage. Nil remains nil, preserving omission when fixtures record batch
-// limit requests without retaining the caller's mutable pointer.
-func cloneBatchLimitValue(value *int) *int {
-	if value == nil {
-		return nil
-	}
-	cloned := *value
-	return &cloned
 }
 
 // TestAdminServiceBatchUpdateLimitsPassesOnlyProvidedFields submits explicit
@@ -565,15 +546,16 @@ func TestAdminServiceBatchUpdateLimitsPassesOnlyProvidedFields(t *testing.T) {
 	affected, err := service.BatchUpdateLimits(
 		context.Background(),
 		[]int64{3, 0, 3, 7, -1},
-		&concurrency,
-		nil,
+		identity.UserLimitPatch{Concurrency: &concurrency, APIKeyLimit: new(12), BalanceRechargeMultiplier: new(1.25)},
 	)
 
 	require.NoError(t, err)
 	require.Equal(t, 2, affected)
 	require.Equal(t, []int64{3, 7}, repo.userIDs)
-	require.Equal(t, pointerToInt(0), repo.concurrency)
-	require.Nil(t, repo.rpmLimit)
+	require.Equal(t, new(0), repo.patch.Concurrency)
+	require.Nil(t, repo.patch.RPMLimit)
+	require.Equal(t, new(12), repo.patch.APIKeyLimit)
+	require.Equal(t, new(1.25), repo.patch.BalanceRechargeMultiplier)
 	require.Equal(t, []int64{3, 7}, invalidator.userIDs)
 }
 
@@ -589,31 +571,29 @@ func TestAdminServiceBatchUpdateLimitsDoesNotInvalidateCacheOnRepositoryError(t 
 	invalidator := &batchLimitsInvalidator{}
 	service := identity.NewUserAdmin(identity.AdminDependencies{Users: repo, Invalidator: invalidator})
 
-	affected, err := service.BatchUpdateLimits(context.Background(), []int64{1, 2}, nil, &rpmLimit)
+	affected, err := service.BatchUpdateLimits(context.Background(), []int64{1, 2}, identity.UserLimitPatch{RPMLimit: &rpmLimit})
 
 	require.EqualError(t, err, "database unavailable")
 	require.Zero(t, affected)
 	require.Empty(t, invalidator.userIDs)
 }
 
-// TestAdminServiceBatchUpdateLimitsRequiresAField submits account IDs with
-// both limit pointers omitted. It checks rejection before any batch-write
-// call is recorded by the repository fixture.
-func TestAdminServiceBatchUpdateLimitsRequiresAField(t *testing.T) {
+// TestAdminServiceBatchUpdateLimitsRejectsInvalidFields checks that no part
+// of an empty or invalid patch is persisted.
+func TestAdminServiceBatchUpdateLimitsRejectsInvalidFields(t *testing.T) {
 	repo := &batchLimitsUserRepoStub{}
 	service := identity.NewUserAdmin(identity.AdminDependencies{Users: repo, Invalidator: &batchLimitsInvalidator{}})
-
-	affected, err := service.BatchUpdateLimits(context.Background(), []int64{1}, nil, nil)
-
-	require.Error(t, err)
-	require.Zero(t, affected)
+	for _, patch := range []identity.UserLimitPatch{
+		{},
+		{Concurrency: new(1), APIKeyLimit: new(-1)},
+		{RPMLimit: new(60), BalanceRechargeMultiplier: new(0.0)},
+		{BalanceRechargeMultiplier: new(1.5), ClearBalanceRechargeMultiplier: true},
+	} {
+		affected, err := service.BatchUpdateLimits(t.Context(), []int64{1}, patch)
+		require.Error(t, err)
+		require.Zero(t, affected)
+	}
 	require.Zero(t, repo.calls)
-}
-
-// pointerToInt returns fresh storage containing the expected integer fixture
-// value.
-func pointerToInt(value int) *int {
-	return &value
 }
 
 // InvalidateAuthCacheByUserID records account publication requested by the

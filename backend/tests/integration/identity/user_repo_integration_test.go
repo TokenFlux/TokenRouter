@@ -195,7 +195,7 @@ func (s *UserRepoSuite) TestBatchUpdateLimitsUpdatesOnlyProvidedFields() {
 	})
 	concurrency := 9
 
-	affected, err := s.repo.BatchUpdateLimits(s.ctx, []int64{user.ID}, &concurrency, nil)
+	affected, err := s.repo.BatchUpdateLimits(s.ctx, []int64{user.ID}, identitycore.UserLimitPatch{Concurrency: &concurrency})
 	s.Require().NoError(err)
 	s.Equal(1, affected)
 
@@ -216,7 +216,7 @@ func (s *UserRepoSuite) TestBatchUpdateLimitsUpdatesBothFieldsToZero() {
 	})
 	zero := 0
 
-	affected, err := s.repo.BatchUpdateLimits(s.ctx, []int64{user.ID}, &zero, &zero)
+	affected, err := s.repo.BatchUpdateLimits(s.ctx, []int64{user.ID}, identitycore.UserLimitPatch{Concurrency: &zero, RPMLimit: &zero})
 	s.Require().NoError(err)
 	s.Equal(1, affected)
 
@@ -224,6 +224,37 @@ func (s *UserRepoSuite) TestBatchUpdateLimitsUpdatesBothFieldsToZero() {
 	s.Require().NoError(err)
 	s.Zero(updated.Concurrency)
 	s.Zero(updated.RPMLimit)
+}
+
+// TestBatchUpdateLimitsRechargeAndKeyCap verifies a mixed write followed
+// by an independent reset to the global rate, leaving other limits intact.
+func (s *UserRepoSuite) TestBatchUpdateLimitsRechargeAndKeyCap() {
+	first := s.mustCreateUser(&identitycore.User{Email: "first-limit@test.com", Concurrency: 4, RPMLimit: 20})
+	second := s.mustCreateUser(&identitycore.User{Email: "second-limit@test.com"})
+	affected, err := s.repo.BatchUpdateLimits(s.ctx, []int64{first.ID, second.ID}, identitycore.UserLimitPatch{
+		APIKeyLimit: new(0), BalanceRechargeMultiplier: new(1.25),
+	})
+	s.Require().NoError(err)
+	s.Equal(2, affected)
+	for _, id := range []int64{first.ID, second.ID} {
+		got, readErr := s.repo.GetByID(s.ctx, id)
+		s.Require().NoError(readErr)
+		s.Zero(got.APIKeyLimit)
+		s.Equal(new(1.25), got.BalanceRechargeMultiplier)
+	}
+	_, err = s.repo.BatchUpdateLimits(s.ctx, []int64{first.ID}, identitycore.UserLimitPatch{APIKeyLimit: new(15)})
+	s.Require().NoError(err)
+	got, err := s.repo.GetByID(s.ctx, first.ID)
+	s.Require().NoError(err)
+	s.Equal(new(1.25), got.BalanceRechargeMultiplier)
+	_, err = s.repo.BatchUpdateLimits(s.ctx, []int64{first.ID}, identitycore.UserLimitPatch{ClearBalanceRechargeMultiplier: true})
+	s.Require().NoError(err)
+	got, err = s.repo.GetByID(s.ctx, first.ID)
+	s.Require().NoError(err)
+	s.Nil(got.BalanceRechargeMultiplier)
+	s.Equal(15, got.APIKeyLimit)
+	s.Equal(4, got.Concurrency)
+	s.Equal(20, got.RPMLimit)
 }
 
 // TestBatchUpdateLimitsIgnoresDeletedUsersAndReturnsAffectedRows targets active
@@ -235,7 +266,7 @@ func (s *UserRepoSuite) TestBatchUpdateLimitsIgnoresDeletedUsersAndReturnsAffect
 	s.Require().NoError(s.client.User.DeleteOneID(deleted.ID).Exec(s.ctx))
 	rpmLimit := 45
 
-	affected, err := s.repo.BatchUpdateLimits(s.ctx, []int64{active.ID, deleted.ID}, nil, &rpmLimit)
+	affected, err := s.repo.BatchUpdateLimits(s.ctx, []int64{active.ID, deleted.ID}, identitycore.UserLimitPatch{RPMLimit: &rpmLimit})
 	s.Require().NoError(err)
 	s.Equal(1, affected)
 

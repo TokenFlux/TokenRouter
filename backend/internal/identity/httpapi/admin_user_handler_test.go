@@ -114,12 +114,8 @@ type batchLimitsAdminServiceStub struct {
 // batchLimitsAdminServiceCall retains the selected account IDs and optional
 // limit values from one request.
 type batchLimitsAdminServiceCall struct {
-	// userIDs, concurrency, and rpmLimit receive independent input storage for
-	// captured assertions. Nil limit pointers retain omission, while copied zero
-	// values remain requested limits.
-	userIDs     []int64 // copied target account identifiers
-	concurrency *int    // copied optional concurrency allowance
-	rpmLimit    *int    // copied optional requests-per-minute allowance
+	userIDs []int64                 // Copied target account identifiers.
+	patch   identity.UserLimitPatch // Submitted fields including explicit resets.
 }
 
 // getByIDAdminStub distinguishes missing ordinary detail reads from successful
@@ -494,20 +490,20 @@ func TestUserHandlerGetByIDIncludesActivityFields(t *testing.T) {
 	require.WithinDuration(t, lastUsedAt, *resp.Data.LastUsedAt, time.Second)
 }
 
-// TestUserHandlerBatchUpdateLimitsAcceptsPartialAndZeroValues submits optional
-// concurrency, both limits, and explicit zero limits. It checks copied service
-// pointers, selected account IDs, one service call, and the reported affected
-// count.
+// TestUserHandlerBatchUpdateLimitsAcceptsPartialAndZeroValues checks the exact
+// patch passed to the service, including omitted fields and explicit resets.
 func TestUserHandlerBatchUpdateLimitsAcceptsPartialAndZeroValues(t *testing.T) {
 	tests := []struct {
-		name                string // handler request fixture case
-		body                string // submitted JSON request bytes
-		expectedConcurrency *int   // expected optional concurrency allowance
-		expectedRPMLimit    *int   // expected optional requests-per-minute allowance
+		name string                  // Request scenario.
+		body string                  // Submitted JSON.
+		want identity.UserLimitPatch // Expected patch.
 	}{
-		{name: "concurrency only", body: `{"user_ids":[1,2],"concurrency":10}`, expectedConcurrency: pointerTo(10)},
-		{name: "both limits", body: `{"user_ids":[1,2],"concurrency":8,"rpm_limit":60}`, expectedConcurrency: pointerTo(8), expectedRPMLimit: pointerTo(60)},
-		{name: "explicit zero", body: `{"user_ids":[1,2],"concurrency":0,"rpm_limit":0}`, expectedConcurrency: pointerTo(0), expectedRPMLimit: pointerTo(0)},
+		{"concurrency only", `{"user_ids":[1,2],"concurrency":10}`, identity.UserLimitPatch{Concurrency: new(10)}},
+		{"both limits", `{"user_ids":[1,2],"concurrency":8,"rpm_limit":60}`, identity.UserLimitPatch{Concurrency: new(8), RPMLimit: new(60)}},
+		{"explicit zero", `{"user_ids":[1,2],"concurrency":0,"rpm_limit":0,"api_key_limit":0}`, identity.UserLimitPatch{Concurrency: new(0), RPMLimit: new(0), APIKeyLimit: new(0)}},
+		{"key limit only", `{"user_ids":[1,2],"api_key_limit":42}`, identity.UserLimitPatch{APIKeyLimit: new(42)}},
+		{"set override", `{"user_ids":[1,2],"api_key_limit":12,"balance_recharge_multiplier":1.25}`, identity.UserLimitPatch{APIKeyLimit: new(12), BalanceRechargeMultiplier: new(1.25)}},
+		{"clear override", `{"user_ids":[1,2],"balance_recharge_multiplier":null}`, identity.UserLimitPatch{ClearBalanceRechargeMultiplier: true}},
 	}
 
 	for _, test := range tests {
@@ -518,8 +514,7 @@ func TestUserHandlerBatchUpdateLimitsAcceptsPartialAndZeroValues(t *testing.T) {
 			require.Equal(t, http.StatusOK, recorder.Code)
 			require.Len(t, serviceStub.calls, 1)
 			require.Equal(t, []int64{1, 2}, serviceStub.calls[0].userIDs)
-			require.Equal(t, test.expectedConcurrency, serviceStub.calls[0].concurrency)
-			require.Equal(t, test.expectedRPMLimit, serviceStub.calls[0].rpmLimit)
+			require.Equal(t, test.want, serviceStub.calls[0].patch)
 
 			var response struct {
 				Data struct {
@@ -547,6 +542,10 @@ func TestUserHandlerBatchUpdateLimitsRejectsInvalidRequests(t *testing.T) {
 		name string // handler request fixture case
 		body []byte // submitted JSON request bytes
 	}{
+		{name: "negative limit", body: []byte(`{"user_ids":[1],"api_key_limit":-1}`)},
+		{name: "overflow", body: []byte(`{"user_ids":[1],"api_key_limit":2147483648}`)},
+		{name: "invalid number", body: []byte(`{"user_ids":[1],"rpm_limit":0,"balance_recharge_multiplier":"1"}`)},
+		{name: "zero multiplier", body: []byte(`{"all":true,"balance_recharge_multiplier":0}`)},
 		{name: "no limits", body: []byte(`{"user_ids":[1]}`)},
 		{name: "invalid json", body: []byte(`{"user_ids":`)},
 		{name: "missing user ids", body: []byte(`{"rpm_limit":10}`)},
@@ -562,6 +561,28 @@ func TestUserHandlerBatchUpdateLimitsRejectsInvalidRequests(t *testing.T) {
 			require.Empty(t, serviceStub.calls)
 		})
 	}
+}
+
+// TestBatchLimitsRechargePermission checks that limited operators cannot
+// set or clear recharge overrides, even in a patch with an allowed field.
+func TestBatchLimitsRechargePermission(t *testing.T) {
+	service := &batchLimitsAdminServiceStub{adminUserStub: newAdminUserStub()}
+	router := gin.New()
+	access := identity.AdminAccess{Permissions: []string{"users.batch_limits.create"}}
+	router.Use(func(c *gin.Context) { authctx.WithAccess(c, access) })
+	router.POST("/api/v1/admin/users/batch-limits", newAdminUserTestHandler(service).BatchUpdateLimits)
+	for _, body := range []string{
+		`{"user_ids":[1],"api_key_limit":1,"balance_recharge_multiplier":1}`,
+		`{"all":true,"balance_recharge_multiplier":null}`,
+	} {
+		require.Equal(t, http.StatusForbidden, postBatchLimits(t, router, []byte(body)).Code)
+	}
+	require.Empty(t, service.calls)
+	require.Zero(t, service.lastListUsers.calls)
+	require.Equal(t, http.StatusOK, postBatchLimits(t, router, []byte(`{"user_ids":[1],"api_key_limit":0}`)).Code)
+	access.Permissions = append(access.Permissions, "users.update")
+	require.Equal(t, http.StatusOK, postBatchLimits(t, router, []byte(`{"user_ids":[1],"balance_recharge_multiplier":null}`)).Code)
+	require.True(t, service.calls[1].patch.ClearBalanceRechargeMultiplier)
 }
 
 // TestUserHandlerBatchUpdateLimitsAllUsesEveryListedUser selects all accounts
@@ -950,25 +971,11 @@ func newAdminUserTestHandler(users UserAdministration) *AdminUserHandler[struct{
 	})
 }
 
-// cloneIntPointer allocates a copy of the optional fixture limit value. Nil
-// input stays nil, retaining omitted-limit state separately from an explicit
-// zero during captured service assertions.
-func cloneIntPointer(value *int) *int {
-	if value == nil {
-		return nil
-	}
-	cloned := *value
-	return &cloned
-}
-
-// BatchUpdateLimits records independent account ID and limit copies for this
-// fixture request. It returns the submitted ID count as affected, without
-// simulating account persistence or duplicate selection handling.
-func (s *batchLimitsAdminServiceStub) BatchUpdateLimits(_ context.Context, userIDs []int64, concurrency, rpmLimit *int) (int, error) {
+// BatchUpdateLimits records the selected account IDs and immutable field values.
+func (s *batchLimitsAdminServiceStub) BatchUpdateLimits(_ context.Context, userIDs []int64, patch identity.UserLimitPatch) (int, error) {
 	s.calls = append(s.calls, batchLimitsAdminServiceCall{
-		userIDs:     append([]int64(nil), userIDs...),
-		concurrency: cloneIntPointer(concurrency),
-		rpmLimit:    cloneIntPointer(rpmLimit),
+		userIDs: append([]int64(nil), userIDs...),
+		patch:   patch,
 	})
 	return len(userIDs), nil
 }
@@ -996,11 +1003,6 @@ func postBatchLimits(t *testing.T, router *gin.Engine, body []byte) *httptest.Re
 	request.Header.Set("Content-Type", "application/json")
 	router.ServeHTTP(recorder, request)
 	return recorder
-}
-
-// pointerTo returns a pointer to the supplied integer fixture limit.
-func pointerTo(value int) *int {
-	return &value
 }
 
 // GetUser returns ErrUserNotFound for every requested ID in the

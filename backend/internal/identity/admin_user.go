@@ -588,20 +588,12 @@ func (s *UserAdmin) BatchUpdateConcurrency(ctx context.Context, userIDs []int64,
 	return affected, nil
 }
 
-// BatchUpdateLimits requires a supplied concurrency or RPM pointer,
-// deduplicates positive IDs and delegates the selected limits together. Empty
-// usable IDs returns zero without writing; PostgreSQL floors negative
-// selected values and retains nil fields.
-//
-// Repository failure returns before optional invalidation. A successful
-// return publishes every cleaned input ID regardless of the affected count,
-// then returns that count unchanged. Callers keep the input pointers stable
-// during the write and distinguish selected values, actual affected rows and
-// callback propagation rather than treating the count as a per-account
-// completion list.
-func (s *UserAdmin) BatchUpdateLimits(ctx context.Context, userIDs []int64, concurrency, rpmLimit *int) (int, error) {
-	if concurrency == nil && rpmLimit == nil {
-		return 0, fmt.Errorf("at least one of concurrency or rpm_limit is required")
+// BatchUpdateLimits updates the distinct positive account IDs in one write.
+// Only a successful write invalidates authentication snapshots. The repository
+// reports an affected count, so invalidation covers every requested account.
+func (s *UserAdmin) BatchUpdateLimits(ctx context.Context, userIDs []int64, patch UserLimitPatch) (int, error) {
+	if err := patch.Validate(); err != nil {
+		return 0, err
 	}
 
 	cleaned := make([]int64, 0, len(userIDs))
@@ -620,7 +612,7 @@ func (s *UserAdmin) BatchUpdateLimits(ctx context.Context, userIDs []int64, conc
 		return 0, nil
 	}
 
-	affected, err := s.Users.BatchUpdateLimits(ctx, cleaned, concurrency, rpmLimit)
+	affected, err := s.Users.BatchUpdateLimits(ctx, cleaned, patch)
 	if err != nil {
 		return 0, err
 	}

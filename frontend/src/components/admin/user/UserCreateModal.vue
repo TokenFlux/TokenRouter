@@ -64,7 +64,7 @@
           v-model.number="form.rpm_limit"
           type="number"
           min="0"
-          :max="MAX_USER_API_KEY_LIMIT"
+          :max="MAX_USER_LIMIT"
           step="1"
           class="input"
           :placeholder="t('admin.users.form.rpmLimitPlaceholder')"
@@ -111,7 +111,7 @@ import BaseDialog from '@/components/common/BaseDialog.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { useStepUp, isStepUpBlocked, isStepUpCancelled } from '@/composables/useStepUp'
 import TotpStepUpDialog from '@/components/auth/TotpStepUpDialog.vue'
-import { MAX_USER_API_KEY_LIMIT } from '@/constants/user'
+import { MAX_USER_LIMIT } from '@/constants/user'
 
 // UserCreateModal.vue creates user accounts and delegates sensitive creation to step-up
 // verification. The form represents optional starting balance and API-key limits with
@@ -171,11 +171,7 @@ const submit = async () => {
   const rawAPIKeyLimit = String(form.api_key_limit).trim()
   if (rawAPIKeyLimit !== '') {
     const apiKeyLimit = Number(rawAPIKeyLimit)
-    if (
-      !Number.isSafeInteger(apiKeyLimit) ||
-      apiKeyLimit < 0 ||
-      apiKeyLimit > MAX_USER_API_KEY_LIMIT
-    ) {
+    if (!Number.isSafeInteger(apiKeyLimit) || apiKeyLimit < 0 || apiKeyLimit > MAX_USER_LIMIT) {
       appStore.showError(t('admin.users.form.apiKeyLimitInvalid'))
       return
     }

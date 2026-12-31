@@ -30,3 +30,13 @@ func TestUpdateUserRechargeMultiplierSchema(t *testing.T) {
 		}))
 	}
 }
+
+// TestBatchUserRechargeMultiplierSchema verifies the batch operation exposes
+// the same nullable number as the individual user update.
+func TestBatchUserRechargeMultiplierSchema(t *testing.T) {
+	op := ManagementOperations["users.batch_limits.create"]
+	for _, value := range []any{nil, 1.25} {
+		require.NoError(t, op.Validate(map[string]any{"body": map[string]any{"balance_recharge_multiplier": value}}))
+	}
+	require.Error(t, op.Validate(map[string]any{"body": map[string]any{"balance_recharge_multiplier": "1.25"}}))
+}

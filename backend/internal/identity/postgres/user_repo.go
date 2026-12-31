@@ -1601,12 +1601,10 @@ func (r *UserStore) BatchAddConcurrency(ctx context.Context, userIDs []int64, de
 	return int(affected), nil
 }
 
-// BatchUpdateLimits replaces supplied concurrency and RPM fields in one
-// current-account SQL update. Nil limit pointers leave their columns
-// unchanged, negative supplied limits floor to zero, and absent IDs or both
-// limits skip persistence.
-func (r *UserStore) BatchUpdateLimits(ctx context.Context, userIDs []int64, concurrency, rpmLimit *int) (int, error) {
-	if len(userIDs) == 0 || (concurrency == nil && rpmLimit == nil) {
+// BatchUpdateLimits writes only the selected columns so a concurrent edit to
+// another field cannot be lost. A cleared recharge override is stored as NULL.
+func (r *UserStore) BatchUpdateLimits(ctx context.Context, userIDs []int64, patch identitycore.UserLimitPatch) (int, error) {
+	if len(userIDs) == 0 || patch == (identitycore.UserLimitPatch{}) {
 		return 0, nil
 	}
 	sqlq := r.IdentitySqlExecutorFromContext(ctx)
@@ -1614,17 +1612,25 @@ func (r *UserStore) BatchUpdateLimits(ctx context.Context, userIDs []int64, conc
 		return 0, fmt.Errorf("sql executor is not configured")
 	}
 
-	setClauses := make([]string, 0, 3)
-	args := make([]any, 0, 3)
-	if concurrency != nil {
-		value := max(*concurrency, 0)
+	setClauses := make([]string, 0, 5)
+	args := make([]any, 0, 5)
+	set := func(column string, value any) {
 		args = append(args, value)
-		setClauses = append(setClauses, fmt.Sprintf("concurrency = $%d", len(args)))
+		setClauses = append(setClauses, fmt.Sprintf("%s = $%d", column, len(args)))
 	}
-	if rpmLimit != nil {
-		value := max(*rpmLimit, 0)
-		args = append(args, value)
-		setClauses = append(setClauses, fmt.Sprintf("rpm_limit = $%d", len(args)))
+	if patch.Concurrency != nil {
+		set("concurrency", *patch.Concurrency)
+	}
+	if patch.RPMLimit != nil {
+		set("rpm_limit", *patch.RPMLimit)
+	}
+	if patch.APIKeyLimit != nil {
+		set("api_key_limit", *patch.APIKeyLimit)
+	}
+	if patch.ClearBalanceRechargeMultiplier {
+		set("balance_recharge_multiplier", nil)
+	} else if patch.BalanceRechargeMultiplier != nil {
+		set("balance_recharge_multiplier", *patch.BalanceRechargeMultiplier)
 	}
 	setClauses = append(setClauses, "updated_at = NOW()")
 	args = append(args, pq.Array(userIDs))

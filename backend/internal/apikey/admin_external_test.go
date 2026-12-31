@@ -501,7 +501,7 @@ func (s *userRepoStubForGroupUpdate) BatchAddConcurrency(context.Context, []int6
 
 // BatchUpdateLimits acknowledges an unused fixture limit-update path with zero
 // affected records.
-func (s *userRepoStubForGroupUpdate) BatchUpdateLimits(context.Context, []int64, *int, *int) (int, error) {
+func (s *userRepoStubForGroupUpdate) BatchUpdateLimits(context.Context, []int64, identity.UserLimitPatch) (int, error) {
 	return 0, nil
 }
 

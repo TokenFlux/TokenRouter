@@ -1,7 +1,4 @@
-// user.ts defines the largest API-key limit accepted by user forms. The value matches
-// the maximum signed PostgreSQL INTEGER so browser-side validation can reject larger
-// limits before sending them to the backend user settings field.
+// user.ts defines the maximum user limit supported by PostgreSQL integer
+// columns for concurrency, requests per minute and API key counts.
 
-// MAX_USER_API_KEY_LIMIT bounds user form validation to the signed integer range
-// supported by the persisted backend field.
-export const MAX_USER_API_KEY_LIMIT = 2_147_483_647
+export const MAX_USER_LIMIT = 2_147_483_647

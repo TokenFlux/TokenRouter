@@ -74,7 +74,7 @@
           v-model.number="form.rpm_limit"
           type="number"
           min="0"
-          :max="MAX_USER_API_KEY_LIMIT"
+          :max="MAX_USER_LIMIT"
           step="1"
           class="input"
           :placeholder="t('admin.users.form.rpmLimitPlaceholder')"
@@ -145,7 +145,7 @@ import UserAttributeForm from '@/components/user/UserAttributeForm.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { useStepUp, isStepUpBlocked, isStepUpCancelled } from '@/composables/useStepUp'
 import TotpStepUpDialog from '@/components/auth/TotpStepUpDialog.vue'
-import { MAX_USER_API_KEY_LIMIT } from '@/constants/user'
+import { MAX_USER_LIMIT } from '@/constants/user'
 
 // UserEditModal.vue edits user identity, limits, recharge terms, password, and custom attributes. The
 // selected user seeds the draft, while a blank password means no password update.
@@ -270,7 +270,7 @@ const handleUpdateUser = async () => {
   if (
     !Number.isSafeInteger(form.api_key_limit) ||
     form.api_key_limit < 0 ||
-    form.api_key_limit > MAX_USER_API_KEY_LIMIT
+    form.api_key_limit > MAX_USER_LIMIT
   ) {
     appStore.showError(t('admin.users.form.apiKeyLimitInvalid'))
     return

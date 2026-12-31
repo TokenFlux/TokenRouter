@@ -1505,7 +1505,7 @@ func (s *emailBindUserRepoStub) LockRegistrationEmail(context.Context, string) e
 
 // BatchUpdateLimits reports zero changed users while retaining the seeded
 // fixture account limits.
-func (s *emailBindUserRepoStub) BatchUpdateLimits(context.Context, []int64, *int, *int) (int, error) {
+func (s *emailBindUserRepoStub) BatchUpdateLimits(context.Context, []int64, identity.UserLimitPatch) (int, error) {
 	return 0, nil
 }
 

@@ -10,7 +10,7 @@
 - [路由族与模块归属](#路由族与模块归属)：URL 前缀、认证要求、模块边界和通用兼容约定。
 - [认证与安全机制](#认证与安全机制)：各类凭据的授权范围与外部支付管理集成。
 - [关键业务接口约定](#关键业务接口约定)：
-  - [身份登录与 One Tap](#身份登录与-one-tap)、[API Key 结算策略](#api-key-结算策略)、[API Key 凭据轮换](#api_key_rotation)。
+  - [身份登录与 One Tap](#身份登录与-one-tap)、[批量编辑用户限制与充值倍率](#batch_user_limits)、[API Key 结算策略](#api-key-结算策略)、[API Key 凭据轮换](#api_key_rotation)。
   - [Codex 模型发现](#codex_model_discovery)、[DeepSeek 搜索](#deepseek_search)、[分组协议、价格与路由策略](#分组协议价格与路由策略)、[提供商管理、测试与调度诊断](#提供商管理测试与调度诊断)、[创作台接口与管理设置](#创作台接口与管理设置)。
   - [支付管理恢复](#payment_admin_recovery)、[用户专属充值倍率与下单校验](#personal_recharge_multiplier_api)、[自动汇率与报价确认](#payment_quote_confirmation)、[订阅自助撤销](#subscription_self_revoke_api)、[使用记录后台导出与统计筛选](#usage_export_tasks_api)、[用户仪表盘趋势](#user_dashboard_trend)。
   - [公告接口](#announcement_api)、[站点图标](#site_favicon)、[社交分享封面](#social_share_image)、[站点页面](#site_pages)、[备份与系统维护](#备份与系统维护)、[SystemOne 与 MCP OAuth 入口](#systemone-与-mcp-oauth-入口)。
@@ -125,6 +125,13 @@ RequestLogger
 - One Tap 响应：老用户返回 `status=authenticated` 及 `access_token`、`refresh_token`、`expires_in`、`token_type`。
 - One Tap 新用户：返回 `status=registration_required` 与本地 `redirect`，经 HttpOnly pending cookie 接续 `/auth/oauth/callback`。
 - One Tap 拒绝条件：One Tap 设置或 Google OAuth 配置无效、backend mode、启用腾讯或阿里云验证码、注册关闭、token 无效或用户不可登录时拒绝请求；仅开启 Turnstile 时校验范围不变。
+
+<a id="batch_user_limits"></a>
+### 批量编辑用户限制与充值倍率
+
+- `POST /api/v1/admin/users/batch-limits` 与 MCP `users.batch_limits.create` 接收最多 500 个 `user_ids`。`all=true` 忽略所传 ID 并枚举全部用户。面板仅提交勾选的 ID。
+- 至少提供一个变更项。`concurrency`、`rpm_limit`、`api_key_limit` 取 0 至 2,147,483,647 的整数，0 取消该项限制。设置或清除 `balance_recharge_multiplier` 还需 `users.update`，省略保留、正数覆盖、`null` 恢复全局倍率，详见[充值倍率规则](../domains/payments_and_entitlements.md#personal_recharge_multiplier)。
+- 先对整份请求校验权限和值，再对未删除用户执行单条更新。成功返回 `affected` 并通知认证缓存失效，失败不分项写入。
 
 ### API Key 结算策略
 

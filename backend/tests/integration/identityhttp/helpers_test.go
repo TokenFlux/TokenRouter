@@ -1280,7 +1280,7 @@ func (r *oauthPendingFlowUserRepo) BatchAddConcurrency(context.Context, []int64,
 
 // BatchUpdateLimits rejects unsupported batch user limit updates by panicking
 // in this test fixture.
-func (r *oauthPendingFlowUserRepo) BatchUpdateLimits(context.Context, []int64, *int, *int) (int, error) {
+func (r *oauthPendingFlowUserRepo) BatchUpdateLimits(context.Context, []int64, identitycore.UserLimitPatch) (int, error) {
 	panic("unexpected BatchUpdateLimits call")
 }
 

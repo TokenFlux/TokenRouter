@@ -889,7 +889,7 @@ import SettingsSegmented from '@/components/common/settings/SettingsSegmented.vu
 import SettingsSubpanel from '@/components/common/settings/SettingsSubpanel.vue'
 import SettingsTabs from '@/components/common/settings/SettingsTabs.vue'
 import { readResponsesZstd, responsesZstdLevels } from '@/components/provider/form/responsesZstd'
-import BulkApplyField from '@/components/provider/form/BulkApplyField.vue'
+import BulkApplyField from '@/components/common/settings/BulkApplyField.vue'
 import CustomErrorCodesFields from '@/components/provider/form/CustomErrorCodesFields.vue'
 import RpmLimitPanel from '@/components/provider/form/RpmLimitPanel.vue'
 import {

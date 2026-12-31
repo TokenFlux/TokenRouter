@@ -2,6 +2,7 @@ package identity
 
 import (
 	"context"
+	"math"
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
@@ -95,6 +96,17 @@ type UpdateUserInput struct {
 	// overrides, while supplied nonpositive rates are rejected.
 	GroupRates   map[int64]*float64
 	ActorAdminID int64 // acting administrator audit identifier
+}
+
+// UserLimitPatch contains only fields supported by the single-statement batch
+// update. Nil limits leave the corresponding columns untouched. Clearing the
+// recharge override is a distinct operation from omitting it.
+type UserLimitPatch struct {
+	Concurrency                    *int     // Concurrent requests, with zero disabling the cap.
+	RPMLimit                       *int     // Requests per minute, with zero disabling the cap.
+	APIKeyLimit                    *int     // Key creation allowance, with zero disabling the cap.
+	BalanceRechargeMultiplier      *float64 // Positive override for future balance orders.
+	ClearBalanceRechargeMultiplier bool     // Resume using the global rate.
 }
 
 // AdminBindAuthIdentityInput supplies the provider and optional channel
@@ -511,3 +523,23 @@ type PreparedAdminIdentityBinding struct {
 // callers assemble the dependencies required by their selected creation,
 // mutation, display or background path before invoking it.
 func NewUserAdmin(d AdminDependencies) *UserAdmin { return &UserAdmin{d} }
+
+// Validate rejects an empty patch or an invalid field before enumerating users
+// or issuing a write. All three integer columns are PostgreSQL integers.
+func (p UserLimitPatch) Validate() error {
+	if p == (UserLimitPatch{}) {
+		return infraerrors.BadRequest("EMPTY_USER_LIMITS", "at least one user limit or recharge multiplier is required")
+	}
+	for _, limit := range []*int{p.Concurrency, p.RPMLimit} {
+		if limit != nil && (*limit < 0 || *limit > math.MaxInt32) {
+			return infraerrors.BadRequest("INVALID_USER_LIMIT", "concurrency and RPM must be nonnegative 32-bit integers")
+		}
+	}
+	if p.APIKeyLimit != nil && !IsValidUserAPIKeyLimit(*p.APIKeyLimit) {
+		return ErrUserAPIKeyLimitInvalid
+	}
+	if p.BalanceRechargeMultiplier != nil && (p.ClearBalanceRechargeMultiplier || !IsValidBalanceRechargeMultiplier(*p.BalanceRechargeMultiplier)) {
+		return ErrBalanceRechargeMultiplierInvalid
+	}
+	return nil
+}
