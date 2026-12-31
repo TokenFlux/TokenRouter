@@ -304,7 +304,19 @@ describe('AppSidebar navigation', () => {
     expect(wrapper.get('nav').element.firstElementChild?.getAttribute('role')).toBe('group')
   })
 
-  it('starts with all management sections behind one disclosure and personal links visible', async () => {
+  it('places management directly after the personal group in the scrolling menu', () => {
+    state.isAdmin = true
+    const wrapper = mountSidebar()
+    const groups = wrapper.findAll('[role="group"]')
+    expect(groups.map((group) => group.attributes('aria-label'))).toEqual([
+      'nav.myAccount',
+      'nav.admin',
+    ])
+    expect(groups[1].classes()).not.toContain('sticky')
+    expect(groups[1].classes()).not.toContain('mt-auto')
+  })
+
+  it('keeps personal links visible when toggling all management sections together', async () => {
     state.isAdmin = true
     state.paymentEnabled = true
     state.settings.affiliate_enabled = true
@@ -323,6 +335,9 @@ describe('AppSidebar navigation', () => {
     expect(toggle.classes()).not.toContain('sidebar-link-active')
     expect(wrapper.get('[to="/admin/dashboard"]').classes()).toContain('sidebar-link-active')
     expect(wrapper.findAll('h2').map((heading) => heading.text())).toEqual([
+      'nav.sections.workspace',
+      'nav.sections.billing',
+      'nav.sections.personal',
       'nav.sections.overview',
       'nav.sections.gateway',
       'nav.sections.access',
@@ -330,14 +345,9 @@ describe('AppSidebar navigation', () => {
       'nav.sections.marketing',
       'nav.affiliateManagement',
       'nav.sections.system',
-      'nav.sections.workspace',
-      'nav.sections.billing',
-      'nav.sections.personal',
     ])
     for (const link of wrapper.findAll('router-link-stub')) expect(link.isVisible()).toBe(true)
-    const links = wrapper.findAll('[to]').map((link) => link.attributes('to'))
-    expect(links).toContain('/admin/settings')
-    expect(links.indexOf('/keys')).toBeGreaterThan(links.indexOf('/admin/settings'))
+    expect(wrapper.get('[to="/admin/settings"]').isVisible()).toBe(true)
     await toggle.trigger('click')
     expect(wrapper.get('[to="/admin/settings"]').isVisible()).toBe(false)
     expect(wrapper.get('[to="/keys"]').isVisible()).toBe(true)
@@ -434,8 +444,6 @@ describe('AppSidebar navigation', () => {
     ])
   })
 
-  // Admin personal navigation keeps the dashboard before model browsing. Its
-  // ordering is checked on rendered links after the separate administrator section.
   it('places the personal dashboard before models for administrators', () => {
     state.isAdmin = true
     const paths = mountSidebar()

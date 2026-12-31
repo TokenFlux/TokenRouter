@@ -20,7 +20,7 @@
       </router-link>
 
       <div
-        v-for="(area, index) in areas"
+        v-for="(area, index) in sidebarAreas"
         :key="area.id"
         role="group"
         :aria-label="area.label"
@@ -129,6 +129,10 @@ const authStore = useAuthStore()
 const onboardingStore = useOnboardingStore()
 const adminSettingsStore = useAdminSettingsStore()
 const { areas, creative } = useNavigationItems()
+// Search prioritizes management pages. The sidebar puts personal links first.
+const sidebarAreas = computed(() =>
+  [...areas.value].sort((a, b) => Number(a.id === 'admin') - Number(b.id === 'admin')),
+)
 const sidebarCollapsed = computed(() => appStore.sidebarCollapsed)
 const mobileOpen = computed(() => appStore.mobileOpen)
 const sidebarNavRef = ref<HTMLElement | null>(null)
