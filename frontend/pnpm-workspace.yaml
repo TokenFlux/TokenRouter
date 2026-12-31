@@ -39,8 +39,7 @@ overrides:
   'postcss@<8.5.18': '>=8.5.18'
   'dompurify@<3.5.1': '>=3.5.1'
   'postcss': '8.5.29'
-  # Fabric declares jsdom as an optional dependency, pulling ws into the lockfile.
-  # Require the release that bounds queued automatic pong responses (GHSA-37g9-w4hg-h9qr).
-  'ws@<8.23.0': '>=8.23.0'
+  # Keep Fabric's optional jsdom on the patched ws 8.x line.
+  'ws@<8.23.4': '^8.23.4'
   # Both Fabric's optional jsdom and the test DOM must use the patched parser.
   'parse5@>=7.0.0 <8.1.1': '8.1.1'

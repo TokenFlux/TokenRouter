@@ -410,7 +410,7 @@ make security
 | `postcss-selector-parser` | `7.1.8`（Web SDK 直接依赖） | 修复 [GHSA-67xj-gfww-g738](https://github.com/advisories/GHSA-67xj-gfww-g738) 选择器解析耗时过长问题 |
 | `follow-redirects` | `1.16.2`（workspace override） | 修复 [GHSA-q3jh-wrc6-jgq8](https://github.com/advisories/GHSA-q3jh-wrc6-jgq8) 与 [GHSA-8r9p-f939-6h3c](https://github.com/advisories/GHSA-8r9p-f939-6h3c) 跨域重定向敏感头剥离 |
 | DOMPurify | `3.5.1`（直接依赖与 workspace override） | 修复 [GHSA-cg2g-xh64-v4q7](https://github.com/advisories/GHSA-cg2g-xh64-v4q7)、[GHSA-mrv2-3pqr-j5jr](https://github.com/advisories/GHSA-mrv2-3pqr-j5jr)、[GHSA-qm7q-q8h9-jg8q](https://github.com/advisories/GHSA-qm7q-q8h9-jg8q) 与 [GHSA-hrxw-jjj6-2g2j](https://github.com/advisories/GHSA-hrxw-jjj6-2g2j)；用于 Markdown、公告、支付说明和 SVG 清理，升级后验证清理与 SVG 滤镜保留 |
-| `ws` | `8.23.0`（workspace override） | 修复 [GHSA-37g9-w4hg-h9qr](https://github.com/advisories/GHSA-37g9-w4hg-h9qr) 自动 pong 响应队列无界增长导致的内存耗尽 DoS（由 `fabric` 可选依赖 `jsdom` 引入） |
+| `ws` | `8.23.4`（workspace override） | 由 `fabric` 的可选依赖 `jsdom` 引入。修复 [pong 队列无界增长](https://github.com/advisories/GHSA-37g9-w4hg-h9qr)、[缓冲区滞留](https://github.com/advisories/GHSA-rx28-c24h-x234)、[帧解析异常](https://github.com/advisories/GHSA-w7p6-25gg-jppr)、[超限后继续解压](https://github.com/advisories/GHSA-8862-65x6-997w) 和 [事件循环阻塞](https://github.com/advisories/GHSA-25qv-j4h4-x525) 导致的拒绝服务问题 |
 
 ## 提交与文档
 
