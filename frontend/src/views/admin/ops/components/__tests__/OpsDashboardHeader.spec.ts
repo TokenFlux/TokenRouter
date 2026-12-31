@@ -44,6 +44,27 @@ const global = {
 }
 
 describe('OpsDashboardHeader', () => {
+  it('keeps the automatic refresh indicator independent of a pending request', async () => {
+    const wrapper = mount(OpsDashboardHeader, {
+      global,
+      props: {
+        overview,
+        platform: '',
+        groupId: null,
+        timeRange: '1h',
+        loading: false,
+        lastUpdated: null,
+      },
+    })
+    const refresh = wrapper.get(`button[aria-label="${zh.common.refresh}"]`)
+    expect(refresh.classes()).not.toContain('btn-auto-refresh-active')
+    await wrapper.setProps({ autoRefreshEnabled: true, autoRefreshCountdown: 10, loading: true })
+    expect(refresh.classes()).toContain('btn-auto-refresh-active')
+    await wrapper.setProps({ autoRefreshEnabled: false })
+    expect(refresh.classes()).not.toContain('btn-auto-refresh-active')
+    wrapper.unmount()
+  })
+
   // Both states share one layout, independent of the current traffic level.
   it('keeps four metric slots and seven resource slots from loading to idle', () => {
     const skeleton = mount(OpsDashboardSkeleton, { global })

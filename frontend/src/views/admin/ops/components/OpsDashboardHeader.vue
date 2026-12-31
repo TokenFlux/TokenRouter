@@ -472,6 +472,7 @@ function handleToolbarRefresh() {
         <button
           type="button"
           class="btn btn-secondary btn-icon"
+          :class="{ 'btn-auto-refresh-active': props.autoRefreshEnabled }"
           :disabled="loading"
           :aria-label="t('common.refresh')"
           :title="t('common.refresh')"

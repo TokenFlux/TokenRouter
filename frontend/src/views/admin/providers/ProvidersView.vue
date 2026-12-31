@@ -24,16 +24,15 @@
               <div class="relative" ref="autoRefreshDropdownRef">
                 <button
                   ref="autoRefreshButtonRef"
+                  type="button"
                   :aria-expanded="showAutoRefreshDropdown"
+                  :aria-label="t('admin.providers.autoRefresh')"
                   @click="toggleAutoRefreshDropdown"
-                  class="btn btn-secondary shrink-0 justify-center btn-icon"
+                  class="btn btn-secondary btn-icon shrink-0"
+                  :class="{ 'btn-auto-refresh-active': autoRefreshEnabled }"
                   :title="autoRefreshButtonTitle"
                 >
-                  <Icon
-                    name="clock"
-                    size="sm"
-                    :class="{ 'text-primary-700 dark:text-primary-500': autoRefreshEnabled }"
-                  />
+                  <Icon name="clock" size="sm" />
                 </button>
                 <MotionTransition name="dropdown-fade">
                   <div
@@ -43,6 +42,7 @@
                     :style="autoRefreshDropdownStyle"
                   >
                     <button
+                      :aria-pressed="autoRefreshEnabled"
                       @click="setAutoRefreshEnabled(!autoRefreshEnabled)"
                       class="dropdown-item-sm justify-between"
                     >

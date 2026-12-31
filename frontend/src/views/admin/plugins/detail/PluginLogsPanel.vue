@@ -208,6 +208,7 @@ onBeforeUnmount(() => {
         <button
           type="button"
           class="btn btn-secondary btn-icon"
+          :class="{ 'btn-auto-refresh-active': autoRefresh }"
           :title="t('common.refresh')"
           :aria-label="t('common.refresh')"
           :disabled="loading"

@@ -11,8 +11,9 @@
         <div class="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            class="btn btn-secondary shrink-0 btn-icon"
+            class="btn btn-secondary btn-icon btn-auto-refresh-active shrink-0"
             :disabled="loading || statusLoading"
+            :aria-description="t('admin.riskControl.autoRefresh')"
             :title="t('admin.riskControl.refreshStatus')"
             @click="loadStatus(false)"
           >

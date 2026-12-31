@@ -94,6 +94,11 @@
 - 文本链接：跳转文字用 `.text-link`（常态浅下划线，悬停/聚焦或外层 `.text-link-area` 激活时过渡为品牌色下划线 `primary-600` / 深色 `primary-500`）；Markdown 容器用 `.text-link-content`。
 - 文字选中与拖拽：原生按钮、`role="button"` 与 `.btn` 禁止文字选中，按钮内图片禁止拖拽；正文、表格数据和输入内容允许选中复制。
 
+<a id="auto_refresh_indicator"></a>
+### 自动刷新指示
+
+工具栏启用自动刷新时，给自动刷新图标按钮加 `.btn-auto-refresh-active`。没有独立入口时，标在同一数据的刷新图标按钮上。右上角显示 6px 品牌蓝点，图标保持中性色。蓝点只表示自动刷新已启用，菜单开合、请求加载和倒计时各自独立。
+
 ### 选择框、分段切换与输入框图标
 
 - 选择框与下拉触发器：统一用 `components/common/Select.vue`，禁用原生 `<select>`（需代码评审把关）；`Select`、`DateRangePicker`、`DateTimePicker` 触发器组合 `input input-trigger` 与状态类。

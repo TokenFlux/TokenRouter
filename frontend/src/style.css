@@ -753,6 +753,16 @@
     @apply inline-flex h-9 w-9 items-center justify-center rounded-control p-0;
   }
 
+  /* @project-doc docs/architecture/frontend_ui_conventions.md#auto_refresh_indicator */
+  .btn-auto-refresh-active {
+    @apply relative;
+  }
+
+  .btn-auto-refresh-active::after {
+    content: '';
+    @apply pointer-events-none absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-primary-600 dark:bg-primary-500;
+  }
+
   /* Circular filter triggers stand apart from adjacent square toolbar actions. */
   .btn-filter {
     @apply size-9 rounded-full p-0;

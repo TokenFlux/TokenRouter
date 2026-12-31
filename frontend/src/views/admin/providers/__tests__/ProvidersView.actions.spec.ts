@@ -7,7 +7,7 @@ import ProviderActionMenu from '@/views/admin/providers/table/ProviderActionMenu
 import PlatformTypeBadge from '@/components/common/PlatformTypeBadge.vue'
 import HelpTooltip from '@/components/common/HelpTooltip.vue'
 
-// ProvidersView.actions.spec.ts checks duplicate actions, safe homepage links and Grok plan labels.
+// ProvidersView.actions.spec.ts checks auto refresh, duplicate actions, safe links and Grok plan labels.
 
 // Provider action spies capture duplicate requests alongside list
 // reloads and notifications, so event wiring is observable without creating
@@ -112,7 +112,7 @@ const mountView = () =>
     },
   })
 
-describe('admin ProvidersView — 复制提供商', () => {
+describe('admin ProvidersView toolbar and duplicate actions', () => {
   beforeEach(() => {
     localStorage.clear()
     for (const fn of [
@@ -137,6 +137,27 @@ describe('admin ProvidersView — 复制提供商', () => {
 
   afterEach(() => {
     vi.unstubAllGlobals()
+  })
+
+  // The indicator follows the saved preference independently of menu visibility.
+  it('marks the clock only while automatic refresh is enabled', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+    const clock = wrapper.get('button[aria-label="admin.providers.autoRefresh"]')
+    await clock.trigger('click')
+    expect(clock.classes()).not.toContain('btn-auto-refresh-active')
+    const toggle = wrapper.get('button[aria-pressed]')
+    await toggle.trigger('click')
+    expect(clock.classes()).toContain('btn-auto-refresh-active')
+    expect(clock.attributes('title')).toBe('admin.providers.autoRefreshCountdown')
+    await clock.trigger('click')
+    expect(clock.attributes('aria-expanded')).toBe('false')
+    expect(clock.classes()).toContain('btn-auto-refresh-active')
+    await clock.trigger('click')
+    await wrapper.get('button[aria-pressed="true"]').trigger('click')
+    expect(clock.classes()).not.toContain('btn-auto-refresh-active')
+    expect(clock.attributes('title')).toBe('admin.providers.autoRefresh')
+    wrapper.unmount()
   })
 
   // A provider menu emits duplicate for an existing account. The page calls
