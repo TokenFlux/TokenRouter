@@ -120,10 +120,10 @@ const mountUsersView = () =>
         AppLayout: { template: '<div><slot /></div>' },
         TablePageLayout: {
           template:
-            '<div><slot name="filters" /><slot name="table" /><slot name="pagination" /></div>',
+            '<div><div data-test="toolbar"><slot name="filters" /></div><slot name="table" /><slot name="pagination" /></div>',
         },
         DataTable: DataTableStub,
-        Pagination: true,
+        Pagination: PaginationStub,
         ConfirmDialog: true,
         EmptyState: true,
         GroupBadge: true,
@@ -701,6 +701,32 @@ describe('admin UsersView', () => {
     )
   })
 
+  // The bulk bar belongs to the toolbar and is shared by both layouts.
+  it('adds only the visible users and clears selections across pages', async () => {
+    listUsers.mockImplementation(async (page: number) => ({
+      items: (page === 1 ? [1, 2] : [3, 4]).map((id) => createAdminUser({ id })),
+      total: 4,
+      page,
+      page_size: 2,
+      pages: 2,
+    }))
+    const wrapper = mountUsersView()
+    const toolbar = wrapper.get('[data-test="toolbar"]')
+    await flushPromises()
+    expect(toolbar.find('[data-test="table-selection-bar"]').exists()).toBe(false)
+    await wrapper.get('[data-test="select-1"]').trigger('click')
+    await toolbar.get('[data-test="select-page"]').trigger('click')
+    expect(wrapper.get('[data-test="selected-keys"]').text()).toBe('1,2')
+    await wrapper.get('[data-test="next-page"]').trigger('click')
+    await flushPromises()
+    await toolbar.get('[data-test="select-page"]').trigger('click')
+    expect(wrapper.get('[data-test="selected-keys"]').text()).toBe('1,2,3,4')
+    await toolbar.get('[data-test="clear-selection"]').trigger('click')
+    expect(wrapper.get('[data-test="selected-keys"]').text()).toBe('')
+    expect(toolbar.find('[data-test="table-selection-bar"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   // Two user pages contribute identifiers to one bulk selection. Successful bulk
   // editing must reload the visible page, clear selected identifiers, and hide the
   // bulk-action control.
@@ -723,36 +749,7 @@ describe('admin UsersView', () => {
       }
     })
 
-    const wrapper = mount(UsersView, {
-      global: {
-        stubs: {
-          AppLayout: { template: '<div><slot /></div>' },
-          TablePageLayout: {
-            template:
-              '<div><slot name="filters" /><slot name="table" /><slot name="pagination" /></div>',
-          },
-          DataTable: DataTableStub,
-          Pagination: PaginationStub,
-          ConfirmDialog: true,
-          EmptyState: true,
-          GroupBadge: true,
-          UserAttributesConfigModal: true,
-          UserConcurrencyCell: true,
-          UserCreateModal: true,
-          UserEditModal: true,
-          BulkEditUserModal: BulkEditUserModalStub,
-          UserPlatformQuotaModal: true,
-          UserApiKeysModal: true,
-          UserAllowedGroupsModal: true,
-          UserBalanceModal: true,
-          UserBalanceHistoryModal: true,
-          GroupReplaceModal: true,
-          Icon: true,
-          Teleport: true,
-        },
-      },
-    })
-
+    const wrapper = mountUsersView()
     await flushPromises()
 
     expect(wrapper.find('[data-test="bulk-edit-limits"]').exists()).toBe(false)

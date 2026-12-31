@@ -139,7 +139,11 @@ describe('DataTable', () => {
     })
 
     const placeholder = wrapper.get('[data-loading-skeleton]')
-    expect(placeholder.text()).toBe('NameStatus')
+    expect(wrapper.text()).not.toContain('common.selectCurrentPage')
+    expect(placeholder.findAll('[data-field]').map((field) => field.text())).toEqual([
+      'Name',
+      'Status',
+    ])
     expect(wrapper.find('input[type="checkbox"]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('empty.noData')
 
@@ -147,7 +151,7 @@ describe('DataTable', () => {
 
     expect(wrapper.find('[data-loading-skeleton]').exists()).toBe(false)
     expect(wrapper.get('[data-field="name"]').text()).toBe('NameExample')
-    expect(wrapper.get('[data-test="select-row"]').exists()).toBe(true)
+    expect(wrapper.get('[data-field="name"] [data-test="select-row"]').exists()).toBe(true)
     wrapper.unmount()
   })
 
@@ -505,7 +509,9 @@ describe('DataTable', () => {
       },
     })
 
-    await wrapper.get('[data-test="select-all"]').setValue(true)
+    const page = wrapper.get<HTMLInputElement>('[data-test="select-all"]')
+    expect(page.element.indeterminate).toBe(false)
+    await page.setValue(true)
 
     const selectedAll = wrapper.emitted('update:selectedKeys')?.at(-1)?.[0]
     expect(selectedAll).toEqual([99, 1, 2])
@@ -518,6 +524,11 @@ describe('DataTable', () => {
 
     expect(wrapper.emitted('update:selectedKeys')?.at(-1)?.[0]).toEqual([99, 2])
     expect(wrapper.emitted('selectionChange')?.at(-1)?.[0]).toEqual([99, 2])
+    await wrapper.setProps({ selectedKeys: [99, 2] })
+    expect(page.element.indeterminate).toBe(true)
+    await wrapper.setProps({ loading: true })
+    expect(page.element.disabled).toBe(true)
+    wrapper.unmount()
   })
 
   // A mobile card is mounted in a 320-pixel host with a custom usage slot. The
@@ -572,10 +583,9 @@ describe('DataTable', () => {
     wrapper.unmount()
   })
 
-  // Mobile selection starts with a key outside the current page. The select-all
-  // card control must append visible record keys while retaining that existing
-  // selection.
-  it('offers current-page select all in the mobile card layout', async () => {
+  // The toolbar owns page selection on mobile. Each card still toggles its own
+  // key without discarding selections on other pages.
+  it('only renders row checkboxes in the mobile card list', async () => {
     stubMobileMatchMedia()
     const wrapper = mount(DataTable, {
       props: {
@@ -590,9 +600,10 @@ describe('DataTable', () => {
       },
     })
 
-    await wrapper.get('[data-test="select-all-mobile"]').setValue(true)
-
-    expect(wrapper.emitted('update:selectedKeys')?.at(-1)?.[0]).toEqual([99, 1, 2])
+    expect(wrapper.findAll('input[type="checkbox"]')).toHaveLength(2)
+    await wrapper.get('[data-test="select-row"]').setValue(true)
+    expect(wrapper.emitted('update:selectedKeys')?.at(-1)?.[0]).toEqual([99, 1])
+    wrapper.unmount()
   })
 
   // A desktop table renders with one selected row and one unselected row. Header and body

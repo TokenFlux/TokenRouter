@@ -174,16 +174,6 @@
             </div>
 
             <button
-              v-if="selectedCount > 0 && can('users.batch_limits.create')"
-              class="btn btn-secondary flex-none whitespace-nowrap px-3 md:flex-initial"
-              data-test="bulk-edit-limits"
-              @click="showBulkEditModal = true"
-            >
-              <Icon name="users" size="sm" class="mr-2" />
-              {{ t('admin.users.bulkLimits.action', { count: selectedCount }) }}
-            </button>
-
-            <button
               v-if="can('users.create')"
               @click="showCreateModal = true"
               class="btn btn-primary flex-none whitespace-nowrap px-3 md:flex-initial"
@@ -193,6 +183,24 @@
             </button>
           </div>
         </div>
+        <TableSelectionBar
+          v-if="canSetLimits"
+          :count="selectedCount"
+          :summary="t('admin.users.bulkLimits.selectedCount', { count: selectedCount })"
+          :page-disabled="loading || !users.length"
+          @select-page="selectVisible"
+          @clear="clearSelection"
+        >
+          <button
+            type="button"
+            class="btn btn-secondary btn-sm"
+            data-test="bulk-edit-limits"
+            @click="showBulkEditModal = true"
+          >
+            <Icon name="users" size="sm" />
+            {{ t('admin.users.bulkLimits.action') }}
+          </button>
+        </TableSelectionBar>
       </template>
 
       <template #table>
@@ -202,7 +210,7 @@
           :data="sortedUsers"
           :loading="loading"
           row-key="id"
-          selectable
+          :selectable="canSetLimits"
           :selected-keys="selectedIds"
           :selection-label="getUserSelectionLabel"
           :actions-count="3"
@@ -211,7 +219,7 @@
           default-sort-order="desc"
           :sort-storage-key="USER_SORT_STORAGE_KEY"
           @sort="handleSort"
-          @update:selected-keys="handleSelectedKeysUpdate"
+          @update:selected-keys="setSelectedIds"
         >
           <template #loading-email>
             <div class="flex min-w-0 items-center gap-2">
@@ -229,7 +237,9 @@
                 size-class="h-8 w-8"
               />
 
-              <span class="self-baseline font-medium leading-8 text-ink">{{ value }}</span>
+              <span class="min-w-0 self-baseline break-all font-medium leading-8 text-ink">{{
+                value
+              }}</span>
             </div>
           </template>
 
@@ -896,6 +906,7 @@ import LoadErrorState from '@/components/common/LoadErrorState.vue'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import TablePageLayout from '@/components/layout/TablePageLayout.vue'
 import DataTable from '@/components/common/table/DataTable.vue'
+import TableSelectionBar from '@/components/common/table/TableSelectionBar.vue'
 import Skeleton from '@/components/common/Skeleton.vue'
 import Pagination from '@/components/common/Pagination.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
@@ -1509,23 +1520,18 @@ const sortedUsers = computed(() => {
     .map((x) => x.row)
 })
 
-// The selection composable retains user identifiers across page changes and clears them
-// explicitly after successful bulk updates.
+// Setting limits is the only bulk action available for users.
+const canSetLimits = computed(() => can('users.batch_limits.create'))
 const {
   selectedIds,
   selectedCount,
+  selectVisible,
   setSelectedIds,
   clear: clearSelection,
 } = useTableSelection<AdminUser>({
   rows: sortedUsers,
   getId: (user) => user.id,
 })
-
-// handleSelectedKeysUpdate retains numeric identifiers from table selection events and
-// stores them.
-const handleSelectedKeysUpdate = (keys: Array<string | number>) => {
-  setSelectedIds(keys.filter((key): key is number => typeof key === 'number'))
-}
 
 // getUserSelectionLabel formats the accessible bulk-selection label using the user's
 // email.

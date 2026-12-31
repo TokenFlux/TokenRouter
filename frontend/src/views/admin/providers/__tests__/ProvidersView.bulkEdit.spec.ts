@@ -89,7 +89,7 @@ vi.mock('vue-i18n', async () => {
   }
 })
 
-// DataTableStub exposes selection, creation-time, and action slots for mocked
+// DataTableStub forwards selection and exposes creation-time and action slots for mocked
 // rows while rendering the column keys supplied by the page.
 const DataTableStub = {
   props: [
@@ -98,12 +98,12 @@ const DataTableStub = {
   ],
   emits: [
     'sort', // selected column and sort order
+    'update:selectedKeys', // controlled table selection
   ],
   template: `
     <div data-test="data-table">
       <span v-for="column in columns" :key="column.key" data-test="column-key">{{ column.key }}</span>
       <div v-for="row in data" :key="row.id">
-        <div data-test="select-row"><slot name="cell-select" :row="row" /></div>
         <slot name="cell-created_at" :value="row.created_at" :row="row" />
         <slot name="cell-actions" :row="row" />
       </div>
@@ -626,11 +626,8 @@ describe('admin ProvidersView bulk edit scope', () => {
 
     await flushPromises()
 
-    const checkboxes = wrapper.findAll('input[type="checkbox"]')
-    expect(checkboxes).toHaveLength(4)
-    for (const checkbox of checkboxes) {
-      await checkbox.setValue(true)
-    }
+    wrapper.getComponent(DataTableStub).vm.$emit('update:selectedKeys', [1, 2, 3, 4])
+    await wrapper.vm.$nextTick()
 
     await wrapper.get('[data-test="query-usage"]').trigger('click')
     await flushPromises()
@@ -719,15 +716,7 @@ describe('admin ProvidersView bulk edit scope', () => {
 
     await flushPromises()
 
-    const checkbox = wrapper.get('input[type="checkbox"]')
-    await checkbox.setValue(true)
-    const vm = wrapper.vm as unknown as {
-      // setSelectedIds replaces the page selection with the supplied provider
-      // IDs. The test includes an off-page ID so usage refresh must resolve
-      // that provider before querying it.
-      setSelectedIds: (ids: number[]) => void
-    }
-    vm.setSelectedIds([1, 99])
+    wrapper.getComponent(DataTableStub).vm.$emit('update:selectedKeys', [1, 99])
     await flushPromises()
 
     await wrapper.get('[data-test="query-usage"]').trigger('click')

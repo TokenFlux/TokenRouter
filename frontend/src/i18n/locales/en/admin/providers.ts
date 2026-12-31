@@ -793,11 +793,9 @@ export default {
     bulkActions: {
       selected: '{count} provider(s) selected',
       selectedAll: 'All {count} provider(s) selected',
-      selectCurrentPage: 'Select this page',
       selectAllResults: 'Select all {count} results',
       selectingAll: 'Selecting all results...',
       selectAllFailed: 'Failed to load all providers. The previous selection was kept.',
-      clear: 'Clear selection',
       edit: 'Edit',
       more: 'More',
       delete: 'Delete',

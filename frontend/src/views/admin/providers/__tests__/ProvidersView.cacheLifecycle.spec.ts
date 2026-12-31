@@ -83,11 +83,11 @@ vi.mock('vue-i18n', async () => {
 
 // DataTableStub and its usage cell expose row identity and query callbacks while preserving provider selection event wiring.
 const DataTableStub = {
+  emits: ['update:selectedKeys'],
   props: ['data'],
   template: `
     <div>
       <div v-for="row in data" :key="row.id" :data-row-id="row.id">
-        <slot name="cell-select" :row="row" />
         <slot name="cell-usage" :row="row" />
       </div>
     </div>
@@ -283,7 +283,8 @@ describe('provider cache and incremental refresh lifecycle', () => {
     queryBatchUpstreamUsage.mockReturnValueOnce(pending.promise)
     const wrapper = mountView()
     await flushPromises()
-    await wrapper.get('input[type="checkbox"]').setValue(true)
+    wrapper.getComponent(DataTableStub).vm.$emit('update:selectedKeys', [1])
+    await wrapper.vm.$nextTick()
     await wrapper.get('[data-test="query-upstream-batch"]').trigger('click')
     expect(queryBatchUpstreamUsage).toHaveBeenCalledWith([1])
     await wrapper.get('[data-test="provider-updated"]').trigger('click')

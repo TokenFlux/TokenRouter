@@ -24,6 +24,7 @@ describe('ProviderBulkActionsBar', () => {
   it('renders nothing before any row is selected', () => {
     const wrapper = mount(ProviderBulkActionsBar, {
       props: {
+        canManage: true,
         selectedIds: [],
         totalResults: 45,
         selectingAll: false,
@@ -40,6 +41,7 @@ describe('ProviderBulkActionsBar', () => {
   it('allows selecting all results once some rows are selected', async () => {
     const wrapper = mount(ProviderBulkActionsBar, {
       props: {
+        canManage: true,
         selectedIds: [1, 2],
         totalResults: 45,
         selectingAll: false,
@@ -56,6 +58,31 @@ describe('ProviderBulkActionsBar', () => {
     expect(wrapper.emitted('select-all-results')).toHaveLength(1)
   })
 
+  // Export-only viewers can manage checked IDs without access to maintenance.
+  it('keeps page selection available without exposing mutation actions', async () => {
+    const wrapper = mount(ProviderBulkActionsBar, {
+      props: {
+        canManage: false,
+        selectedIds: [1],
+        totalResults: 3,
+        pageDisabled: true,
+        selectingAll: false,
+        allResultsSelected: false,
+      },
+    })
+    const selectPage = wrapper.get<HTMLButtonElement>('[data-test="select-page"]')
+    expect(selectPage.element.disabled).toBe(true)
+    expect(wrapper.findAll('button')).toHaveLength(2)
+    await wrapper.setProps({ pageDisabled: false })
+    await selectPage.trigger('click')
+    expect(wrapper.emitted('select-page')).toHaveLength(1)
+    await wrapper.get('[data-test="clear-selection"]').trigger('click')
+    expect(wrapper.emitted('clear')).toHaveLength(1)
+    await wrapper.setProps({ selectedIds: [] })
+    expect(wrapper.find('[data-test="table-selection-bar"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   // A selected provider opens the More menu and requests token refresh. The
   // bar emits one refresh event, closes the teleported menu, and exposes no
   // billing probe action.
@@ -63,6 +90,7 @@ describe('ProviderBulkActionsBar', () => {
     const wrapper = mount(ProviderBulkActionsBar, {
       attachTo: document.body,
       props: {
+        canManage: true,
         selectedIds: [44],
         totalResults: 45,
         selectingAll: false,

@@ -2,12 +2,12 @@
   <AppLayout>
     <TablePageLayout>
       <template #filters>
-        <div class="flex flex-col gap-2 xl:flex-row xl:items-start xl:justify-between">
+        <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
           <!-- Left: Search + Filters -->
           <div class="flex min-w-0 flex-1 flex-nowrap items-center gap-2">
             <SearchInput
               v-model="searchQuery"
-              class="min-w-0 flex-1 sm:flex-none sm:w-64"
+              class="min-w-0 flex-1 sm:max-w-64"
               :placeholder="t('admin.proxies.searchProxies')"
               :aria-label="t('admin.proxies.searchProxies')"
               @search="handleSearch"
@@ -31,7 +31,7 @@
           </div>
 
           <!-- Right: All action buttons -->
-          <div class="flex w-full flex-wrap items-center justify-end gap-2 xl:w-auto">
+          <div class="flex w-full flex-wrap items-center justify-end gap-2 sm:w-auto">
             <button
               @click="loadProxies"
               :disabled="loading"
@@ -40,17 +40,22 @@
             >
               <Icon name="refresh" size="sm" :class="loading ? 'animate-spin' : ''" />
             </button>
-            <div ref="moreActionsDropdownRef" class="relative shrink-0">
+            <div v-if="hasProxyMenuActions" ref="moreActionsDropdownRef" class="relative shrink-0">
               <button
                 type="button"
-                class="btn btn-secondary shrink-0 whitespace-nowrap"
+                class="btn btn-secondary btn-icon lg:w-auto lg:px-3"
                 :aria-expanded="showMoreActionsDropdown"
                 :title="t('admin.proxies.moreActions')"
                 @click="showMoreActionsDropdown = !showMoreActionsDropdown"
               >
-                <Icon name="more" size="sm" />
-                {{ t('admin.proxies.moreActions') }}
-                <Icon name="chevronDown" size="xs" :animate-on-hover="false" />
+                <Icon name="more" size="sm" class="lg:hidden" />
+                <span class="hidden lg:inline">{{ t('admin.proxies.moreActions') }}</span>
+                <Icon
+                  name="chevronDown"
+                  class="hidden lg:inline"
+                  size="xs"
+                  :animate-on-hover="false"
+                />
               </button>
               <MotionTransition name="dropdown-fade">
                 <div
@@ -63,6 +68,7 @@
                   <button
                     type="button"
                     class="dropdown-item-sm disabled:cursor-not-allowed disabled:opacity-50"
+                    v-if="!selectedCount && can('proxies.test.create')"
                     :disabled="batchTesting || loading"
                     @click="
                       showMoreActionsDropdown = false;
@@ -75,6 +81,7 @@
                   <button
                     type="button"
                     class="dropdown-item-sm disabled:cursor-not-allowed disabled:opacity-50"
+                    v-if="!selectedCount && can('proxies.quality_check.create')"
                     :disabled="batchQualityChecking || loading"
                     @click="
                       showMoreActionsDropdown = false;
@@ -90,6 +97,7 @@
                   </button>
                   <button
                     type="button"
+                    v-if="can('proxies.data.create')"
                     class="dropdown-item-sm"
                     @click="
                       showMoreActionsDropdown = false;
@@ -101,6 +109,7 @@
                   </button>
                   <button
                     type="button"
+                    v-if="can('proxies.data.list')"
                     class="dropdown-item-sm"
                     @click="
                       showMoreActionsDropdown = false;
@@ -118,16 +127,6 @@
               </MotionTransition>
             </div>
             <button
-              v-if="can('proxies.batch_delete.create')"
-              @click="openBatchDelete"
-              :disabled="selectedCount === 0"
-              class="btn btn-danger shrink-0 whitespace-nowrap"
-              :title="t('admin.proxies.batchDeleteAction')"
-            >
-              <Icon name="trash" size="sm" class="mr-2" />
-              {{ t('admin.proxies.batchDeleteAction') }}
-            </button>
-            <button
               v-if="can('proxies.create')"
               @click="showCreateModal = true"
               class="btn btn-primary shrink-0 whitespace-nowrap"
@@ -137,6 +136,44 @@
             </button>
           </div>
         </div>
+        <TableSelectionBar
+          v-if="canSelectProxies"
+          :count="selectedCount"
+          :summary="t('admin.proxies.selectedCount', { count: selectedCount })"
+          :page-disabled="loading || !proxies.length"
+          @select-page="selectVisible"
+          @clear="clearSelectedProxies"
+        >
+          <button
+            v-if="can('proxies.test.create')"
+            type="button"
+            class="btn btn-secondary btn-sm"
+            :disabled="batchTesting || loading"
+            @click="handleBatchTest"
+          >
+            <Icon name="play" size="sm" />
+            {{ t('admin.proxies.testConnection') }}
+          </button>
+          <button
+            v-if="can('proxies.quality_check.create')"
+            type="button"
+            class="btn btn-secondary btn-sm"
+            :disabled="batchQualityChecking || loading"
+            @click="handleBatchQualityCheck"
+          >
+            <Icon name="shield" size="sm" :class="batchQualityChecking ? 'animate-pulse' : ''" />
+            {{ t('admin.proxies.qualityCheck') }}
+          </button>
+          <button
+            v-if="can('proxies.batch_delete.create')"
+            type="button"
+            class="btn btn-secondary btn-sm text-red-600 dark:text-red-400"
+            @click="openBatchDelete"
+          >
+            <Icon name="trash" size="sm" />
+            {{ t('admin.proxies.batchDeleteAction') }}
+          </button>
+        </TableSelectionBar>
       </template>
 
       <template #table>
@@ -145,32 +182,17 @@
             column-order-storage-key="admin-proxies-column-order"
             :columns="columns"
             :data="proxies"
+            row-key="id"
+            :selectable="canSelectProxies"
+            :selected-keys="selectedIds"
+            :selection-label="(row) => t('common.selectRow', { name: row.name })"
+            @update:selected-keys="setSelectedIds"
             :loading="loading"
             :server-side-sort="true"
             default-sort-key="id"
             default-sort-order="desc"
             @sort="handleSort"
           >
-            <template #header-select>
-              <input
-                type="checkbox"
-                class="h-4 w-4 cursor-pointer rounded-compact border-gray-300"
-                :checked="allVisibleSelected"
-                @click.stop
-                @change="toggleSelectAllVisible($event)"
-              />
-            </template>
-
-            <template #cell-select="{ row }">
-              <input
-                type="checkbox"
-                class="h-4 w-4 cursor-pointer rounded-compact border-gray-300"
-                :checked="selectedProxyIds.has(row.id)"
-                @click.stop
-                @change="toggleSelectRow(row.id, $event)"
-              />
-            </template>
-
             <template #cell-name="{ value }">
               <span class="font-medium text-gray-900 dark:text-white">{{ value }}</span>
             </template>
@@ -886,6 +908,7 @@ import type { Column } from '@/components/common/table/types'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import TablePageLayout from '@/components/layout/TablePageLayout.vue'
 import DataTable from '@/components/common/table/DataTable.vue'
+import TableSelectionBar from '@/components/common/table/TableSelectionBar.vue'
 import Pagination from '@/components/common/Pagination.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
@@ -948,7 +971,6 @@ const proxyExportStepUp = useStepUp()
 // columns defines the displayed table fields and their translated headings, ordering, and
 // sorting controls.
 const columns = computed<Column[]>(() => [
-  { key: 'select', label: '', sortable: false },
   { key: 'name', label: t('admin.proxies.columns.name'), sortable: true },
   { key: 'protocol', label: t('admin.proxies.columns.protocol'), sortable: true },
   { key: 'address', label: t('admin.proxies.columns.address'), sortable: false },
@@ -1086,30 +1108,48 @@ const testingProxyIds = ref<Set<number>>(new Set())
 const qualityCheckingProxyIds = ref<Set<number>>(new Set())
 const batchTesting = ref(false)
 const batchQualityChecking = ref(false)
+// Only show selection when at least one operation can use the selected proxies.
+const canSelectProxies = computed(
+  () =>
+    can('proxies.batch_delete.create') ||
+    can('proxies.test.create') ||
+    can('proxies.quality_check.create') ||
+    can('proxies.data.list'),
+)
 // proxyTableRef attaches swipe selection to the rendered table, and the selection controller
 // retains chosen IDs independently from the current page rows.
 const proxyTableRef = ref<HTMLElement | null>(null)
 const {
-  selectedSet: selectedProxyIds,
+  selectedIds,
   selectedCount,
-  allVisibleSelected,
+  setSelectedIds,
+  selectVisible,
   isSelected,
   select,
   deselect,
   clear: clearSelectedProxies,
   removeMany: removeSelectedProxies,
-  toggleVisible,
   batchUpdate,
 } = useTableSelection<Proxy>({
   rows: proxies,
   getId: (proxy) => proxy.id,
 })
-useSwipeSelect(proxyTableRef, {
-  isSelected,
-  select,
-  deselect,
-  batchUpdate,
-})
+// Checks move from the tools menu to the selection bar when IDs are selected.
+const hasProxyMenuActions = computed(
+  () =>
+    can('proxies.data.create') ||
+    can('proxies.data.list') ||
+    (!selectedCount.value && (can('proxies.test.create') || can('proxies.quality_check.create'))),
+)
+useSwipeSelect(
+  computed(() => (canSelectProxies.value ? proxyTableRef.value : null)),
+  {
+    isSelected,
+    select,
+    deselect,
+    batchUpdate,
+  },
+)
 // providersProxy and proxyProviders identify the association dialog target and rows;
 // providersLoading marks its pending lookup for the visible panel.
 const providersProxy = ref<Proxy | null>(null)
@@ -1210,22 +1250,6 @@ const backupProxyOptions = (excludeId?: number) =>
 // abortController owns the active list read and lets the next query cancel work for the
 // previous selection.
 let abortController: AbortController | null = null
-
-// toggleSelectRow forwards the checkbox state into the table selection store.
-const toggleSelectRow = (id: number, event: Event) => {
-  const target = event.target as HTMLInputElement
-  if (target.checked) {
-    select(id)
-    return
-  }
-  deselect(id)
-}
-
-// toggleSelectAllVisible applies the header checkbox state to the current visible rows.
-const toggleSelectAllVisible = (event: Event) => {
-  const target = event.target as HTMLInputElement
-  toggleVisible(target.checked)
-}
 
 // buildProxyQueryFilters constructs current proxy filters and ordering for API requests.
 const buildProxyQueryFilters = () => ({
@@ -1979,7 +2003,7 @@ const handleBatchTest = async () => {
   try {
     let ids: number[] = []
     if (selectedCount.value > 0) {
-      ids = Array.from(selectedProxyIds.value)
+      ids = selectedIds.value
     } else {
       const allProxies = await fetchAllProxiesForBatch()
       ids = allProxies.map((proxy) => proxy.id)
@@ -2011,7 +2035,7 @@ const handleBatchQualityCheck = async () => {
   try {
     let ids: number[] = []
     if (selectedCount.value > 0) {
-      ids = Array.from(selectedProxyIds.value)
+      ids = selectedIds.value
     } else {
       const allProxies = await fetchAllProxiesForBatch()
       ids = allProxies.map((proxy) => proxy.id)
@@ -2051,7 +2075,7 @@ const handleExportData = async () => {
     const dataPayload = await proxyExportStepUp.run(() =>
       adminAPI.proxies.exportData(
         selectedCount.value > 0
-          ? { ids: Array.from(selectedProxyIds.value) }
+          ? { ids: selectedIds.value }
           : {
               filters: buildProxyQueryFilters(),
             },
@@ -2122,7 +2146,7 @@ const confirmDelete = async () => {
 // Empty selection closes confirmation immediately. Successful responses clear selection and
 // reload the table, while failures retain the selection and display an error.
 const confirmBatchDelete = async () => {
-  const ids = Array.from(selectedProxyIds.value)
+  const ids = selectedIds.value
   if (ids.length === 0) {
     showBatchDeleteDialog.value = false
     return

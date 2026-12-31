@@ -2,7 +2,7 @@
   <AppLayout>
     <TablePageLayout>
       <template #filters>
-        <div class="flex flex-col-reverse gap-2 lg:flex-row lg:items-start lg:justify-between">
+        <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
           <div class="min-w-0 flex-1">
             <ProviderTableFilters
               v-model:searchQuery="params.search"
@@ -14,7 +14,7 @@
             />
           </div>
           <ProviderTableActions
-            class="shrink-0 lg:justify-end"
+            class="shrink-0 justify-end"
             :loading="loading"
             @refresh="handleManualRefresh"
             @create="openCreateProvider()"
@@ -278,8 +278,9 @@
           </button>
         </div>
         <ProviderBulkActionsBar
-          v-if="can('providers.bulk_update.create')"
-          class="mt-2"
+          v-if="canSelectProviders"
+          :can-manage="can('providers.bulk_update.create')"
+          :page-disabled="loading || !providers.length"
           :selected-ids="selIds"
           :usage-loading="bulkUsageLoading"
           :upstream-usage-loading="upstreamUsageBulkLoading"
@@ -307,6 +308,10 @@
             :data="providers"
             :loading="loading"
             row-key="id"
+            :selectable="canSelectProviders"
+            :selected-keys="selIds"
+            :selection-label="(row) => t('common.selectRow', { name: row.name })"
+            @update:selected-keys="setSelectedIds"
             :server-side-sort="true"
             @sort="handleSort"
             default-sort-key="name"
@@ -316,23 +321,6 @@
             :overscan="5"
             :virtualize-threshold="50"
           >
-            <template #header-select>
-              <input
-                type="checkbox"
-                class="h-4 w-4 cursor-pointer rounded-compact border-gray-300"
-                :checked="allVisibleSelected"
-                @click.stop
-                @change="toggleSelectAllVisible($event)"
-              />
-            </template>
-            <template #cell-select="{ row }">
-              <input
-                type="checkbox"
-                :checked="isSelected(row.id)"
-                @change="toggleSel(row.id)"
-                class="h-4 w-4 cursor-pointer rounded-compact border-gray-300"
-              />
-            </template>
             <template #cell-id="{ value }">
               <span class="font-mono text-xs text-gray-500 dark:text-gray-400">#{{ value }}</span>
             </template>
@@ -829,6 +817,10 @@ import type { ClaudeModel } from '@/api/models.types'
 // actions, while domain controllers retain their own request state.
 // can checks each administrative operation against the current session.
 const can = useAdminPermission()
+// Export can target a selection even when the viewer cannot modify providers.
+const canSelectProviders = computed(
+  () => can('providers.bulk_update.create') || can('providers.data.list'),
+)
 
 const { t } = useI18n()
 const appStore = useAppStore()
@@ -1169,14 +1161,11 @@ const {
 // operations.
 const {
   selIds,
-  allVisibleSelected,
   isSelected,
   setSelectedIds,
   select,
   deselect,
-  toggleSel,
   removeSelectedProviders,
-  toggleVisible,
   batchUpdate,
   selectingAllResults,
   allResultsSelected,
@@ -1235,7 +1224,7 @@ const swipeVirtualContext: SwipeSelectVirtualContext = {
 }
 
 useSwipeSelect(
-  providerTableRef,
+  computed(() => (canSelectProviders.value ? providerTableRef.value : null)),
   {
     isSelected,
     select,
@@ -1514,7 +1503,6 @@ function providerHomepageUrl(row: Provider): string {
 // the computed lists below.
 const allColumns = computed(() => {
   const c = [
-    { key: 'select', label: '', sortable: false },
     { key: 'name', label: t('admin.providers.columns.name'), sortable: true },
     { key: 'id', label: t('admin.providers.columns.id'), sortable: true },
     { key: 'platform_type', label: t('admin.providers.columns.platformType'), sortable: false },
@@ -1543,23 +1531,16 @@ const allColumns = computed(() => {
   return c
 })
 
-// toggleableColumns excludes the selection, provider name, and actions fields
-// because those columns remain available in every table configuration.
+// Provider name and actions remain visible in every table configuration.
 const toggleableColumns = computed(() =>
-  allColumns.value.filter(
-    (col) => col.key !== 'select' && col.key !== 'name' && col.key !== 'actions',
-  ),
+  allColumns.value.filter((col) => col.key !== 'name' && col.key !== 'actions'),
 )
 
 // cols keeps mandatory fields visible and filters optional columns through the
 // administrator hidden-column preference before rendering the table.
 const cols = computed(() =>
   allColumns.value.filter(
-    (col) =>
-      col.key === 'select' ||
-      col.key === 'name' ||
-      col.key === 'actions' ||
-      !hiddenColumns.has(col.key),
+    (col) => col.key === 'name' || col.key === 'actions' || !hiddenColumns.has(col.key),
   ),
 )
 
@@ -1635,12 +1616,6 @@ const openMenu = async (a: Provider, e: MouseEvent) => {
       Math.min(menu.pos.top, window.innerHeight - menuElement.offsetHeight - 8),
     )
   }
-}
-// toggleSelectAllVisible applies the header checkbox state to the visible
-// provider rows.
-const toggleSelectAllVisible = (event: Event) => {
-  const target = event.target as HTMLInputElement
-  toggleVisible(target.checked)
 }
 // handleBulkDelete confirms deletion of a captured selected-ID list and
 // invalidates its cached upstream observations before the request. Complete

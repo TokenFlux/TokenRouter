@@ -3,16 +3,6 @@
     <template v-if="loading">
       <div role="status" :aria-label="t('common.loading')" class="sr-only"></div>
       <div
-        v-if="selectable"
-        class="flex min-h-5 items-center justify-end gap-2 px-1"
-        aria-hidden="true"
-      >
-        <Skeleton :width="16" :height="16" />
-        <span class="text-sm font-medium text-gray-600 dark:text-gray-300">{{
-          t('common.selectAll')
-        }}</span>
-      </div>
-      <div
         v-for="i in 5"
         :key="i"
         class="rounded-surface border border-black/8 bg-surface p-4 dark:border-dark-600"
@@ -20,16 +10,16 @@
         aria-hidden="true"
       >
         <div class="space-y-3">
-          <div v-if="selectable" class="flex justify-end">
-            <Skeleton :width="16" :height="16" />
-          </div>
           <div
-            v-for="column in dataColumns"
+            v-for="(column, colIndex) in dataColumns"
             :key="column.key"
             :data-field="column.key"
             class="flex min-h-5 min-w-0 items-center justify-between gap-4"
           >
-            <span class="text-xs font-medium tracking-wider text-gray-500 dark:text-dark-300">
+            <span
+              class="flex items-center gap-2 text-xs font-medium tracking-wider text-ink-secondary"
+            >
+              <Skeleton v-if="selectable && colIndex === 0" :width="16" :height="16" />
               {{ column.label }}
             </span>
             <slot :name="'loading-' + column.key">
@@ -61,19 +51,6 @@
     </template>
 
     <template v-else>
-      <div v-if="selectable" class="flex items-center justify-end gap-2 px-1">
-        <label class="flex items-center gap-2 text-sm font-medium text-gray-600 dark:text-gray-300">
-          <input
-            type="checkbox"
-            class="h-4 w-4"
-            :checked="allVisibleSelected"
-            :indeterminate="someVisibleSelected"
-            data-test="select-all-mobile"
-            @change="toggleAllVisible(($event.target as HTMLInputElement).checked)"
-          />
-          <span>{{ t('common.selectAll') }}</span>
-        </label>
-      </div>
       <div
         v-for="(row, index) in sortedData"
         :key="resolveRowKey(row, index)"
@@ -89,28 +66,33 @@
         @click="clickableRows && emit('rowClick', row)"
       >
         <div class="space-y-3">
-          <div v-if="selectable" class="flex justify-end">
-            <input
-              type="checkbox"
-              class="h-4 w-4"
-              :checked="isRowSelected(row, index)"
-              :aria-label="getRowSelectionLabel(row, index)"
-              data-test="select-row"
-              @click.stop
-              @change="toggleRowSelection(row, index, ($event.target as HTMLInputElement).checked)"
-            />
-          </div>
           <!-- Labels and values align on their first text baseline. Slots beginning with icons or color bars place self-baseline on their text. -->
           <div
-            v-for="column in dataColumns"
+            v-for="(column, colIndex) in dataColumns"
             :key="column.key"
             :data-field="column.key"
             class="flex min-w-0 items-baseline justify-between gap-4"
           >
-            <span class="text-xs font-medium tracking-wider text-gray-500 dark:text-dark-300">
+            <label
+              v-if="selectable && colIndex === 0"
+              class="-my-2 shrink-0 cursor-pointer py-2 text-xs font-medium tracking-wider text-ink-secondary"
+              @click.stop
+            >
+              <input
+                type="checkbox"
+                class="mr-2 h-4 w-4 cursor-pointer"
+                :checked="isRowSelected(row, index)"
+                :aria-label="getRowSelectionLabel(row, index)"
+                data-test="select-row"
+                @change="
+                  toggleRowSelection(row, index, ($event.target as HTMLInputElement).checked)
+                "
+              />{{ column.label }}
+            </label>
+            <span v-else class="text-xs font-medium tracking-wider text-ink-secondary">
               {{ column.label }}
             </span>
-            <div class="min-w-0 max-w-full text-right text-sm text-gray-900 dark:text-gray-100">
+            <div class="min-w-0 max-w-full text-right text-sm text-ink [overflow-wrap:anywhere]">
               <slot
                 :name="`cell-${column.key}`"
                 :row="row"
@@ -154,12 +136,13 @@
           <th v-if="selectable" scope="col" class="sticky-header-cell table-selection-cell py-2">
             <input
               type="checkbox"
-              class="h-4 w-4"
+              class="h-4 w-4 cursor-pointer"
               :checked="allVisibleSelected"
               :indeterminate="someVisibleSelected"
-              :aria-label="t('common.selectAll')"
+              :aria-label="t('common.selectCurrentPage')"
+              :title="t('common.selectCurrentPage')"
               data-test="select-all"
-              :disabled="loading"
+              :disabled="loading || !data?.length"
               @change="toggleAllVisible(($event.target as HTMLInputElement).checked)"
             />
           </th>
@@ -315,7 +298,7 @@
             <td v-if="selectable" class="table-selection-cell py-3">
               <input
                 type="checkbox"
-                class="h-4 w-4"
+                class="h-4 w-4 cursor-pointer"
                 :checked="isRowSelected(item.row, item.index)"
                 :aria-label="getRowSelectionLabel(item.row, item.index)"
                 data-test="select-row"
@@ -384,8 +367,8 @@ import { useTableColumnOrder } from '@/components/common/table/useTableColumnOrd
 // movable columns, and optional desktop virtualization. Desktop and mobile
 // presentations share row ordering and column definitions. Callers can provide a
 // decorative loading slot for a column whose layout includes more than one shape.
-// Selection retains
-// keys outside the visible page, and structural selection and action columns
+// Selection retains keys outside the visible page. Desktop headers offer page
+// selection, while cards leave it to the page toolbar. Selection and action columns
 // keep their positions when data columns move. Browser preferences provide
 // independent sort and column order state for each caller-supplied storage key.
 //

@@ -850,11 +850,9 @@ export default {
     bulkActions: {
       selected: '已选择 {count} 个提供商',
       selectedAll: '已选择全部 {count} 个提供商',
-      selectCurrentPage: '本页全选',
-      selectAllResults: '全选全部 {count} 个结果',
+      selectAllResults: '选择全部 {count} 项',
       selectingAll: '正在选择全部结果...',
       selectAllFailed: '获取全部提供商失败，原有选择未改变',
-      clear: '清除选择',
       edit: '编辑',
       more: '更多',
       delete: '删除',

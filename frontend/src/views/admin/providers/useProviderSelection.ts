@@ -99,16 +99,13 @@ export function useProviderSelection(
   const {
     selectedSet,
     selectedIds: selIds,
-    allVisibleSelected,
     isSelected,
     setSelectedIds,
     select,
     deselect,
-    toggle: toggleSel,
     clear: clearSelectedIds,
     removeMany: removeSelectedProviders,
-    toggleVisible,
-    selectVisible: selectCurrentPage,
+    selectVisible: selectPage,
     batchUpdate,
   } = useTableSelection<Provider>({
     rows: providers,
@@ -152,11 +149,6 @@ export function useProviderSelection(
     selectingAllResults.value = false
     selectedAllResultIDs.value = null
     clearSelectedIds()
-  }
-
-  // selectPage adds every currently visible provider to the checked ID set.
-  const selectPage = () => {
-    selectCurrentPage()
   }
 
   // buildBulkEditFilterSnapshot copies the current table filters into a stable
@@ -248,14 +240,11 @@ export function useProviderSelection(
   }
   return {
     selIds,
-    allVisibleSelected,
     isSelected,
     setSelectedIds,
     select,
     deselect,
-    toggleSel,
     removeSelectedProviders,
-    toggleVisible,
     batchUpdate,
     selectingAllResults,
     allResultsSelected,

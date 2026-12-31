@@ -1,26 +1,19 @@
 <template>
-  <!-- The selection toolbar occupies the final filter row and appears when provider identifiers are selected. -->
-  <div
-    v-if="hasSelection"
-    class="flex flex-wrap items-center justify-between gap-2 rounded-surface border border-gray-200 bg-surface px-4 py-2 dark:border-dark-600"
+  <TableSelectionBar
+    :count="selectedIds.length"
+    :summary="
+      allResultsSelected
+        ? t('admin.providers.bulkActions.selectedAll', { count: selectedIds.length })
+        : t('admin.providers.bulkActions.selected', { count: selectedIds.length })
+    "
+    :page-disabled="pageDisabled"
+    @select-page="emit('select-page')"
+    @clear="emit('clear')"
   >
-    <div class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-      <span class="font-medium text-gray-900 dark:text-gray-100">
-        <template v-if="allResultsSelected">
-          {{ t('admin.providers.bulkActions.selectedAll', { count: selectedIds.length }) }}
-        </template>
-        <template v-else>
-          {{ t('admin.providers.bulkActions.selected', { count: selectedIds.length }) }}
-        </template>
-      </span>
-      <span class="h-4 w-px bg-gray-200 dark:bg-dark-600" aria-hidden="true"></span>
-      <button type="button" class="bulk-bar-link" @click="$emit('select-page')">
-        {{ t('admin.providers.bulkActions.selectCurrentPage') }}
-      </button>
+    <template #selection>
       <button
-        v-if="!allResultsSelected && totalResults > selectedIds.length"
+        v-if="canManage && !allResultsSelected && totalResults > selectedIds.length"
         type="button"
-        class="bulk-bar-link"
         :disabled="selectingAll"
         @click="$emit('select-all-results')"
       >
@@ -30,13 +23,9 @@
             : t('admin.providers.bulkActions.selectAllResults', { count: totalResults })
         }}
       </button>
-      <button type="button" class="bulk-bar-link" @click="$emit('clear')">
-        {{ t('admin.providers.bulkActions.clear') }}
-      </button>
-    </div>
+    </template>
 
-    <!-- Common actions remain visible; maintenance and deletion actions share the overflow menu with neutral button styling. -->
-    <div class="flex flex-wrap justify-end gap-2">
+    <div v-if="canManage" class="grid w-full grid-cols-2 gap-2 sm:contents">
       <button
         type="button"
         class="btn btn-secondary btn-sm"
@@ -69,8 +58,7 @@
         <Icon name="chevronDown" size="sm" />
       </button>
     </div>
-
-    <Teleport to="body">
+    <Teleport v-if="canManage" to="body">
       <template v-if="moreMenuOpen && menuPosition">
         <div class="fixed inset-0 z-menu-overlay" @click="closeMoreMenu"></div>
         <div
@@ -136,12 +124,13 @@
         </div>
       </template>
     </Teleport>
-  </div>
+  </TableSelectionBar>
 </template>
 
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import TableSelectionBar from '@/components/common/table/TableSelectionBar.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { getFloatingPanelPosition, type FloatingPanelPosition } from '@/utils/floatingPanel'
 
@@ -171,6 +160,8 @@ const MORE_MENU_HEIGHT = 240
  */
 const props = defineProps<{
   selectedIds: number[] // selected provider record identifiers
+  canManage: boolean // permission to use provider maintenance actions
+  pageDisabled?: boolean // no current rows available for selection
   usageLoading?: boolean // batched usage request activity
   upstreamUsageLoading?: boolean // upstream query request activity
   totalResults: number // matching provider result count
@@ -269,10 +260,3 @@ watch(hasSelection, (selected) => {
 
 onUnmounted(() => window.removeEventListener('keydown', handleEscape))
 </script>
-
-<style scoped>
-/* Toolbar text actions use neutral ink, darken with an underline on hover, and reduce opacity when disabled. */
-.bulk-bar-link {
-  @apply text-gray-600 underline-offset-4 transition-colors duration-fast hover:text-gray-900 hover:underline disabled:cursor-not-allowed disabled:no-underline disabled:opacity-60 dark:text-dark-300 dark:hover:text-white;
-}
-</style>

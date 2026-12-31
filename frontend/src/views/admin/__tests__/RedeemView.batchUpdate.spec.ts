@@ -5,8 +5,8 @@ import RedeemView from '../RedeemView.vue'
 
 // RedeemView.batchUpdate.spec.ts exercises redeem-code batch payloads and generation
 // validation through mounted form controls. Endpoint mocks expose submitted identifiers
-// and fields, while table and select stubs retain slot events and selected-value types
-// needed to test production form behavior.
+// and fields. The production table drives selection, and the select stub preserves
+// typed option values for the batch form.
 
 // Hoisted redeem endpoints and message spies expose form submissions and validation
 // feedback while plan loading uses predictable test responses.
@@ -81,34 +81,6 @@ vi.mock('vue-i18n', async () => {
     }),
   }
 })
-
-// DataTableStub renders production header and cell slots, allowing row selection and
-// batch form controls to run against mounted code rows.
-const DataTableStub = {
-  // columns names the production slots and data supplies their rows; the fixture
-  // exposes both so assertions exercise the parent cell renderers.
-  props: ['columns', 'data'],
-  template: `
-    <table>
-      <thead>
-        <tr>
-          <th v-for="column in columns" :key="column.key">
-            <slot :name="'header-' + column.key" :column="column">{{ column.label }}</slot>
-          </th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr v-for="row in data" :key="row.id">
-          <td v-for="column in columns" :key="column.key">
-            <slot :name="'cell-' + column.key" :row="row" :value="row[column.key]">
-              {{ row[column.key] }}
-            </slot>
-          </td>
-        </tr>
-      </tbody>
-    </table>
-  `,
-}
 
 // SelectStub keeps option values typed when native change events emit model updates and
 // selection events to the production form.
@@ -236,7 +208,6 @@ describe('admin RedeemView batch update', () => {
             template:
               '<div><slot name="filters" /><slot name="table" /><slot name="pagination" /></div>',
           },
-          DataTable: DataTableStub,
           Pagination: true,
           ConfirmDialog: true,
           Select: SelectStub,
@@ -251,7 +222,13 @@ describe('admin RedeemView batch update', () => {
     })
 
     await flushPromises()
-    await wrapper.findAll('[data-testid="select-code"]')[0].setValue(true)
+    expect(wrapper.find('[data-testid="batch-update-open"]').exists()).toBe(false)
+    await wrapper.get('[data-test="select-row"]').setValue(true)
+    expect(wrapper.findAll('[data-test="table-selection-bar"]')).toHaveLength(1)
+    await wrapper.get('[data-test="select-page"]').trigger('click')
+    const rows = wrapper.findAll<HTMLInputElement>('[data-test="select-row"]')
+    expect(rows.every((row) => row.element.checked)).toBe(true)
+    await rows[1].setValue(false)
     await wrapper.get('[data-testid="batch-update-open"]').trigger('click')
     await flushPromises()
 
@@ -267,6 +244,8 @@ describe('admin RedeemView batch update', () => {
       notes: 'maintenance',
     })
     expect(showSuccess).toHaveBeenCalledWith('admin.redeem.batchUpdateSuccess')
+    expect(wrapper.find('[data-test="table-selection-bar"]').exists()).toBe(false)
+    wrapper.unmount()
   })
 
   // Custom code fixtures include common and supplementary Unicode characters around the
@@ -290,7 +269,6 @@ describe('admin RedeemView batch update', () => {
             template:
               '<div><slot name="filters" /><slot name="table" /><slot name="pagination" /></div>',
           },
-          DataTable: DataTableStub,
           Pagination: true,
           ConfirmDialog: true,
           Select: SelectStub,
@@ -346,7 +324,6 @@ describe('admin RedeemView batch update', () => {
             template:
               '<div><slot name="filters" /><slot name="table" /><slot name="pagination" /></div>',
           },
-          DataTable: DataTableStub,
           Pagination: true,
           ConfirmDialog: true,
           Select: SelectStub,

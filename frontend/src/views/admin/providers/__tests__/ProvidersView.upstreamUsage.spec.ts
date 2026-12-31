@@ -83,16 +83,16 @@ vi.mock('vue-i18n', async () => {
   }
 })
 
-// DataTableStub renders selection and usage slots for each response row so
+// DataTableStub forwards selection and renders usage slots for each response row so
 // page callbacks receive the same provider records as the fixtures.
 const DataTableStub = {
+  emits: ['update:selectedKeys'],
   props: [
     'data', // provider rows supplied by page
   ],
   template: `
     <div>
       <div v-for="row in data" :key="row.id" :data-row-id="row.id">
-        <slot name="cell-select" :row="row" />
         <slot name="cell-usage" :row="row" />
       </div>
     </div>
@@ -311,10 +311,8 @@ describe('admin ProvidersView upstream usage', () => {
 
     const wrapper = mountView()
     await flushPromises()
-    const checkboxes = wrapper.findAll('input[type="checkbox"]')
-    expect(checkboxes).toHaveLength(2)
-    await checkboxes[0].setValue(true)
-    await checkboxes[1].setValue(true)
+    wrapper.getComponent(DataTableStub).vm.$emit('update:selectedKeys', [1, 2])
+    await wrapper.vm.$nextTick()
     await wrapper.get('[data-test="query-upstream-batch"]').trigger('click')
     await flushPromises()
 
@@ -392,7 +390,11 @@ describe('admin ProvidersView upstream usage', () => {
     })
     const wrapper = mountView()
     await flushPromises()
-    for (const checkbox of wrapper.findAll('input[type="checkbox"]')) await checkbox.setValue(true)
+    wrapper.getComponent(DataTableStub).vm.$emit(
+      'update:selectedKeys',
+      providers.map((row) => row.id),
+    )
+    await wrapper.vm.$nextTick()
     await wrapper.get('[data-test="query-upstream-batch"]').trigger('click')
     await flushPromises()
     expect(queryBatchUpstreamUsage).toHaveBeenCalledTimes(1)
@@ -458,12 +460,11 @@ describe('admin ProvidersView upstream usage', () => {
 
     const wrapper = mountView()
     await flushPromises()
-    // Dispatch all selection events before Vue flushes, preventing 205
-    // complete table renders from dominating this request-batching regression
-    // under load.
-    await Promise.all(
-      wrapper.findAll('input[type="checkbox"]').map((checkbox) => checkbox.setValue(true)),
+    wrapper.getComponent(DataTableStub).vm.$emit(
+      'update:selectedKeys',
+      providers.map((row) => row.id),
     )
+    await wrapper.vm.$nextTick()
     await wrapper.get('[data-test="query-upstream-batch"]').trigger('click')
     await flushPromises()
 

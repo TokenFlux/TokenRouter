@@ -18,8 +18,7 @@ interface UseTableSelectionOptions<T> {
 // changes do not prune selected identifiers; callers clear or remove obsolete IDs when
 // their owning dataset changes.
 export function useTableSelection<T>({ rows, getId }: UseTableSelectionOptions<T>) {
-  // selectedSet owns membership across pages, while selectedIds, selectedCount, and
-  // allVisibleSelected expose views derived from that set and current visible rows.
+  // selectedSet owns membership across pages, while page controls reflect visible rows only.
   const selectedSet = ref<Set<number>>(new Set())
 
   const selectedIds = computed(() => Array.from(selectedSet.value))
@@ -35,9 +34,9 @@ export function useTableSelection<T>({ rows, getId }: UseTableSelectionOptions<T
     selectedSet.value = next
   }
 
-  // setSelectedIds replaces selection with unique IDs copied from the supplied array.
-  const setSelectedIds = (ids: number[]) => {
-    selectedSet.value = new Set(ids)
+  // DataTable also accepts string keys. Administrative batch APIs require numeric IDs.
+  const setSelectedIds = (ids: Array<string | number>) => {
+    selectedSet.value = new Set(ids.filter((id): id is number => typeof id === 'number'))
   }
 
   // select adds an identifier by publishing a copied selection set.
@@ -54,15 +53,6 @@ export function useTableSelection<T>({ rows, getId }: UseTableSelectionOptions<T
     const next = new Set(selectedSet.value)
     next.delete(id)
     replaceSelectedSet(next)
-  }
-
-  // toggle switches one identifier between selected and unselected table states.
-  const toggle = (id: number) => {
-    if (selectedSet.value.has(id)) {
-      deselect(id)
-      return
-    }
-    select(id)
   }
 
   // clear empties the selection when at least one identifier is selected.
@@ -84,27 +74,6 @@ export function useTableSelection<T>({ rows, getId }: UseTableSelectionOptions<T
     if (changed) replaceSelectedSet(next)
   }
 
-  const allVisibleSelected = computed(() => {
-    if (rows.value.length === 0) return false
-    return rows.value.every((row) => selectedSet.value.has(getId(row)))
-  })
-
-  // toggleVisible adds or removes identifiers for the current visible rows. It leaves IDs
-  // belonging to other pages unchanged and publishes one replacement set after processing
-  // the list.
-  const toggleVisible = (checked: boolean) => {
-    const next = new Set(selectedSet.value)
-    rows.value.forEach((row) => {
-      const id = getId(row)
-      if (checked) {
-        next.add(id)
-      } else {
-        next.delete(id)
-      }
-    })
-    replaceSelectedSet(next)
-  }
-
   // batchUpdate gives the callback a copied draft set and publishes it when the callback
   // returns. A thrown callback leaves the prior selection installed; callers must finish
   // updates synchronously.
@@ -116,22 +85,21 @@ export function useTableSelection<T>({ rows, getId }: UseTableSelectionOptions<T
 
   // selectVisible adds every currently visible row to the existing selection.
   const selectVisible = () => {
-    toggleVisible(true)
+    batchUpdate((draft) => {
+      for (const row of rows.value) draft.add(getId(row))
+    })
   }
 
   return {
     selectedSet,
     selectedIds,
     selectedCount,
-    allVisibleSelected,
     isSelected,
     setSelectedIds,
     select,
     deselect,
-    toggle,
     clear,
     removeMany,
-    toggleVisible,
     selectVisible,
     batchUpdate,
   }

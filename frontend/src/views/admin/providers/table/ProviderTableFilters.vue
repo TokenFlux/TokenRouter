@@ -3,7 +3,7 @@
     <SearchInput
       :model-value="searchQuery"
       :placeholder="t('admin.providers.searchProviders')"
-      class="min-w-0 flex-1 sm:flex-none sm:w-56 lg:w-52"
+      class="min-w-0 flex-1 sm:max-w-64"
       @update:model-value="$emit('update:searchQuery', $event)"
       @search="$emit('change')"
     />
